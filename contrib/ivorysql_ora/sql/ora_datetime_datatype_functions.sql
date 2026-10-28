@@ -839,3 +839,10 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- add_months must keep the month field within 1..12 when the month total
+-- crosses backwards over the year-one boundary (comparisons are used
+-- because pre-year-one display is unreliable)
+SELECT add_months(oradate '2024-01-15', -24288) > add_months(oradate '2024-01-15', -24289) AS ordered;
+SELECT add_months(oradate '2024-01-15', -24289) = add_months(add_months(oradate '2024-01-15', -24288), -1) AS consistent_step;
+SELECT add_months(oradate '2024-03-31', -1) AS month_end_clamp;
