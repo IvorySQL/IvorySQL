@@ -92,3 +92,16 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+CREATE OR REPLACE FUNCTION sys.ora_listagg_distinct_transfn(internal, anycompatible, text)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_listagg_distinct_transfn'
+LANGUAGE C
+CALLED ON NULL INPUT
+STABLE;
+
+CREATE OR REPLACE AGGREGATE sys.ora_listagg_distinct(anycompatible, text) (
+    SFUNC = sys.ora_listagg_distinct_transfn,
+    STYPE = internal,
+    FINALFUNC = pg_catalog.string_agg_finalfn
+);
