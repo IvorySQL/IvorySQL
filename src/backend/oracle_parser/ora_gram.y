@@ -19495,6 +19495,7 @@ func_expr: func_application within_group_clause filter_clause null_treatment ove
 
 opt_listagg_distinct:
 			DISTINCT		{ $$ = true; }
+			| ALL			{ $$ = false; }
 			| /*EMPTY*/		{ $$ = false; }
 		;
 
