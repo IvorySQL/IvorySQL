@@ -909,6 +909,86 @@ DROP TABLE t0000045;
 CREATE TABLE t0000045(a NUMBER(10, *));
 CREATE TABLE t0000045(a NUMBER(*, *));
 
+-- NUMBER(*, s) preserves scale without specifying precision
+CREATE TABLE number_star_scale(a NUMBER(*, 0), b NUMBER(*, 2), c NUMBER(*, -2));
+INSERT INTO number_star_scale VALUES (1.6, 3.14159, 12345.6);
+SELECT a, b, c FROM number_star_scale;
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute
+  WHERE attrelid = 'number_star_scale'::regclass AND attnum > 0 ORDER BY attnum;
+DROP TABLE number_star_scale;
+SELECT CAST(123.456 AS NUMBER(*, 1)) FROM dual;
+-- NUMERIC, DECIMAL and DEC use the same rule and map to pg_catalog.numeric
+CREATE TABLE number_star_alias(a NUMERIC(*, 0), b DECIMAL(*, 2), c DEC(*, -2));
+INSERT INTO number_star_alias VALUES (1.6, 3.14159, 12345.6);
+SELECT a, b, c FROM number_star_alias;
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute
+  WHERE attrelid = 'number_star_alias'::regclass AND attnum > 0 ORDER BY attnum;
+DROP TABLE number_star_alias;
+-- Unspecified precision must not impose a 36-digit integer limit
+SELECT CAST(123456789012345678901234567890123456.789 AS NUMBER(*, 2)) FROM dual;
+SELECT CAST(1234567890123456789012345678901234567.8 AS NUMBER(*, 2)) FROM dual;
+
+
+
+-- Compare unspecified precision with explicit precision.
+CREATE TABLE number_star_boundary (
+    a NUMBER(*, 2),
+    b NUMBER(38, 2),
+    c NUMBER(*, 0),
+    d NUMBER(*, -2),
+    e NUMBER
+);
+
+INSERT INTO number_star_boundary(a)
+VALUES (1234567890123456789012345678901234567.8);
+
+SELECT a FROM number_star_boundary;
+
+SELECT CAST(1234567890123456789012345678901234567.8
+    AS NUMBER(38, 2)) FROM dual;
+
+SELECT column_name, data_precision, data_scale
+FROM sys.all_tab_columns
+WHERE upper(table_name) = 'NUMBER_STAR_BOUNDARY'
+ORDER BY column_id;
+
+-- Explicit precision zero must remain invalid.
+SELECT CAST(1.23 AS NUMBER(0, 2)) FROM dual;
+
+-- A scale-only value must be checked when cast to explicit precision.
+SELECT CAST(a AS NUMBER(38, 2)) FROM number_star_boundary;
+
+
+-- Schema-qualified type names must remain parseable.
+SELECT CAST(123.456 AS sys.number('*', 2)) FROM dual;
+SELECT CAST(123.456 AS pg_catalog.numeric('*', 2)) FROM dual;
+
+-- Rounding can increase the integer digit count.
+SELECT CAST(999.995 AS NUMBER(*, 2)) FROM dual;
+
+-- Explicitly positive scales.
+SELECT CAST(123.456 AS NUMBER(*, +2)) FROM dual;
+SELECT CAST(123.456 AS NUMERIC(*, +2)) FROM dual;
+
+
+-- Information schema must preserve signed numeric scales.
+CREATE TABLE number_star_info (
+    a NUMERIC(*, 2),
+    b NUMERIC(*, 0),
+    c NUMERIC(*, -2),
+    d NUMERIC(6, -2),
+    e NUMERIC
+);
+
+SELECT column_name, numeric_precision, numeric_scale
+FROM information_schema.columns
+WHERE table_schema = current_schema()
+  AND lower(table_name) = 'number_star_info'
+ORDER BY ordinal_position;
+
+DROP TABLE number_star_info;
+
+DROP TABLE number_star_boundary;
 
 /* Begin - bug0000457 */
 SELECT BITAND(NULL::number, NULL::number);

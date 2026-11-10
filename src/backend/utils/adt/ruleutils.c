@@ -15192,12 +15192,25 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 		else if (fieldTypeId == NUMERICOID ||
 				 fieldTypeId == NUMBEROID)
 		{
-			/* precision (ie, max number of digits) is in upper bits of typmod */
-			data_precision = Int32GetDatum(((fieldTypMod - VARHDRSZ) >> 16) & 0xffff);
-			data_scale = Int32GetDatum((fieldTypMod - VARHDRSZ) & 0xffff);
 			nulls[5] = true;
-			values[6] = data_precision;
-			values[7] = data_scale;
+
+			if (fieldTypMod >= VARHDRSZ)
+			{
+				data_precision = ((fieldTypMod - VARHDRSZ) >> 16) & 0xffff;
+				data_scale = (((fieldTypMod - VARHDRSZ) & 0x7ff) ^ 1024) - 1024;
+
+				if (data_precision == 0)
+					nulls[6] = true;
+				else
+					values[6] = Int32GetDatum(data_precision);
+
+				values[7] = Int32GetDatum(data_scale);
+			}
+			else
+			{
+				nulls[6] = true;
+				nulls[7] = true;
+			}
 			values[8] = CStringGetTextDatum("number");
 		}
 		else

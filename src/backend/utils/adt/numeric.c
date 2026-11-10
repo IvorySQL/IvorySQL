@@ -27,6 +27,7 @@
 #include <limits.h>
 #include <math.h>
 
+#include "catalog/pg_type_d.h"
 #include "common/hashfn.h"
 #include "common/int.h"
 #include "common/int128.h"
@@ -993,6 +994,10 @@ numeric_maximum_size(int32 typmod)
 	/* precision (ie, max # of digits) is in upper bits of typmod */
 	precision = numeric_typmod_precision(typmod);
 
+	/* Precision zero denotes unspecified precision. */
+	if (precision == 0)
+		return -1;
+
 	/*
 	 * This formula computes the maximum number of NumericDigits we could need
 	 * in order to store the specified number of decimal digits. Because the
@@ -1259,7 +1264,9 @@ numeric_support(PG_FUNCTION_ARGS)
 			 */
 			if (!is_valid_numeric_typmod(new_typmod) ||
 				(is_valid_numeric_typmod(old_typmod) &&
-				 new_scale == old_scale && new_precision >= old_precision))
+				 new_scale == old_scale &&
+				 (new_precision == 0 ||
+				  (old_precision != 0 && new_precision >= old_precision))))
 				ret = relabel_to_typmod(source, new_typmod);
 		}
 	}
@@ -1323,7 +1330,8 @@ numeric		(PG_FUNCTION_ARGS)
 	 * honest...)
 	 */
 	ddigits = (NUMERIC_WEIGHT(num) + 1) * DEC_DIGITS;
-	if (ddigits <= maxdigits && scale >= NUMERIC_DSCALE(num)
+	if ((precision == 0 || ddigits <= maxdigits) &&
+		scale >= NUMERIC_DSCALE(num)
 		&& (NUMERIC_CAN_BE_SHORT(dscale, NUMERIC_WEIGHT(num))
 			|| !NUMERIC_IS_SHORT(num)))
 	{
@@ -1361,6 +1369,37 @@ numerictypmodin(PG_FUNCTION_ARGS)
 	int32	   *tl;
 	int			n;
 	int32		typmod;
+
+	/*
+	 * Oracle NUMBER(*, s) specifies a scale but no precision. Reserve
+	 * precision zero internally for this case.
+	 */
+	if (ARR_ELEMTYPE(ta) == CSTRINGOID &&
+		ARR_NDIM(ta) == 1 &&
+		ARR_DIMS(ta)[0] == 2 &&
+		!array_contains_nulls(ta))
+	{
+		Datum	   *values;
+		int			count;
+
+		deconstruct_array_builtin(ta, CSTRINGOID, &values, NULL, &count);
+
+		if (strcmp(DatumGetCString(values[0]), "*") == 0)
+		{
+			int			scale = pg_strtoint32(DatumGetCString(values[1]));
+
+			if (scale < NUMERIC_MIN_SCALE || scale > NUMERIC_MAX_SCALE)
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+						 errmsg("NUMERIC scale %d must be between %d and %d",
+								scale, NUMERIC_MIN_SCALE, NUMERIC_MAX_SCALE)));
+
+			pfree(values);
+			PG_RETURN_INT32(make_numeric_typmod(0, scale));
+		}
+
+		pfree(values);
+	}
 
 	tl = ArrayGetIntegerTypmods(ta, &n);
 
@@ -1405,7 +1444,10 @@ numerictypmodout(PG_FUNCTION_ARGS)
 	int32		typmod = PG_GETARG_INT32(0);
 	char	   *res = (char *) palloc(64);
 
-	if (is_valid_numeric_typmod(typmod))
+	if (is_valid_numeric_typmod(typmod) &&
+		numeric_typmod_precision(typmod) == 0)
+		snprintf(res, 64, "('*',%d)", numeric_typmod_scale(typmod));
+	else if (is_valid_numeric_typmod(typmod))
 		snprintf(res, 64, "(%d,%d)",
 				 numeric_typmod_precision(typmod),
 				 numeric_typmod_scale(typmod));
@@ -7719,6 +7761,9 @@ apply_typmod(NumericVar *var, int32 typmod, Node *escontext)
 	/* but don't allow var->dscale to be negative */
 	if (var->dscale < 0)
 		var->dscale = 0;
+
+	if (precision == 0)
+		return true;
 
 	/*
 	 * Check for overflow - note we can't do this before rounding, because
