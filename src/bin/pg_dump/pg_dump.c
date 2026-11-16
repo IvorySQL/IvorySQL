@@ -328,6 +328,7 @@ static void appendForceViewStmt(Archive *fout, PQExpBuffer q,
 static void dumpTableAttach(Archive *fout, const TableAttachInfo *attachinfo);
 static void dumpAttrDef(Archive *fout, const AttrDefInfo *adinfo);
 static void collectSequences(Archive *fout);
+static int	SequenceItemCmp(const void *p1, const void *p2);
 static void dumpSequence(Archive *fout, const TableInfo *tbinfo);
 static void dumpSequenceData(Archive *fout, const TableDataInfo *tdinfo);
 static void dumpIndex(Archive *fout, const IndxInfo *indxinfo);
@@ -8224,6 +8225,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 				i_indisclustered,
 				i_indisreplident,
 				i_indnullsnotdistinct,
+				i_indrowidmarked,
 				i_contype,
 				i_conname,
 				i_condeferrable,
@@ -8337,6 +8339,24 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 							 "NULL AS conperiod ");
 
 	/*
+	 * The index CREATE TABLE ... WITH ROWID builds depends on the whole
+	 * table.  In binary upgrade, pg_dump restores that index itself, so the
+	 * dependency has to be restored with it.
+	 */
+	if (fout->dopt->binary_upgrade && fout->remoteVersion >= 110000)
+		appendPQExpBufferStr(query,
+							 ", (i.indnatts = 1 AND i.indexprs IS NULL "
+							 "AND i.indkey[0] = " CppAsString2(RowIdAttributeNumber) " "
+							 "AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d "
+							 "WHERE d.classid = t.tableoid AND d.objid = t.oid "
+							 "AND d.objsubid = 0 AND d.refclassid = t2.tableoid "
+							 "AND d.refobjid = t2.oid AND d.refobjsubid = 0 "
+							 "AND d.deptype = 'a')) AS indrowidmarked ");
+	else
+		appendPQExpBufferStr(query,
+							 ", false AS indrowidmarked ");
+
+	/*
 	 * The point of the messy-looking outer join is to find a constraint that
 	 * is related by an internal dependency link to the index. If we find one,
 	 * create a CONSTRAINT entry linked to the INDEX entry.  We assume an
@@ -8363,8 +8383,9 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 						  tbloids->data);
 
 		/*
-		 * CREATE TABLE ... WITH ROWID builds its default ROWID index.
-		 * Only skip indexes with the default definition and properties.
+		 * CREATE TABLE ... WITH ROWID builds its default ROWID index,
+		 * unique on a typed table.  Only skip indexes with the default
+		 * definition and properties.
 		 * Older servers did not record the whole-table dependency, so
 		 * also check the generated name for those indexes.  Cast to name
 		 * with the suffix first to clip the table name on a character
@@ -8374,7 +8395,8 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 			appendPQExpBufferStr(query,
 							 "AND NOT (t2.relkind = 'r' AND NOT t2.relispartition "
 							 "AND i.indnatts = 1 AND i.indkey[0] = " CppAsString2(RowIdAttributeNumber) " "
-							 "AND NOT i.indisunique AND NOT i.indisclustered "
+							 "AND i.indisunique = (t2.reloftype <> 0) "
+							 "AND NOT i.indisclustered "
 							 "AND NOT i.indisreplident AND i.indpred IS NULL "
 							 "AND i.indoption[0] = 0 AND t.reltablespace = 0 "
 							 "AND t.reloptions IS NULL AND c.oid IS NULL "
@@ -8440,6 +8462,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 	i_indisclustered = PQfnumber(res, "indisclustered");
 	i_indisreplident = PQfnumber(res, "indisreplident");
 	i_indnullsnotdistinct = PQfnumber(res, "indnullsnotdistinct");
+	i_indrowidmarked = PQfnumber(res, "indrowidmarked");
 	i_contype = PQfnumber(res, "contype");
 	i_conname = PQfnumber(res, "conname");
 	i_condeferrable = PQfnumber(res, "condeferrable");
@@ -8526,6 +8549,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 			indxinfo[j].indisclustered = (PQgetvalue(res, j, i_indisclustered)[0] == 't');
 			indxinfo[j].indisreplident = (PQgetvalue(res, j, i_indisreplident)[0] == 't');
 			indxinfo[j].indnullsnotdistinct = (PQgetvalue(res, j, i_indnullsnotdistinct)[0] == 't');
+			indxinfo[j].indrowidmarked = (PQgetvalue(res, j, i_indrowidmarked)[0] == 't');
 			indxinfo[j].parentidx = atooid(PQgetvalue(res, j, i_parentidx));
 			indxinfo[j].partattaches = (SimplePtrList)
 			{
@@ -9738,11 +9762,22 @@ getTableAttrs(Archive *fout, TableInfo *tblinfo, int numTables)
 						 "a.attlen,\n"
 						 "a.attalign,\n"
 						 "a.attislocal,\n");
-	if (hasOracleRefTypeCatalog(fout))
+
+	/*
+	 * Only the Oracle grammar accepts REF in a column type.  A dump in
+	 * PostgreSQL mode names the REF domain itself, which is the column's type.
+	 */
+	if (hasOracleRefTypeCatalog(fout) && db_mode == DB_ORACLE)
 		appendPQExpBufferStr(q,
 							 "CASE WHEN t.typrefbase <> 0 THEN "
 							 "'REF \"' || replace(refn.nspname, '\"', '\"\"') || "
 							 "'\".\"' || replace(reft.typname, '\"', '\"\"') || '\"' "
+							 "ELSE pg_catalog.format_type(t.oid, a.atttypmod) "
+							 "END AS atttypname,\n");
+	else if (hasOracleRefTypeCatalog(fout))
+		appendPQExpBufferStr(q,
+							 "CASE WHEN t.typrefbase <> 0 THEN "
+							 "pg_catalog.format_type(t.oid, NULL) "
 							 "ELSE pg_catalog.format_type(t.oid, a.atttypmod) "
 							 "END AS atttypname,\n");
 	else
@@ -13631,47 +13666,51 @@ dumpCompositeType(Archive *fout, const TypeInfo *tyinfo)
 	i_attisdropped = PQfnumber(res, "attisdropped");
 	i_attcollation = PQfnumber(res, "attcollation");
 
-	if (dopt->binary_upgrade)
+	/*
+	 * CREATE TYPE AS OBJECT also creates a private REF domain, under a name
+	 * it generates.  The domain may have been renamed since, and other
+	 * objects refer to it by its name, so give it back its name after the
+	 * CREATE TYPE.  In binary upgrade, create the domain first with its own
+	 * OIDs, under the generated name, so that CREATE TYPE adopts it.
+	 */
+	if (tyinfo->isObject && fout->remoteVersion >= 190000)
 	{
-		/*
-		 * CREATE TYPE AS OBJECT also creates a private REF domain.  Create
-		 * that first with its own OIDs, under the name CREATE TYPE generates
-		 * for it, which it adopts.  The domain may have been renamed since;
-		 * give it back its name after the CREATE TYPE.
-		 */
-		if (tyinfo->isObject && fout->remoteVersion >= 190000)
-		{
-			PGresult   *refRes;
-			const char *refname;
-			const char *genname;
+		PGresult   *refRes;
+		const char *refname;
+		const char *genname;
 
-			printfPQExpBuffer(query,
-							  "SELECT t.oid, t.typname, "
-							  "'__ivorysql_ref_' || pg_catalog.md5(o.typname::pg_catalog.text) "
-							  "FROM pg_catalog.pg_type t "
-							  "JOIN pg_catalog.pg_type o ON o.oid = t.typrefbase "
-							  "WHERE t.typrefbase = '%u'::pg_catalog.oid "
-							  "AND t.typtype = 'd'",
-							  tyinfo->dobj.catId.oid);
-			refRes = ExecuteSqlQueryForSingleRow(fout, query->data);
-			refname = PQgetvalue(refRes, 0, 1);
-			genname = PQgetvalue(refRes, 0, 2);
+		printfPQExpBuffer(query,
+						  "SELECT t.oid, t.typname, "
+						  "'__ivorysql_ref_' || pg_catalog.md5(o.typname::pg_catalog.text) "
+						  "FROM pg_catalog.pg_type t "
+						  "JOIN pg_catalog.pg_type o ON o.oid = t.typrefbase "
+						  "WHERE t.typrefbase = '%u'::pg_catalog.oid "
+						  "AND t.typtype = 'd'",
+						  tyinfo->dobj.catId.oid);
+		refRes = ExecuteSqlQueryForSingleRow(fout, query->data);
+		refname = PQgetvalue(refRes, 0, 1);
+		genname = PQgetvalue(refRes, 0, 2);
+		if (dopt->binary_upgrade)
+		{
 			binary_upgrade_set_type_oids_by_type_oid(fout, q,
 													 atooid(PQgetvalue(refRes, 0, 0)),
 													 false, false);
 			appendPQExpBuffer(q, "CREATE DOMAIN %s.",
 							  fmtId(tyinfo->dobj.namespace->dobj.name));
 			appendPQExpBuffer(q, "%s AS sys.object_ref;\n", fmtId(genname));
-			if (strcmp(refname, genname) != 0)
-			{
-				appendPQExpBuffer(ref_rename, "ALTER DOMAIN %s.",
-								  fmtId(tyinfo->dobj.namespace->dobj.name));
-				appendPQExpBuffer(ref_rename, "%s ", fmtId(genname));
-				appendPQExpBuffer(ref_rename, "RENAME TO %s;\n", fmtId(refname));
-			}
-			PQclear(refRes);
 		}
+		if (strcmp(refname, genname) != 0)
+		{
+			appendPQExpBuffer(ref_rename, "ALTER DOMAIN %s.",
+							  fmtId(tyinfo->dobj.namespace->dobj.name));
+			appendPQExpBuffer(ref_rename, "%s ", fmtId(genname));
+			appendPQExpBuffer(ref_rename, "RENAME TO %s;\n", fmtId(refname));
+		}
+		PQclear(refRes);
+	}
 
+	if (dopt->binary_upgrade)
+	{
 		binary_upgrade_set_type_oids_by_type_oid(fout, q,
 												 tyinfo->dobj.catId.oid,
 												 false, false);
@@ -18081,6 +18120,9 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 	char	   *qualrelname;
 	int			numParents;
 	TableInfo **parents;
+	char	   *rowid_seqname = NULL;	/* binary upgrade: name to restore */
+	Oid			rowid_seqoid = InvalidOid;
+	SequenceItem *rowid_seq = NULL; /* ROWID sequence settings to restore */
 	int			actual_atts;	/* number of attrs in this CREATE statement */
 	const char *reltypename;
 	char	   *storage;
@@ -18262,6 +18304,61 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 		if (dopt->binary_upgrade)
 			binary_upgrade_set_pg_class_oids(fout, q,
 											 tbinfo->dobj.catId.oid);
+
+		/*
+		 * CREATE TABLE ... WITH ROWID also creates the table's ROWID
+		 * sequence, with default settings.  The sequence is the one marked
+		 * with relhasrowid that depends on the whole table; its name may
+		 * carry a suffix when another relation already had the usual one.
+		 * Its settings are restored after the table is created.  In binary
+		 * upgrade, preserve its OID and relfilenumber, so that the upgrade
+		 * carries its position.
+		 */
+		if (tbinfo->relhasrowid &&
+			(tbinfo->relkind == RELKIND_RELATION ||
+			 tbinfo->relkind == RELKIND_PARTITIONED_TABLE))
+		{
+			PQExpBuffer seqquery = createPQExpBuffer();
+			PGresult   *seqres;
+
+			appendPQExpBufferStr(seqquery,
+								 "SELECT s.oid, s.relfilenode, s.relname "
+								 "FROM pg_catalog.pg_depend d "
+								 "JOIN pg_catalog.pg_class s ON s.oid = d.objid "
+								 "WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass "
+								 "AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass "
+								 "AND d.refobjsubid = 0 AND d.deptype = 'a' "
+								 "AND s.relkind = 'S' AND s.relhasrowid "
+								 "AND d.refobjid = ");
+			appendPQExpBuffer(seqquery, "'%u'::pg_catalog.oid",
+							  tbinfo->dobj.catId.oid);
+			seqres = ExecuteSqlQueryForSingleRow(fout, seqquery->data);
+			rowid_seqoid = atooid(PQgetvalue(seqres, 0, 0));
+			if (dopt->binary_upgrade)
+			{
+				appendPQExpBuffer(q,
+								  "SELECT pg_catalog.binary_upgrade_set_next_rowid_seq_pg_class_oid('%s'::pg_catalog.oid);\n"
+								  "SELECT pg_catalog.binary_upgrade_set_next_rowid_seq_relfilenode('%s'::pg_catalog.oid);\n\n",
+								  PQgetvalue(seqres, 0, 0), PQgetvalue(seqres, 0, 1));
+				rowid_seqname = pg_strdup(PQgetvalue(seqres, 0, 2));
+			}
+			PQclear(seqres);
+			destroyPQExpBuffer(seqquery);
+
+			/*
+			 * Its settings are always restored: CREATE TABLE takes the cache
+			 * from the target server's ivorysql.rowid_seq_cache, so no source
+			 * setting is sure to come back by itself.
+			 */
+			if (sequences != NULL)
+			{
+				SequenceItem key = {0};
+
+				key.oid = rowid_seqoid;
+				rowid_seq = bsearch(&key, sequences, nsequences,
+									sizeof(SequenceItem), SequenceItemCmp);
+			}
+		}
 
 		/*
 		 * PostgreSQL 18 has disabled UNLOGGED for partitioned tables, so
@@ -18503,17 +18600,31 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 				appendPQExpBuffer(q, "\nSERVER %s", fmtId(srvname));
 		}
 
-		if (tbinfo->relhasrowid)
+		/*
+		 * Only the Oracle grammar has WITH ROWID, and it cannot be combined
+		 * with WITH (...).  Both grammars accept rowid as a WITH (...)
+		 * option, which the server reads the same way.
+		 */
+		if (tbinfo->relhasrowid && db_mode == DB_ORACLE &&
+			!nonemptyReloptions(tbinfo->reloptions) &&
+			!nonemptyReloptions(tbinfo->toast_reloptions))
 			appendPQExpBuffer(q, " WITH ROWID");
-
-		if (nonemptyReloptions(tbinfo->reloptions) ||
-			nonemptyReloptions(tbinfo->toast_reloptions))
+		else if (tbinfo->relhasrowid ||
+				 nonemptyReloptions(tbinfo->reloptions) ||
+				 nonemptyReloptions(tbinfo->toast_reloptions))
 		{
 			bool		addcomma = false;
 
 			appendPQExpBufferStr(q, "\nWITH (");
+			if (tbinfo->relhasrowid)
+			{
+				addcomma = true;
+				appendPQExpBufferStr(q, "rowid = true");
+			}
 			if (nonemptyReloptions(tbinfo->reloptions))
 			{
+				if (addcomma)
+					appendPQExpBufferStr(q, ", ");
 				addcomma = true;
 				appendReloptionsArrayAH(q, tbinfo->reloptions, "", fout);
 			}
@@ -18849,6 +18960,115 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 								  "WHERE oid = '%u';\n",
 								  tbinfo->toast_frozenxid,
 								  tbinfo->toast_minmxid, tbinfo->toast_oid);
+			}
+		}
+
+		/*
+		 * The ROWID sequence is named when the table is created, and another
+		 * relation may take that name only later in the restore.  Give it the
+		 * name it had, by its preserved OID.
+		 */
+		if (rowid_seqname != NULL)
+		{
+			appendPQExpBufferStr(q, "\n-- For binary upgrade, set the ROWID sequence's name\n");
+			appendPQExpBufferStr(q, "UPDATE pg_catalog.pg_class SET relname = ");
+			appendStringLiteralAH(q, rowid_seqname, fout);
+			appendPQExpBuffer(q, " WHERE oid = '%u'::pg_catalog.oid;\n", rowid_seqoid);
+			free(rowid_seqname);
+			rowid_seqname = NULL;
+		}
+
+		/*
+		 * Restore the ROWID sequence's settings.  In binary upgrade, write
+		 * them to pg_sequence by the preserved OID: ALTER SEQUENCE would
+		 * rewrite the sequence into a new relfilenumber, which the upgrade
+		 * must not do.  Otherwise, find the sequence by its dependency on the
+		 * table, since it may have been created under another name, and
+		 * alter it.
+		 */
+		if (rowid_seq != NULL)
+		{
+			if (dopt->binary_upgrade)
+			{
+				appendPQExpBufferStr(q, "\n-- For binary upgrade, set the ROWID sequence's settings\n");
+				appendPQExpBuffer(q,
+								  "UPDATE pg_catalog.pg_sequence SET seqstart = '" INT64_FORMAT "', "
+								  "seqincrement = '" INT64_FORMAT "', seqmax = '" INT64_FORMAT "', "
+								  "seqmin = '" INT64_FORMAT "', seqcache = '" INT64_FORMAT "', "
+								  "seqcycle = %s, flags = %d\n"
+								  "WHERE seqrelid = '%u'::pg_catalog.oid;\n",
+								  rowid_seq->startv, rowid_seq->incby, rowid_seq->maxv,
+								  rowid_seq->minv, rowid_seq->cache,
+								  rowid_seq->cycled ? "true" : "false",
+								  rowid_seq->flags, rowid_seqoid);
+			}
+			else
+			{
+				PQExpBuffer body = createPQExpBuffer();
+				PQExpBuffer alter = createPQExpBuffer();
+
+				appendPQExpBufferStr(body,
+									 "DECLARE\n"
+									 "    seq pg_catalog.regclass;\n"
+									 "    saved_mode text := pg_catalog.current_setting('ivorysql.compatible_mode');\n"
+									 "BEGIN\n"
+									 "    SELECT s.oid INTO STRICT seq\n"
+									 "    FROM pg_catalog.pg_depend d\n"
+									 "    JOIN pg_catalog.pg_class s ON s.oid = d.objid\n"
+									 "    WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass\n"
+									 "      AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass\n"
+									 "      AND d.refobjid = ");
+				appendStringLiteralAH(body, qualrelname, fout);
+				appendPQExpBufferStr(body,
+									 "::pg_catalog.regclass\n"
+									 "      AND d.refobjsubid = 0 AND d.deptype = 'a'\n"
+									 "      AND s.relkind = 'S' AND s.relhasrowid;\n");
+
+				/*
+				 * The settings are set in PostgreSQL mode: Oracle mode does
+				 * not let ALTER SEQUENCE change START WITH.  A new sequence
+				 * does not cycle, so CYCLE is the only cycle option needed.
+				 * RESTART moves the new sequence to the new START WITH, which
+				 * the new bounds allow; the sequence's own position is set
+				 * after the table data.  SCALE, EXTEND and SESSION exist only
+				 * in Oracle mode.
+				 */
+				appendPQExpBuffer(alter,
+								  "ALTER SEQUENCE %%s INCREMENT BY " INT64_FORMAT
+								  " MINVALUE " INT64_FORMAT " MAXVALUE " INT64_FORMAT
+								  " START WITH " INT64_FORMAT " RESTART CACHE " INT64_FORMAT "%s",
+								  rowid_seq->incby, rowid_seq->minv, rowid_seq->maxv,
+								  rowid_seq->startv, rowid_seq->cache,
+								  rowid_seq->cycled ? " CYCLE" : "");
+				appendPQExpBufferStr(body,
+									 "    PERFORM pg_catalog.set_config('ivorysql.compatible_mode', 'pg', true);\n"
+									 "    EXECUTE pg_catalog.format(");
+				appendStringLiteralAH(body, alter->data, fout);
+				appendPQExpBufferStr(body, ", seq);\n");
+				if ((rowid_seq->flags & (SCALE_FLAG | SESSION_FLAG)) != 0)
+				{
+					resetPQExpBuffer(alter);
+					appendPQExpBufferStr(alter, "ALTER SEQUENCE %s");
+					if (rowid_seq->flags & SCALE_FLAG)
+						appendPQExpBufferStr(alter, (rowid_seq->flags & EXTEND_FLAG) ?
+											 " SCALE EXTEND" : " SCALE NOEXTEND");
+					if (rowid_seq->flags & SESSION_FLAG)
+						appendPQExpBufferStr(alter, " SESSION");
+					appendPQExpBufferStr(body,
+										 "    PERFORM pg_catalog.set_config('ivorysql.compatible_mode', 'oracle', true);\n"
+										 "    EXECUTE pg_catalog.format(");
+					appendStringLiteralAH(body, alter->data, fout);
+					appendPQExpBufferStr(body, ", seq);\n");
+				}
+				appendPQExpBufferStr(body,
+									 "    PERFORM pg_catalog.set_config('ivorysql.compatible_mode', saved_mode, true);\n"
+									 "END;");
+				appendPQExpBufferStr(q, "\n-- Set the ROWID sequence's settings\n");
+				appendPQExpBufferStr(q, "DO ");
+				appendStringLiteralAH(q, body->data, fout);
+				appendPQExpBufferStr(q, " LANGUAGE plpgsql;\n");
+				destroyPQExpBuffer(alter);
+				destroyPQExpBuffer(body);
 			}
 		}
 
@@ -19341,6 +19561,17 @@ dumpIndex(Archive *fout, const IndxInfo *indxinfo)
 
 		/* Plain secondary index */
 		appendPQExpBuffer(q, "%s;\n", indxinfo->indexdef);
+
+		if (indxinfo->indrowidmarked)
+		{
+			appendPQExpBufferStr(q, "\n-- For binary upgrade, mark the index CREATE TABLE ... WITH ROWID built\n");
+			appendPQExpBuffer(q,
+							  "INSERT INTO pg_catalog.pg_depend "
+							  "(classid, objid, objsubid, refclassid, refobjid, refobjsubid, deptype) "
+							  "VALUES ('pg_catalog.pg_class'::pg_catalog.regclass, '%u'::pg_catalog.oid, 0, "
+							  "'pg_catalog.pg_class'::pg_catalog.regclass, '%u'::pg_catalog.oid, 0, 'a');\n",
+							  indxinfo->dobj.catId.oid, tbinfo->dobj.catId.oid);
+		}
 
 		/*
 		 * Append ALTER TABLE commands as needed to set properties that we
