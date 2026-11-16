@@ -13568,6 +13568,7 @@ dumpCompositeType(Archive *fout, const TypeInfo *tyinfo)
 	char	   *object_body = NULL;
 	bool		object_instantiable = true;
 	bool		object_final = true;
+	PQExpBuffer ref_rename = createPQExpBuffer();
 
 	if (!fout->is_prepared[PREPQUERY_DUMPCOMPOSITETYPE])
 	{
@@ -13628,6 +13629,45 @@ dumpCompositeType(Archive *fout, const TypeInfo *tyinfo)
 
 	if (dopt->binary_upgrade)
 	{
+		/*
+		 * CREATE TYPE AS OBJECT also creates a private REF domain.  Create
+		 * that first with its own OIDs, under the name CREATE TYPE generates
+		 * for it, which it adopts.  The domain may have been renamed since;
+		 * give it back its name after the CREATE TYPE.
+		 */
+		if (tyinfo->isObject && fout->remoteVersion >= 190000)
+		{
+			PGresult   *refRes;
+			const char *refname;
+			const char *genname;
+
+			printfPQExpBuffer(query,
+							  "SELECT t.oid, t.typname, "
+							  "'__ivorysql_ref_' || pg_catalog.md5(o.typname::pg_catalog.text) "
+							  "FROM pg_catalog.pg_type t "
+							  "JOIN pg_catalog.pg_type o ON o.oid = t.typrefbase "
+							  "WHERE t.typrefbase = '%u'::pg_catalog.oid "
+							  "AND t.typtype = 'd'",
+							  tyinfo->dobj.catId.oid);
+			refRes = ExecuteSqlQueryForSingleRow(fout, query->data);
+			refname = PQgetvalue(refRes, 0, 1);
+			genname = PQgetvalue(refRes, 0, 2);
+			binary_upgrade_set_type_oids_by_type_oid(fout, q,
+													 atooid(PQgetvalue(refRes, 0, 0)),
+													 false, false);
+			appendPQExpBuffer(q, "CREATE DOMAIN %s.",
+							  fmtId(tyinfo->dobj.namespace->dobj.name));
+			appendPQExpBuffer(q, "%s AS sys.object_ref;\n", fmtId(genname));
+			if (strcmp(refname, genname) != 0)
+			{
+				appendPQExpBuffer(ref_rename, "ALTER DOMAIN %s.",
+								  fmtId(tyinfo->dobj.namespace->dobj.name));
+				appendPQExpBuffer(ref_rename, "%s ", fmtId(genname));
+				appendPQExpBuffer(ref_rename, "RENAME TO %s;\n", fmtId(refname));
+			}
+			PQclear(refRes);
+		}
+
 		binary_upgrade_set_type_oids_by_type_oid(fout, q,
 												 tyinfo->dobj.catId.oid,
 												 false, false);
@@ -13762,9 +13802,14 @@ dumpCompositeType(Archive *fout, const TypeInfo *tyinfo)
 	{
 		if (actual_atts++ > 0)
 			appendPQExpBufferChar(q, ',');
-		appendPQExpBuffer(q, "\n\t%s", object_methods);
+		/*
+		 * The last method's stored source runs up to the closing parenthesis,
+		 * so put nothing between them.
+		 */
+		appendPQExpBuffer(q, "\n\t%s)", object_methods);
 	}
-	appendPQExpBufferStr(q, "\n)");
+	else
+		appendPQExpBufferStr(q, "\n)");
 	if (tyinfo->isObject)
 	{
 		if (!object_instantiable)
@@ -13773,10 +13818,16 @@ dumpCompositeType(Archive *fout, const TypeInfo *tyinfo)
 			appendPQExpBufferStr(q, " NOT FINAL");
 	}
 	appendPQExpBufferStr(q, ";\n");
+	appendPQExpBufferStr(q, ref_rename->data);
 	if (object_body != NULL && object_body[0] != '\0')
 	{
-		appendPQExpBuffer(q, "CREATE TYPE BODY %s AS\n%s;\n",
-						  qualtypname, object_body);
+		/* Quote the body, so that no client splits it at a semicolon */
+		appendPQExpBuffer(q, "CREATE TYPE BODY %s AS ", qualtypname);
+		if (dopt->disable_dollar_quoting)
+			appendStringLiteralAH(q, object_body, fout);
+		else
+			appendStringLiteralDQ(q, object_body, NULL);
+		appendPQExpBufferStr(q, ";\n");
 		if (((ArchiveHandle *) fout)->format == archNull &&
 			db_mode == DB_ORACLE)
 			appendPQExpBufferStr(q, "/\n");
@@ -13825,6 +13876,7 @@ dumpCompositeType(Archive *fout, const TypeInfo *tyinfo)
 	PQclear(res);
 	destroyPQExpBuffer(q);
 	destroyPQExpBuffer(dropped);
+	destroyPQExpBuffer(ref_rename);
 	destroyPQExpBuffer(delq);
 	destroyPQExpBuffer(query);
 	free(qtypname);
