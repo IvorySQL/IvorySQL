@@ -8252,6 +8252,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 				i_indisclustered,
 				i_indisreplident,
 				i_indnullsnotdistinct,
+				i_indrowidmarked,
 				i_contype,
 				i_conname,
 				i_condeferrable,
@@ -8365,6 +8366,24 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 							 "NULL AS conperiod ");
 
 	/*
+	 * The index CREATE TABLE ... WITH ROWID builds depends on the whole
+	 * table.  In binary upgrade, pg_dump restores that index itself, so the
+	 * dependency has to be restored with it.
+	 */
+	if (fout->dopt->binary_upgrade && fout->remoteVersion >= 110000)
+		appendPQExpBufferStr(query,
+							 ", (i.indnatts = 1 AND i.indexprs IS NULL "
+							 "AND i.indkey[0] = " CppAsString2(RowIdAttributeNumber) " "
+							 "AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d "
+							 "WHERE d.classid = t.tableoid AND d.objid = t.oid "
+							 "AND d.objsubid = 0 AND d.refclassid = t2.tableoid "
+							 "AND d.refobjid = t2.oid AND d.refobjsubid = 0 "
+							 "AND d.deptype = 'a')) AS indrowidmarked ");
+	else
+		appendPQExpBufferStr(query,
+							 ", false AS indrowidmarked ");
+
+	/*
 	 * The point of the messy-looking outer join is to find a constraint that
 	 * is related by an internal dependency link to the index. If we find one,
 	 * create a CONSTRAINT entry linked to the INDEX entry.  We assume an
@@ -8391,8 +8410,9 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 						  tbloids->data);
 
 		/*
-		 * CREATE TABLE ... WITH ROWID builds its default ROWID index.
-		 * Only skip indexes with the default definition and properties.
+		 * CREATE TABLE ... WITH ROWID builds its default ROWID index,
+		 * unique on a typed table.  Only skip indexes with the default
+		 * definition and properties.
 		 * Older servers did not record the whole-table dependency, so
 		 * also check the generated name for those indexes.  Cast to name
 		 * with the suffix first to clip the table name on a character
@@ -8402,7 +8422,8 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 			appendPQExpBufferStr(query,
 							 "AND NOT (t2.relkind = 'r' AND NOT t2.relispartition "
 							 "AND i.indnatts = 1 AND i.indkey[0] = " CppAsString2(RowIdAttributeNumber) " "
-							 "AND NOT i.indisunique AND NOT i.indisclustered "
+							 "AND i.indisunique = (t2.reloftype <> 0) "
+							 "AND NOT i.indisclustered "
 							 "AND NOT i.indisreplident AND i.indpred IS NULL "
 							 "AND i.indoption[0] = 0 AND t.reltablespace = 0 "
 							 "AND t.reloptions IS NULL AND c.oid IS NULL "
@@ -8468,6 +8489,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 	i_indisclustered = PQfnumber(res, "indisclustered");
 	i_indisreplident = PQfnumber(res, "indisreplident");
 	i_indnullsnotdistinct = PQfnumber(res, "indnullsnotdistinct");
+	i_indrowidmarked = PQfnumber(res, "indrowidmarked");
 	i_contype = PQfnumber(res, "contype");
 	i_conname = PQfnumber(res, "conname");
 	i_condeferrable = PQfnumber(res, "condeferrable");
@@ -8554,6 +8576,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 			indxinfo[j].indisclustered = (PQgetvalue(res, j, i_indisclustered)[0] == 't');
 			indxinfo[j].indisreplident = (PQgetvalue(res, j, i_indisreplident)[0] == 't');
 			indxinfo[j].indnullsnotdistinct = (PQgetvalue(res, j, i_indnullsnotdistinct)[0] == 't');
+			indxinfo[j].indrowidmarked = (PQgetvalue(res, j, i_indrowidmarked)[0] == 't');
 			indxinfo[j].parentidx = atooid(PQgetvalue(res, j, i_parentidx));
 			indxinfo[j].partattaches = (SimplePtrList)
 			{
@@ -9766,11 +9789,22 @@ getTableAttrs(Archive *fout, TableInfo *tblinfo, int numTables)
 						 "a.attlen,\n"
 						 "a.attalign,\n"
 						 "a.attislocal,\n");
-	if (hasOracleRefTypeCatalog(fout))
+
+	/*
+	 * Only the Oracle grammar accepts REF in a column type.  A dump in
+	 * PostgreSQL mode names the REF domain itself, which is the column's type.
+	 */
+	if (hasOracleRefTypeCatalog(fout) && db_mode == DB_ORACLE)
 		appendPQExpBufferStr(q,
 							 "CASE WHEN t.typrefbase <> 0 THEN "
 							 "'REF \"' || replace(refn.nspname, '\"', '\"\"') || "
 							 "'\".\"' || replace(reft.typname, '\"', '\"\"') || '\"' "
+							 "ELSE pg_catalog.format_type(t.oid, a.atttypmod) "
+							 "END AS atttypname,\n");
+	else if (hasOracleRefTypeCatalog(fout))
+		appendPQExpBufferStr(q,
+							 "CASE WHEN t.typrefbase <> 0 THEN "
+							 "pg_catalog.format_type(t.oid, NULL) "
 							 "ELSE pg_catalog.format_type(t.oid, a.atttypmod) "
 							 "END AS atttypname,\n");
 	else
@@ -18109,6 +18143,8 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 	char	   *qualrelname;
 	int			numParents;
 	TableInfo **parents;
+	char	   *rowid_seqname = NULL;	/* binary upgrade: name to restore */
+	Oid			rowid_seqoid = InvalidOid;
 	int			actual_atts;	/* number of attrs in this CREATE statement */
 	const char *reltypename;
 	char	   *storage;
@@ -18290,6 +18326,42 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 		if (dopt->binary_upgrade)
 			binary_upgrade_set_pg_class_oids(fout, q,
 											 tbinfo->dobj.catId.oid);
+
+		/*
+		 * CREATE TABLE ... WITH ROWID also creates the table's ROWID
+		 * sequence.  Preserve its OID and relfilenumber, so that the upgrade
+		 * carries its position.  The sequence is the one marked with
+		 * relhasrowid that depends on the whole table; its name may carry a
+		 * suffix when another relation already had the usual one.
+		 */
+		if (dopt->binary_upgrade && tbinfo->relhasrowid &&
+			(tbinfo->relkind == RELKIND_RELATION ||
+			 tbinfo->relkind == RELKIND_PARTITIONED_TABLE))
+		{
+			PQExpBuffer seqquery = createPQExpBuffer();
+			PGresult   *seqres;
+
+			appendPQExpBufferStr(seqquery,
+								 "SELECT s.oid, s.relfilenode, s.relname "
+								 "FROM pg_catalog.pg_depend d "
+								 "JOIN pg_catalog.pg_class s ON s.oid = d.objid "
+								 "WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass "
+								 "AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass "
+								 "AND d.refobjsubid = 0 AND d.deptype = 'a' "
+								 "AND s.relkind = 'S' AND s.relhasrowid "
+								 "AND d.refobjid = ");
+			appendPQExpBuffer(seqquery, "'%u'::pg_catalog.oid",
+							  tbinfo->dobj.catId.oid);
+			seqres = ExecuteSqlQueryForSingleRow(fout, seqquery->data);
+			appendPQExpBuffer(q,
+							  "SELECT pg_catalog.binary_upgrade_set_next_rowid_seq_pg_class_oid('%s'::pg_catalog.oid);\n"
+							  "SELECT pg_catalog.binary_upgrade_set_next_rowid_seq_relfilenode('%s'::pg_catalog.oid);\n\n",
+							  PQgetvalue(seqres, 0, 0), PQgetvalue(seqres, 0, 1));
+			rowid_seqoid = atooid(PQgetvalue(seqres, 0, 0));
+			rowid_seqname = pg_strdup(PQgetvalue(seqres, 0, 2));
+			PQclear(seqres);
+			destroyPQExpBuffer(seqquery);
+		}
 
 		/*
 		 * PostgreSQL 18 has disabled UNLOGGED for partitioned tables, so
@@ -18531,17 +18603,31 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 				appendPQExpBuffer(q, "\nSERVER %s", fmtId(srvname));
 		}
 
-		if (tbinfo->relhasrowid)
+		/*
+		 * Only the Oracle grammar has WITH ROWID, and it cannot be combined
+		 * with WITH (...).  Both grammars accept rowid as a WITH (...)
+		 * option, which the server reads the same way.
+		 */
+		if (tbinfo->relhasrowid && db_mode == DB_ORACLE &&
+			!nonemptyReloptions(tbinfo->reloptions) &&
+			!nonemptyReloptions(tbinfo->toast_reloptions))
 			appendPQExpBuffer(q, " WITH ROWID");
-
-		if (nonemptyReloptions(tbinfo->reloptions) ||
-			nonemptyReloptions(tbinfo->toast_reloptions))
+		else if (tbinfo->relhasrowid ||
+				 nonemptyReloptions(tbinfo->reloptions) ||
+				 nonemptyReloptions(tbinfo->toast_reloptions))
 		{
 			bool		addcomma = false;
 
 			appendPQExpBufferStr(q, "\nWITH (");
+			if (tbinfo->relhasrowid)
+			{
+				addcomma = true;
+				appendPQExpBufferStr(q, "rowid = true");
+			}
 			if (nonemptyReloptions(tbinfo->reloptions))
 			{
+				if (addcomma)
+					appendPQExpBufferStr(q, ", ");
 				addcomma = true;
 				appendReloptionsArrayAH(q, tbinfo->reloptions, "", fout);
 			}
@@ -18878,6 +18964,21 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 								  tbinfo->toast_frozenxid,
 								  tbinfo->toast_minmxid, tbinfo->toast_oid);
 			}
+		}
+
+		/*
+		 * The ROWID sequence is named when the table is created, and another
+		 * relation may take that name only later in the restore.  Give it the
+		 * name it had, by its preserved OID.
+		 */
+		if (rowid_seqname != NULL)
+		{
+			appendPQExpBufferStr(q, "\n-- For binary upgrade, set the ROWID sequence's name\n");
+			appendPQExpBufferStr(q, "UPDATE pg_catalog.pg_class SET relname = ");
+			appendStringLiteralAH(q, rowid_seqname, fout);
+			appendPQExpBuffer(q, " WHERE oid = '%u'::pg_catalog.oid;\n", rowid_seqoid);
+			free(rowid_seqname);
+			rowid_seqname = NULL;
 		}
 
 		/*
@@ -19369,6 +19470,17 @@ dumpIndex(Archive *fout, const IndxInfo *indxinfo)
 
 		/* Plain secondary index */
 		appendPQExpBuffer(q, "%s;\n", indxinfo->indexdef);
+
+		if (indxinfo->indrowidmarked)
+		{
+			appendPQExpBufferStr(q, "\n-- For binary upgrade, mark the index CREATE TABLE ... WITH ROWID built\n");
+			appendPQExpBuffer(q,
+							  "INSERT INTO pg_catalog.pg_depend "
+							  "(classid, objid, objsubid, refclassid, refobjid, refobjsubid, deptype) "
+							  "VALUES ('pg_catalog.pg_class'::pg_catalog.regclass, '%u'::pg_catalog.oid, 0, "
+							  "'pg_catalog.pg_class'::pg_catalog.regclass, '%u'::pg_catalog.oid, 0, 'a');\n",
+							  indxinfo->dobj.catId.oid, tbinfo->dobj.catId.oid);
+		}
 
 		/*
 		 * Append ALTER TABLE commands as needed to set properties that we
