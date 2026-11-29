@@ -380,10 +380,10 @@ SELECT 'SQLERRM with package EXCEPTION test passed (issue #1151)' AS result;
 
 DROP PACKAGE test_sqlerrm_with_exc;
 --
--- Test 13: Reject %TYPE / %ROWTYPE / type references on EXCEPTION variables
--- cleanly instead of misreading PLiSQL_exception_var as PLiSQL_var.
+-- Test 13: Reject %TYPE / %ROWTYPE / type / dotted references on EXCEPTION
+-- variables cleanly instead of misreading PLiSQL_exception_var as PLiSQL_var.
 --
--- Test 13a: Unqualified local exception %TYPE
+-- Test 13a: Unqualified local exception %TYPE, %ROWTYPE, type, and dotted access
 DECLARE
   e EXCEPTION;
   v e%TYPE;
@@ -393,7 +393,49 @@ END;
 /
 ERROR:  cannot use %TYPE on exception "e"
 CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 3
--- Test 13b: Label-qualified local exception %TYPE
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+sqlstate: 42809
+DECLARE
+  e EXCEPTION;
+  v e%ROWTYPE;
+BEGIN
+  NULL;
+END;
+/
+ERROR:  cannot use %ROWTYPE on exception "e"
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 3
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+sqlstate: 42809
+DECLARE
+  e EXCEPTION;
+  v e;
+BEGIN
+  NULL;
+END;
+/
+ERROR:  type "e" does not exist
+LINE 3:   v e;
+            ^
+QUERY:  DECLARE
+  e EXCEPTION;
+  v e;
+BEGIN
+  NULL;
+END
+DECLARE
+  e EXCEPTION;
+BEGIN
+  IF e.isopen THEN
+    NULL;
+  END IF;
+END;
+/
+ERROR:  "e"."isopen": invalid identifier
+LINE 1: e.isopen
+        ^
+QUERY:  e.isopen
+CONTEXT:  PL/iSQL function inline_code_block line 4 at IF
+-- Test 13b: Label-qualified local exception %TYPE, %ROWTYPE, type, and dotted access
 <<lbl>>
 DECLARE
   e EXCEPTION;
@@ -404,6 +446,52 @@ END;
 /
 ERROR:  cannot use %TYPE on exception "lbl.e"
 CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 4
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+sqlstate: 42809
+<<lbl>>
+DECLARE
+  e EXCEPTION;
+  v lbl.e%ROWTYPE;
+BEGIN
+  NULL;
+END;
+/
+ERROR:  cannot use %ROWTYPE on exception "lbl.e"
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 4
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+sqlstate: 42809
+<<lbl>>
+DECLARE
+  e EXCEPTION;
+  v lbl.e;
+BEGIN
+  NULL;
+END;
+/
+ERROR:  schema "lbl" does not exist
+LINE 4:   v lbl.e;
+            ^
+QUERY:  <<lbl>>
+DECLARE
+  e EXCEPTION;
+  v lbl.e;
+BEGIN
+  NULL;
+END
+<<lbl>>
+DECLARE
+  e EXCEPTION;
+BEGIN
+  IF lbl.e.isopen THEN
+    NULL;
+  END IF;
+END;
+/
+ERROR:  "lbl"."e"."isopen": invalid identifier
+LINE 1: lbl.e.isopen
+        ^
+QUERY:  lbl.e.isopen
+CONTEXT:  PL/iSQL function inline_code_block line 5 at IF
 -- Test 13c: Package exception %TYPE, %ROWTYPE, type reference, and dotted access
 CREATE OR REPLACE PACKAGE test_exc_pcttype_pkg IS
   e EXCEPTION;
@@ -417,6 +505,8 @@ END;
 /
 ERROR:  cannot use %TYPE on exception "test_exc_pcttype_pkg.e"
 CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 2
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+sqlstate: 42809
 DECLARE
   v test_exc_pcttype_pkg.e%ROWTYPE;
 BEGIN
@@ -425,6 +515,8 @@ END;
 /
 ERROR:  cannot use %ROWTYPE on exception "test_exc_pcttype_pkg.e"
 CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 2
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+sqlstate: 42809
 DECLARE
   v test_exc_pcttype_pkg.e;
 BEGIN
@@ -439,6 +531,8 @@ QUERY:  DECLARE
 BEGIN
   NULL;
 END
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+sqlstate: 42809
 BEGIN
   IF test_exc_pcttype_pkg.e.isopen THEN
     NULL;
@@ -447,6 +541,8 @@ END;
 /
 ERROR:  "e" is an exception and cannot be qualified further
 CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 1
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+sqlstate: 42809
 DROP PACKAGE test_exc_pcttype_pkg;
 -- Cleanup
 DROP PACKAGE test_pragma_init;

@@ -2883,12 +2883,22 @@ plisql_parse_wordrowtype(char *ident)
 {
 	Oid		classOid;
 	Oid		typOid;
+	PLiSQL_nsitem *nse;
 	PLiSQL_type	*result;
 	TypeName	*typname;
 	bool		missing_ok = false;
 	TypeName   *typeName;
 	ObjectAddress *refobj;
     MemoryContext oldCxt;
+
+	/* Reject %ROWTYPE on a local exception before package/relation lookup */
+	nse = plisql_ns_lookup(plisql_ns_top(), false,
+						   ident, NULL, NULL, NULL);
+	if (nse != NULL && nse->itemtype == PLISQL_NSTYPE_VAR &&
+		plisql_Datums[nse->itemno]->dtype == PLISQL_DTYPE_EXCEPTION)
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("cannot use %%ROWTYPE on exception \"%s\"", ident)));
 
     /* Avoid memory leaks in long-term function context */
 	oldCxt = MemoryContextSwitchTo(plisql_compile_tmp_cxt);
@@ -2980,6 +2990,26 @@ plisql_parse_cwordrowtype(List *idents)
 	MemoryContext oldCxt;
 	PLiSQL_type *result;
 	TypeName   *typeName;
+
+	/* Reject %ROWTYPE on a label-qualified local exception */
+	if (list_length(idents) == 2)
+	{
+		PLiSQL_nsitem *nse;
+		int			nnames;
+
+		nse = plisql_ns_lookup(plisql_ns_top(), false,
+							   strVal(linitial(idents)),
+							   strVal(lsecond(idents)),
+							   NULL,
+							   &nnames);
+		if (nse != NULL && nse->itemtype == PLISQL_NSTYPE_VAR &&
+			nnames == 2 &&
+			plisql_Datums[nse->itemno]->dtype == PLISQL_DTYPE_EXCEPTION)
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("cannot use %%ROWTYPE on exception \"%s\"",
+							NameListToString(idents))));
+	}
 
 	result = plisql_parse_package_type(makeTypeNameFromNameList(idents),
 									   parse_by_var_rowtype, false);
