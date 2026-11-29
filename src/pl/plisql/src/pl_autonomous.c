@@ -17,6 +17,7 @@
 #include "executor/spi.h"
 #include "fmgr.h"
 #include "libpq/libpq-be.h"
+#include "libpq/pqcomm.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
 #include "parser/parse_func.h"
@@ -440,46 +441,124 @@ append_libpq_conn_param(StringInfo buf, const char *key, const char *val)
 }
 
 /*
- * Choose a reachable local host (TCP address or Unix socket directory) for
+ * Resolve a unix_socket_directories entry to a host string that libpq will
+ * recognize as a Unix-domain socket directory.  Absolute filesystem paths and
+ * '@' abstract socket names are preserved as-is; relative filesystem paths are
+ * resolved against DataDir (the postmaster working directory).
+ */
+static char *
+resolve_socket_directory(const char *dir)
+{
+	char	   *resolved;
+
+	if (is_unixsock_path(dir))
+		return pstrdup(dir);
+
+	if (DataDir != NULL && DataDir[0] != '\0')
+	{
+		resolved = psprintf("%s/%s", DataDir, dir);
+		canonicalize_path(resolved);
+		return resolved;
+	}
+
+	{
+		char	   *abs_path = make_absolute_path(dir);
+
+		resolved = pstrdup(abs_path);
+		free(abs_path);
+		return resolved;
+	}
+}
+
+/*
+ * Append host to a list of unique candidate hosts, preserving first-seen order.
+ */
+static void
+append_unique_host(List **hosts, const char *host)
+{
+	ListCell   *lc;
+
+	if (host == NULL || host[0] == '\0')
+		return;
+
+	foreach(lc, *hosts)
+	{
+		if (strcmp((const char *) lfirst(lc), host) == 0)
+			return;
+	}
+
+	*hosts = lappend(*hosts, pstrdup(host));
+}
+
+/*
+ * Join a list of candidate hosts into a comma-separated libpq multi-host
+ * string, or return NULL if the list is empty.
+ */
+static char *
+join_host_list(List *hosts)
+{
+	StringInfoData buf;
+	ListCell   *lc;
+
+	if (hosts == NIL)
+		return NULL;
+
+	initStringInfo(&buf);
+	foreach(lc, hosts)
+	{
+		if (buf.len > 0)
+			appendStringInfoChar(&buf, ',');
+		appendStringInfoString(&buf, (const char *) lfirst(lc));
+	}
+
+	return buf.data;
+}
+
+/*
+ * Choose reachable local host(s) (TCP address or Unix socket directory) for
  * dblink self-connection based on listen_addresses and unix_socket_directories.
- * Returns a palloc'd string, or NULL to let libpq use its default.
+ * Returns a palloc'd comma-separated host string for libpq, or NULL to let
+ * libpq use its default (including PGHOST when set).
  */
 static char *
 resolve_autonomous_host(void)
 {
+	const char *pghost = getenv("PGHOST");
+	bool		has_pghost = (pghost != NULL && pghost[0] != '\0');
+	const char *sock_str;
 	const char *listen_str;
-	char	   *first_sock_dir = NULL;
-	char	   *loopback_addr = NULL;
-	char	   *first_specific = NULL;
+	List	   *sock_dirs = NIL;
+	List	   *loopback_addrs = NIL;
+	List	   *specific_addrs = NIL;
+	List	   *candidates = NIL;
 	bool		has_wildcard = false;
 	char	   *result = NULL;
 
+	sock_str = GetConfigOption("unix_socket_directories", false, false);
+	if (sock_str && sock_str[0] != '\0')
 	{
-		const char *sock_str = GetConfigOption("unix_socket_directories", false, false);
+		char	   *sock_copy = pstrdup(sock_str);
+		List	   *sock_list = NIL;
 
-		if (sock_str && sock_str[0] != '\0')
+		if (SplitDirectoriesString(sock_copy, ',', &sock_list))
 		{
-			char	   *sock_copy = pstrdup(sock_str);
-			List	   *sock_list = NIL;
+			ListCell   *lc;
 
-			if (SplitDirectoriesString(sock_copy, ',', &sock_list))
+			foreach(lc, sock_list)
 			{
-				ListCell   *lc;
+				const char *dir = (const char *) lfirst(lc);
 
-				foreach(lc, sock_list)
+				if (dir && dir[0] != '\0')
 				{
-					const char *dir = (const char *) lfirst(lc);
+					char	   *resolved = resolve_socket_directory(dir);
 
-					if (dir && dir[0] != '\0')
-					{
-						first_sock_dir = pstrdup(dir);
-						break;
-					}
+					append_unique_host(&sock_dirs, resolved);
+					pfree(resolved);
 				}
 			}
-			list_free(sock_list);
-			pfree(sock_copy);
 		}
+		list_free_deep(sock_list);
+		pfree(sock_copy);
 	}
 
 	listen_str = GetConfigOption("listen_addresses", false, false);
@@ -508,12 +587,11 @@ resolve_autonomous_host(void)
 						 strcmp(addr, "127.0.0.1") == 0 ||
 						 strcmp(addr, "::1") == 0)
 				{
-					if (loopback_addr == NULL)
-						loopback_addr = pstrdup(addr);
+					append_unique_host(&loopback_addrs, addr);
 				}
-				else if (first_specific == NULL)
+				else
 				{
-					first_specific = pstrdup(addr);
+					append_unique_host(&specific_addrs, addr);
 				}
 			}
 		}
@@ -521,32 +599,93 @@ resolve_autonomous_host(void)
 		pfree(listen_copy);
 	}
 
-	if (loopback_addr != NULL)
-		result = loopback_addr;
-	else if (first_specific != NULL)
-		result = (first_sock_dir != NULL) ? first_sock_dir : first_specific;
+	if (loopback_addrs != NIL)
+	{
+		/*
+		 * Keep preferred loopback addresses first, followed by any remaining
+		 * local endpoints as libpq multi-host fallbacks in case the first
+		 * loopback listener is unavailable (e.g. '::1,127.0.0.1' when IPv6 is
+		 * unavailable).
+		 */
+		ListCell   *lc;
+
+		foreach(lc, loopback_addrs)
+			append_unique_host(&candidates, (const char *) lfirst(lc));
+		if (has_wildcard)
+			append_unique_host(&candidates, "localhost");
+		foreach(lc, sock_dirs)
+			append_unique_host(&candidates, (const char *) lfirst(lc));
+		foreach(lc, specific_addrs)
+			append_unique_host(&candidates, (const char *) lfirst(lc));
+	}
+	else if (specific_addrs != NIL)
+	{
+		/*
+		 * Only non-loopback listen addresses are configured (possibly with
+		 * wildcard or Unix sockets).  Prefer local Unix socket directories
+		 * first when available, then fall back to the configured addresses.
+		 */
+		ListCell   *lc;
+
+		foreach(lc, sock_dirs)
+			append_unique_host(&candidates, (const char *) lfirst(lc));
+		if (has_wildcard)
+			append_unique_host(&candidates, "localhost");
+		foreach(lc, specific_addrs)
+			append_unique_host(&candidates, (const char *) lfirst(lc));
+	}
 	else if (has_wildcard)
 	{
-		if (first_sock_dir != NULL)
+		/*
+		 * Wildcard listening: preserve an existing PGHOST (e.g. for .pgpass
+		 * credential lookup).  When PGHOST is unset, use non-default Unix
+		 * socket directories with localhost fallback, or localhost directly
+		 * when Unix sockets are disabled.
+		 */
+		if (!has_pghost)
 		{
-			if (getenv("PGHOST") == NULL &&
-				strcmp(first_sock_dir, DEFAULT_PGSOCKET_DIR) != 0)
-				result = first_sock_dir;
-		}
-		else
-			result = pstrdup("localhost");
-	}
-	else if (first_sock_dir != NULL &&
-			 getenv("PGHOST") == NULL &&
-			 strcmp(first_sock_dir, DEFAULT_PGSOCKET_DIR) != 0)
-		result = first_sock_dir;
+			if (sock_dirs != NIL)
+			{
+				if (list_length(sock_dirs) > 1 ||
+					strcmp((const char *) linitial(sock_dirs),
+						   DEFAULT_PGSOCKET_DIR) != 0)
+				{
+					ListCell   *lc;
 
-	if (first_sock_dir != NULL && result != first_sock_dir)
-		pfree(first_sock_dir);
-	if (loopback_addr != NULL && result != loopback_addr)
-		pfree(loopback_addr);
-	if (first_specific != NULL && result != first_specific)
-		pfree(first_specific);
+					foreach(lc, sock_dirs)
+						append_unique_host(&candidates,
+										   (const char *) lfirst(lc));
+					append_unique_host(&candidates, "localhost");
+				}
+			}
+			else
+				append_unique_host(&candidates, "localhost");
+		}
+	}
+	else if (sock_dirs != NIL && !has_pghost)
+	{
+		/*
+		 * Unix sockets only: preserve PGHOST when set, omit host when only
+		 * DEFAULT_PGSOCKET_DIR is configured, otherwise provide the resolved
+		 * socket directories.
+		 */
+		if (list_length(sock_dirs) > 1 ||
+			strcmp((const char *) linitial(sock_dirs),
+				   DEFAULT_PGSOCKET_DIR) != 0)
+		{
+			ListCell   *lc;
+
+			foreach(lc, sock_dirs)
+				append_unique_host(&candidates, (const char *) lfirst(lc));
+		}
+	}
+
+	result = join_host_list(candidates);
+
+	list_free_deep(sock_dirs);
+	list_free_deep(loopback_addrs);
+	list_free_deep(specific_addrs);
+	list_free_deep(candidates);
 
 	return result;
 }

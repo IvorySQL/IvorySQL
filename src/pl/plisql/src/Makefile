@@ -131,9 +131,11 @@ pl_unreserved_kwlist_d.h: pl_unreserved_kwlist.h $(GEN_KEYWORDLIST_DEPS)
 
 oracle-check: submake
 	$(oracle_regress_check) $(ORACLE_REGRESS_OPTS) $(REGRESS)
+	$(oracle_prove_check)
 
 oracle-installcheck: submake
 	$(oracle_regress_installcheck) $(ORACLE_REGRESS_OPTS) $(REGRESS)
+	$(oracle_prove_installcheck)
 
 .PHONY: submake
 submake:
@@ -148,7 +150,7 @@ distprep: pl_gram.h pl_gram.c plerrcodes.h pl_reserved_kwlist_d.h pl_unreserved_
 clean distclean: clean-lib
 	rm -f $(OBJS)
 	rm -f $(output_files) $(input_files)
-	rm -rf $(oracle_regress_clean_files)
+	rm -rf $(oracle_regress_clean_files) tmp_check/
 
 maintainer-clean: distclean
 	rm -f pl_gram.c pl_gram.h plerrcodes.h pl_reserved_kwlist_d.h pl_unreserved_kwlist_d.h
