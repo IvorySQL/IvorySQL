@@ -354,6 +354,66 @@ SELECT 'SQLERRM with package EXCEPTION test passed (issue #1151)' AS result;
 
 DROP PACKAGE test_sqlerrm_with_exc;
 
+--
+-- Test 13: Reject %TYPE / %ROWTYPE / type references on EXCEPTION variables
+-- cleanly instead of misreading PLiSQL_exception_var as PLiSQL_var.
+--
+
+-- Test 13a: Unqualified local exception %TYPE
+DECLARE
+  e EXCEPTION;
+  v e%TYPE;
+BEGIN
+  NULL;
+END;
+/
+
+-- Test 13b: Label-qualified local exception %TYPE
+<<lbl>>
+DECLARE
+  e EXCEPTION;
+  v lbl.e%TYPE;
+BEGIN
+  NULL;
+END;
+/
+
+-- Test 13c: Package exception %TYPE, %ROWTYPE, type reference, and dotted access
+CREATE OR REPLACE PACKAGE test_exc_pcttype_pkg IS
+  e EXCEPTION;
+END test_exc_pcttype_pkg;
+/
+
+DECLARE
+  v test_exc_pcttype_pkg.e%TYPE;
+BEGIN
+  NULL;
+END;
+/
+
+DECLARE
+  v test_exc_pcttype_pkg.e%ROWTYPE;
+BEGIN
+  NULL;
+END;
+/
+
+DECLARE
+  v test_exc_pcttype_pkg.e;
+BEGIN
+  NULL;
+END;
+/
+
+BEGIN
+  IF test_exc_pcttype_pkg.e.isopen THEN
+    NULL;
+  END IF;
+END;
+/
+
+DROP PACKAGE test_exc_pcttype_pkg;
+
 -- Cleanup
 DROP PACKAGE test_pragma_init;
 DROP PACKAGE test_pragma_raise;

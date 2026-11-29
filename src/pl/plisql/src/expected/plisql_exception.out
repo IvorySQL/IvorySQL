@@ -379,6 +379,75 @@ SELECT 'SQLERRM with package EXCEPTION test passed (issue #1151)' AS result;
 (1 row)
 
 DROP PACKAGE test_sqlerrm_with_exc;
+--
+-- Test 13: Reject %TYPE / %ROWTYPE / type references on EXCEPTION variables
+-- cleanly instead of misreading PLiSQL_exception_var as PLiSQL_var.
+--
+-- Test 13a: Unqualified local exception %TYPE
+DECLARE
+  e EXCEPTION;
+  v e%TYPE;
+BEGIN
+  NULL;
+END;
+/
+ERROR:  cannot use %TYPE on exception "e"
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 3
+-- Test 13b: Label-qualified local exception %TYPE
+<<lbl>>
+DECLARE
+  e EXCEPTION;
+  v lbl.e%TYPE;
+BEGIN
+  NULL;
+END;
+/
+ERROR:  cannot use %TYPE on exception "lbl.e"
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 4
+-- Test 13c: Package exception %TYPE, %ROWTYPE, type reference, and dotted access
+CREATE OR REPLACE PACKAGE test_exc_pcttype_pkg IS
+  e EXCEPTION;
+END test_exc_pcttype_pkg;
+/
+DECLARE
+  v test_exc_pcttype_pkg.e%TYPE;
+BEGIN
+  NULL;
+END;
+/
+ERROR:  cannot use %TYPE on exception "test_exc_pcttype_pkg.e"
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 2
+DECLARE
+  v test_exc_pcttype_pkg.e%ROWTYPE;
+BEGIN
+  NULL;
+END;
+/
+ERROR:  cannot use %ROWTYPE on exception "test_exc_pcttype_pkg.e"
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 2
+DECLARE
+  v test_exc_pcttype_pkg.e;
+BEGIN
+  NULL;
+END;
+/
+ERROR:  "e" is an exception, not a type
+LINE 2:   v test_exc_pcttype_pkg.e;
+            ^
+QUERY:  DECLARE
+  v test_exc_pcttype_pkg.e;
+BEGIN
+  NULL;
+END
+BEGIN
+  IF test_exc_pcttype_pkg.e.isopen THEN
+    NULL;
+  END IF;
+END;
+/
+ERROR:  "e" is an exception and cannot be qualified further
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 1
+DROP PACKAGE test_exc_pcttype_pkg;
 -- Cleanup
 DROP PACKAGE test_pragma_init;
 DROP PACKAGE test_pragma_raise;

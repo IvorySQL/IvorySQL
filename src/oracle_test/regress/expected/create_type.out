@@ -1193,6 +1193,80 @@ SELECT constructor, member, static FROM object_keyword_compatibility;
 (1 row)
 
 DROP TABLE object_keyword_compatibility;
+-- %TYPE on implicit SELF attributes inside object member methods (both
+-- unqualified and method-label-qualified), preserving scalar typmod and
+-- nested composite attribute types.
+CREATE TYPE pcttype_inner_obj AS OBJECT
+(
+    a integer
+);
+/
+CREATE TYPE pcttype_member_obj AS OBJECT
+(
+    x integer,
+    label varchar2(5),
+    inn pcttype_inner_obj,
+    MEMBER FUNCTION f RETURN integer,
+    MEMBER FUNCTION f_lbl RETURN varchar2,
+    MEMBER FUNCTION f_inn RETURN integer,
+    MEMBER FUNCTION f_bad_len RETURN varchar2,
+    MEMBER PROCEDURE p(SELF IN OUT NOCOPY pcttype_member_obj, delta integer)
+);
+/
+CREATE TYPE BODY pcttype_member_obj AS
+    MEMBER FUNCTION f RETURN integer IS
+        v1 x%TYPE := x + 10;
+        v2 f.x%TYPE := x * 2;
+    BEGIN
+        RETURN v1 + v2;
+    END;
+    MEMBER FUNCTION f_lbl RETURN varchar2 IS
+        s1 label%TYPE := label;
+        s2 f_lbl.label%TYPE := label;
+    BEGIN
+        RETURN s1 || ':' || s2;
+    END;
+    MEMBER FUNCTION f_inn RETURN integer IS
+        v1 inn%TYPE := inn;
+        v2 f_inn.inn%TYPE := inn;
+    BEGIN
+        RETURN v1.a + v2.a;
+    END;
+    MEMBER FUNCTION f_bad_len RETURN varchar2 IS
+        s1 label%TYPE := '123456';
+    BEGIN
+        RETURN s1;
+    END;
+    MEMBER PROCEDURE p(SELF IN OUT NOCOPY pcttype_member_obj, delta integer) IS
+        v1 x%TYPE := delta;
+        v2 p.x%TYPE := x + v1;
+    BEGIN
+        x := v2;
+    END;
+END;
+/
+DECLARE
+    o pcttype_member_obj := pcttype_member_obj(7, 'abc', pcttype_inner_obj(21));
+BEGIN
+    RAISE NOTICE 'f=% f_lbl=% f_inn=%', o.f(), o.f_lbl(), o.f_inn();
+    o.p(12);
+    RAISE NOTICE 'after p: x=% f=%', o.x, o.f();
+END;
+/
+NOTICE:  f=31 f_lbl=abc:abc f_inn=42
+NOTICE:  after p: x=19 f=67
+DECLARE
+    o pcttype_member_obj := pcttype_member_obj(7, 'ok', pcttype_inner_obj(1));
+    r varchar2(20);
+BEGIN
+    r := o.f_bad_len();
+END;
+/
+ERROR:  value too long for type varchar2(5 byte)
+CONTEXT:  PL/iSQL function public.pcttype_member_obj.f_bad_len line 20 during statement block local variable initialization
+PL/iSQL function inline_code_block line 5 at assignment
+DROP TYPE pcttype_member_obj;
+DROP TYPE pcttype_inner_obj;
 CREATE FUNCTION get_default_test() RETURNS SETOF default_test_row AS '
   SELECT * FROM default_test;
 ' LANGUAGE SQL;
