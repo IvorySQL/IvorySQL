@@ -1,4 +1,4 @@
---
+﻿--
 -- Ivory_merge
 --
 --SET compatible_mode = oracle;
@@ -587,15 +587,47 @@ CREATE TRIGGER merge_part_ret_bi_trg
     BEFORE INSERT ON merge_part_ret_2
     FOR EACH ROW EXECUTE FUNCTION merge_part_ret_bi_fn();
 
+CREATE TABLE merge_part_ret_log (id int);
+CREATE OR REPLACE FUNCTION merge_part_ret_log_fn(i int) RETURNS int LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO merge_part_ret_log VALUES (i);
+    RETURN i;
+END;
+$$;
+/
+
 INSERT INTO merge_part_ret VALUES (1, 1, 10), (2, 1, 20), (3, 1, 30);
 
 MERGE INTO merge_part_ret t
 USING (VALUES (1, 2, -5), (2, 2, 25)) AS s(id, part, val)
 ON (t.id = s.id)
 WHEN MATCHED THEN UPDATE SET part = s.part, val = s.val DELETE WHERE t.val < -10
-RETURNING tableoid::regclass AS ret_rel, merge_action(), t.id, t.part, t.val;
+RETURNING tableoid::regclass AS ret_rel, merge_action(), t.id, t.part, t.val,
+          merge_part_ret_log_fn(t.id) AS logged_id;
 
 SELECT tableoid::regclass AS part_rel, id, part, val FROM merge_part_ret ORDER BY id;
+SELECT * FROM merge_part_ret_log ORDER BY id;
+
+-- A DELETE WHERE condition on tableoid must evaluate against the destination
+-- partition after a cross-partition update, not against the source partition.
+CREATE TABLE merge_part_ident (id int, part int, val int) PARTITION BY LIST (part);
+CREATE TABLE merge_part_ident_1 PARTITION OF merge_part_ident FOR VALUES IN (1);
+CREATE TABLE merge_part_ident_2 (extra text, val int, part int, id int);
+ALTER TABLE merge_part_ident_2 DROP COLUMN extra;
+ALTER TABLE merge_part_ident ATTACH PARTITION merge_part_ident_2 FOR VALUES IN (2);
+INSERT INTO merge_part_ident VALUES (1, 1, 10), (2, 1, 20);
+
+MERGE INTO merge_part_ident t
+USING (VALUES (1, 2, -5), (2, 2, 25)) AS s(id, part, val)
+ON (t.id = s.id)
+WHEN MATCHED THEN UPDATE SET part = s.part, val = s.val
+DELETE WHERE t.tableoid = 'merge_part_ident_2'::regclass AND t.val < 0
+RETURNING tableoid::regclass AS ret_rel, merge_action(), t.id, t.part, t.val;
+
+SELECT tableoid::regclass AS part_rel, id, part, val FROM merge_part_ident ORDER BY id;
+DROP TABLE merge_part_ident;
+DROP TABLE merge_part_ret_log;
+DROP FUNCTION merge_part_ret_log_fn(int);
 DROP TABLE merge_part_ret;
 DROP FUNCTION merge_part_ret_bi_fn();
 
@@ -704,7 +736,8 @@ INSERT INTO merge_part_skip VALUES (1, 1, 10), (2, 1, 20);
 MERGE INTO merge_part_skip t
 USING (VALUES (1, 2, -5), (2, 2, -6)) AS s(id, part, val)
 ON (t.id = s.id)
-WHEN MATCHED THEN UPDATE SET part = s.part, val = s.val DELETE WHERE t.val < 0;
+WHEN MATCHED THEN UPDATE SET part = s.part, val = s.val DELETE WHERE t.val < 0
+RETURNING merge_action(), t.id;
 
 SELECT tableoid::regclass AS part_rel, id, part, val FROM merge_part_skip ORDER BY id;
 DROP TABLE merge_part_skip;

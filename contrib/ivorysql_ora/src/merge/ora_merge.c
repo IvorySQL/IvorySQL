@@ -180,6 +180,53 @@ IvyExecProcessReturning(IvyModifyTableContext *context,
 
 
 /*
+ * IvyProjectCrossPartReturning:
+ *
+ * Project the RETURNING list for a cross-partition UPDATE after the final
+ * action is known.  For a DELETE, the inserted destination tuple is the
+ * deleted row; for an UPDATE, the original OLD tuple (if needed by the
+ * RETURNING list) is converted from the root descriptor to the destination
+ * partition's descriptor.
+ */
+static TupleTableSlot *
+IvyProjectCrossPartReturning(IvyModifyTableContext *context,
+							 IvyUpdateContext *updateCxt,
+							 CmdType cmdType,
+							 TupleTableSlot *newSlot)
+{
+	ResultRelInfo *destRelInfo = updateCxt->crossPartDestRel;
+	TupleTableSlot *oldSlot = NULL;
+
+	if (destRelInfo->ri_projectReturning == NULL)
+		return NULL;
+
+	if (cmdType == CMD_UPDATE && context->cpDeletedSlot != NULL)
+	{
+		TupleConversionMap *tupconv_map;
+
+		oldSlot = context->cpDeletedSlot;
+		tupconv_map = ExecGetRootToChildMap(destRelInfo, context->estate);
+		if (tupconv_map != NULL)
+		{
+			oldSlot = execute_attr_map_slot(tupconv_map->attrMap,
+											oldSlot,
+											ExecGetReturningSlot(context->estate,
+																 destRelInfo));
+			oldSlot->tts_tableOid = context->cpDeletedSlot->tts_tableOid;
+			ItemPointerCopy(&context->cpDeletedSlot->tts_tid,
+							&oldSlot->tts_tid);
+		}
+	}
+
+	if (cmdType == CMD_DELETE)
+		return IvyExecProcessReturning(context, destRelInfo, CMD_DELETE,
+									   newSlot, NULL, context->planSlot);
+	else
+		return IvyExecProcessReturning(context, destRelInfo, CMD_UPDATE,
+									   oldSlot, newSlot, context->planSlot);
+}
+
+/*
  * IvyExecMergeUpdateDelete:
  *
  * Execute the optional DELETE WHERE clause attached to an Oracle MERGE
@@ -447,6 +494,9 @@ lmerge_matched:
 
 				mtstate->mt_merge_action = relaction;
 				context->cpDeletedSlot = NULL;
+				updateCxt.deferReturning =
+					(ld != NULL &&
+					 ((MergeActionState *) lfirst(ld))->mas_action->commandType == CMD_DELETE);
 
 				/* Fire row-level before update trigger */
 				if (!ExecUpdatePrologue(context, resultRelInfo,
@@ -517,6 +567,18 @@ lmerge_matched:
 									ExecCopySlot(newslot,
 												 updateCxt.crossPartInsertedSlot);
 
+								/*
+								 * The qualification slot must identify the
+								 * destination row, not the source partition
+								 * row.  execute_attr_map_slot() copies only
+								 * user attributes, so preserve the
+								 * destination table OID and TID explicitly.
+								 */
+								newslot->tts_tableOid =
+									updateCxt.crossPartInsertedSlot->tts_tableOid;
+								ItemPointerCopy(&updateCxt.crossPartInsertedSlot->tts_tid,
+												&newslot->tts_tid);
+
 								if (!IvyExecMergeUpdateDelete(context,
 															  updateCxt.crossPartDestRel,
 															  &updateCxt.crossPartInsertedSlot->tts_tid,
@@ -527,12 +589,23 @@ lmerge_matched:
 															  &result,
 															  &deleted_after_update))
 								{
-									if (result == TM_Ok)
-									{
-										rslot = context->cpUpdateReturningSlot;
-										goto out;
-									}
-									break;
+									if (result != TM_Ok)
+										break;
+									/* BEFORE DELETE trigger suppressed the delete */
+								}
+
+								/*
+								 * Project RETURNING once, after the attached
+								 * DELETE outcome is known.  ExecInsert() skipped
+								 * its own projection for this path.
+								 */
+								if (updateCxt.deferReturning)
+								{
+									rslot = IvyProjectCrossPartReturning(context,
+																		&updateCxt,
+																		deleted_after_update ? CMD_DELETE : CMD_UPDATE,
+																		updateCxt.crossPartInsertedSlot);
+									goto out;
 								}
 								if (deleted_after_update)
 								{
@@ -1705,7 +1778,19 @@ heapTupleSatisfiesUpdate4Merge(HeapTuple htup, CommandId curcid,
 		{
 			if (HeapTupleHeaderGetCmin(tuple) >= curcid)
 			{
-				 /* Only for compatible oracle MERGE */
+				/*
+				 * Only for compatible oracle MERGE: a row inserted by the
+				 * current command (for example a cross-partition move) may be
+				 * deleted by its attached DELETE.  If a BEFORE DELETE trigger
+				 * already updated that row, its xmax points to a live
+				 * successor; report it as self-modified so the caller raises
+				 * the same error as the other MERGE paths instead of
+				 * overwriting the trigger's update.
+				 */
+				if (!(tuple->t_infomask & HEAP_XMAX_INVALID) &&
+					!HEAP_XMAX_IS_LOCKED_ONLY(tuple->t_infomask))
+					return TM_SelfModified;
+
 				return TM_Ok;	/* inserted after scan started */
 			}
 		}
