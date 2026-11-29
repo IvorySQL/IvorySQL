@@ -1,0 +1,5 @@
+/*.c
+/*.h
+/query_scan.l
+/pg_hint_plan.control
+/pg_hint_plan--*.sql
