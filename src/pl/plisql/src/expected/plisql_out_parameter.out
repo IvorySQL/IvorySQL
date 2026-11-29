@@ -931,6 +931,7 @@ drop function test_binary_double(integer,binary_double,binary_double[],binary_do
 --the datatype returned by function is table 
 create table test(id integer,name varchar(23));
 drop function test;
+ERROR:  could not find a function named "test"
 create or replace function test(id out integer) return test as
 declare
   var1 test%rowtype;
@@ -1361,6 +1362,82 @@ end;
 ERROR:  Function returned without value
 CONTEXT:  PL/iSQL function f_out_exc_return(pg_catalog.int4,pg_catalog.int4) line 0 at RETURN
 PL/iSQL function inline_code_block line 5 at assignment
+-- CASE statement with successful RETURN expressions
+create or replace function f_out_case_return(a out integer, x integer) return integer
+as
+begin
+  a := x + 100;
+  case x
+    when 1 then
+      return 101;
+    when 2 then
+      return 202;
+    else
+      return 303;
+  end case;
+end;
+/
+declare
+  v_out integer;
+  v_ret integer;
+begin
+  v_ret := f_out_case_return(v_out, 1);
+  raise notice 'case 1: out=%, ret=%', v_out, v_ret;
+  v_ret := f_out_case_return(v_out, 2);
+  raise notice 'case 2: out=%, ret=%', v_out, v_ret;
+  v_ret := f_out_case_return(v_out, 9);
+  raise notice 'case else: out=%, ret=%', v_out, v_ret;
+end;
+/
+NOTICE:  case 1: out=101, ret=101
+NOTICE:  case 2: out=102, ret=202
+NOTICE:  case else: out=109, ret=303
+-- LOOP with a successful RETURN expression
+create or replace function f_out_loop_return(a out integer, n integer) return integer
+as
+begin
+  a := 0;
+  for i in 1 .. n loop
+    a := a + i;
+    if i = n then
+      return a * 10;
+    end if;
+  end loop;
+end;
+/
+declare
+  v_out integer;
+  v_ret integer;
+begin
+  v_ret := f_out_loop_return(v_out, 4);
+  raise notice 'loop: out=%, ret=%', v_out, v_ret;
+end;
+/
+NOTICE:  loop: out=10, ret=100
+-- Labeled EXIT that falls through without RETURN must raise SQLSTATE 2F005
+create or replace function f_out_labeled_exit(a out integer, x integer) return integer
+as
+begin
+  a := x;
+  <<no_return>>
+  loop
+    exit no_return;
+  end loop;
+end;
+/
+declare
+  v_out integer;
+  v_ret integer;
+begin
+  begin
+    v_ret := f_out_labeled_exit(v_out, 5);
+  exception
+    when sqlstate '2F005' then
+      raise notice 'labeled exit raised no_return';
+  end;
+end;
+/
+NOTICE:  labeled exit raised no_return
 -- Nested subproc function with OUT param: NULL body and conditional RETURN
 declare
   v_out integer;
@@ -1452,5 +1529,8 @@ drop package pkg_out_ret_test;
 drop function f_out_null_body(integer);
 drop function f_out_cond_return(integer, integer);
 drop function f_out_exc_return(integer, integer);
+drop function f_out_case_return(integer, integer);
+drop function f_out_loop_return(integer, integer);
+drop function f_out_labeled_exit(integer, integer);
 --clean data
 drop table books;
