@@ -865,6 +865,138 @@ FROM
 ) union_objects;
 DROP TYPE order_object_type;
 
+-- Object comparison plan caching must handle SPI_prepare() failures cleanly,
+-- enforce schema and type USAGE privileges across roles and revocations, and
+-- rebuild invalidated plans after schema renames.
+CREATE TYPE obj_cmp_no_body AS OBJECT
+(
+    val integer,
+    MAP MEMBER FUNCTION sort_key RETURN integer
+);
+/
+-- Repeated comparisons before a TYPE BODY exists fail inside SPI_prepare()
+-- without leaving an uninitialized plan cache entry behind.
+SELECT obj_cmp_no_body(1) = obj_cmp_no_body(2) FROM dual;
+SELECT obj_cmp_no_body(1) = obj_cmp_no_body(2) FROM dual;
+CREATE TYPE BODY obj_cmp_no_body AS
+    MAP MEMBER FUNCTION sort_key RETURN integer IS
+    BEGIN
+        RETURN mod(self.val, 10);
+    END sort_key;
+END;
+/
+SELECT obj_cmp_no_body(11) = obj_cmp_no_body(1) AS no_body_recovered FROM dual;
+DROP TYPE obj_cmp_no_body;
+
+CREATE SCHEMA obj_cmp_priv_schema;
+CREATE TYPE obj_cmp_priv_schema.obj_cmp_map AS OBJECT
+(
+    val integer,
+    MAP MEMBER FUNCTION sort_key RETURN integer
+);
+/
+CREATE TYPE BODY obj_cmp_priv_schema.obj_cmp_map AS
+    MAP MEMBER FUNCTION sort_key RETURN integer IS
+    BEGIN
+        RETURN mod(self.val, 10);
+    END sort_key;
+END;
+/
+CREATE TYPE obj_cmp_priv_schema.obj_cmp_order AS OBJECT
+(
+    val integer,
+    ORDER MEMBER FUNCTION cmp(other obj_cmp_priv_schema.obj_cmp_order) RETURN integer
+);
+/
+CREATE TYPE BODY obj_cmp_priv_schema.obj_cmp_order AS
+    ORDER MEMBER FUNCTION cmp(other obj_cmp_priv_schema.obj_cmp_order) RETURN integer IS
+    BEGIN
+        RETURN mod(self.val, 10) - mod(other.val, 10);
+    END cmp;
+END;
+/
+CREATE ROLE obj_cmp_nopriv;
+CREATE ROLE obj_cmp_group;
+REVOKE ALL ON SCHEMA obj_cmp_priv_schema FROM PUBLIC;
+CREATE TABLE public.obj_cmp_priv_tbl
+(
+    m1 obj_cmp_priv_schema.obj_cmp_map,
+    m2 obj_cmp_priv_schema.obj_cmp_map,
+    o1 obj_cmp_priv_schema.obj_cmp_order,
+    o2 obj_cmp_priv_schema.obj_cmp_order
+);
+INSERT INTO public.obj_cmp_priv_tbl VALUES (
+    obj_cmp_priv_schema.obj_cmp_map(11),
+    obj_cmp_priv_schema.obj_cmp_map(1),
+    obj_cmp_priv_schema.obj_cmp_order(2),
+    obj_cmp_priv_schema.obj_cmp_order(9)
+);
+GRANT SELECT ON public.obj_cmp_priv_tbl TO obj_cmp_nopriv;
+
+-- Repeated unprivileged comparisons fail cleanly without crashing.
+SET ROLE obj_cmp_nopriv;
+SELECT m1 = m2 FROM public.obj_cmp_priv_tbl;
+SELECT m1 = m2 FROM public.obj_cmp_priv_tbl;
+SELECT o1 < o2 FROM public.obj_cmp_priv_tbl;
+SELECT o1 < o2 FROM public.obj_cmp_priv_tbl;
+RESET ROLE;
+
+-- Warming the cache as a privileged role must not bypass ACLs for other roles.
+SELECT m1 = m2 AS m_eq, m1 < m2 AS m_lt, o1 = o2 AS o_eq, o1 < o2 AS o_lt
+FROM public.obj_cmp_priv_tbl;
+SET ROLE obj_cmp_nopriv;
+SELECT m1 = m2 FROM public.obj_cmp_priv_tbl;
+SELECT o1 < o2 FROM public.obj_cmp_priv_tbl;
+RESET ROLE;
+
+-- Schema USAGE alone is insufficient without type USAGE.
+GRANT USAGE ON SCHEMA obj_cmp_priv_schema TO obj_cmp_nopriv;
+REVOKE ALL ON TYPE obj_cmp_priv_schema.obj_cmp_map FROM PUBLIC;
+REVOKE ALL ON TYPE obj_cmp_priv_schema.obj_cmp_order FROM PUBLIC;
+SET ROLE obj_cmp_nopriv;
+SELECT m1 = m2 FROM public.obj_cmp_priv_tbl;
+SELECT o1 < o2 FROM public.obj_cmp_priv_tbl;
+RESET ROLE;
+
+-- Granting type USAGE allows MAP and ORDER comparisons for the role.
+GRANT USAGE ON TYPE obj_cmp_priv_schema.obj_cmp_map TO obj_cmp_nopriv;
+GRANT USAGE ON TYPE obj_cmp_priv_schema.obj_cmp_order TO obj_cmp_nopriv;
+SET ROLE obj_cmp_nopriv;
+SELECT m1 = m2 AS m_eq, m1 < m2 AS m_lt, o1 = o2 AS o_eq, o1 < o2 AS o_lt
+FROM public.obj_cmp_priv_tbl;
+RESET ROLE;
+
+-- Revoking type USAGE after warming the role's cache must take effect immediately.
+REVOKE USAGE ON TYPE obj_cmp_priv_schema.obj_cmp_map FROM obj_cmp_nopriv;
+REVOKE USAGE ON TYPE obj_cmp_priv_schema.obj_cmp_order FROM obj_cmp_nopriv;
+SET ROLE obj_cmp_nopriv;
+SELECT m1 = m2 FROM public.obj_cmp_priv_tbl;
+SELECT o1 < o2 FROM public.obj_cmp_priv_tbl;
+RESET ROLE;
+
+-- Revoking indirect role membership after warming the cache must also deny access.
+GRANT USAGE ON TYPE obj_cmp_priv_schema.obj_cmp_map TO obj_cmp_group;
+GRANT obj_cmp_group TO obj_cmp_nopriv;
+SET ROLE obj_cmp_nopriv;
+SELECT m1 = m2 AS m_eq, m1 < m2 AS m_lt FROM public.obj_cmp_priv_tbl;
+RESET ROLE;
+REVOKE obj_cmp_group FROM obj_cmp_nopriv;
+SET ROLE obj_cmp_nopriv;
+SELECT m1 = m2 FROM public.obj_cmp_priv_tbl;
+RESET ROLE;
+
+-- Renaming the schema after warming the cache rebuilds the invalidated plan.
+ALTER SCHEMA obj_cmp_priv_schema RENAME TO obj_cmp_priv_schema_renamed;
+SELECT m1 = m2 AS m_eq, m1 < m2 AS m_lt, o1 = o2 AS o_eq, o1 < o2 AS o_lt
+FROM public.obj_cmp_priv_tbl;
+
+DROP TABLE public.obj_cmp_priv_tbl;
+DROP TYPE obj_cmp_priv_schema_renamed.obj_cmp_map;
+DROP TYPE obj_cmp_priv_schema_renamed.obj_cmp_order;
+DROP SCHEMA obj_cmp_priv_schema_renamed;
+DROP ROLE obj_cmp_nopriv;
+DROP ROLE obj_cmp_group;
+
 -- NOT INSTANTIABLE object types reject construction and must be NOT FINAL.
 CREATE TYPE invalid_empty_object_type AS OBJECT ();
 CREATE TYPE invalid_abstract_type AS OBJECT (id integer) NOT INSTANTIABLE;
