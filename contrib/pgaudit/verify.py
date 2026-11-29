@@ -9,7 +9,9 @@ import time
 from uuid import uuid4
 
 
-AUDIT_HEADER = re.compile(r'^(?:.*\bLOG:[ \t]*)?AUDIT: (?=(?:SESSION|OBJECT),\d+,\d+,)')
+AUDIT_HEADER = re.compile(
+    r'^(?:.*\bLOG:[ \t]*(?:[0-9A-Z]{5}:[ \t]+)?)?AUDIT: (?=(?:SESSION|OBJECT),\d+,\d+,)'
+)
 REQUIRED_EVENTS = {('DDL', 'CREATE TABLE'), ('WRITE', 'INSERT'), ('WRITE', 'UPDATE'),
                    ('READ', 'SELECT'), ('DDL', 'DROP TABLE')}
 
@@ -48,7 +50,8 @@ def exercise_audit(bin_dir, port, database, table):
 
 def audit_rows(log_text):
     payload = []
-    for raw_line in chain(log_text.split('\n'), ('',)):
+    # Ignore the unterminated tail of an in-progress collector write.
+    for raw_line in chain(log_text.split('\n')[:-1], ('',)):
         # On Windows an SQL CRLF and the text-log terminator can leave two CRs.
         line = raw_line.rstrip('\r') + '\n'
         if payload and line.startswith('\t'):
@@ -58,7 +61,8 @@ def audit_rows(log_text):
         if payload:
             # A collector may still be writing the last message.
             with suppress(csv.Error):
-                yield from csv.reader(payload, strict=True)
+                # Statement and parameter fields are always present in pgAudit's CSV.
+                yield from (row for row in csv.reader(payload, strict=True) if len(row) >= 9)
             payload.clear()
         match = AUDIT_HEADER.match(line)
         if match:
@@ -84,7 +88,7 @@ def wait_for_audit_records(log_file, identities, timeout=10):
         except FileNotFoundError:
             log_text = ''
         for row in audit_rows(log_text):
-            if len(row) >= 7 and row[0] == 'SESSION' and row[5] == 'TABLE' and row[6] in missing:
+            if row[0] == 'SESSION' and row[5] == 'TABLE' and row[6] in missing:
                 missing[row[6]].discard((row[3], row[4]))
         pending = {identity: sorted(events) for identity, events in missing.items() if events}
         if not pending:
