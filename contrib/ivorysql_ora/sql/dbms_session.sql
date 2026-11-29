@@ -58,6 +58,10 @@ reset xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.attr;
 set app_ctx.yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy = 'guc_value';
 select sys_context('app_ctx', repeat('y', 31)) is null as overlong_attr_guc_is_null;
 reset app_ctx.yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy;
+-- a valid-length name still falls back to the custom GUC value
+set app_ctx.valid_attr = 'guc_value';
+select sys_context('app_ctx', 'valid_attr') as valid_guc_fallback;
+reset app_ctx.valid_attr;
 
 --
 -- LIST_CONTEXT (order by for stable output).
