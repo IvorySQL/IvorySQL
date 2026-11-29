@@ -781,6 +781,14 @@ USING (VALUES (2, -5)) AS s(id, val)
 ON (t.id = s.id)
 WHEN MATCHED THEN UPDATE SET val = s.val DELETE WHERE t.val < 0;
 
+-- Control: the attached DELETE WHERE is false for the can_del = false row, so
+-- the row is only updated.  A DELETE policy that rejects the row before the
+-- condition is evaluated would break this statement.
+MERGE INTO merge_rls_t t
+USING (VALUES (1, 5)) AS s(id, val)
+ON (t.id = s.id)
+WHEN MATCHED THEN UPDATE SET val = s.val DELETE WHERE t.val < 0;
+
 -- Cross-partition: row 1 (can_del = false) -> fails DELETE RLS on partition move/delete!
 MERGE INTO merge_rls_part t
 USING (VALUES (1, 2, -5)) AS s(id, part, val)
@@ -790,6 +798,13 @@ WHEN MATCHED THEN UPDATE SET part = s.part, val = s.val DELETE WHERE t.val < 0;
 -- Cross-partition: row 2 (can_del = true) -> succeeds and deletes row 2!
 MERGE INTO merge_rls_part t
 USING (VALUES (2, 2, -5)) AS s(id, part, val)
+ON (t.id = s.id)
+WHEN MATCHED THEN UPDATE SET part = s.part, val = s.val DELETE WHERE t.val < 0;
+
+-- Control: the attached DELETE WHERE is false, so the cross-partition row is
+-- only updated and must stay in its original partition.
+MERGE INTO merge_rls_part t
+USING (VALUES (1, 1, 5)) AS s(id, part, val)
 ON (t.id = s.id)
 WHEN MATCHED THEN UPDATE SET part = s.part, val = s.val DELETE WHERE t.val < 0;
 
