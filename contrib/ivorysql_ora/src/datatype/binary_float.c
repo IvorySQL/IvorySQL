@@ -1,12 +1,12 @@
 /*-------------------------------------------------------------------------
  * Copyright 2025 IvorySQL Global Development Team
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *     http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -56,6 +56,8 @@ PG_FUNCTION_INFO_V1(number_binary_float);
 PG_FUNCTION_INFO_V1(number_binary_double);
 
 extern Datum binary_double_in(PG_FUNCTION_ARGS);
+
+static inline float4 ora_binary_float_result(float4 result);
 
 /*******************************************************************
  * The following macros and constructs for numeric should appear
@@ -481,12 +483,15 @@ binary_float_in(PG_FUNCTION_ARGS)
 			if (ORA_PARSER == compatible_db && !isliteral)
 			{
 				/*
-				 * isinf() is cross-platform incompatible. We can using isinf() on linux,
-				 * but not on windows. Because the isinf of windows can't distinguish infinity
-				 * or -infinity. Of course, we can using HUGE_VALF and -HUGE_VALF on windows,
-				 * but VS2013 generates a spurious overflow warning for -HUGE_VALF, so currently
-				 * we raise a error for windows temporarily. In the future, we will upgrade the
-				 * compilation architecture of windows platform, it is ok, no need raise error again.
+				 * isinf() is cross-platform incompatible. We can using
+				 * isinf() on linux, but not on windows. Because the isinf of
+				 * windows can't distinguish infinity or -infinity. Of course,
+				 * we can using HUGE_VALF and -HUGE_VALF on windows, but
+				 * VS2013 generates a spurious overflow warning for
+				 * -HUGE_VALF, so currently we raise a error for windows
+				 * temporarily. In the future, we will upgrade the compilation
+				 * architecture of windows platform, it is ok, no need raise
+				 * error again.
 				 */
 #if defined(_MSC_VER) && _MSC_VER < 1900
 				ereport(ERROR,
@@ -506,9 +511,9 @@ binary_float_in(PG_FUNCTION_ARGS)
 
 				else if (
 #if !defined(HUGE_VALF) || (defined(_MSC_VER) && (_MSC_VER < 1900))
-					isinf(val) == -1
+						 isinf(val) == -1
 #else
-					val <= -HUGE_VALF
+						 val <= -HUGE_VALF
 #endif
 					)
 					PG_RETURN_FLOAT4(-get_float4_infinity());
@@ -557,7 +562,7 @@ binary_float_in(PG_FUNCTION_ARGS)
 				 errmsg("invalid input syntax for type %s: \"%s\"",
 						"binary_float", orig_num)));
 
-	PG_RETURN_FLOAT4(val);
+	PG_RETURN_FLOAT4(ora_binary_float_result(val));
 }
 
 /*
@@ -634,7 +639,7 @@ number_binary_float(PG_FUNCTION_ARGS)
 
 	tmp = DatumGetCString(DirectFunctionCall1(numeric_out,
 											  NumericGetDatum(num)));
-	
+
 	/* Using binary_float_in instead of float4in */
 	result = DirectFunctionCall1(binary_float_in, CStringGetDatum(tmp));
 
@@ -690,7 +695,8 @@ number_binary_double(PG_FUNCTION_ARGS)
  * always carries a positive sign, because Oracle keeps a single zero (see
  * ora_binary_float_result below).  The functions are declared STRICT in SQL,
  * so NULL operands never reach here.
- * ------------------------------------------------------------------------- */
+ * -------------------------------------------------------------------------
+ */
 
 /*
  * Oracle keeps a single zero.  IEEE 754 produces -0 from the underflow of a

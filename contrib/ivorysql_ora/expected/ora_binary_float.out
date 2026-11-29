@@ -703,3 +703,57 @@ SELECT 1f + 1e-10d;
  1.0000000001
 (1 row)
 
+-- Oracle coerces negative zero to positive zero on text input.
+-- Check the bits because displaying zero does not distinguish its sign.
+SELECT pg_catalog.encode(sys.binary_float_send(CAST('-0' AS BINARY_FLOAT)), 'hex') = '00000000'
+   AND pg_catalog.encode(sys.binary_float_send(CAST('-0.0' AS BINARY_FLOAT)), 'hex') = '00000000'
+   AND pg_catalog.encode(sys.binary_float_send(CAST('-0e10' AS BINARY_FLOAT)), 'hex') = '00000000'
+   AND pg_catalog.encode(sys.binary_float_send(CAST('  -0  ' AS BINARY_FLOAT)), 'hex') = '00000000'
+   AND pg_catalog.encode(sys.binary_float_send(CAST('0' AS BINARY_FLOAT)), 'hex') = '00000000'
+       AS "positive_zero";
+ positive_zero 
+---------------
+ t
+(1 row)
+
+-- The sign of an input zero must not change the sign of its reciprocal.
+SELECT CAST(1 AS BINARY_FLOAT) / CAST('-0' AS BINARY_FLOAT)
+       = CAST('Inf' AS BINARY_FLOAT) AS "positive_infinity";
+ positive_infinity 
+-------------------
+ t
+(1 row)
+
+SELECT CAST(1 AS BINARY_FLOAT) / to_binary_float('-0')
+       = CAST('Inf' AS BINARY_FLOAT) AS "positive_infinity";
+ positive_infinity 
+-------------------
+ t
+(1 row)
+
+-- Preserve nonzero values and NULLs.
+SELECT CAST(1 AS BINARY_FLOAT) / CAST('-2' AS BINARY_FLOAT)
+       = CAST('-0.5' AS BINARY_FLOAT) AS "negative_value";
+ negative_value 
+----------------
+ t
+(1 row)
+
+SELECT CAST(NULL AS BINARY_FLOAT) IS NULL
+   AND to_binary_float(NULL::text) IS NULL AS "null_input";
+ null_input 
+------------
+ t
+(1 row)
+
+-- Normalization must not accept trailing junk.
+SELECT to_binary_float('-0junk');
+ERROR:  invalid input syntax for type binary_float: "-0junk"
+-- PostgreSQL floating-point types retain IEEE negative zero.
+SELECT pg_catalog.encode(pg_catalog.float4send(pg_catalog.float4in('-0')), 'hex')
+       = '80000000' AS "pg_negative_zero";
+ pg_negative_zero 
+------------------
+ t
+(1 row)
+
