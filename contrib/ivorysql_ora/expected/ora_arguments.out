@@ -41,6 +41,21 @@ SELECT (SELECT count(*) FROM all_arguments WHERE object_name = 'ARGS_EMPTY') AS 
         0 |        0
 (1 row)
 
+CREATE PROCEDURE args_pls(a IN DATE, b IN VARCHAR2, c IN NUMBER,
+                          d IN BINARY_FLOAT, e IN BINARY_DOUBLE) IS
+BEGIN NULL; END;
+/
+SELECT object_name, argument_name, data_type, pls_type
+FROM user_arguments WHERE object_name = 'ARGS_PLS' ORDER BY sequence;
+ object_name | argument_name |   data_type   |   pls_type    
+-------------+---------------+---------------+---------------
+ ARGS_PLS    | A             | DATE          | 
+ ARGS_PLS    | B             | VARCHAR2      | 
+ ARGS_PLS    | C             | NUMBER        | NUMBER
+ ARGS_PLS    | D             | BINARY_FLOAT  | BINARY_FLOAT
+ ARGS_PLS    | E             | BINARY_DOUBLE | BINARY_DOUBLE
+(5 rows)
+
 -- Public package declarations, including overloads, are visible without a body.
 CREATE PACKAGE args_pkg AS
   PROCEDURE empty_p;
@@ -51,6 +66,17 @@ CREATE PACKAGE args_pkg AS
   FUNCTION twice(a VARCHAR2) RETURN VARCHAR2;
 END;
 /
+SELECT object_name, overload, argument_name, position, data_type, pls_type
+FROM all_arguments WHERE package_name = 'ARGS_PKG' AND object_name = 'TWICE'
+ORDER BY subprogram_id, sequence;
+ object_name | overload | argument_name | position | data_type | pls_type 
+-------------+----------+---------------+----------+-----------+----------
+ TWICE       | 1        |               | 0        | NUMBER    | NUMBER
+ TWICE       | 1        | A             | 1        | NUMBER    | NUMBER
+ TWICE       | 2        |               | 0        | VARCHAR2  | 
+ TWICE       | 2        | A             | 1        | VARCHAR2  | 
+(4 rows)
+
 SELECT package_name, object_name, overload, subprogram_id, argument_name,
        position, sequence, in_out, defaulted, data_type
 FROM all_arguments WHERE package_name = 'ARGS_PKG'
@@ -370,6 +396,7 @@ DROP PACKAGE args_pkg;
 DROP PROCEDURE args_mixed;
 DROP PROCEDURE args_empty;
 DROP PROCEDURE args_out;
+DROP PROCEDURE args_pls;
 DROP FUNCTION args_empty_f;
 DROP FUNCTION args_f;
 DROP FUNCTION args_read_dict;
