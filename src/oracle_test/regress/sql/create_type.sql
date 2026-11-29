@@ -985,6 +985,19 @@ SET ROLE obj_cmp_nopriv;
 SELECT m1 = m2 FROM public.obj_cmp_priv_tbl;
 RESET ROLE;
 
+-- Revoking schema USAGE after warming the role's cache must take effect immediately,
+-- even while type USAGE remains granted.
+GRANT USAGE ON TYPE obj_cmp_priv_schema.obj_cmp_map TO obj_cmp_nopriv;
+GRANT USAGE ON TYPE obj_cmp_priv_schema.obj_cmp_order TO obj_cmp_nopriv;
+SET ROLE obj_cmp_nopriv;
+SELECT m1 = m2 AS m_eq, o1 < o2 AS o_lt FROM public.obj_cmp_priv_tbl;
+RESET ROLE;
+REVOKE USAGE ON SCHEMA obj_cmp_priv_schema FROM obj_cmp_nopriv;
+SET ROLE obj_cmp_nopriv;
+SELECT m1 = m2 FROM public.obj_cmp_priv_tbl;
+SELECT o1 < o2 FROM public.obj_cmp_priv_tbl;
+RESET ROLE;
+
 -- Renaming the schema after warming the cache rebuilds the invalidated plan.
 ALTER SCHEMA obj_cmp_priv_schema RENAME TO obj_cmp_priv_schema_renamed;
 SELECT m1 = m2 AS m_eq, m1 < m2 AS m_lt, o1 = o2 AS o_eq, o1 < o2 AS o_lt
@@ -996,6 +1009,32 @@ DROP TYPE obj_cmp_priv_schema_renamed.obj_cmp_order;
 DROP SCHEMA obj_cmp_priv_schema_renamed;
 DROP ROLE obj_cmp_nopriv;
 DROP ROLE obj_cmp_group;
+
+-- Re-entrant comparison after invalidating an actively executing cached plan
+-- must run an uncached plan without freeing the outer call's in-use entry.
+CREATE TYPE obj_cmp_reent AS OBJECT
+(
+    val integer,
+    ORDER MEMBER FUNCTION cmp(other obj_cmp_reent) RETURN integer
+);
+/
+CREATE TYPE BODY obj_cmp_reent AS
+    ORDER MEMBER FUNCTION cmp(other obj_cmp_reent) RETURN integer IS
+    BEGIN
+        IF self.val > 0 THEN
+            EXECUTE 'DISCARD PLANS';
+            IF obj_cmp_reent(0) < obj_cmp_reent(1) THEN
+                RETURN -1;
+            END IF;
+        END IF;
+        RETURN self.val - other.val;
+    END cmp;
+END;
+/
+SELECT obj_cmp_reent(0) < obj_cmp_reent(0) AS reent_warmed FROM dual;
+SELECT obj_cmp_reent(2) < obj_cmp_reent(1) AS reent_invalidated FROM dual;
+SELECT obj_cmp_reent(0) < obj_cmp_reent(1) AS reent_rebuilt FROM dual;
+DROP TYPE obj_cmp_reent;
 
 -- NOT INSTANTIABLE object types reject construction and must be NOT FINAL.
 CREATE TYPE invalid_empty_object_type AS OBJECT ();
