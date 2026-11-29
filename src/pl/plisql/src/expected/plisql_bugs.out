@@ -184,6 +184,36 @@ FROM dual;
      22 |      3 |           22 |            3
 (1 row)
 
+-- Nonidentity named-argument mapping: a two-argument %TYPE function with
+-- distinct parameter types, called with the named arguments reversed.  The
+-- package member types change after creation, so the lookup must resolve the
+-- argument types through protypenames rather than assume declaration order.
+CREATE OR REPLACE PACKAGE pkg_functup_named IS
+    v1 integer;
+    v2 text;
+END pkg_functup_named;
+/
+CREATE OR REPLACE FUNCTION fn_functup_named2(a pkg_functup_named.v1%TYPE,
+                                             b pkg_functup_named.v2%TYPE DEFAULT 'dflt')
+RETURN text IS
+BEGIN
+    RETURN a::text || ':' || b;
+END;
+/
+CREATE OR REPLACE PACKAGE pkg_functup_named IS
+    v1 numeric;
+    v2 varchar2(100);
+END pkg_functup_named;
+/
+SELECT fn_functup_named2(b => 'bee'::varchar2(100), a => 42::numeric) AS named_reversed,
+       fn_functup_named2(42::numeric, 'bee'::varchar2(100)) AS positional_control,
+       fn_functup_named2(a => 7::numeric) AS named_default_omitted
+FROM dual;
+ named_reversed | positional_control | named_default_omitted 
+----------------+--------------------+-----------------------
+ 42:bee         | 42:bee             | 7:dflt
+(1 row)
+
 -- OUT parameter + package %TYPE: replacing after package type change must match
 -- via proallargtypes without reading past proargtypes[]
 CREATE OR REPLACE PACKAGE pkg_functup_out IS
@@ -222,6 +252,8 @@ END;
 $$;
 NOTICE:  proc_functup_out result = 15
 DROP PROCEDURE proc_functup_out(bigint, OUT integer);
+DROP FUNCTION fn_functup_named2(numeric, varchar2);
+DROP PACKAGE pkg_functup_named;
 DROP FUNCTION fn_functup_ov(bigint);
 DROP FUNCTION fn_functup_ov(varchar2);
 DROP FUNCTION fn_functup_ov(numeric);
