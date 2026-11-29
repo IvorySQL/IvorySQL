@@ -3725,6 +3725,159 @@ SELECT INSTR('Information for the information age requires information.', 'infor
      0
 (1 row)
 
+-- Backward search boundary tests (match at position 1 with remaining occurrences)
+SELECT INSTR('ab', 'a', -1, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTRB('ab', 'a', -1, 2) FROM DUAL;
+ instrb 
+--------
+      0
+(1 row)
+
+SELECT INSTR('aba', 'a', -1, 2) FROM DUAL;
+ instr 
+-------
+     1
+(1 row)
+
+SELECT INSTR('aba', 'a', -1, 3) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTR('a', 'a', -1, 1) FROM DUAL;
+ instr 
+-------
+     1
+(1 row)
+
+SELECT INSTR('a', 'a', -1, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTR('ab', 'a', -2, 1) FROM DUAL;
+ instr 
+-------
+     1
+(1 row)
+
+SELECT INSTR('ab', 'a', -2, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTR('ab', 'a', -3, 1) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTR('abc', 'a', -2, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTR('abc', 'ab', -1, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTRB('abc', 'ab', -1, 2) FROM DUAL;
+ instrb 
+--------
+      0
+(1 row)
+
+SELECT INSTR('ababa', 'ab', -1, 2) FROM DUAL;
+ instr 
+-------
+     1
+(1 row)
+
+SELECT INSTR('ababa', 'ab', -1, 3) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+-- Multibyte backward search boundary tests
+SELECT INSTR('中文', '中', -1, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTRB('中文', '中', -1, 2) FROM DUAL;
+ instrb 
+--------
+      0
+(1 row)
+
+SELECT INSTR('中a中', '中', -1, 2) FROM DUAL;
+ instr 
+-------
+     1
+(1 row)
+
+SELECT INSTR('中a中', '中', -1, 3) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTRB('中a中', '中', -1, 2) FROM DUAL;
+ instrb 
+--------
+      1
+(1 row)
+
+SELECT INSTRB('中a中', '中', -1, 3) FROM DUAL;
+ instrb 
+--------
+      0
+(1 row)
+
+SELECT INSTR('中文字', '中文', -1, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+-- Forward search end-of-string boundary tests
+SELECT INSTR('ab', 'b', 1, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTR('a', 'a', 1, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
+SELECT INSTRB('ab', 'b', 1, 2) FROM DUAL;
+ instrb 
+--------
+      0
+(1 row)
+
+SELECT INSTR('中文', '文', 1, 2) FROM DUAL;
+ instr 
+-------
+     0
+(1 row)
+
 /*
  * asciistr
  */
