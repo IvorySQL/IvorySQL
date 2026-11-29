@@ -579,6 +579,7 @@ WHERE d.deptno = d.deptno AND d.deptno BETWEEN e.deptno(+) AND l.deptno(+);
 -- 2-table cycles and reversed orders
 SELECT * FROM oj_d d, oj_e e
 WHERE d.deptno = e.deptno(+) AND e.deptno = d.deptno(+);
+\echo :SQLSTATE
 
 SELECT * FROM oj_d d, oj_e e
 WHERE d.deptno(+) = e.deptno AND e.deptno(+) = d.deptno;
@@ -589,6 +590,7 @@ WHERE d.deptno = e.deptno(+) AND e.deptno BETWEEN 0 AND d.deptno(+);
 -- 3-table plain '=' cycles, reversed order, and COALESCE
 SELECT * FROM oj_d d, oj_e e, oj_l l
 WHERE d.deptno = e.deptno(+) AND e.deptno = l.deptno(+) AND l.deptno = d.deptno(+);
+\echo :SQLSTATE
 
 SELECT * FROM oj_d d, oj_e e, oj_l l
 WHERE l.deptno = d.deptno(+) AND e.deptno = l.deptno(+) AND d.deptno = e.deptno(+);
@@ -613,6 +615,7 @@ INSERT INTO oc5 VALUES (1);
 SELECT * FROM oc1, oc2, oc3, oc4, oc5
 WHERE oc1.id = oc2.id(+) AND oc2.id = oc3.id(+) AND oc3.id = oc4.id(+)
   AND oc4.id BETWEEN 0 AND oc2.id(+) AND oc5.id BETWEEN 0 AND oc2.id(+);
+\echo :SQLSTATE
 
 SELECT * FROM oc1, oc2, oc3, oc4, oc5
 WHERE oc5.id BETWEEN 0 AND oc2.id(+) AND oc4.id BETWEEN 0 AND oc2.id(+)
@@ -630,12 +633,39 @@ SELECT * FROM oc1, oc2, oc3, oc4
 WHERE (oc1.id = oc2.id(+) AND oc2.id = oc3.id(+))
   AND oc4.id = oc2.id(+) AND oc3.id = oc4.id(+);
 
+-- Cyclic case exercising nested shared->join widening (top_node != shared->join)
+SELECT * FROM oc1, oc2, oc3, oc4, oc5
+WHERE oc1.id = oc2.id(+) AND oc2.id = oc3.id(+)
+  AND oc4.id = oc2.id(+) AND oc4.id = oc5.id(+) AND oc3.id = oc4.id(+);
+\echo :SQLSTATE
+
 -- Valid non-cyclic nested-AND shared-nullable followed by another outer join
 SELECT oc1.id, oc2.id, oc3.id, oc4.id, oc5.id
 FROM oc1, oc2, oc3, oc4, oc5
 WHERE (oc1.id = oc2.id(+) AND oc2.id = oc3.id(+))
   AND oc4.id = oc2.id(+) AND oc4.id = oc5.id(+)
 ORDER BY 1, 2, 3, 4, 5;
+
+SELECT oc1.id, oc2.id, oc3.id, oc4.id, oc5.id
+FROM oc1, oc2, oc3, oc4, oc5
+WHERE oc1.id = oc2.id(+) AND oc2.id = oc3.id(+)
+  AND (oc4.id = oc2.id(+) AND oc4.id = oc5.id(+))
+ORDER BY 1, 2, 3, 4, 5;
+
+-- Valid acyclic nested-AND group with independent outer-joined pair
+SELECT x.id AS x_id, a.id AS a_id, b.id AS b_id, c.id AS c_id, y.id AS y_id
+FROM oc4 x, oc1 a, oc2 b, oc3 c, oc5 y
+WHERE a.id = b.id(+) AND (b.id = c.id(+) AND 1 = 1)
+  AND x.id = y.id(+) AND a.id = c.id(+)
+ORDER BY 1, 2, 3, 4, 5;
+
+-- Valid BETWEEN referencing two preserved tables where upper bound is nullable in another join
+CREATE TEMP TABLE oc_empty (id int);
+SELECT a.id AS a_id, c.id AS c_id, d.id AS d_id, b.id AS b_id
+FROM oc1 a, oc3 c, oc4 d, oc_empty b
+WHERE d.id = b.id(+) AND c.id(+) BETWEEN a.id AND b.id
+ORDER BY 1, 2, 3, 4;
+DROP TABLE oc_empty;
 
 DROP TABLE oc5;
 DROP TABLE oc4;

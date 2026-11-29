@@ -2311,29 +2311,67 @@ is_binary_op_aexpr(A_Expr_Kind kind)
 }
 
 /*
- * Helper for reorder_orajoin_args: returns true if 'expr' is a two-relation
- * (+) outer join predicate, filling in preserved_idx and nullable_idx.
+ * Given two probed operands from a single comparison, record a directed
+ * (preserved -> nullable) dependency edge if they reference two distinct
+ * current-level tables with (+) on exactly one side.
  */
 static bool
+extract_orajoin_edge(const struct OraJoinState *ljs,
+					 const struct OraJoinState *rjs,
+					 int *preserved_idx, int *nullable_idx)
+{
+	if (ljs->var == NULL || rjs->var == NULL ||
+		ljs->cref == NULL || rjs->cref == NULL)
+		return false;
+
+	if (ljs->var->varlevelsup > 0 || rjs->var->varlevelsup > 0)
+		return false;
+
+	if (ljs->var->varno == rjs->var->varno)
+		return false;
+
+	if (ljs->cref->ora_join_op_exists && !rjs->cref->ora_join_op_exists)
+	{
+		*nullable_idx = ljs->var->varno;
+		*preserved_idx = rjs->var->varno;
+		return true;
+	}
+	else if (!ljs->cref->ora_join_op_exists && rjs->cref->ora_join_op_exists)
+	{
+		*preserved_idx = ljs->var->varno;
+		*nullable_idx = rjs->var->varno;
+		return true;
+	}
+
+	return false;
+}
+
+/*
+ * Helper for reorder_orajoin_args: returns the number of directed
+ * (preserved -> nullable) outer-join dependency edges carried by 'expr'
+ * (0, 1, or 2; a BETWEEN predicate such as "c.id(+) BETWEEN a.id AND b.id"
+ * expands into two comparisons and therefore contributes both A->C and B->C).
+ */
+static int
 get_orajoin_predicate_tables(ParseState *pstate, Node *expr,
-							 int *preserved_idx, int *nullable_idx)
+							 int preserved_idx[2], int nullable_idx[2])
 {
 	A_Expr	   *aexpr;
 	OraJoinState ljs = {NULL, NULL};
 	OraJoinState rjs = {NULL, NULL};
 
 	if (expr == NULL || !IsA(expr, A_Expr))
-		return false;
+		return 0;
 
 	if (contains_sublink_walker(expr, NULL))
-		return false;
+		return 0;
 
 	aexpr = (A_Expr *) expr;
 	if (is_binary_op_aexpr(aexpr->kind))
 	{
 		if (!orajoin_marker_walker(aexpr->lexpr, NULL) &&
 			!orajoin_marker_walker(aexpr->rexpr, NULL))
-			return false;
+			return 0;
 
 		pstate->p_orajoin_state = &ljs;
 		transformExpr(pstate, aexpr->lexpr, EXPR_KIND_WHERE);
@@ -2341,6 +2379,12 @@ get_orajoin_predicate_tables(ParseState *pstate, Node *expr,
 		pstate->p_orajoin_state = &rjs;
 		transformExpr(pstate, aexpr->rexpr, EXPR_KIND_WHERE);
 		pstate->p_orajoin_state = NULL;
+
+		if (extract_orajoin_edge(&ljs, &rjs,
+								 &preserved_idx[0], &nullable_idx[0]))
+			return 1;
+
+		return 0;
 	}
 	else if (aexpr->kind == AEXPR_BETWEEN &&
 			 IsA(aexpr->rexpr, List) &&
@@ -2353,11 +2397,12 @@ get_orajoin_predicate_tables(ParseState *pstate, Node *expr,
 		OraJoinState cjs = {NULL, NULL};
 		bool		b_marked;
 		bool		c_marked;
+		int			nedges = 0;
 
 		if (!orajoin_marker_walker(aexpr->lexpr, NULL) &&
 			!orajoin_marker_walker(bexpr, NULL) &&
 			!orajoin_marker_walker(cexpr, NULL))
-			return false;
+			return 0;
 
 		pstate->p_orajoin_state = &ljs;
 		transformExpr(pstate, aexpr->lexpr, EXPR_KIND_WHERE);
@@ -2379,51 +2424,69 @@ get_orajoin_predicate_tables(ParseState *pstate, Node *expr,
 					(errcode(ERRCODE_SYNTAX_ERROR),
 					 errmsg("a predicate may reference only one outer-joined table")));
 
-		if (b_marked)
-			rjs = bjs;
-		else if (c_marked)
-			rjs = cjs;
-		else if (ljs.var != NULL && ljs.cref != NULL &&
-				 ljs.cref->ora_join_op_exists)
+		if (extract_orajoin_edge(&ljs, &bjs,
+								 &preserved_idx[nedges],
+								 &nullable_idx[nedges]))
+			nedges++;
+
+		if (extract_orajoin_edge(&ljs, &cjs,
+								 &preserved_idx[nedges],
+								 &nullable_idx[nedges]))
 		{
-			if (bjs.var != NULL && bjs.var->varno != ljs.var->varno)
-				rjs = bjs;
-			else if (cjs.var != NULL && cjs.var->varno != ljs.var->varno)
-				rjs = cjs;
-			else if (bjs.var != NULL)
-				rjs = bjs;
-			else
-				rjs = cjs;
+			if (nedges == 0 ||
+				preserved_idx[nedges] != preserved_idx[0] ||
+				nullable_idx[nedges] != nullable_idx[0])
+				nedges++;
 		}
+
+		return nedges;
+	}
+
+	return 0;
+}
+
+struct OraJoinPredDeps
+{
+	int			nedges;			/* 0, 1, or 2 */
+	int			pres[2];
+	int			nulls[2];
+};
+
+/*
+ * Flatten nested AND-only BoolExpr groups into a single argument list so all
+ * conjunctive join predicates participate together in dependency sorting.
+ */
+static void
+flatten_orajoin_and_args(BoolExpr *blexpr, List **flat_args)
+{
+	ListCell   *lc;
+
+	check_stack_depth();
+
+	foreach(lc, blexpr->args)
+	{
+		Node	   *arg = (Node *) lfirst(lc);
+
+		if (IsA(arg, BoolExpr) && ((BoolExpr *) arg)->boolop == AND_EXPR)
+			flatten_orajoin_and_args((BoolExpr *) arg, flat_args);
 		else
-			return false;
+			*flat_args = lappend(*flat_args, copyObject(arg));
 	}
-	else
-		return false;
+}
 
-	if (ljs.var == NULL || rjs.var == NULL || ljs.cref == NULL || rjs.cref == NULL)
-		return false;
+/*
+ * Return the topological sort key for a join predicate: the maximum rank of
+ * its nullable table(s).
+ */
+static inline int
+orajoin_pred_rank(const struct OraJoinPredDeps *dep, const int *topo_rank)
+{
+	int			r = topo_rank[dep->nulls[0]];
 
-	if (ljs.var->varlevelsup > 0 || rjs.var->varlevelsup > 0)
-		return false;
+	if (dep->nedges > 1 && topo_rank[dep->nulls[1]] > r)
+		r = topo_rank[dep->nulls[1]];
 
-	if (ljs.var->varno == rjs.var->varno)
-		return false;
-
-	if (ljs.cref->ora_join_op_exists && !rjs.cref->ora_join_op_exists)
-	{
-		*nullable_idx = ljs.var->varno;
-		*preserved_idx = rjs.var->varno;
-		return true;
-	}
-	else if (!ljs.cref->ora_join_op_exists && rjs.cref->ora_join_op_exists)
-	{
-		*preserved_idx = ljs.var->varno;
-		*nullable_idx = rjs.var->varno;
-		return true;
-	}
-
-	return false;
+	return r;
 }
 
 /*
@@ -2436,9 +2499,7 @@ reorder_orajoin_args(ParseState *pstate, List *args)
 {
 	int			n = list_length(args);
 	int			num_rt = list_length(pstate->p_rtable);
-	int		   *pres;
-	int		   *nulls;
-	bool	   *is_join;
+	struct OraJoinPredDeps *deps;
 	int		   *in_deg;
 	int		   *topo_rank;
 	int		   *queue;
@@ -2452,9 +2513,7 @@ reorder_orajoin_args(ParseState *pstate, List *args)
 	if (n <= 1 || num_rt <= 0)
 		return;
 
-	pres = (int *) palloc(sizeof(int) * n);
-	nulls = (int *) palloc(sizeof(int) * n);
-	is_join = (bool *) palloc0(sizeof(bool) * n);
+	deps = (struct OraJoinPredDeps *) palloc0(sizeof(struct OraJoinPredDeps) * n);
 	in_deg = (int *) palloc0(sizeof(int) * (num_rt + 1));
 	topo_rank = (int *) palloc(sizeof(int) * (num_rt + 1));
 	queue = (int *) palloc(sizeof(int) * (num_rt + 1));
@@ -2466,13 +2525,22 @@ reorder_orajoin_args(ParseState *pstate, List *args)
 	foreach(lc, args)
 	{
 		Node	   *arg = (Node *) lfirst(lc);
+		int			p[2];
+		int			nl[2];
+		int			cnt;
+		int			k;
 
-		if (get_orajoin_predicate_tables(pstate, arg, &pres[i], &nulls[i]) &&
-			pres[i] > 0 && pres[i] <= num_rt &&
-			nulls[i] > 0 && nulls[i] <= num_rt)
+		cnt = get_orajoin_predicate_tables(pstate, arg, p, nl);
+		for (k = 0; k < cnt; k++)
 		{
-			is_join[i] = true;
-			in_deg[nulls[i]]++;
+			if (p[k] > 0 && p[k] <= num_rt &&
+				nl[k] > 0 && nl[k] <= num_rt)
+			{
+				deps[i].pres[deps[i].nedges] = p[k];
+				deps[i].nulls[deps[i].nedges] = nl[k];
+				deps[i].nedges++;
+				in_deg[nl[k]]++;
+			}
 		}
 
 		i++;
@@ -2497,56 +2565,58 @@ reorder_orajoin_args(ParseState *pstate, List *args)
 		topo_rank[u] = rank++;
 		for (i = 0; i < n; i++)
 		{
-			if (is_join[i] && pres[i] == u)
+			int			k;
+
+			for (k = 0; k < deps[i].nedges; k++)
 			{
-				if (--in_deg[nulls[i]] == 0)
-					queue[qtail++] = nulls[i];
+				if (deps[i].pres[k] == u)
+				{
+					if (--in_deg[deps[i].nulls[k]] == 0)
+						queue[qtail++] = deps[i].nulls[k];
+				}
 			}
 		}
 	}
 
 	/*
-	 * Stable sort of join predicates by topo_rank[nulls[i]], keeping non-join
-	 * predicates in their original positions.
+	 * Stable sort of join predicates by nullable table topological rank,
+	 * keeping non-join predicates in their original positions.
 	 */
 	for (i = 0; i < n; i++)
 	{
 		int			best = i;
 
-		if (!is_join[i])
+		if (deps[i].nedges == 0)
 			continue;
 
 		for (j = i + 1; j < n; j++)
 		{
-			if (is_join[j] && topo_rank[nulls[j]] < topo_rank[nulls[best]])
+			if (deps[j].nedges > 0 &&
+				orajoin_pred_rank(&deps[j], topo_rank) <
+				orajoin_pred_rank(&deps[best], topo_rank))
 				best = j;
 		}
 
 		if (best != i)
 		{
 			void	   *best_val = lfirst(list_nth_cell(args, best));
-			int			best_pres = pres[best];
-			int			best_null = nulls[best];
+			struct OraJoinPredDeps best_dep = deps[best];
 			int			dst = best;
 
 			for (j = best - 1; j >= i; j--)
 			{
-				if (!is_join[j])
+				if (deps[j].nedges == 0)
 					continue;
 				lfirst(list_nth_cell(args, dst)) = lfirst(list_nth_cell(args, j));
-				pres[dst] = pres[j];
-				nulls[dst] = nulls[j];
+				deps[dst] = deps[j];
 				dst = j;
 			}
 			lfirst(list_nth_cell(args, i)) = best_val;
-			pres[i] = best_pres;
-			nulls[i] = best_null;
+			deps[i] = best_dep;
 		}
 	}
 
-	pfree(pres);
-	pfree(nulls);
-	pfree(is_join);
+	pfree(deps);
 	pfree(in_deg);
 	pfree(topo_rank);
 	pfree(queue);
@@ -2559,11 +2629,16 @@ extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 	if (expr == NULL)
 		return NULL;
 
-	if (IsA(expr, BoolExpr) && ((BoolExpr *)expr)->boolop == AND_EXPR)
+	if (IsA(expr, BoolExpr) && ((BoolExpr *) expr)->boolop == AND_EXPR)
 	{
-		BoolExpr *blexpr = (BoolExpr *) expr;
-		BoolExpr *new_blexpr = copyObject(blexpr);
+		BoolExpr   *blexpr = (BoolExpr *) expr;
+		BoolExpr   *new_blexpr = makeNode(BoolExpr);
 		ListCell   *lc;
+
+		new_blexpr->boolop = AND_EXPR;
+		new_blexpr->args = NIL;
+		new_blexpr->location = blexpr->location;
+		flatten_orajoin_and_args(blexpr, &new_blexpr->args);
 
 		reorder_orajoin_args(pstate, new_blexpr->args);
 
@@ -2572,7 +2647,9 @@ extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 			if (extractOraJoins(pstate, lfirst(lc), build, whereClause, joinClause))
 				new_blexpr->args = foreach_delete_current(new_blexpr->args, lc);
 
-		if (list_length(new_blexpr->args) > 0)
+		if (list_length(new_blexpr->args) == 1)
+			*whereClause = lappend(*whereClause, linitial(new_blexpr->args));
+		else if (list_length(new_blexpr->args) > 1)
 			*whereClause = lappend(*whereClause, new_blexpr);
 
 		/*
