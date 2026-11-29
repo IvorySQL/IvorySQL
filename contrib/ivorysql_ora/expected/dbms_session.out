@@ -103,6 +103,25 @@ select sys_context('app_ctx', repeat('y', 300)) is null as overlong_attr_is_null
  t
 (1 row)
 
+-- an over-long name must not fall back to a custom GUC with that exact name:
+-- a GUC with a 31-byte namespace exists, but SYS_CONTEXT still returns NULL
+set xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.attr = 'guc_value';
+select sys_context(repeat('x', 31), 'attr') is null as overlong_ns_guc_is_null;
+ overlong_ns_guc_is_null 
+-------------------------
+ t
+(1 row)
+
+reset xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.attr;
+-- same for a 31-byte attribute
+set app_ctx.yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy = 'guc_value';
+select sys_context('app_ctx', repeat('y', 31)) is null as overlong_attr_guc_is_null;
+ overlong_attr_guc_is_null 
+---------------------------
+ t
+(1 row)
+
+reset app_ctx.yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy;
 --
 -- LIST_CONTEXT (order by for stable output).
 -- Note: stored names are folded to upper case, matching Oracle.
