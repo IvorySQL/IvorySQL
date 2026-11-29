@@ -959,6 +959,144 @@ SELECT d.dname, e.ename FROM oj_d d, oj_e e
 WHERE e.deptno(+) = (SELECT MAX(deptno) FROM oj_l);
 ERROR:  a column may not be outer-joined to a subquery
 DETAIL:  *Cause: An outer join was specified on a subquery. *Action: Remove the outer join specification.
+-- Valid Order D permutation of chained outer joins with shared nullable table
+SELECT d.dname, e.ename, l.loc FROM oj_d d, oj_e e, oj_l l
+WHERE d.deptno = l.deptno(+) AND e.empno = l.deptno(+) AND d.deptno = e.deptno(+)
+ORDER BY 1, 2, 3;
+ dname | ename | loc 
+-------+-------+-----
+ hr    |       | 
+ ops   | cid   | 
+ sales | ann   | 
+ sales | bob   | 
+(4 rows)
+
+-- Valid non-cyclic BETWEEN with (+) on upper bound, lower bound, and both bounds of same table
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno BETWEEN 0 AND e.deptno(+)
+ORDER BY 1, 2;
+ dname | ename 
+-------+-------
+ hr    | 
+ ops   | cid
+ sales | ann
+ sales | bob
+ sales | cid
+(5 rows)
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno BETWEEN e.deptno(+) AND 15
+ORDER BY 1, 2;
+ dname | ename 
+-------+-------
+ sales | ann
+ sales | bob
+(2 rows)
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno BETWEEN e.deptno(+) AND e.deptno(+) + 5
+ORDER BY 1, 2;
+ dname | ename 
+-------+-------
+ hr    | 
+ ops   | cid
+ sales | ann
+ sales | bob
+(4 rows)
+
+-- Valid chained outer join with BETWEEN ... AND col(+) in reversed order
+SELECT d.dname, e.ename, l.loc FROM oj_d d, oj_e e, oj_l l
+WHERE e.deptno BETWEEN 0 AND l.deptno(+) AND d.deptno = e.deptno(+)
+ORDER BY 1, 2, 3;
+ dname | ename | loc  
+-------+-------+------
+ ops   | cid   | oslo
+ sales | ann   | oslo
+ sales | ann   | rome
+ sales | bob   | oslo
+ sales | bob   | rome
+(5 rows)
+
+-- Invalid BETWEEN with (+) on two different tables in bounds
+SELECT * FROM oj_d d, oj_e e, oj_l l
+WHERE d.deptno BETWEEN e.deptno(+) AND l.deptno(+);
+ERROR:  a predicate may reference only one outer-joined table
+SELECT * FROM oj_d d, oj_e e, oj_l l
+WHERE d.deptno = d.deptno AND d.deptno BETWEEN e.deptno(+) AND l.deptno(+);
+ERROR:  a predicate may reference only one outer-joined table
+-- Cyclic outer join detection: must raise clean syntax error (no SIGSEGV / XX000)
+-- 2-table cycles and reversed orders
+SELECT * FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno = d.deptno(+);
+ERROR:  two tables cannot be outer-joined to each other
+SELECT * FROM oj_d d, oj_e e
+WHERE d.deptno(+) = e.deptno AND e.deptno(+) = d.deptno;
+ERROR:  two tables cannot be outer-joined to each other
+SELECT * FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno BETWEEN 0 AND d.deptno(+);
+ERROR:  two tables cannot be outer-joined to each other
+-- 3-table plain '=' cycles, reversed order, and COALESCE
+SELECT * FROM oj_d d, oj_e e, oj_l l
+WHERE d.deptno = e.deptno(+) AND e.deptno = l.deptno(+) AND l.deptno = d.deptno(+);
+ERROR:  two tables cannot be outer-joined to each other
+SELECT * FROM oj_d d, oj_e e, oj_l l
+WHERE l.deptno = d.deptno(+) AND e.deptno = l.deptno(+) AND d.deptno = e.deptno(+);
+ERROR:  two tables cannot be outer-joined to each other
+SELECT * FROM oj_d d, oj_e e, oj_l l
+WHERE COALESCE(d.deptno, 0) = e.deptno(+)
+  AND COALESCE(e.deptno, 0) = l.deptno(+)
+  AND COALESCE(l.deptno, 0) = d.deptno(+);
+ERROR:  two tables cannot be outer-joined to each other
+-- 4-table and 5-table cycles including BETWEEN shared-nullable cycles
+CREATE TEMP TABLE oc1 (id int);
+CREATE TEMP TABLE oc2 (id int);
+CREATE TEMP TABLE oc3 (id int);
+CREATE TEMP TABLE oc4 (id int);
+CREATE TEMP TABLE oc5 (id int);
+INSERT INTO oc1 VALUES (1), (2);
+INSERT INTO oc2 VALUES (1);
+INSERT INTO oc3 VALUES (1);
+INSERT INTO oc4 VALUES (1), (3);
+INSERT INTO oc5 VALUES (1);
+SELECT * FROM oc1, oc2, oc3, oc4, oc5
+WHERE oc1.id = oc2.id(+) AND oc2.id = oc3.id(+) AND oc3.id = oc4.id(+)
+  AND oc4.id BETWEEN 0 AND oc2.id(+) AND oc5.id BETWEEN 0 AND oc2.id(+);
+ERROR:  two tables cannot be outer-joined to each other
+SELECT * FROM oc1, oc2, oc3, oc4, oc5
+WHERE oc5.id BETWEEN 0 AND oc2.id(+) AND oc4.id BETWEEN 0 AND oc2.id(+)
+  AND oc3.id = oc4.id(+) AND oc2.id = oc3.id(+) AND oc1.id = oc2.id(+);
+ERROR:  two tables cannot be outer-joined to each other
+SELECT * FROM oc1, oc2, oc3, oc4
+WHERE oc1.id = oc2.id(+) AND oc2.id = oc3.id(+) AND oc3.id = oc4.id(+)
+  AND oc4.id BETWEEN oc2.id(+) AND 100;
+ERROR:  two tables cannot be outer-joined to each other
+SELECT * FROM oc1, oc2, oc3, oc4
+WHERE oc1.id = oc2.id(+) AND oc2.id = oc3.id(+) AND oc3.id = oc4.id(+)
+  AND oc4.id = oc2.id(+);
+ERROR:  two tables cannot be outer-joined to each other
+SELECT * FROM oc1, oc2, oc3, oc4
+WHERE (oc1.id = oc2.id(+) AND oc2.id = oc3.id(+))
+  AND oc4.id = oc2.id(+) AND oc3.id = oc4.id(+);
+ERROR:  two tables cannot be outer-joined to each other
+-- Valid non-cyclic nested-AND shared-nullable followed by another outer join
+SELECT oc1.id, oc2.id, oc3.id, oc4.id, oc5.id
+FROM oc1, oc2, oc3, oc4, oc5
+WHERE (oc1.id = oc2.id(+) AND oc2.id = oc3.id(+))
+  AND oc4.id = oc2.id(+) AND oc4.id = oc5.id(+)
+ORDER BY 1, 2, 3, 4, 5;
+ id | id | id | id | id 
+----+----+----+----+----
+  1 |  1 |  1 |  1 |  1
+  1 |    |    |  3 |   
+  2 |    |    |  1 |  1
+  2 |    |    |  3 |   
+(4 rows)
+
+DROP TABLE oc5;
+DROP TABLE oc4;
+DROP TABLE oc3;
+DROP TABLE oc2;
+DROP TABLE oc1;
 DROP TABLE oj_e;
 DROP TABLE oj_d;
 DROP TABLE oj_l;
