@@ -95,5 +95,30 @@ SELECT U&'!0041' UESCAPE '!' AS uesc_ok;
 -- Verify 3-token lookahead combinations: (+) outer join, LONG RAW, WITH LOCAL TIME
 SELECT ( + ( + 1 ) ) AS nested_plus;
 
+-- The "(+)" token pair must fold into the Oracle join operator (replacement
+-- branch) instead of being replayed as arithmetic.
+SELECT a.id, b.val
+FROM (VALUES (1), (2)) AS a(id),
+     (VALUES (1, 10)) AS b(id, val)
+WHERE a.id = b.id(+)
+ORDER BY a.id;
+
+-- LONG RAW must consume RAW_P from the lookahead queue.
+CREATE TABLE test_long_raw (c LONG RAW);
+DROP TABLE test_long_raw;
+
+-- WITH LOCAL TIME must be classified as WITH_LA in a plain type reference.
+SELECT CAST(NULL AS TIMESTAMP WITH LOCAL TIME ZONE) IS NULL AS with_local_time_ok;
+
+-- A DECLARE scan queues the third token (TIME) before the WITH lookahead runs;
+-- the queued TIME must be consumed rather than read again from the lexer.
+DECLARE
+    v_ts TIMESTAMP WITH LOCAL TIME ZONE;
+BEGIN
+    v_ts := TIMESTAMP '2020-01-01 12:34:56';
+    RAISE NOTICE 'local timestamp assigned: %', v_ts IS NOT NULL;
+END;
+/
+
 -- Clean up
 DROP TABLE test_hash_ident;
