@@ -26,6 +26,8 @@ for configuring those classes and their logging options.
 
 Run `python contrib/pgaudit/verify.py <install-bin-directory> <server-log>`
 against a disposable cluster with pgAudit preloaded and both listeners bound
-to loopback on ports 55437 (PostgreSQL) and 55438 (Oracle compatibility). The
-script needs a `postgres` role, creates two databases, and checks server log
-records for table creation, table removal, INSERT, UPDATE, and SELECT.
+to loopback on ports 55437 (PostgreSQL) and 55438 (Oracle compatibility).
+Pass the active PostgreSQL text log. The script needs a `postgres` role and
+creates two uniquely named test databases on each invocation. It waits up
+to ten seconds for the current run's table creation, table removal,
+INSERT, UPDATE, and SELECT messages.

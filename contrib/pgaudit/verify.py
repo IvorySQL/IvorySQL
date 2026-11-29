@@ -1,7 +1,17 @@
+from contextlib import suppress
 import csv
+from itertools import chain
 from pathlib import Path
+import re
 import subprocess
 import sys
+import time
+from uuid import uuid4
+
+
+AUDIT_HEADER = re.compile(r'^(?:.*\bLOG:[ \t]*)?AUDIT: (?=(?:SESSION|OBJECT),\d+,\d+,)')
+REQUIRED_EVENTS = {('DDL', 'CREATE TABLE'), ('WRITE', 'INSERT'), ('WRITE', 'UPDATE'),
+                   ('READ', 'SELECT'), ('DDL', 'DROP TABLE')}
 
 
 def psql(bin_dir, port, database, statement):
@@ -36,26 +46,60 @@ def exercise_audit(bin_dir, port, database, table):
     psql(bin_dir, port, database, f'''SET pgaudit.log = 'ddl'; DROP TABLE public."{table}";''')
 
 
-def check_audit_records(log_text, identity):
-    prefix = 'AUDIT: '
-    records = csv.reader(line.partition(prefix)[2] for line in log_text.splitlines() if prefix in line)
-    events = {(row[3], row[4]) for row in records
-              if len(row) >= 7 and row[0] == 'SESSION' and row[5:7] == ['TABLE', identity]}
-    missing = {('DDL', 'CREATE TABLE'), ('WRITE', 'INSERT'), ('WRITE', 'UPDATE'),
-               ('READ', 'SELECT'), ('DDL', 'DROP TABLE')} - events
-    if missing:
-        raise AssertionError(f'{identity}: missing audit events {sorted(missing)!r}')
+def audit_rows(log_text):
+    payload = []
+    for raw_line in chain(log_text.split('\n'), ('',)):
+        # On Windows an SQL CRLF and the text-log terminator can leave two CRs.
+        line = raw_line.rstrip('\r') + '\n'
+        if payload and line.startswith('\t'):
+            # PostgreSQL's text logger inserts one tab after every message newline.
+            payload.append(line[1:])
+            continue
+        if payload:
+            # A collector may still be writing the last message.
+            with suppress(csv.Error):
+                yield from csv.reader(payload, strict=True)
+            payload.clear()
+        match = AUDIT_HEADER.match(line)
+        if match:
+            payload.append(line[match.end():])
+
+
+def audit_targets():
+    suffix = uuid4().hex[:12]
+    pg_table = f'pgaudit_probe_pg_{suffix}'
+    ora_table = f'pgaudit_probe_ora_{suffix}'
+    return [
+        (55437, f'audit_pg_{suffix}', pg_table, f'public.{pg_table}'),
+        (55438, f'audit_ora_{suffix}', ora_table, f'public."{ora_table.upper()}"'),
+    ]
+
+
+def wait_for_audit_records(log_file, identities, timeout=10):
+    deadline = time.monotonic() + timeout
+    while True:
+        missing = {identity: REQUIRED_EVENTS.copy() for identity in identities}
+        try:
+            log_text = log_file.read_bytes().decode('utf-8', errors='replace')
+        except FileNotFoundError:
+            log_text = ''
+        for row in audit_rows(log_text):
+            if len(row) >= 7 and row[0] == 'SESSION' and row[5] == 'TABLE' and row[6] in missing:
+                missing[row[6]].discard((row[3], row[4]))
+        pending = {identity: sorted(events) for identity, events in missing.items() if events}
+        if not pending:
+            return
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise AssertionError(f'{log_file}: missing audit events {pending!r}')
+        time.sleep(min(0.1, remaining))
 
 
 if __name__ == '__main__':
     bin_dir, log_file = map(Path, sys.argv[1:])
-    targets = [
-        (55437, 'audit_pg', 'pgaudit_probe_pg', 'public.pgaudit_probe_pg'),
-        (55438, 'audit_ora', 'pgaudit_probe_ora', 'public."PGAUDIT_PROBE_ORA"'),
-    ]
+    targets = audit_targets()
     for port, database, table, _identity in targets:
         exercise_audit(bin_dir, port, database, table)
-    log_text = log_file.read_text(encoding='utf-8', errors='replace')
-    for port, database, _table, identity in targets:
-        check_audit_records(log_text, identity)
+    wait_for_audit_records(log_file, [identity for _port, _database, _table, identity in targets])
+    for port, database, _table, _identity in targets:
         print(f'{database} port {port}: pgAudit 19.0 and all five audit events passed')
