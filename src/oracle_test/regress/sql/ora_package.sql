@@ -6434,8 +6434,66 @@ BEGIN
 END;
 $$ LANGUAGE plisql;
 
+-- Case: OUT argument referencing a field of a package CONSTANT record
+CREATE TABLE stale_rec_tab(id int, name text);
+CREATE PACKAGE stale_pkg_const_rec AS
+  crec CONSTANT stale_rec_tab%ROWTYPE;
+END;
+/
+
+DO $$
+BEGIN
+  CALL stale_set_out(stale_pkg_const_rec.crec.id);
+END;
+$$ LANGUAGE plisql;
+
+DROP PACKAGE stale_pkg_const_rec;
+DROP TABLE stale_rec_tab;
+
 DROP PROCEDURE stale_set_out(int);
 DROP PACKAGE stale_pkg_assign;
+
+-- Case 1C-ABA: anonymous DO block where replacement package is recompiled
+-- before the second read (triggers AllocSet freelist address reuse)
+CREATE PACKAGE stale_pkg_aba AS
+  v text := 'before';
+END;
+/
+
+DO $$
+DECLARE
+  x text;
+BEGIN
+  x := stale_pkg_aba.v;
+  EXECUTE 'CREATE OR REPLACE PACKAGE stale_pkg_aba AS v int := 42; END;';
+  EXECUTE 'DO $inner$ DECLARE y int; BEGIN y := stale_pkg_aba.v; END; $inner$ LANGUAGE plisql';
+  x := stale_pkg_aba.v;
+END;
+$$ LANGUAGE plisql;
+
+DROP PACKAGE stale_pkg_aba;
+
+CREATE PACKAGE stale_pkg_aba2 AS
+  v text := 'before';
+END;
+/
+
+DO $$
+DECLARE
+  x text;
+BEGIN
+  x := stale_pkg_aba2.v;
+  EXECUTE 'CREATE OR REPLACE PACKAGE stale_pkg_aba2 AS v text := ''after''; END;';
+  EXECUTE 'DO $inner$ DECLARE y text; BEGIN y := stale_pkg_aba2.v; END; $inner$ LANGUAGE plisql';
+  BEGIN
+    x := stale_pkg_aba2.v;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'caught ABA: % [%]', SQLERRM, SQLSTATE;
+  END;
+END;
+$$ LANGUAGE plisql;
+
+DROP PACKAGE stale_pkg_aba2;
 
 -- Verify normal execution after committed CREATE OR REPLACE PACKAGE
 CREATE PACKAGE stale_pkg_recomp AS

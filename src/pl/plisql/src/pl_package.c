@@ -55,6 +55,7 @@ PLiSQL_package *plisql_compile_packageitem;
 static PLiSQL_compile_global_proper *plisql_saved_compile_proper = NULL;
 int plisql_curr_global_proper_level = 0;
 static int plisql_global_proper_alloc = 0;
+static uint64 next_pkg_compile_id = 0;
 
 
 static PLiSQL_datum *plisql_parse_recvar(PLiSQL_function *func, PLiSQL_rec *rec,
@@ -1238,6 +1239,7 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 									ALLOCSET_DEFAULT_SIZES);
 	plisql_compile_tmp_cxt = MemoryContextSwitchTo(pkg_cxt);
 	item = (PackageCacheItem *) palloc0(sizeof(PackageCacheItem));
+	item->compile_id = ++next_pkg_compile_id;
 	item->ctxt = pkg_cxt;
 	item->intable = false;
 	pkey = pkgStruct->oid;
@@ -1778,17 +1780,23 @@ plisql_check_package_status(PLiSQL_execstate *estate,
 	 */
 	Assert(pkgdatum->dtype == PLISQL_DTYPE_PACKAGE_DATUM);
 	Assert(OidIsValid(pkgdatum->pkgoid));
+	Assert(pkgdatum->compile_id != 0);
 
 	/*
 	 * Verify that pkgdatum->item is still the active PackageCache entry for
-	 * pkgdatum->pkgoid before dereferencing pkgdatum->item or
-	 * pkgdatum->pkgvar.  Anonymous DO blocks skip package reference tracking
-	 * in plisql_addpackage_references(), so DDL (CREATE OR REPLACE PACKAGE /
-	 * DROP PACKAGE) may have already freed pkgdatum->item->ctxt; in stored
-	 * functions, the old item may have been evicted or replaced.
+	 * pkgdatum->pkgoid and matches the compile_id recorded at bind time
+	 * before dereferencing pkgdatum->item or pkgdatum->pkgvar.  Anonymous DO
+	 * blocks skip package reference tracking in
+	 * plisql_addpackage_references(), so DDL (CREATE OR REPLACE PACKAGE /
+	 * DROP PACKAGE) may have already freed pkgdatum->item->ctxt and
+	 * AllocSetDelete() may recycle that context address for a replacement
+	 * compile (ABA reuse).  Checking compile_id alongside the pointer detects
+	 * eviction, replacement, and address reuse.
 	 */
 	cur_item = PackageCacheLookup(&pkgdatum->pkgoid);
-	if (cur_item == NULL || cur_item != pkgdatum->item)
+	if (cur_item == NULL ||
+		cur_item != pkgdatum->item ||
+		cur_item->compile_id != pkgdatum->compile_id)
 	{
 		if (!SearchSysCacheExists1(PKGOID, ObjectIdGetDatum(pkgdatum->pkgoid)))
 		{
@@ -1867,7 +1875,8 @@ plisql_check_package_status(PLiSQL_execstate *estate,
 		 * If recompilation created a new PackageCacheItem, pkgdatum->pkgvar
 		 * belongs to the obsolete item and must not be reused.
 		 */
-		if (newitem != pkgdatum->item)
+		if (newitem != pkgdatum->item ||
+			newitem->compile_id != pkgdatum->compile_id)
 			ereport(ERROR,
 					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 					 errmsg("existing state of packages has been discarded")));
@@ -2131,6 +2140,7 @@ plisql_build_package_local_variable(const char *refname, int lineno,
 
 	pkg_datum->dtype = PLISQL_DTYPE_PACKAGE_DATUM;
 	pkg_datum->pkgoid = pkgvar->item->pkey;
+	pkg_datum->compile_id = pkgvar->item->compile_id;
 	pkg_datum->lineno = lineno;
 	pkg_datum->refname = pstrdup(refname);
 	pkg_datum->item = pkgvar->item;
@@ -2404,6 +2414,7 @@ plisql_parse_package_entry(const char *refname, int lineno,
 
 	pkg_datum->dtype = PLISQL_DTYPE_PACKAGE_DATUM;
 	pkg_datum->pkgoid = pkgentry->item->pkey;
+	pkg_datum->compile_id = pkgentry->item->compile_id;
 	pkg_datum->lineno = lineno;
 	pkg_datum->refname = pstrdup(refname);
 	pkg_datum->item = pkgentry->item;
