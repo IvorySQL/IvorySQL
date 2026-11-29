@@ -128,6 +128,9 @@ option('llvm', type: 'feature', value: 'disabled',
 option('lz4', type: 'feature', value: 'auto',
   description: 'LZ4 support')
 
+option('pg_bigm', type: 'boolean', value: false,
+  description: 'Build pg_bigm from locally supplied source')
+
 option('nls', type: 'feature', value: 'auto',
   description: 'Native language support')
 
