@@ -76,5 +76,8 @@ subdir('tsm_system_time')
 subdir('unaccent')
 subdir('uuid-ossp')
 subdir('vacuumlo')
+if get_option('wal2json')
+  subdir('wal2json')
+endif
 subdir('gb18030_2022')
 subdir('xml2')

@@ -169,6 +169,9 @@ option('zlib', type: 'feature', value: 'auto',
 option('zstd', type: 'feature', value: 'auto',
   description: 'Enable zstd')
 
+option('wal2json', type: 'boolean', value: false,
+  description: 'Build the wal2json output plugin from locally supplied source')
+
 
 # Programs
 
