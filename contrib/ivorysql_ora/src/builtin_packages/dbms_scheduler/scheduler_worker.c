@@ -33,6 +33,7 @@
 #include "miscadmin.h"
 #include "nodes/miscnodes.h"
 #include "parser/parse_type.h"
+#include "parser/scansup.h"
 #include "pgstat.h"
 #include "postmaster/bgworker.h"
 #include "postmaster/interrupt.h"
@@ -47,7 +48,6 @@
 #include "utils/snapmgr.h"
 #include "utils/timeout.h"
 #include "utils/timestamp.h"
-#include "utils/varlena.h"
 
 #include "dbms_scheduler.h"
 
@@ -57,63 +57,149 @@ int64		sched_fg_job_id = 0;
 char		sched_job_name[SCHED_MAX_NAME_LEN + 1] = "";
 
 /*
- * sched_append_procedure_name - validate and safely quote a STORED_PROCEDURE
- * job_action (up to 3 dot-separated identifiers: [schema.][pkg.]proc) into buf.
+ * Match Oracle/IvorySQL unquoted identifier rules from ora_scan.l:
+ *   ident_start: [A-Za-z\200-\377_]
+ *   ident_cont:  [A-Za-z\200-\377_0-9\$#]
+ */
+static bool
+sched_is_ident_start(unsigned char c)
+{
+	return (c >= 'A' && c <= 'Z') ||
+		(c >= 'a' && c <= 'z') ||
+		c == '_' ||
+		c >= 0x80;
+}
+
+static bool
+sched_is_ident_cont(unsigned char c)
+{
+	return sched_is_ident_start(c) ||
+		(c >= '0' && c <= '9') ||
+		c == '$' ||
+		c == '#';
+}
+
+/*
+ * sched_append_procedure_name - validate and append a STORED_PROCEDURE
+ * job_action (1 to 3 dot-separated identifiers: [schema.][pkg.]proc) into buf.
+ *
+ * Each component is validated lexically before appending:
+ * - Unquoted components must match {ident_start}{ident_cont}* (rejecting
+ *   malformed forms such as "p()" or SQL injection payloads with
+ *   ERRCODE_INVALID_NAME) and are emitted unquoted so the Oracle lexer folds
+ *   them identically to a direct CALL.
+ * - Double-quoted components must be non-empty and properly closed with any
+ *   embedded double quotes escaped as "", and are emitted as double-quoted
+ *   identifiers without pre-applying INTERCHANGE case transformation so the
+ *   Oracle lexer applies ivorysql.identifier_case_switch exactly once,
+ *   matching a direct CALL.
  */
 static void
 sched_append_procedure_name(StringInfo buf, const char *action)
 {
-	char	   *raw;
-	List	   *namelist;
-	ListCell   *lc;
-	int			nparts;
-	bool		first = true;
+	const char *p;
+	int			nparts = 0;
 
-	if (action == NULL || action[0] == '\0')
+	if (action == NULL)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_NAME),
-				 errmsg("invalid stored procedure name \"%s\"",
-						action ? action : "")));
+				 errmsg("invalid stored procedure name \"\"")));
 
-	raw = pstrdup(action);
-	if (!SplitIdentifierString(raw, '.', &namelist))
-	{
-		pfree(raw);
+	p = action;
+	while (scanner_isspace(*p))
+		p++;
+
+	if (*p == '\0')
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_NAME),
 				 errmsg("invalid stored procedure name \"%s\"", action)));
-	}
 
-	nparts = list_length(namelist);
-	if (nparts < 1 || nparts > 3)
+	for (;;)
 	{
-		list_free(namelist);
-		pfree(raw);
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_NAME),
-				 errmsg("invalid stored procedure name \"%s\"", action)));
-	}
+		const char *tok_start;
+		const char *tok_end;
 
-	foreach(lc, namelist)
-	{
-		const char *ident = (const char *) lfirst(lc);
-
-		if (ident[0] == '\0')
-		{
-			list_free(namelist);
-			pfree(raw);
+		if (nparts >= 3)
 			ereport(ERROR,
 					(errcode(ERRCODE_INVALID_NAME),
 					 errmsg("invalid stored procedure name \"%s\"", action)));
-		}
-		if (!first)
-			appendStringInfoChar(buf, '.');
-		appendStringInfoString(buf, quote_identifier(ident));
-		first = false;
-	}
 
-	list_free(namelist);
-	pfree(raw);
+		if (*p == '"')
+		{
+			bool		has_chars = false;
+
+			tok_start = p;
+			p++;
+			for (;;)
+			{
+				if (*p == '\0')
+					ereport(ERROR,
+							(errcode(ERRCODE_INVALID_NAME),
+							 errmsg("invalid stored procedure name \"%s\"",
+									action)));
+				if (*p == '"')
+				{
+					if (p[1] == '"')
+					{
+						has_chars = true;
+						p += 2;
+						continue;
+					}
+					p++;
+					break;
+				}
+				has_chars = true;
+				p++;
+			}
+
+			if (!has_chars)
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_NAME),
+						 errmsg("invalid stored procedure name \"%s\"",
+								action)));
+
+			tok_end = p;
+		}
+		else
+		{
+			if (!sched_is_ident_start((unsigned char) *p))
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_NAME),
+						 errmsg("invalid stored procedure name \"%s\"",
+								action)));
+
+			tok_start = p;
+			p++;
+			while (*p != '\0' && sched_is_ident_cont((unsigned char) *p))
+				p++;
+			tok_end = p;
+		}
+
+		if (nparts > 0)
+			appendStringInfoChar(buf, '.');
+		appendBinaryStringInfo(buf, tok_start, tok_end - tok_start);
+		nparts++;
+
+		while (scanner_isspace(*p))
+			p++;
+
+		if (*p == '\0')
+			break;
+
+		if (*p != '.')
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_NAME),
+					 errmsg("invalid stored procedure name \"%s\"", action)));
+
+		p++;
+		while (scanner_isspace(*p))
+			p++;
+
+		if (*p == '\0')
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_NAME),
+					 errmsg("invalid stored procedure name \"%s\"", action)));
+	}
 }
 
 /*

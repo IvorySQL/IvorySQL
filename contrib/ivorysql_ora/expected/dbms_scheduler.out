@@ -1387,28 +1387,209 @@ SELECT job_owner, job_name, status FROM sys.scheduler_job_run_details
  regress_dbms_scheduler | PURGE_LIVE | r
 (1 row)
 
--- STORED_PROCEDURE job_action is parsed and quoted as a procedure identifier,
--- preventing SQL injection while still supporting quoted mixed-case names
+-- STORED_PROCEDURE job_action is validated lexically as a 1-to-3 part
+-- qualified identifier and resolved identically to a direct CALL.
+-- 1. INTERCHANGE case handling: quoted lowercase, uppercase, mixed-case,
+--    special-character quoted names, and unquoted names must all resolve to
+--    the exact same procedure as a direct CALL (single case transform only).
+SET ivorysql.enable_case_switch = true;
+SET ivorysql.identifier_case_switch = interchange;
+CREATE OR REPLACE PROCEDURE "sched_case_proc"() IS
+BEGIN
+  INSERT INTO sched_reg_t VALUES (9401, 'quoted_lower');
+END;
+/
+CREATE OR REPLACE PROCEDURE "SCHED_CASE_PROC"() IS
+BEGIN
+  INSERT INTO sched_reg_t VALUES (9402, 'quoted_upper');
+END;
+/
+CREATE OR REPLACE PROCEDURE "Sched_Case_Proc"() IS
+BEGIN
+  INSERT INTO sched_reg_t VALUES (9403, 'quoted_mixed');
+END;
+/
+CREATE OR REPLACE PROCEDURE "p()"() IS
+BEGIN
+  INSERT INTO sched_reg_t VALUES (9404, 'quoted_parens_lower');
+END;
+/
+CREATE OR REPLACE PROCEDURE "P()"() IS
+BEGIN
+  INSERT INTO sched_reg_t VALUES (9405, 'quoted_parens_upper');
+END;
+/
+DECLARE
+  v_direct varchar2(200);
+  v_job    varchar2(200);
+  PROCEDURE check_same(p_label VARCHAR2, p_action VARCHAR2, p_call_sql VARCHAR2) IS
+  BEGIN
+    DELETE FROM sched_reg_t WHERE id BETWEEN 9401 AND 9405;
+    EXECUTE p_call_sql;
+    SELECT note INTO v_direct FROM sched_reg_t WHERE id BETWEEN 9401 AND 9405;
+    DELETE FROM sched_reg_t WHERE id BETWEEN 9401 AND 9405;
+    dbms_scheduler.create_job(job_name => 'reg_job_case_cmp',
+        job_type => 'STORED_PROCEDURE',
+        job_action => p_action);
+    dbms_scheduler.run_job('reg_job_case_cmp');
+    dbms_scheduler.drop_job('reg_job_case_cmp');
+    SELECT note INTO v_job FROM sched_reg_t WHERE id BETWEEN 9401 AND 9405;
+    INSERT INTO sched_reg_t VALUES (9409,
+        p_label || ': direct=' || v_direct || ', job=' || v_job);
+  END;
+BEGIN
+  check_same('interchange_quoted_lower', '"sched_case_proc"', 'CALL "sched_case_proc"()');
+  check_same('interchange_quoted_upper', '"SCHED_CASE_PROC"', 'CALL "SCHED_CASE_PROC"()');
+  check_same('interchange_unquoted',     'sched_case_proc',   'CALL sched_case_proc()');
+  check_same('interchange_quoted_mixed', '"Sched_Case_Proc"', 'CALL "Sched_Case_Proc"()');
+  check_same('interchange_parens_lower', '"p()"',             'CALL "p()"()');
+  check_same('interchange_parens_upper', '"P()"',             'CALL "P()"()');
+END;
+/
+-- quote_all_identifiers must not alter INTERCHANGE resolution either
+SET quote_all_identifiers = on;
+DECLARE
+  v_direct varchar2(200);
+  v_job    varchar2(200);
+BEGIN
+  DELETE FROM sched_reg_t WHERE id BETWEEN 9401 AND 9405;
+  CALL sched_case_proc();
+  SELECT note INTO v_direct FROM sched_reg_t WHERE id BETWEEN 9401 AND 9405;
+  DELETE FROM sched_reg_t WHERE id BETWEEN 9401 AND 9405;
+  dbms_scheduler.create_job(job_name => 'reg_job_case_qai',
+      job_type => 'STORED_PROCEDURE',
+      job_action => 'sched_case_proc');
+  dbms_scheduler.run_job('reg_job_case_qai');
+  dbms_scheduler.drop_job('reg_job_case_qai');
+  SELECT note INTO v_job FROM sched_reg_t WHERE id BETWEEN 9401 AND 9405;
+  INSERT INTO sched_reg_t VALUES (9409,
+      'interchange_qai_unquoted: direct=' || v_direct || ', job=' || v_job);
+END;
+/
+RESET quote_all_identifiers;
+SELECT note FROM sched_reg_t WHERE id = 9409 ORDER BY note;
+                                     note                                      
+-------------------------------------------------------------------------------
+ interchange_parens_lower: direct=quoted_parens_lower, job=quoted_parens_lower
+ interchange_parens_upper: direct=quoted_parens_upper, job=quoted_parens_upper
+ interchange_qai_unquoted: direct=quoted_upper, job=quoted_upper
+ interchange_quoted_lower: direct=quoted_lower, job=quoted_lower
+ interchange_quoted_mixed: direct=quoted_mixed, job=quoted_mixed
+ interchange_quoted_upper: direct=quoted_upper, job=quoted_upper
+ interchange_unquoted: direct=quoted_upper, job=quoted_upper
+(7 rows)
+
+DELETE FROM sched_reg_t WHERE id BETWEEN 9401 AND 9409;
+DROP PROCEDURE "sched_case_proc"();
+DROP PROCEDURE "SCHED_CASE_PROC"();
+DROP PROCEDURE "Sched_Case_Proc"();
+DROP PROCEDURE "p()"();
+DROP PROCEDURE "P()"();
+RESET ivorysql.identifier_case_switch;
+RESET ivorysql.enable_case_switch;
+-- 2. Valid 1-, 2-, and 3-component actions including quoted mixed-case,
+--    parentheses, dots, and escaped double quotes.
 CREATE OR REPLACE PROCEDURE "Sched_MixedCase_Proc"() IS
 BEGIN
   INSERT INTO sched_reg_t VALUES (94, 'mixed_case_ok');
 END;
 /
+CREATE OR REPLACE PROCEDURE "p()"() IS
 BEGIN
+  INSERT INTO sched_reg_t VALUES (9410, 'quoted_parens_ok');
+END;
+/
+CREATE SCHEMA "sched.sch""1";
+CREATE OR REPLACE PROCEDURE "sched.sch""1"."proc.a""b"() IS
+BEGIN
+  INSERT INTO sched_reg_t VALUES (9412, 'two_part_dot_quote_ok');
+END;
+/
+CREATE OR REPLACE PACKAGE public.sched_reg_pkg IS
+  PROCEDURE pkg_proc();
+END;
+/
+CREATE OR REPLACE PACKAGE BODY public.sched_reg_pkg IS
+  PROCEDURE pkg_proc() IS
+  BEGIN
+    INSERT INTO sched_reg_t VALUES (9413, 'three_part_unquoted_ok');
+  END;
+END;
+/
+CREATE OR REPLACE PACKAGE "sched.sch""1"."pkg.1""a" IS
+  PROCEDURE "proc.2""b"();
+END;
+/
+CREATE OR REPLACE PACKAGE BODY "sched.sch""1"."pkg.1""a" IS
+  PROCEDURE "proc.2""b"() IS
+  BEGIN
+    INSERT INTO sched_reg_t VALUES (9414, 'three_part_dot_quote_ok');
+  END;
+END;
+/
+BEGIN
+  -- 1-component quoted mixed-case
   dbms_scheduler.create_job(job_name => 'reg_job_mixed_proc',
       job_type => 'STORED_PROCEDURE',
       job_action => '"Sched_MixedCase_Proc"');
   dbms_scheduler.run_job('reg_job_mixed_proc');
   dbms_scheduler.drop_job('reg_job_mixed_proc');
+  -- 1-component quoted with parentheses
+  dbms_scheduler.create_job(job_name => 'reg_job_quoted_parens',
+      job_type => 'STORED_PROCEDURE',
+      job_action => '"p()"');
+  dbms_scheduler.run_job('reg_job_quoted_parens');
+  dbms_scheduler.drop_job('reg_job_quoted_parens');
+  -- 2-component unquoted (schema.procedure) with arguments
+  dbms_scheduler.create_job(job_name => 'reg_job_two_part',
+      job_type => 'STORED_PROCEDURE',
+      job_action => 'public.sched_reg_proc',
+      number_of_arguments => 2);
+  dbms_scheduler.set_job_argument_value('reg_job_two_part', 1, '9411');
+  dbms_scheduler.set_job_argument_value('reg_job_two_part', 2, 'two_part_unquoted_ok');
+  dbms_scheduler.run_job('reg_job_two_part');
+  dbms_scheduler.drop_job('reg_job_two_part');
+  -- 2-component quoted with embedded dot and escaped double quote
+  dbms_scheduler.create_job(job_name => 'reg_job_two_part_quoted',
+      job_type => 'STORED_PROCEDURE',
+      job_action => '"sched.sch""1"."proc.a""b"');
+  dbms_scheduler.run_job('reg_job_two_part_quoted');
+  dbms_scheduler.drop_job('reg_job_two_part_quoted');
+  -- 3-component unquoted (schema.package.procedure)
+  dbms_scheduler.create_job(job_name => 'reg_job_three_part',
+      job_type => 'STORED_PROCEDURE',
+      job_action => 'public.sched_reg_pkg.pkg_proc');
+  dbms_scheduler.run_job('reg_job_three_part');
+  dbms_scheduler.drop_job('reg_job_three_part');
+  -- 3-component quoted with embedded dots and escaped double quotes
+  dbms_scheduler.create_job(job_name => 'reg_job_three_part_quoted',
+      job_type => 'STORED_PROCEDURE',
+      job_action => '"sched.sch""1"."pkg.1""a"."proc.2""b"');
+  dbms_scheduler.run_job('reg_job_three_part_quoted');
+  dbms_scheduler.drop_job('reg_job_three_part_quoted');
 END;
 /
-SELECT note FROM sched_reg_t WHERE id = 94;
-     note      
----------------
- mixed_case_ok
-(1 row)
+SELECT id, note FROM sched_reg_t WHERE id IN (94, 9410, 9411, 9412, 9413, 9414)
+  ORDER BY id;
+  id  |          note           
+------+-------------------------
+   94 | mixed_case_ok
+ 9410 | quoted_parens_ok
+ 9411 | two_part_unquoted_ok
+ 9412 | two_part_dot_quote_ok
+ 9413 | three_part_unquoted_ok
+ 9414 | three_part_dot_quote_ok
+(6 rows)
 
+DROP PACKAGE public.sched_reg_pkg;
+DROP SCHEMA "sched.sch""1" CASCADE;
+NOTICE:  drop cascades to 2 other objects
+DETAIL:  drop cascades to function "sched.sch""1"."proc.a""b"()
+drop cascades to package sched.sch"1.pkg.1"a
+DROP PROCEDURE "p()"();
 DROP PROCEDURE "Sched_MixedCase_Proc"();
+-- 3. Invalid STORED_PROCEDURE job_action forms must fail with SQLSTATE 42602
+--    (ERRCODE_INVALID_NAME) without executing any injected SQL.
 BEGIN
   dbms_scheduler.create_job(job_name => 'reg_job_inj',
       job_type => 'STORED_PROCEDURE',
@@ -1434,6 +1615,88 @@ BEGIN
   dbms_scheduler.drop_job('reg_job_inj', force => TRUE);
 END;
 /
+DECLARE
+  PROCEDURE check_invalid(p_label VARCHAR2, p_action VARCHAR2) IS
+    v_state varchar2(16) := 'NO_ERROR';
+  BEGIN
+    dbms_scheduler.create_job(job_name => 'reg_job_bad_act',
+        job_type => 'STORED_PROCEDURE',
+        job_action => p_action);
+    BEGIN
+      dbms_scheduler.run_job('reg_job_bad_act');
+    EXCEPTION
+      WHEN OTHERS THEN
+        v_state := SQLSTATE;
+    END;
+    dbms_scheduler.drop_job('reg_job_bad_act', force => TRUE);
+    INSERT INTO sched_reg_t VALUES (9420, p_label || ':' || v_state);
+  END;
+BEGIN
+  check_invalid('01_injection',    'sched_reg_proc(1, ''x''); INSERT INTO sched_reg_t VALUES (95, ''injected''); --');
+  check_invalid('02_unquoted_par', 'p()');
+  check_invalid('03_qual_par',     'public.p()');
+  check_invalid('04_blank',        '   ');
+  check_invalid('05_empty_quoted', '""');
+  check_invalid('06_four_parts',   'a.b.c.d');
+  check_invalid('07_leading_dot',  '.a');
+  check_invalid('08_trailing_dot', 'a.');
+  check_invalid('09_double_dot',   'a..b');
+  check_invalid('10_unterminated', '"unterminated');
+  check_invalid('11_trailing_chr', '"a"b');
+  check_invalid('12_space_sep',    'a b');
+  check_invalid('13_leading_dig',  '1bad_proc');
+END;
+/
+-- Also verify truly empty string '' (non-NULL in PG mode) raises 42602
+SET ivorysql.compatible_mode = pg;
+SELECT sys.ora_dbms_scheduler_create_job_inline(
+    'reg_job_empty_act', 'STORED_PROCEDURE', '',
+    0, NULL, NULL, NULL, 'DEFAULT_JOB_CLASS', false, true, NULL);
+ ora_dbms_scheduler_create_job_inline 
+--------------------------------------
+ 
+(1 row)
+
+RESET ivorysql.compatible_mode;
+DECLARE
+  v_state varchar2(16) := 'NO_ERROR';
+BEGIN
+  BEGIN
+    dbms_scheduler.run_job('reg_job_empty_act');
+  EXCEPTION
+    WHEN OTHERS THEN
+      v_state := SQLSTATE;
+  END;
+  dbms_scheduler.drop_job('reg_job_empty_act', force => TRUE);
+  INSERT INTO sched_reg_t VALUES (9420, '14_empty_string:' || v_state);
+END;
+/
+SELECT note AS invalid_action_sqlstate FROM sched_reg_t
+  WHERE id = 9420 ORDER BY note;
+ invalid_action_sqlstate 
+-------------------------
+ 01_injection:42602
+ 02_unquoted_par:42602
+ 03_qual_par:42602
+ 04_blank:42602
+ 05_empty_quoted:42602
+ 06_four_parts:42602
+ 07_leading_dot:42602
+ 08_trailing_dot:42602
+ 09_double_dot:42602
+ 10_unterminated:42602
+ 11_trailing_chr:42602
+ 12_space_sep:42602
+ 13_leading_dig:42602
+ 14_empty_string:42602
+(14 rows)
+
+SELECT count(*) AS injected_rows_after_matrix FROM sched_reg_t WHERE id = 95;
+ injected_rows_after_matrix 
+----------------------------
+                          0
+(1 row)
+
 -- cleanup
 RESET SESSION AUTHORIZATION;
 DROP USER sched_regress_u1;
