@@ -335,6 +335,12 @@ SELECT SESSIONTIMEZONE AS session_tz FROM dual \gset
 \echo :session_tz
 SELECT PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds \gset
 \echo :offset_seconds
+ALTER SESSION SET TIME_ZONE = '-5:0';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+ALTER SESSION SET TIME_ZONE = '12:3';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
 ALTER SESSION SET TIME_ZONE = '+05:30';
 SELECT sessiontimezone() AS session_tz FROM dual \gset
 \echo :session_tz
@@ -346,6 +352,9 @@ SELECT sessiontimezone() AS session_tz FROM dual \gset
 \set VERBOSITY terse
 ALTER SESSION SET TIME_ZONE = '+14:01';
 ALTER SESSION SET TIME_ZONE = '-12:01';
+ALTER SESSION SET TIME_ZONE = '+1:';
+ALTER SESSION SET TIME_ZONE = '-1:2x';
+ALTER SESSION SET TIME_ZONE = '+1:003';
 ALTER SESSION SET TIME_ZONE = '+01:60';
 \set VERBOSITY default
 ALTER SESSION SET TIME_ZONE = 'Asia/Shanghai';

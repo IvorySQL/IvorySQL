@@ -24404,6 +24404,9 @@ normalizeSessionTimeZone(VariableSetStmt *stmt, ora_core_yyscan_t yyscanner)
 {
 	A_Const    *arg;
 	char	   *zone;
+	const char *sep;
+	size_t		hour_digits;
+	size_t		minute_digits;
 	int			offset;
 
 	if (stmt->kind != VAR_SET_VALUE || strcmp(stmt->name, "time_zone") != 0 ||
@@ -24421,9 +24424,13 @@ normalizeSessionTimeZone(VariableSetStmt *stmt, ora_core_yyscan_t yyscanner)
 	else if (zone[0] != '+' && zone[0] != '-')
 		return;
 
-	if (strlen(zone) != 6 || zone[3] != ':' ||
-		strspn(zone + 1, "0123456789") != 2 ||
-		strspn(zone + 4, "0123456789") != 2 ||
+	/* Oracle accepts one or two digits in each field, e.g. '-5:0'. */
+	hour_digits = strspn(zone + 1, "0123456789");
+	sep = zone + 1 + hour_digits;
+	minute_digits = (*sep == ':') ? strspn(sep + 1, "0123456789") : 0;
+	if (hour_digits < 1 || hour_digits > 2 ||
+		minute_digits < 1 || minute_digits > 2 ||
+		sep[1 + minute_digits] != '\0' ||
 		DecodeTimezone(zone, &offset) != 0 ||
 		offset > 12 * SECS_PER_HOUR || offset < -14 * SECS_PER_HOUR)
 		ereport(ERROR,
@@ -24431,7 +24438,10 @@ normalizeSessionTimeZone(VariableSetStmt *stmt, ora_core_yyscan_t yyscanner)
 				 errmsg("invalid time zone offset: \"%s\"", strVal(&arg->val)),
 				 parser_errposition(arg->location)));
 
-	/* An interval uses SQL's UTC offset sign convention. */
+	/* Use the SQL sign and pad both fields for the interval parser. */
+	offset = abs(offset) / SECS_PER_MINUTE;
+	zone = psprintf("%c%02d:%02d", zone[0], offset / MINS_PER_HOUR,
+					offset % MINS_PER_HOUR);
 	stmt->args = list_make1(makeStringConstCast(zone, arg->location,
 											  SystemTypeName("interval")));
 }
