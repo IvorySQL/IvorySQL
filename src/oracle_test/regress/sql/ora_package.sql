@@ -6256,6 +6256,210 @@ END victim_pkg;
 /
 
 RESET ROLE;
+
+-- Test stale PLiSQL_pkg_datum handling after package DDL
+-- Case 1A: CONSTANT text replaced with CONSTANT int (no EXCEPTION block)
+CREATE PACKAGE stale_pkg_const AS
+  c CONSTANT text := 'hello';
+END;
+/
+
+CREATE OR REPLACE FUNCTION stale_test_const_replace() RETURN text IS
+  x text;
+BEGIN
+  x := stale_pkg_const.c;
+  EXECUTE 'CREATE OR REPLACE PACKAGE stale_pkg_const AS c CONSTANT int := 42; END;';
+  EXECUTE 'DO $$ DECLARE y int; BEGIN y := stale_pkg_const.c; END; $$ LANGUAGE plisql';
+  x := stale_pkg_const.c;
+  RETURN x;
+END;
+/
+
+SELECT stale_test_const_replace();
+DROP FUNCTION stale_test_const_replace();
+DROP PACKAGE stale_pkg_const;
+
+-- Case 1A-body: stateful package with body replaced, caught WHEN OTHERS, and retried
+CREATE PACKAGE stale_pkg_body AS
+  v text := 'hello';
+  FUNCTION f RETURN int;
+END;
+/
+
+CREATE PACKAGE BODY stale_pkg_body AS
+  FUNCTION f RETURN int IS
+  BEGIN
+    RETURN 1;
+  END;
+END;
+/
+
+CREATE OR REPLACE FUNCTION stale_test_body_retry() RETURN text IS
+  x text;
+BEGIN
+  x := stale_pkg_body.v;
+  EXECUTE 'CREATE OR REPLACE PACKAGE stale_pkg_body AS v int := 42; FUNCTION f RETURN int; END;';
+  EXECUTE 'CREATE OR REPLACE PACKAGE BODY stale_pkg_body AS FUNCTION f RETURN int IS BEGIN RETURN 2; END; END;';
+  EXECUTE 'DO $$ DECLARE y int; BEGIN y := stale_pkg_body.v; END; $$ LANGUAGE plisql';
+  BEGIN
+    x := stale_pkg_body.v;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'caught first: % [%]', SQLERRM, SQLSTATE;
+  END;
+  x := stale_pkg_body.v;
+  RETURN x;
+END;
+/
+
+SELECT stale_test_body_retry();
+DROP FUNCTION stale_test_body_retry();
+DROP PACKAGE stale_pkg_body;
+
+-- Case 1B: spec-only package replaced, caught WHEN OTHERS, and retried
+CREATE PACKAGE stale_pkg_spec AS
+  v int := 1;
+END;
+/
+
+CREATE OR REPLACE FUNCTION stale_test_spec_retry() RETURN int IS
+  x int;
+BEGIN
+  x := stale_pkg_spec.v;
+  EXECUTE 'CREATE OR REPLACE PACKAGE stale_pkg_spec AS v int := 3; END;';
+  BEGIN
+    x := stale_pkg_spec.v;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE NOTICE 'caught first: % [%]', SQLERRM, SQLSTATE;
+  END;
+  x := stale_pkg_spec.v;
+  RETURN x;
+END;
+/
+
+SELECT stale_test_spec_retry();
+DROP FUNCTION stale_test_spec_retry();
+DROP PACKAGE stale_pkg_spec;
+
+-- Case 1C: anonymous DO block replacing or dropping package mid-block
+CREATE PACKAGE stale_pkg_uaf AS
+  v int := 10;
+END;
+/
+
+DO $$
+DECLARE
+  x int;
+BEGIN
+  x := stale_pkg_uaf.v;
+  EXECUTE 'CREATE OR REPLACE PACKAGE stale_pkg_uaf AS v int := 20; END;';
+  x := stale_pkg_uaf.v;
+END;
+$$ LANGUAGE plisql;
+
+DO $$
+DECLARE
+  x int;
+BEGIN
+  x := stale_pkg_uaf.v;
+  EXECUTE 'DROP PACKAGE stale_pkg_uaf';
+  x := stale_pkg_uaf.v;
+END;
+$$ LANGUAGE plisql;
+
+DROP PACKAGE stale_pkg_uaf;
+
+-- Case: loop-cached simple expression reading package variable across DDL
+CREATE PACKAGE stale_pkg_loop AS
+  v text := 'loop-init';
+END;
+/
+
+CREATE OR REPLACE FUNCTION stale_test_loop_expr() RETURN text IS
+  x text;
+BEGIN
+  FOR i IN 1..2 LOOP
+    x := stale_pkg_loop.v;
+    IF i = 1 THEN
+      EXECUTE 'CREATE OR REPLACE PACKAGE stale_pkg_loop AS v int := 99; END;';
+      EXECUTE 'DO $$ DECLARE y int; BEGIN y := stale_pkg_loop.v; END; $$ LANGUAGE plisql';
+    END IF;
+  END LOOP;
+  RETURN x;
+END;
+/
+
+SELECT stale_test_loop_expr();
+DROP FUNCTION stale_test_loop_expr();
+DROP PACKAGE stale_pkg_loop;
+
+-- Case: assignment and OUT parameter assignability check after package DDL
+CREATE PACKAGE stale_pkg_assign AS
+  v int := 1;
+END;
+/
+
+CREATE OR REPLACE PROCEDURE stale_set_out(p OUT int) IS
+BEGIN
+  p := 123;
+END;
+/
+
+DO $$
+DECLARE
+  x int;
+BEGIN
+  x := stale_pkg_assign.v;
+  EXECUTE 'CREATE OR REPLACE PACKAGE stale_pkg_assign AS v int := 2; END;';
+  stale_pkg_assign.v := 7;
+END;
+$$ LANGUAGE plisql;
+
+DO $$
+DECLARE
+  x int;
+BEGIN
+  x := stale_pkg_assign.v;
+  EXECUTE 'CREATE OR REPLACE PACKAGE stale_pkg_assign AS v CONSTANT int := 2; END;';
+  CALL stale_set_out(stale_pkg_assign.v);
+END;
+$$ LANGUAGE plisql;
+
+DO $$
+DECLARE
+  x int;
+BEGIN
+  x := stale_pkg_assign.v;
+  EXECUTE 'DROP PACKAGE stale_pkg_assign';
+  CALL stale_set_out(stale_pkg_assign.v);
+END;
+$$ LANGUAGE plisql;
+
+DROP PROCEDURE stale_set_out(int);
+DROP PACKAGE stale_pkg_assign;
+
+-- Verify normal execution after committed CREATE OR REPLACE PACKAGE
+CREATE PACKAGE stale_pkg_recomp AS
+  c CONSTANT int := 1;
+  v int := 10;
+END;
+/
+
+CREATE OR REPLACE FUNCTION stale_test_recomp() RETURN int IS
+BEGIN
+  RETURN stale_pkg_recomp.c + stale_pkg_recomp.v;
+END;
+/
+
+SELECT stale_test_recomp();
+CREATE OR REPLACE PACKAGE stale_pkg_recomp AS
+  c CONSTANT int := 2;
+  v int := 20;
+END;
+/
+SELECT stale_test_recomp();
+DROP FUNCTION stale_test_recomp();
+DROP PACKAGE stale_pkg_recomp;
+
 --clean data
 RESET ivorysql.allow_out_parameter_const;
 DROP FUNCTION test_event_trigger;

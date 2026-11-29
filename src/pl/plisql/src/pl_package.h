@@ -147,7 +147,7 @@ typedef struct PLiSQL_pkg_datum
 {
 	int		 dtype;
 	int		 dno;
-	Oid		 pkgoid;  /* not used */
+	Oid			pkgoid;			/* package OID */
 	char		*refname;
 	int		 lineno;
 	PackageCacheItem *item;
