@@ -22,7 +22,7 @@ can create the extension and change a database setting. Replace `test_db`
 with your test database name.
 
 ```powershell
-psql -X -v ON_ERROR_STOP=1 -At -d test_db -v dbname=test_db -v upgrade=false -f contrib/pg_track_settings/verify.sql
+psql -X -v ON_ERROR_STOP=1 -At -d test_db -v upgrade=false -f contrib/pg_track_settings/verify.sql
 ```
 
 The output should include `version=2.1.2`, `recorded=1`, and `reset=1`.
