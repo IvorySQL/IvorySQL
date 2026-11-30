@@ -607,6 +607,22 @@ ALTER SESSION SET TIME_ZONE = '09:45';
 SELECT sessiontimezone() AS session_tz FROM dual \gset
 \echo :session_tz
 +09:45
+ALTER SESSION SET TIME_ZONE = '-12:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+-12:00 -43200
+ALTER SESSION SET TIME_ZONE = '+14:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
++14:00 50400
+ALTER SESSION SET TIME_ZONE = '-00:30';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+-00:30 -1800
+ALTER SESSION SET TIME_ZONE = '+00:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
++00:00 0
 \set VERBOSITY terse
 ALTER SESSION SET TIME_ZONE = '+14:01';
 ERROR:  invalid time zone offset: "+14:01" at character 31

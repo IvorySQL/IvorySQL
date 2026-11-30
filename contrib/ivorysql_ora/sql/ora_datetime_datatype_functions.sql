@@ -349,6 +349,18 @@ SELECT PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds \gset
 ALTER SESSION SET TIME_ZONE = '09:45';
 SELECT sessiontimezone() AS session_tz FROM dual \gset
 \echo :session_tz
+ALTER SESSION SET TIME_ZONE = '-12:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+ALTER SESSION SET TIME_ZONE = '+14:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+ALTER SESSION SET TIME_ZONE = '-00:30';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+ALTER SESSION SET TIME_ZONE = '+00:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
 \set VERBOSITY terse
 ALTER SESSION SET TIME_ZONE = '+14:01';
 ALTER SESSION SET TIME_ZONE = '-12:01';
