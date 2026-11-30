@@ -2188,10 +2188,11 @@ init_params(ParseState *pstate, List *options, bool for_identity,
 			if (was_extended)
 			{
 				/*
-				 * The on-disk value is the unscaled counter.  During a
-				 * rewrite, preserve the previous scaled-value conversion
-				 * where the result fits the sequence's bounds.  Otherwise
-				 * keep the stored counter, including any reserved values.
+				 * The on-disk value is the unscaled counter.  Preserve the
+				 * previous scaled value only if it fits the new bounds, as
+				 * when this ALTER also widens MAXVALUE.  A CACHE rewrite
+				 * alone does not make it fit.  Otherwise keep the stored
+				 * counter, including any reserved values.
 				 * The prefix itself fits in int64 for widths up to 13.
 				 */
 				if (*need_seq_rewrite && maxvalue_bits <= 13 &&
