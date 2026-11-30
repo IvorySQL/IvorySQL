@@ -155,3 +155,33 @@ SELECT a, a <-> interval'12 1:1:1.123456' day to second FROM dsintervaltmp ORDER
  +0000 00:00:00.000000 | +000000012 01:01:01.123456000
 (3 rows)
 
+-- Large DAY(9) TO SECOND intervals (> 106,751,991 days) must not overflow int64
+SELECT ('60000000 00:00:00'::interval day(9) to second) <-> ('-60000000 00:00:00'::interval day(9) to second);
+           ?column?            
+-------------------------------
+ +120000000 00:00:00.000000000
+(1 row)
+
+SELECT ('-60000000 00:00:00'::interval day(9) to second) <-> ('60000000 00:00:00'::interval day(9) to second);
+           ?column?            
+-------------------------------
+ +120000000 00:00:00.000000000
+(1 row)
+
+CREATE TEMP TABLE dsinterval_large(a interval day(9) to second);
+INSERT INTO dsinterval_large VALUES
+    ('-60000000 00:00:00'),
+    ('0 00:00:00'),
+    ('60000000 00:00:00');
+CREATE INDEX dsinterval_large_idx ON dsinterval_large USING gist(a);
+SET enable_seqscan = off;
+SELECT a, a <-> interval'60000000 00:00:00' day(9) to second FROM dsinterval_large ORDER BY a <-> interval'60000000 00:00:00' day(9) to second;
+             a              |           ?column?            
+----------------------------+-------------------------------
+ +060000000 00:00:00.000000 | +000000000 00:00:00.000000000
+ +000000000 00:00:00.000000 | +060000000 00:00:00.000000000
+ -060000000 00:00:00.000000 | +120000000 00:00:00.000000000
+(3 rows)
+
+RESET enable_seqscan;
+DROP TABLE dsinterval_large;

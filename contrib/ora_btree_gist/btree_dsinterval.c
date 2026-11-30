@@ -36,31 +36,43 @@ PG_FUNCTION_INFO_V1(gbt_dsintv_same);
 /*
  * Compatible oracle:
  * For INTERVAL DAY TO SECOND type the field of "MONTH" is invalid.
- * Only calculate the value of "interval->day" and "interval->time".
+ * Normalize (day, time) into canonical (day, time in [0, USECS_PER_DAY))
+ * using int64 day arithmetic so large DAY(9) values never overflow int64.
  */
-static inline TimeOffset
-dsinterval_cmp_value(const Interval *interval)
+static inline void
+dsinterval_normalize(const Interval *interval, int64 *day_out, TimeOffset *time_out)
 {
-	TimeOffset	span;
+	int64		day = interval->day;
+	TimeOffset	time = interval->time;
 
-	span = interval->time;
+	day += time / USECS_PER_DAY;
+	time %= USECS_PER_DAY;
+	if (time < 0)
+	{
+		day--;
+		time += USECS_PER_DAY;
+	}
 
-#ifdef HAVE_INT64_TIMESTAMP
-	span += interval->day * INT64CONST(24) * USECS_PER_HOUR;
-#else
-	span += interval->day * ((double) HOURS_PER_DAY * SECS_PER_HOUR);
-#endif
-
-	return span;
+	*day_out = day;
+	*time_out = time;
 }
 
 static int
-dsinterval_cmp_internal(Interval *interval1, Interval *interval2)
+dsinterval_cmp_internal(const Interval *interval1, const Interval *interval2)
 {
-	TimeOffset	span1 = dsinterval_cmp_value(interval1);
-	TimeOffset	span2 = dsinterval_cmp_value(interval2);
+	int64		day1,
+				day2;
+	TimeOffset	time1,
+				time2;
 
-	return ((span1 < span2) ? -1 : (span1 > span2) ? 1 : 0);
+	dsinterval_normalize(interval1, &day1, &time1);
+	dsinterval_normalize(interval2, &day2, &time2);
+
+	if (day1 < day2)
+		return -1;
+	if (day1 > day2)
+		return 1;
+	return (time1 < time2) ? -1 : (time1 > time2) ? 1 : 0;
 }
 
 /*****************************************************************************
@@ -131,38 +143,40 @@ dsinterval_mi(PG_FUNCTION_ARGS)
 	Interval   *span1 = PG_GETARG_INTERVAL_P(0);
 	Interval   *span2 = PG_GETARG_INTERVAL_P(1);
 	Interval   *result;
-	TimeOffset	span1_usecs;
-	TimeOffset	span2_usecs;
+	int64		day1,
+				day2,
+				diff_day;
+	TimeOffset	time1,
+				time2,
+				diff_time;
 
-	span1_usecs = span1->time;
-	span1_usecs += span1->day * INT64CONST(24) * USECS_PER_HOUR;
+	dsinterval_normalize(span1, &day1, &time1);
+	dsinterval_normalize(span2, &day2, &time2);
 
-	span2_usecs = span2->time;
-	span2_usecs += span2->day * INT64CONST(24) * USECS_PER_HOUR;
+	diff_day = day1 - day2;
+	diff_time = time1 - time2;
+	if (diff_time < 0)
+	{
+		diff_day--;
+		diff_time += USECS_PER_DAY;
+	}
+
+	/* Keep day and time same-sign for negative intervals */
+	if (diff_day < 0 && diff_time > 0)
+	{
+		diff_day++;
+		diff_time -= USECS_PER_DAY;
+	}
+
+	if (diff_day < PG_INT32_MIN || diff_day > PG_INT32_MAX)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("interval out of range")));
 
 	result = (Interval *) palloc(sizeof(Interval));
-
-	/*
-	 * Compatible oracle
-	 * For Interval day to second, the field of datetime 'YEAR' 'MONTH' will be zero.
-	 * Recompute the value of result->day and result->time.
-	 */
 	result->month = 0;
-	result->day = (span1_usecs - span2_usecs) / USECS_PER_DAY;
-	result->time = (span1_usecs - span2_usecs) % USECS_PER_DAY;
-
-	/* overflow check copied from int4mi */
-	if (!SAMESIGN(span1->day, span2->day) &&
-		!SAMESIGN(result->day, span1->day))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-
-	if (!SAMESIGN(span1->time, span2->time) &&
-		!SAMESIGN(result->time, span1->time))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
+	result->day = (int32) diff_day;
+	result->time = diff_time;
 
 	PG_RETURN_INTERVAL_P(result);
 }
