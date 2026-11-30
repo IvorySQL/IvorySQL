@@ -9,6 +9,7 @@ declare
     f UTL_FILE.FILE_TYPE;
     other UTL_FILE.FILE_TYPE;
     failed boolean := false;
+    pos number;
 begin
     f := utl_file.fopen('data_directory', 'put-budget.txt', 'w', 32767);
     other := utl_file.fopen('data_directory', 'put-budget-other.txt', 'w', 32767);
@@ -48,6 +49,12 @@ begin
     utl_file.put(f, repeat('x', 32766) || chr(10));
     utl_file.fflush(f);
     utl_file.put(f, repeat('x', 32767));
+    pos := utl_file.fgetpos(f);
+    utl_file.putf(f, '%s', 'x');
+    utl_file.put(f, repeat('x', 32767));
+    if utl_file.fgetpos(f) <> pos + 32768 then
+        raise exception 'PUTF did not reset the cumulative PUT limit';
+    end if;
     utl_file.fclose(f);
     utl_file.fclose(other);
     f := utl_file.fopen('data_directory', 'put-budget.txt', 'w', 32767);
