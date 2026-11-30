@@ -122,7 +122,24 @@ static DataTypesUsageChecks data_types_usage_checks[] =
 		.base_query =
 		"SELECT t.oid FROM pg_catalog.pg_type t "
 		"LEFT JOIN pg_catalog.pg_namespace n ON t.typnamespace = n.oid "
-		" WHERE typtype = 'c' AND (t.oid < 16384 OR nspname = 'information_schema')",
+		" WHERE typtype = 'c' AND (t.oid < 16384 OR nspname = 'information_schema') "
+		/*
+		 * IvorySQL reserves stable OIDs for sys.rowid and sys.urowid.  Their
+		 * composite values can be copied, provided the source still has the
+		 * expected (rowoid oid, rowno int8) layout.  Do not exempt other sys
+		 * composites, whose OIDs can be assigned by initdb.
+		 */
+		" AND NOT (n.nspname = 'sys' AND "
+		" ((t.oid = 9538 AND t.typname = 'rowid') OR "
+		" (t.oid = 9539 AND t.typname = 'urowid')) AND "
+		" (SELECT count(*) FROM pg_catalog.pg_attribute a "
+		" WHERE a.attrelid = t.typrelid AND a.attnum > 0) = 2 AND "
+		" (SELECT count(*) FROM pg_catalog.pg_attribute a "
+		" WHERE a.attrelid = t.typrelid AND NOT a.attisdropped AND "
+		" ((a.attnum = 1 AND a.attname = 'rowoid' AND a.atttypid = 26 "
+		" AND a.attlen = 4 AND a.attalign = 'i' AND a.atttypmod = -1) OR "
+		" (a.attnum = 2 AND a.attname = 'rowno' AND a.atttypid = 20 "
+		" AND a.attlen = 8 AND a.attalign = 'd' AND a.atttypmod = -1))) = 2)",
 		.report_text =
 		gettext_noop("Your installation contains system-defined composite types in user tables.\n"
 					 "These type OIDs are not stable across PostgreSQL versions,\n"

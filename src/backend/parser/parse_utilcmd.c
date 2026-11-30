@@ -382,7 +382,8 @@ transformCreateStmt(CreateStmt *stmt, const char *queryString)
 										  -1),
 							  stmt->options);
 
-	if (cxt.hasrowid)
+	/* pg_dump restores ROWID sequences separately with their original OIDs. */
+	if (cxt.hasrowid && !IsBinaryUpgrade)
 	{
 		Oid			snamespaceid;
 		char	   *snamespace;
