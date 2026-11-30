@@ -1,0 +1,122 @@
+--
+-- Oracle-compatible NLSSORT(char [, 'nlsparam']) tests
+--
+-- 1-arg default collation & BINARY
+SELECT nlssort('abc');
+ nlssort  
+----------
+ \x616263
+(1 row)
+
+SELECT nlssort('abc', 'NLS_SORT = BINARY');
+ nlssort  
+----------
+ \x616263
+(1 row)
+
+SELECT nlssort('abc', 'nls_sort=binary');
+ nlssort  
+----------
+ \x616263
+(1 row)
+
+SELECT nlssort('abc', '  NLS_SORT = C  ');
+ nlssort  
+----------
+ \x616263
+(1 row)
+
+SELECT nlssort('abc', 'NLS_SORT = POSIX');
+ nlssort  
+----------
+ \x616263
+(1 row)
+
+-- Case-insensitive binary sort (BINARY_CI)
+SELECT nlssort('AbC', 'NLS_SORT=BINARY_CI') = nlssort('abc', 'NLS_SORT=BINARY_CI');
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT nlssort('abc', 'NLS_SORT = BINARY_CI') < nlssort('ABD', 'NLS_SORT = BINARY_CI');
+ ?column? 
+----------
+ t
+(1 row)
+
+-- ICU named collation
+SELECT nlssort('abc', 'NLS_SORT = en-x-icu') < nlssort('bcd', 'NLS_SORT = en-x-icu');
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT nlssort('a', 'NLS_SORT = en-x-icu') = nlssort('a', 'NLS_SORT = EN-X-ICU');
+ ?column? 
+----------
+ t
+(1 row)
+
+-- ORDER BY usage with VARCHAR2 and CHAR
+CREATE TEMP TABLE t_nlssort (id int, name varchar2(20));
+INSERT INTO t_nlssort VALUES (1, 'charlie'), (2, 'Alpha'), (3, 'bravo');
+SELECT id, name FROM t_nlssort ORDER BY nlssort(name, 'NLS_SORT = BINARY_CI');
+ id |  name   
+----+---------
+  2 | Alpha
+  3 | bravo
+  1 | charlie
+(3 rows)
+
+SELECT id, name FROM t_nlssort ORDER BY nlssort(name, 'NLS_SORT = BINARY');
+ id |  name   
+----+---------
+  2 | Alpha
+  3 | bravo
+  1 | charlie
+(3 rows)
+
+-- NULL and empty string handling in Oracle mode
+SELECT nlssort(NULL) IS NULL;
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT nlssort(NULL, 'NLS_SORT = BINARY') IS NULL;
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT nlssort('abc', NULL) = nlssort('abc');
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT nlssort('abc', '   ') = nlssort('abc');
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT nlssort(''::text, 'NLS_SORT = BINARY');
+ nlssort 
+---------
+ 
+(1 row)
+
+-- Invalid nlsparam errors
+SELECT nlssort('abc', 'INVALID=BINARY');
+ERROR:  invalid NLS parameter "INVALID=BINARY"
+HINT:  Expected "NLS_SORT = <sort_name>".
+SELECT nlssort('abc', 'NLS_SORT=');
+ERROR:  missing NLS_SORT value in "NLS_SORT="
+SELECT nlssort('abc', 'NLS_SORT=BINARY EXTRA');
+ERROR:  invalid NLS parameter "NLS_SORT=BINARY EXTRA"
+HINT:  Expected a single "NLS_SORT = <sort_name>" specification.
+SELECT nlssort('abc', 'NLS_SORT=NONEXISTENT_SORT_XYZ');
+ERROR:  invalid NLS_SORT value "NONEXISTENT_SORT_XYZ"
+DROP TABLE t_nlssort;
