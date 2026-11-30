@@ -6,6 +6,73 @@
 insert into sys.utl_file_directory(dirname, dir)
 select 'data_directory', current_setting('data_directory');
 
+-- Sequential PUT calls share a 32767-byte budget per open file.
+declare
+    f UTL_FILE.FILE_TYPE;
+    other UTL_FILE.FILE_TYPE;
+    failed boolean := false;
+begin
+    f := utl_file.fopen('data_directory', 'put-budget.txt', 'w', 32767);
+    other := utl_file.fopen('data_directory', 'put-budget-other.txt', 'w', 32767);
+    utl_file.put(f, repeat('x', 20000));
+    utl_file.put(other, repeat('y', 20000));
+    utl_file.put(f, repeat('x', 12767));
+    begin
+        utl_file.put(f, 'x');
+    exception when others then
+        if sqlerrm <> 'VALUE_ERROR' then
+            raise;
+        end if;
+        failed := true;
+    end;
+    if not failed or utl_file.fgetpos(f) <> 32767 then
+        raise exception 'PUT exceeded the cumulative limit or changed the file';
+    end if;
+    utl_file.new_line(f, 0);
+    failed := false;
+    begin
+        utl_file.put_line(f, 'x');
+    exception when others then
+        if sqlerrm <> 'VALUE_ERROR' then
+            raise;
+        end if;
+        failed := true;
+    end;
+    if not failed or utl_file.fgetpos(f) <> 32767 then
+        raise exception 'PUT_LINE exceeded the cumulative limit or changed the file';
+    end if;
+    utl_file.put(other, repeat('y', 12767));
+    utl_file.fseek(other, NULL, 0);
+    utl_file.put(other, 'y');
+    utl_file.new_line(f);
+    utl_file.put(f, 'before line');
+    utl_file.put_line(f, ' end');
+    utl_file.put(f, repeat('x', 32766) || chr(10));
+    utl_file.fflush(f);
+    utl_file.put(f, repeat('x', 32767));
+    utl_file.fclose(f);
+    utl_file.fclose(other);
+    f := utl_file.fopen('data_directory', 'put-budget.txt', 'w', 32767);
+    utl_file.put(f, repeat('栈', 10922));
+    utl_file.put(f, 'x');
+    failed := false;
+    begin
+        utl_file.put(f, 'x');
+    exception when others then
+        if sqlerrm <> 'VALUE_ERROR' then
+            raise;
+        end if;
+        failed := true;
+    end;
+    if not failed then
+        raise exception 'PUT did not count encoded bytes';
+    end if;
+    utl_file.fclose(f);
+    utl_file.fremove('data_directory', 'put-budget.txt');
+    utl_file.fremove('data_directory', 'put-budget-other.txt');
+end;
+/
+
 -- test case for fopen with invalid directory object name
 declare
     f UTL_FILE.FILE_TYPE;
