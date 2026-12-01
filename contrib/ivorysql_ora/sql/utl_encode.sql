@@ -87,3 +87,34 @@ BEGIN
     RAISE NOTICE '%', line;
 END;
 /
+
+-- Compare exact line placement with independently wrapped PostgreSQL base64.
+-- Sizes exercise padding and both sides of one- and two-line boundaries.
+WITH inputs AS (
+  SELECT n, decode(repeat('ab', n), 'hex') AS raw
+  FROM (VALUES (1), (2), (3), (47), (48), (49), (95), (96), (97), (1024), (4096)) AS sizes(n)
+), encoded AS (
+  SELECT n, raw, pg_catalog.replace(pg_catalog.encode(raw, 'base64'),
+         chr(10), pg_catalog.left('x', 0)) AS b64 FROM inputs
+)
+SELECT n, sys.utl_encode_base64_encode(raw) = pg_catalog.convert_to(
+  (SELECT string_agg(pg_catalog.substr(b64, pos, 64) || chr(10),
+                     pg_catalog.left('x', 0) ORDER BY pos)
+   FROM generate_series(1, length(b64), 64) AS offsets(pos)), 'UTF8') AS exact_encoding
+FROM encoded ORDER BY n;
+-- Exercise both borrowed-input and whitespace-compaction decoding paths.
+SELECT label, sys.utl_encode_base64_decode(pg_catalog.convert_to(b64, 'UTF8')) =
+              pg_catalog.decode(b64, 'base64') AS exact_decoding
+FROM (VALUES
+ ('plain', 'TQ=='),
+ ('leading', E' \tTQ=='),
+ ('middle', E'T Q\t=\n='),
+ ('trailing', E'TQ==\r\n'),
+ ('long_prefix', repeat('QUJD', 40) || E'\tQUJD')
+) AS inputs(label, b64) ORDER BY label;
+SELECT octet_length(sys.utl_encode_base64_decode(decode('20090a0d', 'hex'))) = 0 AS only_whitespace;
+SELECT octet_length(sys.utl_encode_base64_encode(pg_catalog.substr(decode('00', 'hex'), 1, 0))) = 0 AS empty_encode,
+       octet_length(sys.utl_encode_base64_decode(pg_catalog.substr(decode('00', 'hex'), 1, 0))) = 0 AS empty_decode;
+-- Invalid input must still be rejected on both paths.
+SELECT sys.utl_encode_base64_decode(decode('21212121', 'hex'));
+SELECT sys.utl_encode_base64_decode(decode('2021212121', 'hex'));
