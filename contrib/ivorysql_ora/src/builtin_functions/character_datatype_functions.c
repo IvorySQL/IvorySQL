@@ -1309,7 +1309,8 @@ text_substring_byte(Datum str, int32 start, int32 length, bool length_not_specif
 		if (S < 0)
 		{
 			int		blen;
-			blen = VARSIZE_ANY_EXHDR(DatumGetTextPP(str));
+			/* Get the byte length without fetching or decompressing the datum. */
+			blen = (int) (toast_raw_datum_size(str) - VARHDRSZ);
 			S1 = blen + S + 1;
 
 			if (S1 < 1)
