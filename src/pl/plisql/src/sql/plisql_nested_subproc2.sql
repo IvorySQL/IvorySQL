@@ -1810,6 +1810,7 @@ begin
   return 23;
 end;
 /
+drop function test(integer);
 
 
 DECLARE
