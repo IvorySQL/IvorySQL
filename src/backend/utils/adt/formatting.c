@@ -5614,7 +5614,15 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 		pfree(fmt_str);
 
 		if (flags)
+		{
 			*flags = DCH_datetime_type(format);
+			for (FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+			{
+				if (n->type == NODE_TYPE_ACTION &&
+					n->key->id >= DCH_FF1 && n->key->id <= DCH_FF)
+					*flags |= ORA_DCH_FF;
+			}
+		}
 
 		if (!incache)
 		{
