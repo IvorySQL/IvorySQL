@@ -1315,6 +1315,46 @@ SELECT (date '2020-01-01' + 'Infinity'::number);
 ERROR:  timestamp out of range
 SELECT (date '2020-01-01' - 'Infinity'::number);
 ERROR:  timestamp out of range
+-- Numeric day offsets at and beyond the float8 range must report the same
+-- timestamp out-of-range error (SQLSTATE 22008), not a float8 conversion error
+SELECT (date '2020-01-01' + 1e308::number);
+ERROR:  timestamp out of range
+SELECT (date '2020-01-01' - 1e308::number);
+ERROR:  timestamp out of range
+SELECT (date '2020-01-01' + 1e309::number);
+ERROR:  timestamp out of range
+SELECT (date '2020-01-01' - 1e309::number);
+ERROR:  timestamp out of range
+SELECT (date '2020-01-01' + 1e400::number);
+ERROR:  timestamp out of range
+SELECT (date '2020-01-01' - 1e400::number);
+ERROR:  timestamp out of range
+-- Negative offsets in the reverse operand order
+SELECT ((-1e308)::number + date '2020-01-01');
+ERROR:  timestamp out of range
+SELECT ((-1e309)::number + date '2020-01-01');
+ERROR:  timestamp out of range
+SELECT ((-1e400)::number + date '2020-01-01');
+ERROR:  timestamp out of range
+-- NULL day offsets propagate NULL (the number operators are strict)
+SELECT (date '2020-01-01' + NULL::number) IS NULL AS null_add_is_null;
+ null_add_is_null 
+------------------
+ t
+(1 row)
+
+SELECT (NULL::number + date '2020-01-01') IS NULL AS null_rev_add_is_null;
+ null_rev_add_is_null 
+----------------------
+ t
+(1 row)
+
+SELECT (date '2020-01-01' - NULL::number) IS NULL AS null_sub_is_null;
+ null_sub_is_null 
+------------------
+ t
+(1 row)
+
 -- Valid exact boundary arithmetic remains accepted
 SELECT (timestamp '294276-12-30 23:59:59'::sys.oradate + 1) = timestamp '294276-12-31 23:59:59'::sys.oradate AS upper_ok;
  upper_ok 

@@ -1399,7 +1399,14 @@ ora_timestamp_add_number(Timestamp timestamp, Numeric num, bool negate)
 	Timestamp	result;
 	const float8 max_span_days = (float8) (TIMESTAMP_END_JULIAN - DATETIME_MIN_JULIAN + 1);
 
-	days = DatumGetFloat8(DirectFunctionCall1(numeric_float8,
+	/*
+	 * numeric_float8_no_overflow() saturates finite values beyond the float8
+	 * range to +/-HUGE_VAL instead of raising ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE
+	 * (SQLSTATE 22003) like numeric_float8() does; the checks below then report
+	 * the Oracle-compatible datetime error (SQLSTATE 22008) for 1e309, 1e400,
+	 * and any other number too large to be a valid day offset.
+	 */
+	days = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
 											  NumericGetDatum(num)));
 	if (isnan(days) || isinf(days))
 		ereport(ERROR,

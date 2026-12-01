@@ -656,6 +656,23 @@ SELECT (date '2020-01-01' + 'NaN'::number);
 SELECT (date '2020-01-01' + 'Infinity'::number);
 SELECT (date '2020-01-01' - 'Infinity'::number);
 
+-- Numeric day offsets at and beyond the float8 range must report the same
+-- timestamp out-of-range error (SQLSTATE 22008), not a float8 conversion error
+SELECT (date '2020-01-01' + 1e308::number);
+SELECT (date '2020-01-01' - 1e308::number);
+SELECT (date '2020-01-01' + 1e309::number);
+SELECT (date '2020-01-01' - 1e309::number);
+SELECT (date '2020-01-01' + 1e400::number);
+SELECT (date '2020-01-01' - 1e400::number);
+-- Negative offsets in the reverse operand order
+SELECT ((-1e308)::number + date '2020-01-01');
+SELECT ((-1e309)::number + date '2020-01-01');
+SELECT ((-1e400)::number + date '2020-01-01');
+-- NULL day offsets propagate NULL (the number operators are strict)
+SELECT (date '2020-01-01' + NULL::number) IS NULL AS null_add_is_null;
+SELECT (NULL::number + date '2020-01-01') IS NULL AS null_rev_add_is_null;
+SELECT (date '2020-01-01' - NULL::number) IS NULL AS null_sub_is_null;
+
 -- Valid exact boundary arithmetic remains accepted
 SELECT (timestamp '294276-12-30 23:59:59'::sys.oradate + 1) = timestamp '294276-12-31 23:59:59'::sys.oradate AS upper_ok;
 SELECT (1 + timestamp '294276-12-30 23:59:59'::sys.oratimestamp) = timestamp '294276-12-31 23:59:59'::sys.oradate AS upper_rev_ok;
