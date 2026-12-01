@@ -47,7 +47,8 @@ OBJS = \
 EXTENSION = ivorysql_ora
 
 # SQL(s) which need to be generated only if which is specified here.
-DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql
+DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql \
+	ivorysql_ora--1.1--1.2.sql
 
 install: install-data
 
@@ -56,6 +57,8 @@ clean: cleansql
 # SQL(s) merge using perl
 $(DATA_built): gensql.pl
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
+
+ivorysql_ora--1.1--1.2.sql: src/datatype/datatype--1.1--1.2.sql
 
 # Preload the compatible oracle misc sql script
 install-data:
