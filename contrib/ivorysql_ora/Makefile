@@ -42,7 +42,8 @@ OBJS = \
 	src/builtin_packages/dbms_scheduler/dbms_scheduler.o \
 	src/builtin_packages/dbms_scheduler/scheduler_calendar.o \
 	src/builtin_packages/dbms_scheduler/scheduler_launcher.o \
-	src/builtin_packages/dbms_scheduler/scheduler_worker.o
+	src/builtin_packages/dbms_scheduler/scheduler_worker.o \
+	src/builtin_functions/ora_stats_agg.o
 
 EXTENSION = ivorysql_ora
 
@@ -105,6 +106,7 @@ ORA_REGRESS = \
 	ora_dbms_output \
 	ora_ascii \
 	ora_stragg \
+	ora_stats_agg \
 	dbms_lock \
 	utl_file \
 	utl_file_putf \
