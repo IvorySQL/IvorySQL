@@ -330,7 +330,8 @@ bydate_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 	int			mon;
 	int			mday;
 
-	if (len != 4 && len != 8)
+	/* parse_int accepts signs, but each BYDATE field is fixed-width. */
+	if ((len != 4 && len != 8) || strspn(item, "0123456789") < (size_t) len)
 		calendar_error(calendar, "BYDATE values must be YYYYMMDD or MMDD.");
 
 	if (len == 8)
