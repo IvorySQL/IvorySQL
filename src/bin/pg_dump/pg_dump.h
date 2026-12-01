@@ -386,6 +386,7 @@ typedef struct _tableInfo
 	char	   *attcompression; /* per-attribute compression method */
 	bool	   *attisinvisible;	/* invisible column */
 	bool	   *attvisibilityoverride; /* visibility differs from CREATE TABLE */
+	int			attvisibilityseed; /* visible column needed during CREATE, or -1 */
 	char	  **attfdwoptions;	/* per-attribute fdw options */
 	char	  **attmissingval;	/* per attribute missing value */
 	char	  **notnull_constrs;	/* NOT NULL constraint names. If null,

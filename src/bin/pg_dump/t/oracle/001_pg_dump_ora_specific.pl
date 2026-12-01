@@ -555,6 +555,12 @@ $node->safe_psql(
 	    INHERITS (visibility_parent, visibility_other_parent);
 	  ALTER TABLE visibility_multi MODIFY (payload VISIBLE, control VISIBLE);
 	  CREATE TABLE visibility_grandchild () INHERITS (visibility_multi);
+	  CREATE TABLE visibility_all_hidden_left (a int, b int);
+	  CREATE TABLE visibility_all_hidden_right (a int, b int);
+	  CREATE TABLE visibility_all_hidden_child ()
+	    INHERITS (visibility_all_hidden_left, visibility_all_hidden_right);
+	  ALTER TABLE ONLY visibility_all_hidden_left MODIFY a INVISIBLE;
+	  ALTER TABLE ONLY visibility_all_hidden_right MODIFY b INVISIBLE;
 	},
 	connect_to_oraport => 1);
 
@@ -568,6 +574,7 @@ foreach my $format ('p', 'c')
 		 '-t', 'public.visibility_parent', '-t', 'public.visibility_child',
 		 '-t', 'public.visibility_other_parent', '-t', 'public.visibility_multi',
 		 '-t', 'public.visibility_grandchild',
+		 '-t', 'public.visibility_all_hidden_*',
 		 "-F$format", '-f', $file],
 		"$format dump of inherited column visibility");
 	my @restore =
@@ -599,6 +606,22 @@ foreach my $format ('p', 'c')
 		'visibility_multi|payload|f|f',
 		'visibility_multi|control|f|f'),
 		"$format restore applies multi-parent overrides before restoring descendants");
+	is($node->safe_psql($database, q{
+	  SELECT attrelid::regclass, attname, attisinvisible, attislocal
+	    FROM pg_catalog.pg_attribute
+	   WHERE attrelid IN ('visibility_all_hidden_left'::regclass,
+	                     'visibility_all_hidden_right'::regclass,
+	                     'visibility_all_hidden_child'::regclass)
+	     AND attnum > 0
+	   ORDER BY attrelid::regclass::text, attnum
+	}), join("\n",
+		'visibility_all_hidden_child|a|f|f',
+		'visibility_all_hidden_child|b|f|f',
+		'visibility_all_hidden_left|a|t|t',
+		'visibility_all_hidden_left|b|f|t',
+		'visibility_all_hidden_right|a|f|t',
+		'visibility_all_hidden_right|b|t|t'),
+		"$format restore preserves a child of parents with disjoint visible columns");
 }
 
 #########################################

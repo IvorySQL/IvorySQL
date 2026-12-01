@@ -504,6 +504,8 @@ flagInhAttrs(Archive *fout, DumpOptions *dopt, TableInfo *tblinfo, int numTables
 		TableInfo  *tbinfo = &(tblinfo[i]);
 		int			numParents;
 		TableInfo **parents;
+		bool		has_visible_on_create = false;
+		int			first_visible_column = -1;
 
 		/* Some kinds never have parents */
 		if (tbinfo->relkind == RELKIND_SEQUENCE ||
@@ -599,6 +601,9 @@ flagInhAttrs(Archive *fout, DumpOptions *dopt, TableInfo *tblinfo, int numTables
 
 			tbinfo->attvisibilityoverride[j] =
 				invisible_on_create != tbinfo->attisinvisible[j];
+			has_visible_on_create |= !invisible_on_create;
+			if (first_visible_column < 0 && !tbinfo->attisinvisible[j])
+				first_visible_column = j;
 
 			/*
 			 * In versions < 18, for lack of a better system, we arbitrarily
@@ -664,6 +669,8 @@ flagInhAttrs(Archive *fout, DumpOptions *dopt, TableInfo *tblinfo, int numTables
 				!tbinfo->ispartition && !dopt->binary_upgrade)
 				tbinfo->attrdefs[j]->dobj.dump = DUMP_COMPONENT_NONE;
 		}
+
+		tbinfo->attvisibilityseed = has_visible_on_create ? -1 : first_visible_column;
 	}
 }
 
