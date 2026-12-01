@@ -6,6 +6,7 @@
 #include <limits.h>
 
 #include "access/stratnum.h"
+#include "common/int128.h"
 #include "utils/builtins.h"
 #include "utils/bytea.h"
 #include "utils/cash.h"
@@ -176,7 +177,8 @@ gin_btree_compare_prefix(FunctionCallInfo fcinfo)
 	PG_RETURN_INT32(res);
 }
 
-/* oravarcharchar_cmp()
+/*
+ * oravarcharchar_cmp()
  * Internal comparison function for oravarchar.
  * Returns -1, 0 or 1
  */
@@ -236,8 +238,8 @@ oradate_cmp(PG_FUNCTION_ARGS)
 static Datum
 bt_oravarchar_cmp(PG_FUNCTION_ARGS)
 {
-	VarChar	   *arg1 = PG_GETARG_VARCHAR_PP(0);
-	VarChar	   *arg2 = PG_GETARG_VARCHAR_PP(1);
+	VarChar    *arg1 = PG_GETARG_VARCHAR_PP(0);
+	VarChar    *arg2 = PG_GETARG_VARCHAR_PP(1);
 	int32		result;
 
 	result = oravarcharchar_cmp(arg1, arg2, PG_GET_COLLATION());
@@ -369,4 +371,86 @@ GIN_SUPPORT(oratimestampltz, false, leftmostvalue_timestamp, oratimestampltz_cmp
 
 GIN_SUPPORT(oradate, false, leftmostvalue_timestamp, oradate_cmp)
 
+/*
+ * Oracle INTERVAL YEAR TO MONTH (sys.yminterval) support.
+ * Only interval->month is significant; compare directly to avoid int64
+ * microsecond multiplication overflow for large YEAR(9) values.
+ */
+static inline int
+yminterval_cmp_internal(const Interval *interval1, const Interval *interval2)
+{
+	if (interval1->month < interval2->month)
+		return -1;
+	if (interval1->month > interval2->month)
+		return 1;
+	return 0;
+}
 
+PG_FUNCTION_INFO_V1(gin_yminterval_cmp);
+
+Datum
+gin_yminterval_cmp(PG_FUNCTION_ARGS)
+{
+	Interval   *a = PG_GETARG_INTERVAL_P(0);
+	Interval   *b = PG_GETARG_INTERVAL_P(1);
+
+	PG_RETURN_INT32(yminterval_cmp_internal(a, b));
+}
+
+static Datum
+leftmostvalue_yminterval(void)
+{
+	Interval   *v = palloc0_object(Interval);
+
+	v->month = PG_INT32_MIN;
+	return IntervalPGetDatum(v);
+}
+
+GIN_SUPPORT(yminterval, false, leftmostvalue_yminterval, gin_yminterval_cmp)
+
+/*
+ * Oracle INTERVAL DAY TO SECOND (sys.dsinterval) support.
+ * Use 128-bit total microseconds (day * USECS_PER_DAY + time) so large
+ * DAY(9) TO SECOND intervals compare accurately without int64 overflow.
+ */
+static inline INT128
+dsinterval_cmp_value(const Interval *interval)
+{
+	INT128		span;
+
+	span = int64_to_int128(interval->time);
+	int128_add_int64_mul_int64(&span, interval->day, USECS_PER_DAY);
+	return span;
+}
+
+static inline int
+dsinterval_cmp_internal(const Interval *interval1, const Interval *interval2)
+{
+	INT128		span1 = dsinterval_cmp_value(interval1);
+	INT128		span2 = dsinterval_cmp_value(interval2);
+
+	return int128_compare(span1, span2);
+}
+
+PG_FUNCTION_INFO_V1(gin_dsinterval_cmp);
+
+Datum
+gin_dsinterval_cmp(PG_FUNCTION_ARGS)
+{
+	Interval   *a = PG_GETARG_INTERVAL_P(0);
+	Interval   *b = PG_GETARG_INTERVAL_P(1);
+
+	PG_RETURN_INT32(dsinterval_cmp_internal(a, b));
+}
+
+static Datum
+leftmostvalue_dsinterval(void)
+{
+	Interval   *v = palloc0_object(Interval);
+
+	v->time = PG_INT64_MIN;
+	v->day = PG_INT32_MIN;
+	return IntervalPGetDatum(v);
+}
+
+GIN_SUPPORT(dsinterval, false, leftmostvalue_dsinterval, gin_dsinterval_cmp)
