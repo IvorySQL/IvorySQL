@@ -343,6 +343,99 @@ begin
 end;
 /
 
+-- NEW_LINE preserves content across the bounded write-buffer boundaries.
+declare
+    f UTL_FILE.FILE_TYPE;
+    line text;
+    n integer;
+    reached_eof boolean;
+begin
+    for testcase in 1..8 loop
+        n := case testcase when 1 then 0 when 2 then 1 when 3 then 2
+             when 4 then 255 when 5 then 256 when 6 then 257 when 7 then 769 else 3 end;
+        f := utl_file.fopen('data_directory', 'regress_newlines.txt', 'w');
+        utl_file.put(f, 'before');
+        utl_file.new_line(f, n);
+        utl_file.put_line(f, 'after');
+        utl_file.fclose(f);
+
+        f := utl_file.fopen('data_directory', 'regress_newlines.txt', 'r');
+        utl_file.get_line(f, line);
+        if line is distinct from
+           (case when n = 0 then 'beforeafter' else 'before' end) then
+            raise exception 'wrong first line for count %: %', n, line;
+        end if;
+        if n > 0 then
+            for blankline in 1..n - 1 loop
+                utl_file.get_line(f, line);
+                if coalesce(length(line), 0) <> 0 then
+                    raise exception 'nonempty blank line for count %: %', n, line;
+                end if;
+            end loop;
+            utl_file.get_line(f, line);
+            if line is distinct from 'after' then
+                raise exception 'wrong final line for count %: %', n, line;
+            end if;
+        end if;
+        reached_eof := false;
+        begin
+            utl_file.get_line(f, line);
+        exception when NO_DATA_FOUND then
+            reached_eof := true;
+        end;
+        if not reached_eof then
+            raise exception 'extra line for count %', n;
+        end if;
+        utl_file.fclose(f);
+    end loop;
+    utl_file.fremove('data_directory', 'regress_newlines.txt');
+end;
+/
+
+-- Both single-byte and batched writes retain existing handle errors.
+declare
+    f UTL_FILE.FILE_TYPE;
+    n integer;
+    rejected boolean;
+begin
+    f := utl_file.fopen('data_directory', 'regress_newlines_error.txt', 'w');
+    utl_file.fclose(f);
+    for testcase in 1..3 loop
+        n := case testcase when 1 then 1 when 2 then 256 else 257 end;
+        f := utl_file.fopen('data_directory', 'regress_newlines_error.txt', 'r');
+        -- Zero performs no write, even on a read-only handle.
+        utl_file.new_line(f, 0);
+        rejected := false;
+        begin
+            utl_file.new_line(f, n);
+        exception when others then
+            if sqlerrm <> 'INVALID_OPERATION' then
+                raise;
+            end if;
+            rejected := true;
+        end;
+        if not rejected then
+            raise exception 'NEW_LINE accepted a read-only handle, count %', n;
+        end if;
+        utl_file.fclose(f);
+        rejected := false;
+        begin
+            utl_file.new_line(f, n);
+        exception when others then
+            if sqlerrm <> 'INVALID_FILEHANDLE' then
+                raise;
+            end if;
+            rejected := true;
+        end;
+        if not rejected then
+            raise exception 'NEW_LINE accepted a closed handle, count %', n;
+        end if;
+    end loop;
+    utl_file.fremove('data_directory', 'regress_newlines_error.txt');
+end;
+/
+
+
 -- clean up
 delete from sys.utl_file_directory where dirname = 'data_directory';
 /
