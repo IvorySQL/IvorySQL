@@ -8248,7 +8248,8 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 				i_tablespace,
 				i_indreloptions,
 				i_indstatcols,
-				i_indstatvals;
+				i_indstatvals,
+				i_implicit_rowid;
 
 	/*
 	 * We want to perform just one query against pg_index.  However, we
@@ -8343,10 +8344,15 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 
 	if (fout->remoteVersion >= 180000)
 		appendPQExpBufferStr(query,
-							 "c.conperiod ");
+							 "c.conperiod, ");
 	else
 		appendPQExpBufferStr(query,
-							 "NULL AS conperiod ");
+							 "NULL AS conperiod, ");
+
+	if (fout->remoteVersion >= 110000 && !fout->dopt->binary_upgrade)
+		appendPQExpBufferStr(query, "rowid_index.implicit_rowid ");
+	else
+		appendPQExpBufferStr(query, "false AS implicit_rowid ");
 
 	/*
 	 * The point of the messy-looking outer join is to find a constraint that
@@ -8369,9 +8375,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 						  "i.indexrelid = c.conindid AND "
 						  "c.contype IN ('p','u','x')) "
 						  "LEFT JOIN pg_catalog.pg_inherits inh "
-						  "ON (inh.inhrelid = indexrelid) "
-						  "WHERE (i.indisvalid OR t2.relkind = 'p') "
-						  "AND i.indisready ",
+						  "ON (inh.inhrelid = indexrelid) ",
 						  tbloids->data);
 
 		/*
@@ -8384,7 +8388,8 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 		 */
 		if (!fout->dopt->binary_upgrade)
 			appendPQExpBufferStr(query,
-							 "AND NOT (t2.relkind = 'r' AND NOT t2.relispartition "
+							 "CROSS JOIN LATERAL (SELECT "
+							 "(t2.relkind = 'r' AND NOT t2.relispartition "
 							 "AND i.indnatts = 1 AND i.indkey[0] = " CppAsString2(RowIdAttributeNumber) " "
 							 "AND NOT i.indisunique AND NOT i.indisclustered "
 							 "AND NOT i.indisreplident AND i.indpred IS NULL "
@@ -8394,7 +8399,6 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 							 "JOIN pg_catalog.pg_am am ON am.oid = opc.opcmethod "
 							 "WHERE opc.oid = i.indclass[0] AND opc.opcdefault "
 							 "AND am.amname = 'btree') "
-							 "AND pg_catalog.obj_description(t.oid, 'pg_class') IS NULL "
 							 "AND COALESCE((SELECT d.objid = t.oid "
 							 "FROM pg_catalog.pg_depend d "
 							 "JOIN pg_catalog.pg_index marked ON marked.indexrelid = d.objid "
@@ -8409,7 +8413,16 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 							 "(SELECT '_' || t2.oid::text || '_rowid_idx' AS suffix) s "
 							 "WHERE t.relname::text = "
 							 "pg_catalog.substr((s.suffix || t2.relname)::pg_catalog.name::text, "
-							 "pg_catalog.length(s.suffix) + 1) || s.suffix))) ");
+							 "pg_catalog.length(s.suffix) + 1) || s.suffix))) "
+							 "AS implicit_rowid) rowid_index ");
+
+		appendPQExpBufferStr(query,
+							 "WHERE (i.indisvalid OR t2.relkind = 'p') "
+							 "AND i.indisready ");
+		if (!fout->dopt->binary_upgrade)
+			appendPQExpBufferStr(query,
+								 "AND (NOT rowid_index.implicit_rowid OR "
+								 "pg_catalog.obj_description(t.oid, 'pg_class') IS NOT NULL) ");
 
 		appendPQExpBufferStr(query, "ORDER BY i.indrelid, indexname");
 	}
@@ -8465,6 +8478,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 	i_indreloptions = PQfnumber(res, "indreloptions");
 	i_indstatcols = PQfnumber(res, "indstatcols");
 	i_indstatvals = PQfnumber(res, "indstatvals");
+	i_implicit_rowid = PQfnumber(res, "implicit_rowid");
 
 	indxinfo = pg_malloc_array(IndxInfo, ntups);
 
@@ -8525,6 +8539,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 			indxinfo[j].dobj.name = pg_strdup(PQgetvalue(res, j, i_indexname));
 			indxinfo[j].dobj.namespace = tbinfo->dobj.namespace;
 			indxinfo[j].indextable = tbinfo;
+			indxinfo[j].implicit_rowid = PQgetvalue(res, j, i_implicit_rowid)[0] == 't';
 			indxinfo[j].indexdef = pg_strdup(PQgetvalue(res, j, i_indexdef));
 			indxinfo[j].indnkeyattrs = atoi(PQgetvalue(res, j, i_indnkeyatts));
 			indxinfo[j].indnattrs = atoi(PQgetvalue(res, j, i_indnatts));
@@ -19252,6 +19267,57 @@ getAttrName(int attrnum, const TableInfo *tblInfo)
  *	  write out to fout a user-defined index
  */
 static void
+appendRowidIndexDefinition(Archive *fout, PQExpBuffer q,
+						   const IndxInfo *indxinfo)
+{
+	PQExpBuffer body = createPQExpBuffer();
+
+	/*
+	 * CREATE TABLE WITH ROWID has already built this index. Match it through
+	 * its whole-table dependency because the generated name uses the target
+	 * table's OID. Keep the archived name for the following COMMENT entry.
+	 * Targets without the dependency marker keep the ordinary index DDL.
+	 */
+	appendPQExpBufferStr(body,
+						 "DECLARE\n"
+						 "    source_name pg_catalog.name := ");
+	appendStringLiteralAH(body, indxinfo->dobj.name, fout);
+	appendPQExpBufferStr(body,
+						 ";\n"
+						 "    generated_index pg_catalog.regclass;\n"
+						 "    generated_name pg_catalog.name;\n"
+						 "BEGIN\n"
+						 "    SELECT c.oid::pg_catalog.regclass, c.relname\n"
+						 "      INTO generated_index, generated_name\n"
+						 "      FROM pg_catalog.pg_depend d\n"
+						 "      JOIN pg_catalog.pg_index i ON i.indexrelid = d.objid\n"
+						 "      JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid\n"
+						 "     WHERE i.indrelid = ");
+	appendStringLiteralAH(body, fmtQualifiedDumpable(indxinfo->indextable), fout);
+	appendPQExpBufferStr(body,
+						 "::pg_catalog.regclass\n"
+						 "       AND d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass\n"
+						 "       AND d.refclassid = d.classid AND d.refobjid = i.indrelid\n"
+						 "       AND d.objsubid = 0 AND d.refobjsubid = 0 AND d.deptype = 'a'\n"
+						 "       AND i.indisvalid AND i.indnatts = 1 AND i.indpred IS NULL\n"
+						 "       AND i.indkey[0] = " CppAsString2(RowIdAttributeNumber) ";\n"
+						 "    IF generated_index IS NULL THEN\n"
+						 "        EXECUTE ");
+	appendStringLiteralAH(body, indxinfo->indexdef, fout);
+	appendPQExpBufferStr(body,
+						 ";\n"
+						 "    ELSIF generated_name <> source_name THEN\n"
+						 "        EXECUTE pg_catalog.format('ALTER INDEX %s RENAME TO %I',\n"
+						 "                                  generated_index, source_name);\n"
+						 "    END IF;\n"
+						 "END;\n");
+	appendPQExpBufferStr(q, "DO ");
+	appendStringLiteralAH(q, body->data, fout);
+	appendPQExpBufferStr(q, ";\n");
+	destroyPQExpBuffer(body);
+}
+
+static void
 dumpIndex(Archive *fout, const IndxInfo *indxinfo)
 {
 	DumpOptions *dopt = fout->dopt;
@@ -19292,8 +19358,10 @@ dumpIndex(Archive *fout, const IndxInfo *indxinfo)
 			binary_upgrade_set_pg_class_oids(fout, q,
 											 indxinfo->dobj.catId.oid);
 
-		/* Plain secondary index */
-		appendPQExpBuffer(q, "%s;\n", indxinfo->indexdef);
+		if (indxinfo->implicit_rowid)
+			appendRowidIndexDefinition(fout, q, indxinfo);
+		else
+			appendPQExpBuffer(q, "%s;\n", indxinfo->indexdef);
 
 		/*
 		 * Append ALTER TABLE commands as needed to set properties that we
