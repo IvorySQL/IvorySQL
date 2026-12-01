@@ -1119,10 +1119,12 @@ SELECT
   sys.ora_case_trans(pg_namespace.nspname::varchar2)::varchar2(128) AS owner,
   sys.ora_case_trans(pg_class.relname::varchar2)::varchar2(128) AS table_name,
   sys.ora_case_trans(pg_attribute.attname::varchar2)::varchar2(128) AS column_name,
-  ROW_NUMBER() OVER (
-    PARTITION BY pg_class.oid
-    ORDER BY pg_attribute.attnum
-  )::numeric AS column_id,
+  CASE WHEN pg_attribute.attisinvisible THEN NULL
+    ELSE COUNT(*) FILTER (WHERE NOT pg_attribute.attisinvisible) OVER (
+      PARTITION BY pg_class.oid
+      ORDER BY pg_attribute.attnum ROWS UNBOUNDED PRECEDING
+    )
+  END::numeric AS column_id,
 
   CASE
     WHEN pg_type.typname IN ('int2', 'int4', 'int8') THEN 'NUMBER'
