@@ -3465,6 +3465,14 @@ begin
 end;
 /
 
+-- The matching row exercises the successful cursor path: close and insert.
+begin
+  call dwdai_pkg.test(1);
+end;
+/
+
+select * from test_row order by id;
+
 drop package dwdai_pkg;
 drop table test_row;
 

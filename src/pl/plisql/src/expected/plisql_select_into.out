@@ -41,5 +41,16 @@ begin
 end
 $$;
 NOTICE:  dml zero rows: v=<NULL>
+-- EXPLAIN ... INTO is not an implicit cursor.  Even a multi-line plan must
+-- keep the lax behavior instead of raising TOO_MANY_ROWS.
+do $$
+declare
+  v text;
+begin
+  explain select * from plisql_sio_t a join plisql_sio_t b on true into v;
+  raise notice 'explain into: got row = %', v is not null;
+end
+$$;
+NOTICE:  explain into: got row = t
 drop table plisql_sio_dml;
 drop table plisql_sio_t;
