@@ -27,12 +27,17 @@
 
 #include <ctype.h>
 
+#include "catalog/namespace.h"
 #include "catalog/pg_collation.h"
 #include "catalog/pg_namespace.h"
+#include "common/unicode_case.h"
 #include "fmgr.h"
 #include "mb/pg_wchar.h"
+#include "nodes/nodeFuncs.h"
 #include "utils/builtins.h"
 #include "utils/formatting.h"
+#include "utils/lsyscache.h"
+#include "utils/memutils.h"
 #include "utils/pg_locale.h"
 #include "utils/syscache.h"
 #include "varatt.h"
@@ -56,9 +61,11 @@ make_raw_sortkey(const char *data, size_t len)
 }
 
 /*
- * Compute a binary sort key using pg_strnxfrm() when supported by the
- * collation, or fall back to raw server-encoding bytes for C/POSIX or
- * non-strxfrm collations.
+ * Compute a binary sort key for the given collation OID.
+ *
+ * C/POSIX and builtin collations sort in raw server-encoding byte order.
+ * Non-C collations use pg_strnxfrm() to generate linguistic sort keys and
+ * never silently fall back to raw binary bytes.
  */
 static bytea *
 nlssort_with_collation(const char *src, size_t len, Oid collid)
@@ -75,21 +82,96 @@ nlssort_with_collation(const char *src, size_t len, Oid collid)
 		return make_raw_sortkey(src, len);
 
 	locale = pg_newlocale_from_collation(collid);
-	if (locale->collate_is_c || !pg_strxfrm_enabled(locale))
+	if (locale->collate_is_c)
 		return make_raw_sortkey(src, len);
+
+	/*
+	 * PostgreSQL leaves pg_strxfrm_enabled() false for the libc provider
+	 * unless TRUST_STRXFRM is defined (to avoid abbreviated-key mismatches
+	 * with strcoll() in B-tree/sort internals).  For NLSSORT we call
+	 * pg_strnxfrm() directly on POSIX libc locales (matching selfuncs.c),
+	 * while rejecting platforms where libc strxfrm() is known broken or
+	 * unsupported (Win32 UTF-8 and Cygwin) instead of silently returning raw
+	 * binary keys.
+	 */
+#if defined(WIN32)
+	if (!pg_strxfrm_enabled(locale) && GetDatabaseEncoding() == PG_UTF8)
+	{
+		char	   *collname = get_collation_name(collid);
+
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("collation \"%s\" does not support sort key generation",
+						collname ? collname : "unknown"),
+				 errhint("Use an ICU collation or a C/POSIX/BINARY collation.")));
+	}
+#elif defined(__CYGWIN__)
+	if (!pg_strxfrm_enabled(locale))
+	{
+		char	   *collname = get_collation_name(collid);
+
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("collation \"%s\" does not support sort key generation",
+						collname ? collname : "unknown"),
+				 errhint("Use an ICU collation or a C/POSIX/BINARY collation.")));
+	}
+#endif
 
 	if (len == 0)
 		return make_raw_sortkey("", 0);
 
 	needed = pg_strnxfrm(NULL, 0, src, len, locale);
+	if (needed == (size_t) -1 ||
+#ifdef WIN32
+		needed == INT_MAX ||
+#endif
+		needed > MaxAllocSize - VARHDRSZ - 1)
+	{
+		char	   *collname = get_collation_name(collid);
+
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("could not generate sort key for collation \"%s\"",
+						collname ? collname : "unknown")));
+	}
+
 	result = (bytea *) palloc(VARHDRSZ + needed + 1);
 	actual = pg_strnxfrm(VARDATA(result), needed + 1, src, len, locale);
+	if (actual == (size_t) -1 ||
+#ifdef WIN32
+		actual == INT_MAX ||
+#endif
+		actual > MaxAllocSize - VARHDRSZ - 1)
+	{
+		char	   *collname = get_collation_name(collid);
+
+		pfree(result);
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("could not generate sort key for collation \"%s\"",
+						collname ? collname : "unknown")));
+	}
+
 	if (actual > needed)
 	{
-		/* Retry once with the larger size reported by strxfrm */
+		size_t		retry;
+
+		/* Retry once with the larger size reported by pg_strnxfrm */
 		pfree(result);
 		result = (bytea *) palloc(VARHDRSZ + actual + 1);
-		actual = pg_strnxfrm(VARDATA(result), actual + 1, src, len, locale);
+		retry = pg_strnxfrm(VARDATA(result), actual + 1, src, len, locale);
+		if (retry == (size_t) -1 || retry > actual)
+		{
+			char	   *collname = get_collation_name(collid);
+
+			pfree(result);
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("could not generate sort key for collation \"%s\"",
+							collname ? collname : "unknown")));
+		}
+		actual = retry;
 	}
 	SET_VARSIZE(result, VARHDRSZ + actual);
 
@@ -162,20 +244,78 @@ parse_nlssort_param(const char *param)
 }
 
 /*
- * Compute case-insensitive binary sort key (NLS_SORT = BINARY_CI).
+ * Compute case-insensitive, accent-sensitive binary sort key
+ * (NLS_SORT = BINARY_CI).
+ *
+ * Use PostgreSQL's built-in Unicode simple case folding on UTF-8 (converting
+ * from non-UTF8 server encodings to UTF-8 when a default conversion exists)
+ * so non-ASCII case pairs such as 'É'/'é' fold identically even when the
+ * database LC_CTYPE is C/POSIX, while keeping accented and unaccented
+ * characters distinct.
  */
 static bytea *
 nlssort_binary_ci(const char *src, size_t len)
 {
-	char	   *lowered;
+	int			enc = GetDatabaseEncoding();
+	const char *utf8_src = NULL;
+	size_t		utf8_len = 0;
+	bool		free_utf8 = false;
 	bytea	   *result;
 
 	if (len == 0)
 		return make_raw_sortkey("", 0);
 
-	lowered = str_tolower(src, len, DEFAULT_COLLATION_OID);
-	result = make_raw_sortkey(lowered, strlen(lowered));
-	pfree(lowered);
+	if (enc == PG_UTF8)
+	{
+		utf8_src = src;
+		utf8_len = len;
+	}
+	else if (enc != PG_SQL_ASCII &&
+			 OidIsValid(FindDefaultConversionProc(enc, PG_UTF8)))
+	{
+		char	   *converted = pg_server_to_any(src, (int) len, PG_UTF8);
+
+		utf8_src = converted;
+		utf8_len = strlen(converted);
+		free_utf8 = (converted != src);
+	}
+
+	if (utf8_src != NULL)
+	{
+		size_t		dstsize = utf8_len + 1;
+		char	   *dst = palloc(dstsize);
+		size_t		needed;
+
+		needed = unicode_strfold(dst, dstsize, utf8_src, utf8_len, false);
+		if (needed + 1 > dstsize)
+		{
+			if (needed > MaxAllocSize - VARHDRSZ - 1)
+			{
+				pfree(dst);
+				if (free_utf8)
+					pfree(unconstify(char *, utf8_src));
+				ereport(ERROR,
+						(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+						 errmsg("sort key length exceeds maximum allowed size")));
+			}
+			dstsize = needed + 1;
+			dst = repalloc(dst, dstsize);
+			needed = unicode_strfold(dst, dstsize, utf8_src, utf8_len, false);
+			Assert(needed + 1 <= dstsize);
+		}
+
+		result = make_raw_sortkey(dst, needed);
+		pfree(dst);
+		if (free_utf8)
+			pfree(unconstify(char *, utf8_src));
+	}
+	else
+	{
+		char	   *lowered = str_tolower(src, len, DEFAULT_COLLATION_OID);
+
+		result = make_raw_sortkey(lowered, strlen(lowered));
+		pfree(lowered);
+	}
 
 	return result;
 }
@@ -221,6 +361,26 @@ lookup_nlssort_collation(const char *sort_name)
 }
 
 /*
+ * Obtain argument 0's collation from the call expression tree when available,
+ * so that an explicit COLLATE clause on argument 1 (nlsparam) cannot override
+ * argument 0's collation in NULL/whitespace fallback paths.
+ */
+static Oid
+get_arg0_collation(FunctionCallInfo fcinfo)
+{
+	if (fcinfo->flinfo && fcinfo->flinfo->fn_expr &&
+		IsA(fcinfo->flinfo->fn_expr, FuncExpr))
+	{
+		FuncExpr   *fexpr = (FuncExpr *) fcinfo->flinfo->fn_expr;
+
+		if (list_length(fexpr->args) >= 1)
+			return exprCollation((Node *) linitial(fexpr->args));
+	}
+
+	return PG_GET_COLLATION();
+}
+
+/*
  * ora_nlssort(text) -> bytea
  */
 Datum
@@ -257,14 +417,16 @@ ora_nlssort_param(PG_FUNCTION_ARGS)
 	len = VARSIZE_ANY_EXHDR(txt);
 
 	if (PG_ARGISNULL(1))
-		PG_RETURN_BYTEA_P(nlssort_with_collation(src, len, PG_GET_COLLATION()));
+		PG_RETURN_BYTEA_P(nlssort_with_collation(src, len,
+												 get_arg0_collation(fcinfo)));
 
 	param_str = text_to_cstring(PG_GETARG_TEXT_PP(1));
 	sort_name = parse_nlssort_param(param_str);
 	pfree(param_str);
 
 	if (sort_name == NULL)
-		PG_RETURN_BYTEA_P(nlssort_with_collation(src, len, PG_GET_COLLATION()));
+		PG_RETURN_BYTEA_P(nlssort_with_collation(src, len,
+												 get_arg0_collation(fcinfo)));
 
 	if (pg_strcasecmp(sort_name, "BINARY") == 0 ||
 		pg_strcasecmp(sort_name, "C") == 0 ||

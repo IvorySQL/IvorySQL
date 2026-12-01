@@ -127,6 +127,10 @@ include $(top_builddir)/src/Makefile.global
 include $(top_srcdir)/contrib/contrib-global.mk
 endif
 
+ifeq ($(with_icu),yes)
+ORA_REGRESS += ora_nlssort_icu
+endif
+
 ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
 endif
