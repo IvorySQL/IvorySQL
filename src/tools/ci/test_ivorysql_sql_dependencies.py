@@ -74,9 +74,10 @@ subdir('contrib/ivorysql_ora')
             # well as regenerate the SQL, including subsequent edits to a newly
             # listed fragment.
             extra = extension / 'incremental-test--1.0.sql'
-            extra.write_text('-- newly listed fragment\n', encoding='utf-8')
             manifest.write_text(original_manifest.rstrip() + '\nincremental-test\n',
                                 encoding='utf-8')
+            self.assertNotIn('-- newly listed fragment', rebuild())
+            extra.write_text('-- newly listed fragment\n', encoding='utf-8')
             self.assertIn('-- newly listed fragment', rebuild())
             extra.write_text('-- changed new fragment\n', encoding='utf-8')
             self.assertIn('-- changed new fragment', rebuild())

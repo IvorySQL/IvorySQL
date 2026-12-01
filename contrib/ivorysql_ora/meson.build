@@ -50,24 +50,13 @@ if host_system == 'windows'
     '--FILEDESC', 'ivorysql_ora - Oracle Compatible extension on Postgres Database',])
 endif
 
-# gensql reads these files itself, so Ninja cannot discover the dependencies
-# from the command line. Reading the manifest also makes Meson reconfigure
-# when entries are added or removed.
-ivorysql_ora_manifest = fs.read('ivorysql_ora_merge_sqls').strip().split('\n')
 foreach version : ['1.0', '1.0--1.1']
-  ivorysql_ora_sql_inputs = files('gensql.pl', 'ivorysql_ora_merge_sqls')
-  foreach sql_fragment : ivorysql_ora_manifest
-    sql_input = sql_fragment.strip() + '--' + version + '.sql'
-    # gensql skips fragments that do not exist for this version.
-    if fs.is_file(sql_input)
-      ivorysql_ora_sql_inputs += files(sql_input)
-    endif
-  endforeach
-
   custom_target('ivorysql_ora--' + version + '.sql',
     output: 'ivorysql_ora--' + version + '.sql',
-    command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson', version],
-    depend_files: ivorysql_ora_sql_inputs,
+    command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson',
+              '--depfile', '@DEPFILE@', version],
+    depfile: 'ivorysql_ora--' + version + '.d',
+    depend_files: files('gensql.pl', 'ivorysql_ora_merge_sqls'),
     capture: true,
     install: true,
     install_dir: contrib_data_args['install_dir'],
