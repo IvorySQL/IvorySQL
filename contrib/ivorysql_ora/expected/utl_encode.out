@@ -125,7 +125,9 @@ NOTICE:  round_trip_match=t
 -- Compare exact line placement with independently wrapped PostgreSQL base64.
 -- Sizes exercise padding and both sides of one- and two-line boundaries.
 WITH inputs AS (
-  SELECT n, decode(repeat('ab', n), 'hex') AS raw
+  SELECT n, decode((SELECT string_agg(lpad(to_hex(i % 256), 2, '0'),
+                                      pg_catalog.left('x', 0) ORDER BY i)
+                    FROM generate_series(0, n - 1) AS bytes(i)), 'hex') AS raw
   FROM (VALUES (1), (2), (3), (47), (48), (49), (95), (96), (97), (1024), (4096)) AS sizes(n)
 ), encoded AS (
   SELECT n, raw, pg_catalog.replace(pg_catalog.encode(raw, 'base64'),
