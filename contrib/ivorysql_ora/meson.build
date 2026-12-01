@@ -16,6 +16,7 @@ ivorysql_ora_sources = files(
   'src/datatype/dsinterval.c',
   'src/datatype/compatible_oracle_precedence.c',
   'src/datatype/common_datatypes.c',
+  'src/datatype/number.c',
   'src/datatype/raw_long.c',
   'src/datatype/binary_float.c',
   'src/datatype/binary_double.c',
@@ -52,19 +53,26 @@ endif
 # gensql reads these files itself, so Ninja cannot discover the dependencies
 # from the command line. Reading the manifest also makes Meson reconfigure
 # when entries are added or removed.
-ivorysql_ora_sql_inputs = files('gensql.pl', 'ivorysql_ora_merge_sqls')
-foreach sql_fragment : fs.read('ivorysql_ora_merge_sqls').strip().split('\n')
-  ivorysql_ora_sql_inputs += files(sql_fragment.strip() + '--1.0.sql')
-endforeach
+ivorysql_ora_manifest = fs.read('ivorysql_ora_merge_sqls').strip().split('\n')
+foreach version : ['1.0', '1.0--1.1']
+  ivorysql_ora_sql_inputs = files('gensql.pl', 'ivorysql_ora_merge_sqls')
+  foreach sql_fragment : ivorysql_ora_manifest
+    sql_input = sql_fragment.strip() + '--' + version + '.sql'
+    # gensql skips fragments that do not exist for this version.
+    if fs.is_file(sql_input)
+      ivorysql_ora_sql_inputs += files(sql_input)
+    endif
+  endforeach
 
-custom_target('ivorysql_ora--1.0.sql',
-  output: 'ivorysql_ora--1.0.sql',
-  command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson', '1.0'],
-  depend_files: ivorysql_ora_sql_inputs,
-  capture: true,
-  install: true,
-  install_dir: contrib_data_args['install_dir'],
-)
+  custom_target('ivorysql_ora--' + version + '.sql',
+    output: 'ivorysql_ora--' + version + '.sql',
+    command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson', version],
+    depend_files: ivorysql_ora_sql_inputs,
+    capture: true,
+    install: true,
+    install_dir: contrib_data_args['install_dir'],
+  )
+endforeach
 
 ivorysql_ora = shared_module('ivorysql_ora',
   ivorysql_ora_sources,

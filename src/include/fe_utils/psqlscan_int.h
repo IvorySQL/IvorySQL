@@ -83,9 +83,10 @@ typedef enum PLSQL_endSymbolState
  */
 typedef enum psqlplus_cmd_type
 {
-    PSQLPLUS_CMD_VARIABLE, /* VARIABLE command */
-    PSQLPLUS_CMD_EXECUTE,  /* EXECUTE command */
-    PSQLPLUS_CMD_PRINT     /* PRINT command */
+	PSQLPLUS_CMD_VARIABLE,		/* VARIABLE command */
+	PSQLPLUS_CMD_EXECUTE,		/* EXECUTE command */
+	PSQLPLUS_CMD_PRINT,			/* PRINT command */
+	PSQLPLUS_CMD_COLINVISIBLE
 } psqlplus_cmd_type;
 
 /*
@@ -174,6 +175,12 @@ typedef struct psqlplus_cmd_execute
 	char				*plisqlstmts;	/* plisql statements text */
 } psqlplus_cmd_execute;
 
+typedef struct psqlplus_cmd_colinvisible
+{
+	psqlplus_cmd_type	cmd_type;
+	bool				enabled;
+} psqlplus_cmd_colinvisible;
+
 /*
  * All working state of the lexer must be stored in PsqlScanStateData
  * between calls.  This allows us to have multiple open lexer operations,
@@ -249,7 +256,7 @@ typedef struct PsqlScanStateData
 	 */
 	bool		maybe_anonymous_begin_start;	/* T if the first token is BEGIN */
 	int			init_idents_count;	/* # identifiers since start of statement */
-	char		init_idents[4]; /* records the first few identifiers */
+	char		init_idents[5]; /* records the first few identifiers */
 	int			sub_idents_count;	/* # identifiers since start of a CREATE
 									 * SCHEMA element */
 	char		sub_idents[4];	/* records the first few of those identifiers */

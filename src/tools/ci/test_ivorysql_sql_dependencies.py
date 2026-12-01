@@ -48,11 +48,11 @@ subdir('contrib/ivorysql_ora')
                 self.assertEqual(result.returncode, 0,
                                  result.stdout + result.stderr)
 
-            def rebuild():
+            def rebuild(version='1.0'):
                 """Build the SQL target and return its generated contents."""
-                run('ninja', '-C', str(build),
-                    'contrib/ivorysql_ora/ivorysql_ora--1.0.sql')
-                return output.read_text(encoding='utf-8')
+                target = 'contrib/ivorysql_ora/ivorysql_ora--' + version + '.sql'
+                run('ninja', '-C', str(build), target)
+                return (build / target).read_text(encoding='utf-8')
 
             run('meson', 'setup', str(build))
             output = build / 'contrib/ivorysql_ora/ivorysql_ora--1.0.sql'
@@ -63,6 +63,8 @@ subdir('contrib/ivorysql_ora')
             for index, fragment in enumerate(original_manifest.splitlines()):
                 marker = '-- incremental fragment {}\n'.format(index)
                 path = extension / (fragment + '--1.0.sql')
+                if not path.is_file():
+                    continue
                 with path.open('a', encoding='utf-8') as stream:
                     stream.write('\n' + marker)
                 self.assertTrue(marker in rebuild(),
@@ -81,9 +83,16 @@ subdir('contrib/ivorysql_ora')
             manifest.write_text(original_manifest, encoding='utf-8')
             self.assertNotIn('-- changed new fragment', rebuild())
 
+            rebuild('1.0--1.1')
+            upgrade = extension / 'src/sysview/dual--1.0--1.1.sql'
+            with upgrade.open('a', encoding='utf-8') as stream:
+                stream.write('\n-- changed upgrade fragment\n')
+            self.assertIn('-- changed upgrade fragment', rebuild('1.0--1.1'))
+
             with (extension / 'gensql.pl').open('a', encoding='utf-8') as stream:
                 stream.write('\nprint "-- changed generator\\n";\n')
             self.assertIn('-- changed generator', rebuild())
+            self.assertIn('-- changed generator', rebuild('1.0--1.1'))
 
             unchanged_mtime = output.stat().st_mtime_ns
             rebuild()
