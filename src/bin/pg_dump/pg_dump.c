@@ -18500,6 +18500,35 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 		else
 			appendPQExpBufferStr(q, ";\n");
 
+		/*
+		 * CREATE TABLE INHERITS merges visibility from the parents. Apply
+		 * any child overrides before restoring data, without declaring the
+		 * inherited columns as local. The ALTER TABLE passes make columns
+		 * visible before hiding others.
+		 */
+		if (numParents > 0 && !tbinfo->ispartition && !dopt->binary_upgrade &&
+			tbinfo->relkind == RELKIND_RELATION)
+		{
+			bool		first_override = true;
+
+			for (j = 0; j < tbinfo->numatts; j++)
+			{
+				if (!tbinfo->attvisibilityoverride[j])
+					continue;
+
+				if (first_override)
+					appendPQExpBuffer(q, "ALTER TABLE ONLY %s\n    ", qualrelname);
+				else
+					appendPQExpBufferStr(q, ",\n    ");
+				appendPQExpBuffer(q, "ALTER COLUMN %s %s INVISIBLE",
+								  fmtId(tbinfo->attnames[j]),
+								  tbinfo->attisinvisible[j] ? "SET" : "DROP");
+				first_override = false;
+			}
+			if (!first_override)
+				appendPQExpBufferStr(q, ";\n");
+		}
+
 		/* Materialized views can depend on extensions */
 		if (tbinfo->relkind == RELKIND_MATVIEW)
 			append_depends_on_extension(fout, q, &tbinfo->dobj,

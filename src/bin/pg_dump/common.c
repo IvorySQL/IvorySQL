@@ -522,6 +522,8 @@ flagInhAttrs(Archive *fout, DumpOptions *dopt, TableInfo *tblinfo, int numTables
 		if (numParents == 0)
 			continue;			/* nothing to see here, move along */
 
+		tbinfo->attvisibilityoverride = pg_malloc0_array(bool, tbinfo->numatts);
+
 		/* For each column, search for matching column names in parent(s) */
 		for (j = 0; j < tbinfo->numatts; j++)
 		{
@@ -529,6 +531,7 @@ flagInhAttrs(Archive *fout, DumpOptions *dopt, TableInfo *tblinfo, int numTables
 			bool		foundDefault;	/* Found a default in a parent */
 			bool		foundSameGenerated; /* Found matching GENERATED */
 			bool		foundDiffGenerated; /* Found non-matching GENERATED */
+			bool		invisible_on_create;
 			bool		allNotNullsInvalid = true;	/* is NOT NULL NOT VALID
 													 * on all parents? */
 
@@ -540,6 +543,8 @@ flagInhAttrs(Archive *fout, DumpOptions *dopt, TableInfo *tblinfo, int numTables
 			foundDefault = false;
 			foundSameGenerated = false;
 			foundDiffGenerated = false;
+			invisible_on_create = shouldPrintColumn(dopt, tbinfo, j) &&
+				tbinfo->attisinvisible[j];
 			for (k = 0; k < numParents; k++)
 			{
 				TableInfo  *parent = parents[k];
@@ -551,6 +556,8 @@ flagInhAttrs(Archive *fout, DumpOptions *dopt, TableInfo *tblinfo, int numTables
 				if (inhAttrInd >= 0)
 				{
 					AttrDefInfo *parentDef = parent->attrdefs[inhAttrInd];
+
+					invisible_on_create |= parent->attisinvisible[inhAttrInd];
 
 					/*
 					 * Account for each parent having a not-null constraint.
@@ -589,6 +596,9 @@ flagInhAttrs(Archive *fout, DumpOptions *dopt, TableInfo *tblinfo, int numTables
 					}
 				}
 			}
+
+			tbinfo->attvisibilityoverride[j] =
+				invisible_on_create != tbinfo->attisinvisible[j];
 
 			/*
 			 * In versions < 18, for lack of a better system, we arbitrarily

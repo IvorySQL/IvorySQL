@@ -542,6 +542,44 @@ is(
 	'restored MAP method drives comparison');
 
 #########################################
+# Preserve visibility overrides without making inherited columns local.
+
+$node->safe_psql(
+	'testdb',
+	q{
+	  CREATE TABLE visibility_parent (id int, payload int, control int INVISIBLE);
+	  CREATE TABLE visibility_child () INHERITS (visibility_parent);
+	  ALTER TABLE visibility_child MODIFY (payload INVISIBLE, control VISIBLE);
+	},
+	connect_to_oraport => 1);
+
+foreach my $format ('p', 'c')
+{
+	my $file = "$tempdir/visibility_$format";
+	my $database = "visibility_restore_$format";
+	$node->safe_psql('postgres', "CREATE DATABASE $database");
+	$node->command_ok(
+		['pg_dump', '-p', $node->oraport, '-d', 'testdb', '--schema-only',
+		 '-t', 'public.visibility_parent', '-t', 'public.visibility_child',
+		 "-F$format", '-f', $file],
+		"$format dump of inherited column visibility");
+	my @restore =
+	  $format eq 'p'
+	  ? ('psql', '-X', '-v', 'ON_ERROR_STOP=1', '-d', $database, '-f', $file)
+	  : ('pg_restore', '--exit-on-error', '-d', $database, $file);
+	$node->command_ok(
+		[splice(@restore, 0, 1), '-p', $node->oraport, @restore],
+		"$format restore of inherited column visibility");
+	is($node->safe_psql($database, q{
+	  SELECT attname, attisinvisible, attislocal
+	    FROM pg_catalog.pg_attribute
+	   WHERE attrelid = 'visibility_child'::regclass AND attnum > 0
+	   ORDER BY attnum
+	}), "id|f|f\npayload|t|f\ncontrol|f|f",
+		"$format restore preserves both visibility overrides");
+}
+
+#########################################
 # Stop the database instance, which will be removed at the end of the tests.
 
 $node->stop('fast');
