@@ -1143,7 +1143,7 @@ SELECT
 
   CASE
     WHEN pg_type.typnamespace NOT IN ('pg_catalog'::regnamespace, 'sys'::regnamespace)
-    THEN sys.ora_case_trans(pg_get_userbyid(pg_type.typowner)::varchar2)::varchar2(128)
+    THEN sys.ora_case_trans(type_namespace.nspname::varchar2)::varchar2(128)
     ELSE NULL
   END AS data_type_owner,
 
@@ -1257,6 +1257,7 @@ FROM pg_class
 JOIN pg_namespace ON pg_class.relnamespace = pg_namespace.oid
 JOIN pg_attribute ON pg_class.oid = pg_attribute.attrelid
 JOIN pg_type ON pg_type.oid = pg_attribute.atttypid
+JOIN pg_namespace AS type_namespace ON type_namespace.oid = pg_type.typnamespace
 
 LEFT JOIN pg_stats ON
   pg_stats.schemaname = pg_namespace.nspname
