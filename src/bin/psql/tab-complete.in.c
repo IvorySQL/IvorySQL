@@ -57,6 +57,7 @@
 #include "common/keywords.h"
 #include "libpq-fe.h"
 #include "mb/pg_wchar.h"
+#include "oracle_fe_utils/ora_string_utils.h"
 #include "pqexpbuffer.h"
 #include "settings.h"
 #include "stringutils.h"
@@ -5318,13 +5319,16 @@ match_previous_words(int pattern_id,
 	else if (TailMatches("SET|RESET") &&
 			 !TailMatches("UPDATE", MatchAny, "SET") &&
 			 !TailMatches("ALTER", "DATABASE|USER|ROLE", MatchAny, "RESET"))
-		COMPLETE_WITH_QUERY_VERBATIM_PLUS(Query_for_list_of_set_vars,
-										  "CONSTRAINTS",
-										  "TRANSACTION",
-										  "SESSION",
-										  "ROLE",
-										  "TABLESPACE",
-										  "ALL");
+	{
+		static const char *const names[] = {"COLINVISIBLE", "CONSTRAINTS",
+			"TRANSACTION", "SESSION", "ROLE", "TABLESPACE", "ALL", NULL};
+		bool		oracle_set = db_mode == DB_ORACLE && previous_words_count == 1 &&
+			pg_strcasecmp(previous_words[0], "SET") == 0;
+
+		/* COLINVISIBLE is a client command, not a server variable. */
+		COMPLETE_WITH_QUERY_VERBATIM_LIST(Query_for_list_of_set_vars,
+										  oracle_set ? names : names + 1);
+	}
 	else if (Matches("SHOW"))
 		COMPLETE_WITH_QUERY_VERBATIM_PLUS(Query_for_list_of_show_vars,
 										  "SESSION AUTHORIZATION",
@@ -5385,7 +5389,12 @@ match_previous_words(int pattern_id,
 		COMPLETE_WITH("AUTHORIZATION");
 	/* Complete SET <var> with "TO" */
 	else if (Matches("SET", MatchAny))
-		COMPLETE_WITH("TO");
+	{
+		if (db_mode == DB_ORACLE && pg_strcasecmp(previous_words[0], "COLINVISIBLE") == 0)
+			COMPLETE_WITH("ON", "OFF");
+		else
+			COMPLETE_WITH("TO");
+	}
 
 	/*
 	 * Complete ALTER DATABASE|FUNCTION|PROCEDURE|ROLE|ROUTINE|USER ... SET
@@ -5402,7 +5411,11 @@ match_previous_words(int pattern_id,
 			 !TailMatches("UPDATE", MatchAny, "SET", MatchAny, "TO|="))
 	{
 		/* special cased code for individual GUCs */
-		if (TailMatches("DateStyle", "TO|="))
+		if (db_mode == DB_ORACLE && previous_words_count == 3 &&
+			pg_strcasecmp(previous_words[1], "COLINVISIBLE") == 0 &&
+			strcmp(previous_words[0], "=") == 0)
+			COMPLETE_WITH("ON", "OFF");
+		else if (TailMatches("DateStyle", "TO|="))
 			COMPLETE_WITH("ISO", "SQL", "Postgres", "German",
 						  "YMD", "DMY", "MDY",
 						  "US", "European", "NonEuropean",
