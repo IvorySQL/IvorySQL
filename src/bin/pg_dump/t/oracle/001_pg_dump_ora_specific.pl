@@ -452,6 +452,23 @@ command_fails_like(
 	qr/unrecognized database mode: invalid/,
 	'pg_dump rejects an unrecognized connection mode');
 
+for my $program ('pg_restore', 'pg_dumpall')
+{
+	command_fails_like(
+		[$program, '--mode=invalid'],
+		qr/unrecognized database mode: invalid/,
+		"$program rejects an unrecognized connection mode");
+}
+
+{
+	local $ENV{PGHOST} = $node->host;
+	local $ENV{PGPORT} = $node->oraport;
+	command_ok(
+		['pg_dumpall', '-m', 'oracle', '--globals-only',
+		 '-f', "$tempdir/mode-globals.sql"],
+		'pg_dumpall Oracle mode honors PGPORT');
+}
+
 $node->safe_psql('testdb',
 	q{CREATE TABLE public.test_identity_always (
 		id number GENERATED ALWAYS AS IDENTITY (START WITH 10 INCREMENT BY 5),
@@ -489,9 +506,9 @@ foreach my $format ('p', 'c')
 			 '-t', 'public.test_identity_always', '-f', $dumpfile, 'testdb'],
 			'custom Oracle identity dump honors an explicit port');
 		$node->command_ok(
-			['pg_restore', '--exit-on-error', '-p', $node->oraport, '-d',
+			['pg_restore', '--mode=oracle', '--exit-on-error', '-p', $node->oraport, '-d',
 			 $target, $dumpfile],
-			'custom Oracle identity dump restores');
+			'custom Oracle identity dump restores using the explicit port');
 	}
 
 	is($node->safe_psql($target,

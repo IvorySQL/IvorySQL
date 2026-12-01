@@ -45,6 +45,7 @@
 #include <termios.h>
 #endif
 
+#include "connectdb.h"
 #include "dumputils.h"
 #include "fe_utils/option_utils.h"
 #include "filter.h"
@@ -66,6 +67,7 @@ main(int argc, char **argv)
 	char	   *inputFileSpec;
 	bool		data_only = false;
 	bool		schema_only = false;
+	bool		use_oracle_port = false;
 	static int	disable_triggers = 0;
 	static int	enable_row_security = 0;
 	static int	if_exists = 0;
@@ -99,6 +101,7 @@ main(int argc, char **argv)
 		{"index", 1, NULL, 'I'},
 		{"jobs", 1, NULL, 'j'},
 		{"list", 0, NULL, 'l'},
+		{"mode", required_argument, NULL, 'm'},
 		{"no-privileges", 0, NULL, 'x'},
 		{"no-acl", 0, NULL, 'x'},
 		{"no-owner", 0, NULL, 'O'},
@@ -170,7 +173,7 @@ main(int argc, char **argv)
 		}
 	}
 
-	while ((c = getopt_long(argc, argv, "acCd:ef:F:h:I:j:lL:n:N:Op:P:RsS:t:T:U:vwWx1",
+	while ((c = getopt_long(argc, argv, "acCd:ef:F:h:I:j:lL:m:n:N:Op:P:RsS:t:T:U:vwWx1",
 							cmdopts, NULL)) != -1)
 	{
 		switch (c)
@@ -223,6 +226,10 @@ main(int argc, char **argv)
 
 			case 'N':			/* Do not dump data for this schema */
 				simple_string_list_append(&opts->schemaExcludeNames, optarg);
+				break;
+
+			case 'm':
+				use_oracle_port = parseConnectionPortMode(optarg);
 				break;
 
 			case 'O':
@@ -485,6 +492,9 @@ main(int argc, char **argv)
 					 opts->formatName);
 	}
 
+	if (opts->cparams.dbname)
+		applyConnectionPortMode(use_oracle_port, opts->cparams.pgport);
+
 	AH = OpenArchive(inputFileSpec, opts->format);
 
 	SetArchiveOptions(AH, NULL, opts);
@@ -594,6 +604,7 @@ usage(const char *progname)
 
 	printf(_("\nConnection options:\n"));
 	printf(_("  -h, --host=HOSTNAME      database server host or socket directory\n"));
+	printf(_("  -m, --mode=MODE          use the default port for pg or oracle\n"));
 	printf(_("  -p, --port=PORT          database server port number\n"));
 	printf(_("  -U, --username=NAME      connect as specified database user\n"));
 	printf(_("  -w, --no-password        never prompt for password\n"));
