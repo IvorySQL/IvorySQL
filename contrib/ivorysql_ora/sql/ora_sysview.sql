@@ -290,7 +290,7 @@ ORDER BY constraint_name, position;
 SELECT 'dba_minus_all' AS diff, * FROM (
     SELECT constraint_name, table_name, column_name, position
     FROM sys.dba_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
-    EXCEPT
+    EXCEPT ALL
     SELECT constraint_name, table_name, column_name, position
     FROM sys.all_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
 ) s
@@ -298,7 +298,7 @@ UNION ALL
 SELECT 'all_minus_dba' AS diff, * FROM (
     SELECT constraint_name, table_name, column_name, position
     FROM sys.all_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
-    EXCEPT
+    EXCEPT ALL
     SELECT constraint_name, table_name, column_name, position
     FROM sys.dba_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
 ) s
@@ -306,7 +306,7 @@ UNION ALL
 SELECT 'dba_minus_user' AS diff, * FROM (
     SELECT constraint_name, table_name, column_name, position
     FROM sys.dba_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
-    EXCEPT
+    EXCEPT ALL
     SELECT constraint_name, table_name, column_name, position
     FROM sys.user_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
 ) s
@@ -314,7 +314,7 @@ UNION ALL
 SELECT 'user_minus_dba' AS diff, * FROM (
     SELECT constraint_name, table_name, column_name, position
     FROM sys.user_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
-    EXCEPT
+    EXCEPT ALL
     SELECT constraint_name, table_name, column_name, position
     FROM sys.dba_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
 ) s
@@ -354,6 +354,60 @@ WHERE n.nspname = 'sys'
   AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY c.relname, a.attnum;
 
+-- Exclusion constraints ('x') have key columns in pg_constraint too.  The
+-- 1.1 ALL_CONS_COLUMNS filter dropped them while DBA/USER listed them; all
+-- three views report them now.
+CREATE TABLE t_cons_excl (
+    a INT,
+    CONSTRAINT ex_cons_excl EXCLUDE USING btree (a WITH =)
+);
+
+SELECT view_name, table_name, constraint_name, column_name, position
+FROM (
+    SELECT 'dba' AS view_name, table_name, constraint_name, column_name, position
+    FROM sys.dba_cons_columns
+    WHERE table_name = 'T_CONS_EXCL'
+    UNION ALL
+    SELECT 'all', table_name, constraint_name, column_name, position
+    FROM sys.all_cons_columns
+    WHERE table_name = 'T_CONS_EXCL'
+    UNION ALL
+    SELECT 'user', table_name, constraint_name, column_name, position
+    FROM sys.user_cons_columns
+    WHERE table_name = 'T_CONS_EXCL'
+) s
+ORDER BY view_name, constraint_name, column_name, position;
+
+-- CHECK constraints on foreign tables are ordinary table constraints.  The
+-- 1.1 USER_CONS_COLUMNS listed owned ones; all three views do now so that
+-- DBA/ALL stay supersets of USER.
+CREATE FOREIGN DATA WRAPPER t_cons_fdw;
+CREATE SERVER t_cons_srv FOREIGN DATA WRAPPER t_cons_fdw;
+CREATE FOREIGN TABLE t_cons_ft (
+    a INT CONSTRAINT ck_cons_ft CHECK (a > 0)
+) SERVER t_cons_srv;
+
+SELECT view_name, table_name, constraint_name, column_name, position
+FROM (
+    SELECT 'dba' AS view_name, table_name, constraint_name, column_name, position
+    FROM sys.dba_cons_columns
+    WHERE table_name = 'T_CONS_FT'
+    UNION ALL
+    SELECT 'all', table_name, constraint_name, column_name, position
+    FROM sys.all_cons_columns
+    WHERE table_name = 'T_CONS_FT'
+    UNION ALL
+    SELECT 'user', table_name, constraint_name, column_name, position
+    FROM sys.user_cons_columns
+    WHERE table_name = 'T_CONS_FT'
+) s
+ORDER BY view_name, constraint_name, column_name, position;
+
+DROP FOREIGN TABLE t_cons_ft;
+DROP SERVER t_cons_srv;
+DROP FOREIGN DATA WRAPPER t_cons_fdw;
+DROP TABLE t_cons_excl;
+
 -- Composite keys keep one row per key column and dropped columns disappear.
 CREATE TABLE t_cons_comp (
     k1 INT,
@@ -383,7 +437,7 @@ SELECT 'dba_minus_all' AS diff, * FROM (
     SELECT constraint_name, table_name, column_name, position
     FROM sys.dba_cons_columns
     WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
-    EXCEPT
+    EXCEPT ALL
     SELECT constraint_name, table_name, column_name, position
     FROM sys.all_cons_columns
     WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
@@ -393,7 +447,7 @@ SELECT 'all_minus_dba' AS diff, * FROM (
     SELECT constraint_name, table_name, column_name, position
     FROM sys.all_cons_columns
     WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
-    EXCEPT
+    EXCEPT ALL
     SELECT constraint_name, table_name, column_name, position
     FROM sys.dba_cons_columns
     WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
@@ -403,7 +457,7 @@ SELECT 'dba_minus_user' AS diff, * FROM (
     SELECT constraint_name, table_name, column_name, position
     FROM sys.dba_cons_columns
     WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
-    EXCEPT
+    EXCEPT ALL
     SELECT constraint_name, table_name, column_name, position
     FROM sys.user_cons_columns
     WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
@@ -413,7 +467,7 @@ SELECT 'user_minus_dba' AS diff, * FROM (
     SELECT constraint_name, table_name, column_name, position
     FROM sys.user_cons_columns
     WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
-    EXCEPT
+    EXCEPT ALL
     SELECT constraint_name, table_name, column_name, position
     FROM sys.dba_cons_columns
     WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
