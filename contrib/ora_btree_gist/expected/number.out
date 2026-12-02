@@ -368,8 +368,65 @@ SELECT count(*) FROM number_pair WHERE a = 100 AND b = 200;
      1
 (1 row)
 
+-- Verify large half-bounded expansion ([-Infinity, 0] -> 1e8 / 1e30, delta >= 2^25 - 1)
+-- stays strictly below the cross-class penalty (1.0f).  Interleaved (-Infinity, 0)
+-- and (Infinity, 1000) rows split cleanly into pure [-Infinity, -Infinity] (b=0)
+-- and [Infinity, Infinity] (b=1000) leaves.  Inserting (0, 0) turns one left leaf
+-- into [-Infinity, 0] (b=0); inserting (1e8, 1000) must strictly prefer that leaf
+-- on column 1 rather than tying at 1.0f and letting column 2 (b=1000) pollute
+-- [Infinity, Infinity] to [1e8, Infinity].
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+CREATE TABLE number_halfbound (a number, b number);
+INSERT INTO number_halfbound
+SELECT CASE WHEN g % 2 = 0 THEN '-Infinity'::number ELSE 'Infinity'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 300) g;
+CREATE INDEX number_halfbound_idx ON number_halfbound USING gist (a, b);
+INSERT INTO number_halfbound VALUES (0::number, 0::number);
+INSERT INTO number_halfbound VALUES (1e8::number, 1000::number);
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+CREATE FUNCTION pg_temp.gist_halfbound_buffers(target number)
+RETURNS int
+LANGUAGE plpgsql AS $$
+DECLARE
+    j json;
+    plan_node json;
+    hits int;
+    reads int;
+BEGIN
+    EXECUTE format(
+        'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT count(*) FROM number_halfbound WHERE a = %L::number',
+        target::text
+    ) INTO j;
+    plan_node := j->0->'Plan';
+    hits := COALESCE((plan_node->>'Shared Hit Blocks')::int, 0) +
+            COALESCE((plan_node->>'Local Hit Blocks')::int, 0);
+    reads := COALESCE((plan_node->>'Shared Read Blocks')::int, 0) +
+             COALESCE((plan_node->>'Local Read Blocks')::int, 0);
+    RETURN hits + reads;
+END;
+$$;
+/
+SELECT pg_temp.gist_halfbound_buffers(5e7::number) >= 2 AS in_1e8_ok,
+       pg_temp.gist_halfbound_buffers(5e8::number) = 1 AS posinf_clean_1e8_ok;
+ in_1e8_ok | posinf_clean_1e8_ok 
+-----------+---------------------
+ t         | t
+(1 row)
+
+INSERT INTO number_halfbound VALUES (1e30::number, 1000::number);
+SELECT pg_temp.gist_halfbound_buffers(5e29::number) >= 2 AS in_1e30_ok,
+       pg_temp.gist_halfbound_buffers(5e30::number) = 1 AS posinf_clean_1e30_ok;
+ in_1e30_ok | posinf_clean_1e30_ok 
+------------+----------------------
+ t          | t
+(1 row)
+
 -- EXCLUDE USING gist with special values
 RESET enable_seqscan;
+RESET enable_bitmapscan;
 CREATE TABLE number_excl (
     a number,
     EXCLUDE USING gist (a WITH =)
@@ -382,5 +439,6 @@ INSERT INTO number_excl VALUES ('NaN');
 ERROR:  conflicting key value violates exclusion constraint "number_excl_a_excl"
 DETAIL:  Key (a)=(NaN) conflicts with existing key (a)=(NaN).
 DROP TABLE number_excl;
+DROP TABLE number_halfbound;
 DROP TABLE number_pair;
 DROP TABLE number_special;

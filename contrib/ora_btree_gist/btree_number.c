@@ -322,6 +322,8 @@ gbt_number_penalty(PG_FUNCTION_ARGS)
 					rval = 1.0;
 
 				*result = FLT_MIN + (float4) rval;
+				if (*result >= 1.0f)
+					*result = nextafterf(1.0f, 0.0f);
 				pfree(one);
 				pfree(denom);
 				pfree(ratio);
