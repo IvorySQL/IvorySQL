@@ -105,7 +105,8 @@ BEGIN
                 'a', v_coll, 'a', 'NLS_SORT = ' || v_coll,
                 'a', v_coll, 'a', 'NLS_SORT = ' || v_coll)
               INTO v_input_eq, v_null_eq;
-            IF NOT v_nls_lt OR NOT v_diff OR NOT v_input_eq OR NOT v_null_eq THEN
+            IF v_nls_lt IS NOT TRUE OR v_diff IS NOT TRUE OR
+               v_input_eq IS NOT TRUE OR v_null_eq IS NOT TRUE THEN
                 RAISE EXCEPTION 'expected linguistic sort key for libc collation %', v_coll;
             END IF;
         END IF;
