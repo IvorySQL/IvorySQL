@@ -33,6 +33,7 @@
 #include "btree_utils_var.h"
 #include "utils/builtins.h"
 #include "utils/fmgrprotos.h"
+#include "utils/pg_locale.h"
 #include "utils/rel.h"
 #include "utils/sortsupport.h"
 
@@ -69,11 +70,26 @@ gbt_oracharge(const void *a, const void *b, Oid collation, FmgrInfo *flinfo)
 static bool
 gbt_orachareq(const void *a, const void *b, Oid collation, FmgrInfo *flinfo)
 {
+	BpChar	   *arg1 = (BpChar *) a;
+	BpChar	   *arg2 = (BpChar *) b;
+	int			len1;
+	int			len2;
+
+	(void) collation;
 	(void) flinfo;
-	return DatumGetBool(DirectFunctionCall2Coll(bpchareq,
-												collation,
-												PointerGetDatum(a),
-												PointerGetDatum(b)));
+
+	/*
+	 * Match IvorySQL's registered oracharchareq/oracharbyteeq semantics:
+	 * compare bytes after stripping trailing ASCII spaces, regardless of
+	 * collation.
+	 */
+	len1 = bpchartruelen(VARDATA_ANY(arg1), VARSIZE_ANY_EXHDR(arg1));
+	len2 = bpchartruelen(VARDATA_ANY(arg2), VARSIZE_ANY_EXHDR(arg2));
+
+	if (len1 != len2)
+		return false;
+
+	return (memcmp(VARDATA_ANY(arg1), VARDATA_ANY(arg2), len1) == 0);
 }
 
 static bool
@@ -140,6 +156,8 @@ gbt_orachar_consistent(PG_FUNCTION_ARGS)
 	BpChar	   *query = PG_GETARG_BPCHAR_P(1);
 	StrategyNumber strategy = (StrategyNumber) PG_GETARG_UINT16(2);
 	bool	   *recheck = (bool *) PG_GETARG_POINTER(4);
+	Oid			collation = PG_GET_COLLATION();
+	bool		is_leaf = GIST_LEAF(entry);
 	bool		retval;
 	GBT_VARKEY *key = (GBT_VARKEY *) DatumGetPointer(entry->key);
 	GBT_VARKEY_R r = gbt_var_key_readable(key);
@@ -147,8 +165,36 @@ gbt_orachar_consistent(PG_FUNCTION_ARGS)
 	/* All cases served by this function are exact */
 	*recheck = false;
 
+	/*
+	 * For internal nodes on Strategy 6 (<>), gbt_var_consistent() prunes a
+	 * subtree whenever query == lower && query == upper.  Under a
+	 * nondeterministic collation (e.g. case-insensitive ICU), an internal
+	 * bounding range [lower, upper] whose endpoints are collation-equal to
+	 * query can still contain byte-distinct leaf values (e.g. 'A' inside
+	 * ['a', 'a']) that satisfy Oracle's byte inequality operator (<>).
+	 * Conservatively descend on internal nodes when the collation is
+	 * nondeterministic; exact trimmed-byte inequality is checked at leaves.
+	 */
+	if (strategy == BtreeGistNotEqualStrategyNumber && !is_leaf)
+	{
+		pg_locale_t locale;
+
+		if (!OidIsValid(collation))
+			ereport(ERROR,
+					(errcode(ERRCODE_INDETERMINATE_COLLATION),
+					 errmsg("could not determine which collation to use for string comparison"),
+					 errhint("Use the COLLATE clause to set the collation explicitly.")));
+
+		locale = pg_newlocale_from_collation(collation);
+		if (!locale->deterministic)
+		{
+			PG_FREE_IF_COPY(query, 1);
+			PG_RETURN_BOOL(true);
+		}
+	}
+
 	retval = gbt_var_consistent(&r, (void *) query, strategy,
-								PG_GET_COLLATION(), GIST_LEAF(entry),
+								collation, is_leaf,
 								&orachar_tinfo, fcinfo->flinfo);
 
 	PG_FREE_IF_COPY(query, 1);
