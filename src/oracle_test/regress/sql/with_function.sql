@@ -371,7 +371,8 @@ SELECT 1 AS v FROM dual
 UNION ALL
 (WITH FUNCTION uf(n NUMBER) RETURN NUMBER IS
  BEGIN RETURN n * 2; END;
- SELECT uf(5) FROM dual);
+ SELECT uf(5) FROM dual)
+ORDER BY 1;
 
 CREATE TABLE wf_ins_sub (v NUMBER);
 INSERT INTO wf_ins_sub
@@ -532,7 +533,7 @@ BEGIN
     INTO v;
   RETURN v;
 EXCEPTION
-  WHEN OTHERS THEN
+  WHEN division_by_zero THEN
     RETURN outer_catch(0) + n;
 END;
 SELECT outer_catch(5) FROM dual;
