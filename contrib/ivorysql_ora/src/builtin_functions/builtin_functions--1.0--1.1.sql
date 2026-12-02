@@ -73,6 +73,48 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
+CREATE FUNCTION sys.ora_stats_anova_num_transfn2(internal, anycompatible, sys.number)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_num_transfn2'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_num_transfn3(internal, anycompatible, sys.number, text)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_num_transfn3'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_pgnum_transfn2(internal, anycompatible, pg_catalog.numeric)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_num_transfn2'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_pgnum_transfn3(internal, anycompatible, pg_catalog.numeric, text)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_num_transfn3'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_int8_transfn2(internal, anycompatible, int8)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_int8_transfn2'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_int8_transfn3(internal, anycompatible, int8, text)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_int8_transfn3'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
 CREATE FUNCTION sys.ora_stats_anova_combine(internal, internal)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_anova_combine'
@@ -97,7 +139,7 @@ IMMUTABLE
 PARALLEL SAFE;
 
 CREATE FUNCTION sys.ora_stats_anova_finalfn(internal)
-RETURNS float8
+RETURNS sys.number
 AS 'MODULE_PATHNAME', 'ora_stats_anova_finalfn'
 LANGUAGE C
 IMMUTABLE
@@ -115,6 +157,66 @@ CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, float8) (
 
 CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, float8, text) (
 	SFUNC = sys.ora_stats_anova_transfn3,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_anova_finalfn,
+	COMBINEFUNC = sys.ora_stats_anova_combine,
+	SERIALFUNC = sys.ora_stats_anova_serialize,
+	DESERIALFUNC = sys.ora_stats_anova_deserialize,
+	PARALLEL = SAFE
+);
+
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, sys.number) (
+	SFUNC = sys.ora_stats_anova_num_transfn2,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_anova_finalfn,
+	COMBINEFUNC = sys.ora_stats_anova_combine,
+	SERIALFUNC = sys.ora_stats_anova_serialize,
+	DESERIALFUNC = sys.ora_stats_anova_deserialize,
+	PARALLEL = SAFE
+);
+
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, sys.number, text) (
+	SFUNC = sys.ora_stats_anova_num_transfn3,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_anova_finalfn,
+	COMBINEFUNC = sys.ora_stats_anova_combine,
+	SERIALFUNC = sys.ora_stats_anova_serialize,
+	DESERIALFUNC = sys.ora_stats_anova_deserialize,
+	PARALLEL = SAFE
+);
+
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, pg_catalog.numeric) (
+	SFUNC = sys.ora_stats_anova_pgnum_transfn2,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_anova_finalfn,
+	COMBINEFUNC = sys.ora_stats_anova_combine,
+	SERIALFUNC = sys.ora_stats_anova_serialize,
+	DESERIALFUNC = sys.ora_stats_anova_deserialize,
+	PARALLEL = SAFE
+);
+
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, pg_catalog.numeric, text) (
+	SFUNC = sys.ora_stats_anova_pgnum_transfn3,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_anova_finalfn,
+	COMBINEFUNC = sys.ora_stats_anova_combine,
+	SERIALFUNC = sys.ora_stats_anova_serialize,
+	DESERIALFUNC = sys.ora_stats_anova_deserialize,
+	PARALLEL = SAFE
+);
+
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, int8) (
+	SFUNC = sys.ora_stats_anova_int8_transfn2,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_anova_finalfn,
+	COMBINEFUNC = sys.ora_stats_anova_combine,
+	SERIALFUNC = sys.ora_stats_anova_serialize,
+	DESERIALFUNC = sys.ora_stats_anova_deserialize,
+	PARALLEL = SAFE
+);
+
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, int8, text) (
+	SFUNC = sys.ora_stats_anova_int8_transfn3,
 	STYPE = internal,
 	FINALFUNC = sys.ora_stats_anova_finalfn,
 	COMBINEFUNC = sys.ora_stats_anova_combine,

@@ -3,14 +3,21 @@
 --
 
 -- =========================================================================
--- 1. Empty sets, all-NULL, single group, N = k, and zero-variance edge cases
+-- 1. Empty sets, all-NULL, return type, single group, N = k, zero variance
 -- =========================================================================
+SELECT pg_typeof(stats_one_way_anova(g, x, 'DF_BETWEEN')) AS dfb_type,
+       pg_typeof(stats_one_way_anova(g, x, 'F_RATIO')) AS f_type,
+       pg_typeof(stats_one_way_anova(g, x)) AS sig_type,
+       round(stats_one_way_anova(g, x, 'SIG'), 6) AS sig_no_cast
+FROM (VALUES ('A', 0), ('A', 2), ('B', 4)) t(g, x);
+
 SELECT stats_one_way_anova(g, x) AS def_empty,
        stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN') AS ssb_empty,
        stats_one_way_anova(g, x, 'SUM_SQUARES_WITHIN') AS ssw_empty,
        stats_one_way_anova(g, x, 'DF_BETWEEN') AS dfb_empty,
        stats_one_way_anova(g, x, 'DF_WITHIN') AS dfw_empty,
-       stats_one_way_anova(g, x, 'F_RATIO') AS f_empty
+       stats_one_way_anova(g, x, 'F_RATIO') AS f_empty,
+       stats_one_way_anova(g, x, 'F_' || 'RATIO') AS expr_empty
 FROM (SELECT NULL::varchar2(10) AS g, NULL::number AS x WHERE false) t;
 
 SELECT stats_one_way_anova(g, x) AS all_null_sig,
@@ -160,9 +167,142 @@ FROM (VALUES (to_date('2026-01-01', 'YYYY-MM-DD'), 10),
              (to_date('2026-01-02', 'YYYY-MM-DD'), 20),
              (to_date('2026-01-02', 'YYYY-MM-DD'), 24)) t(d, x);
 
+-- Hashable grouping key without a default B-tree comparator (xid)
+SELECT stats_one_way_anova(g, x, 'DF_BETWEEN') AS dfb_xid,
+       stats_one_way_anova(g, x, 'DF_WITHIN') AS dfw_xid
+FROM (VALUES ('10'::xid, 1), ('10'::xid, 2), ('11'::xid, 3)) t(g, x);
+
+-- Selector collation must not override expr1 grouping collation
+DO $$
+DECLARE
+    has_icu boolean;
+    dfb_def number;
+    dfb_c   number;
+    dfb_win number;
+    dfb_par number;
+BEGIN
+    SELECT EXISTS (SELECT 1 FROM pg_collation WHERE collprovider = 'i')
+      INTO has_icu;
+    IF NOT has_icu THEN
+        RETURN;
+    END IF;
+
+    EXECUTE 'CREATE COLLATION ora_anova_ci (provider = icu, locale = ''und-u-ks-level2'', deterministic = false)';
+    EXECUTE 'CREATE TABLE ora_anova_ci_t (k text COLLATE ora_anova_ci, v number)';
+    EXECUTE 'INSERT INTO ora_anova_ci_t VALUES (''a'', 1), (''A'', 2), (''b'', 3), (''B'', 4)';
+
+    EXECUTE 'SELECT stats_one_way_anova(k, v, ''DF_BETWEEN''), '
+         || 'stats_one_way_anova(k, v, ''DF_BETWEEN''::text COLLATE "C") '
+         || 'FROM ora_anova_ci_t'
+      INTO dfb_def, dfb_c;
+    IF dfb_def <> 1 OR dfb_c <> 1 THEN
+        RAISE EXCEPTION 'expected DF_BETWEEN = 1, got % and %', dfb_def, dfb_c;
+    END IF;
+
+    EXECUTE 'SELECT DISTINCT stats_one_way_anova(k, v, ''DF_BETWEEN''::text COLLATE "C") OVER () FROM ora_anova_ci_t'
+      INTO dfb_win;
+    IF dfb_win <> 1 THEN
+        RAISE EXCEPTION 'expected window DF_BETWEEN = 1, got %', dfb_win;
+    END IF;
+
+    EXECUTE 'INSERT INTO ora_anova_ci_t '
+         || 'SELECT CASE (i % 4) WHEN 0 THEN ''a'' WHEN 1 THEN ''A'' WHEN 2 THEN ''b'' ELSE ''B'' END, i::number '
+         || 'FROM generate_series(1, 2000) i';
+    PERFORM set_config('max_parallel_workers_per_gather', '2', true);
+    PERFORM set_config('parallel_setup_cost', '0', true);
+    PERFORM set_config('parallel_tuple_cost', '0', true);
+    PERFORM set_config('min_parallel_table_scan_size', '0', true);
+    EXECUTE 'SELECT stats_one_way_anova(k, v, ''DF_BETWEEN''::text COLLATE "C") FROM ora_anova_ci_t'
+      INTO dfb_par;
+    IF dfb_par <> 1 THEN
+        RAISE EXCEPTION 'expected parallel DF_BETWEEN = 1, got %', dfb_par;
+    END IF;
+
+    EXECUTE 'DROP TABLE ora_anova_ci_t';
+    EXECUTE 'DROP COLLATION ora_anova_ci';
+END $$;
+
 -- =========================================================================
--- 4. Numerical stability: 1e200, 1e-200, {0,0} vs {1e-200,3e-200}, 1e15+x, NaN/Inf
+-- 4. Numerical stability: NUMBER >2^53, 1-ULP Welford, zero-mean spread,
+--    half-ULP midpoint, log-domain Beta tail, 1e200, 1e-200, 1e15+x, NaN/Inf
 -- =========================================================================
+-- Exact NUMBER and int8 precision above 2^53 (must not coerce to float8 early)
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_WITHIN') AS ssw_num53,
+       stats_one_way_anova(g, x, 'F_RATIO') AS f_num53
+FROM (VALUES ('A', 9007199254740992::number),
+             ('A', 9007199254740993::number),
+             ('B', 9007199254740996::number),
+             ('B', 9007199254740997::number)) t(g, x);
+
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_WITHIN') AS ssw_int8,
+       stats_one_way_anova(g, x, 'F_RATIO') AS f_int8
+FROM (VALUES ('A', 9007199254740992::int8),
+             ('A', 9007199254740993::int8),
+             ('B', 9007199254740996::int8),
+             ('B', 9007199254740997::int8)) t(g, x);
+
+-- Extreme NUMBER magnitudes outside float8 range (1e500)
+SELECT round(stats_one_way_anova(g, x, 'F_RATIO'), 6) AS f_num_1e500,
+       round(stats_one_way_anova(g, x, 'SIG'), 6) AS sig_num_1e500
+FROM (VALUES ('A', 0::number),
+             ('A', ('2' || repeat('0', 500))::number),
+             ('B', ('4' || repeat('0', 500))::number)) t(g, x);
+
+-- 1-ULP within-group variance (u = 2^-52): ascending, descending, and identical
+WITH u AS (SELECT power(2::binary_double, -52) AS u)
+SELECT stats_one_way_anova(g, x, 'F_RATIO') AS f_ulp_asc
+FROM (
+    SELECT 'A' AS g, (1 + u)::binary_double AS x FROM u
+    UNION ALL SELECT 'A', (1 + 2*u)::binary_double FROM u
+    UNION ALL SELECT 'B', (1 + 3*u)::binary_double FROM u
+    UNION ALL SELECT 'B', (1 + 4*u)::binary_double FROM u
+) t;
+
+WITH u AS (SELECT power(2::binary_double, -52) AS u)
+SELECT stats_one_way_anova(g, x, 'F_RATIO') AS f_ulp_desc
+FROM (
+    SELECT 'A' AS g, (1 + 2*u)::binary_double AS x FROM u
+    UNION ALL SELECT 'A', (1 + u)::binary_double FROM u
+    UNION ALL SELECT 'B', (1 + 4*u)::binary_double FROM u
+    UNION ALL SELECT 'B', (1 + 3*u)::binary_double FROM u
+) t;
+
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_WITHIN') AS ssw_ulp_ident,
+       stats_one_way_anova(g, x, 'F_RATIO') IS NULL AS f_ulp_ident_null
+FROM (VALUES ('A', (1 + power(2::binary_double, -52))::binary_double),
+             ('A', (1 + power(2::binary_double, -52))::binary_double),
+             ('B', (1 + 2*power(2::binary_double, -52))::binary_double),
+             ('B', (1 + 2*power(2::binary_double, -52))::binary_double)) t(g, x);
+
+-- Zero-mean huge-spread group [-2^500, 2^500] paired with [2^-100]:
+-- SSB = (2/3) * 2^-200; equal zero means still yield SSB = 0
+SELECT round(stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN') * power(2::binary_double, 200)::number, 10) AS ssb_scaled_2p200
+FROM (VALUES ('A', -power(2::binary_double, 500)),
+             ('A',  power(2::binary_double, 500)),
+             ('B',  power(2::binary_double, -100))) t(g, x);
+
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN') AS ssb_zero_equal
+FROM (VALUES ('A', -power(2::binary_double, 500)),
+             ('A',  power(2::binary_double, 500)),
+             ('B',  0::binary_double)) t(g, x);
+
+-- Half-ULP grand-mean midpoint: [1-u, 1+u] (mean 1) vs [1, 1+2u] (mean 1+u) -> F = 0.5
+WITH u AS (SELECT power(2::binary_double, -52) AS u)
+SELECT stats_one_way_anova(g, x, 'F_RATIO') AS f_midpoint
+FROM (
+    SELECT 'A' AS g, (1 - u)::binary_double AS x FROM u
+    UNION ALL SELECT 'A', (1 + u)::binary_double FROM u
+    UNION ALL SELECT 'B', 1::binary_double FROM u
+    UNION ALL SELECT 'B', (1 + 2*u)::binary_double FROM u
+) t;
+
+-- Extreme-ratio log-domain Beta tail: [-2^-300, 2^-300] vs [2^300]
+-- df_b = 1, df_w = 1, SIG = (2 * sqrt(3) / pi) * 2^-600 (~1.102658 * 2^-600)
+SELECT stats_one_way_anova(g, x, 'SIG') > 0 AS sig_log_pos,
+       round((stats_one_way_anova(g, x, 'SIG')::float8 * power(2::binary_double, 600))::numeric, 6) AS sig_times_2p600
+FROM (VALUES ('A', -power(2::binary_double, -300)),
+             ('A',  power(2::binary_double, -300)),
+             ('B',  power(2::binary_double,  300))) t(g, x);
 SELECT round(stats_one_way_anova(g, x, 'F_RATIO')::numeric, 6) AS f_1e200,
        round(stats_one_way_anova(g, x, 'SIG')::numeric, 6) AS sig_1e200
 FROM (VALUES ('A', 0::binary_double), ('A', 2e200::binary_double),
@@ -234,19 +374,20 @@ CREATE TABLE ora_anova_par (
     val binary_double
 );
 
--- 60 distinct groups per partition -> forces multiple open-addressing rehashes
+-- 60 distinct groups per partition (group index independent of part = i % 2)
+-- -> forces both 16- and 32-group open-addressing rehashes in every partition.
 -- Also covers by-value (date), fixed-length by-ref (dsinterval), varlena UTF-8,
 -- and non-hashable linear-fallback (bit) grouping types in parallel workers.
 INSERT INTO ora_anova_par
 SELECT (i % 2) AS part,
-       (i % 60)::number AS grp_num,
-       ('g' || lpad((i % 60)::text, 3, '0'))::varchar2(16 char) AS grp_str,
-       ('c' || lpad((i % 60)::text, 3, '0'))::char(8 char) AS grp_chr,
-       (to_date('2026-01-01', 'YYYY-MM-DD') + (i % 60)) AS grp_date,
-       ((i % 60) * interval '1' day) AS grp_iv,
-       (chr(19968 + (i % 60)) || lpad((i % 60)::text, 3, '0'))::varchar2(16 char) AS grp_utf8,
-       ((i % 16)::bit(8)) AS grp_bit,
-       ((i % 60) * 1.5 + (i % 7) * 0.25)::binary_double AS val
+       ((i / 2) % 60)::number AS grp_num,
+       ('g' || lpad(((i / 2) % 60)::text, 3, '0'))::varchar2(16 char) AS grp_str,
+       ('c' || lpad(((i / 2) % 60)::text, 3, '0'))::char(8 char) AS grp_chr,
+       (to_date('2026-01-01', 'YYYY-MM-DD') + ((i / 2) % 60)) AS grp_date,
+       (((i / 2) % 60) * interval '1' day) AS grp_iv,
+       (chr(19968 + ((i / 2) % 60)) || lpad(((i / 2) % 60)::text, 3, '0'))::varchar2(16 char) AS grp_utf8,
+       (((i / 2) % 16)::bit(8)) AS grp_bit,
+       (((i / 2) % 60) * 1.5 + (i % 7) * 0.25)::binary_double AS val
 FROM generate_series(1, 24000) i;
 
 -- Serial baseline
@@ -319,10 +460,41 @@ JOIN (
 ORDER BY s.part;
 COMMIT;
 
--- Parallel ungrouped aggregate
+-- Parallel ungrouped aggregate + parallel NUMBER (>2^53) + parallel 1-ULP + parallel 0-row validation
 SELECT stats_one_way_anova(grp_str, val, 'DF_BETWEEN') AS total_dfb,
        stats_one_way_anova(grp_str, val, 'DF_WITHIN') AS total_dfw
 FROM ora_anova_par;
+
+CREATE TABLE ora_anova_num_par (g varchar2(4), x number, d binary_double);
+INSERT INTO ora_anova_num_par
+SELECT CASE WHEN i % 2 = 0 THEN 'A' ELSE 'B' END,
+       CASE WHEN i % 2 = 0
+            THEN 9007199254740992::number + ((i / 2) % 2)
+            ELSE 9007199254740996::number + ((i / 2) % 2)
+       END,
+       CASE WHEN i % 2 = 0
+            THEN (1 + (1 + ((i / 2) % 2)) * power(2::binary_double, -52))::binary_double
+            ELSE (1 + (3 + ((i / 2) % 2)) * power(2::binary_double, -52))::binary_double
+       END
+FROM generate_series(0, 3999) i;
+
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_WITHIN') AS par_num_ssw,
+       stats_one_way_anova(g, x, 'F_RATIO') AS par_num_f,
+       stats_one_way_anova(g, d, 'F_RATIO') AS par_ulp_f
+FROM ora_anova_num_par;
+
+-- Parallel empty scan validates invalid/NULL selectors and returns NULL for valid
+SELECT stats_one_way_anova(grp_str, val, 'F_RATIO') AS par_empty_valid
+FROM ora_anova_par
+WHERE val < -999999;
+SELECT stats_one_way_anova(grp_str, val, 'INVALID')
+FROM ora_anova_par
+WHERE val < -999999;
+SELECT stats_one_way_anova(grp_str, val, NULL)
+FROM ora_anova_par
+WHERE val < -999999;
+
+DROP TABLE ora_anova_num_par;
 
 RESET max_parallel_workers_per_gather;
 RESET parallel_setup_cost;
@@ -330,11 +502,38 @@ RESET parallel_tuple_cost;
 RESET min_parallel_table_scan_size;
 
 -- =========================================================================
--- 6. Error handling: invalid, lowercase, NULL, and non-constant return_value
+-- 6. Error handling: invalid, lowercase, NULL, empty-input, and non-constant
 -- =========================================================================
 SELECT stats_one_way_anova(deptno, sal, 'INVALID') FROM ora_anova_emp;
 SELECT stats_one_way_anova(deptno, sal, 'sig') FROM ora_anova_emp;
 SELECT stats_one_way_anova(deptno, sal, NULL) FROM ora_anova_emp;
+SELECT stats_one_way_anova(g, x, 'INVALID')
+FROM (SELECT NULL::varchar2(10) AS g, NULL::number AS x WHERE false) t;
+SELECT stats_one_way_anova(g, x, NULL)
+FROM (SELECT NULL::varchar2(10) AS g, NULL::number AS x WHERE false) t;
+SELECT stats_one_way_anova(g, x, lower('SIG'))
+FROM (SELECT NULL::varchar2(10) AS g, NULL::number AS x WHERE false) t;
+SELECT stats_one_way_anova(g, x, 'INVALID') FILTER (WHERE false)
+FROM (VALUES ('A', 10)) t(g, x);
+DO $$
+DECLARE
+    rv text := 'F_RATIO';
+    ans number;
+BEGIN
+    SELECT stats_one_way_anova(g, x, rv) INTO ans
+    FROM (SELECT NULL::varchar2(10) AS g, NULL::number AS x WHERE false) t;
+    IF ans IS NOT NULL THEN
+        RAISE EXCEPTION 'expected NULL for empty input with valid bind parameter';
+    END IF;
+END $$;
+DO $$
+DECLARE
+    rv text := 'INVALID';
+    ans number;
+BEGIN
+    SELECT stats_one_way_anova(g, x, rv) INTO ans
+    FROM (SELECT NULL::varchar2(10) AS g, NULL::number AS x WHERE false) t;
+END $$;
 SELECT stats_one_way_anova(g, x, rv)
 FROM (VALUES ('A', 10, 'F_RATIO'), ('B', 20, 'SIG')) t(g, x, rv);
 
