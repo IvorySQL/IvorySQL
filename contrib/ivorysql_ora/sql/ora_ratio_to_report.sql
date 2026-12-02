@@ -184,6 +184,19 @@ ORDER BY id;
 SELECT currval('ora_rtr_seq') AS seq_eval_count;
 DROP SEQUENCE ora_rtr_seq;
 
+-- Correlated subquery containing a volatile function: exercises the
+-- contain_subplans() caching branch in ratio_to_report_arg_needs_cache().
+CREATE TEMP SEQUENCE ora_rtr_sub_seq;
+SELECT id, round(r, 6) AS rtr_sub_seq, round(sum(r) OVER (), 6) AS sum_rtr_sub_seq
+FROM (
+    SELECT g AS id,
+           ratio_to_report((SELECT nextval('ora_rtr_sub_seq') + 0 * g)) OVER () AS r
+    FROM generate_series(1, 5) g
+) sub
+ORDER BY id;
+SELECT currval('ora_rtr_sub_seq') AS sub_seq_eval_count;
+DROP SEQUENCE ora_rtr_sub_seq;
+
 -- Volatile random() across multiple partitions + mixed NULLs
 SELECT grp, round(sum(r), 6) AS sum_random_rtr
 FROM (
