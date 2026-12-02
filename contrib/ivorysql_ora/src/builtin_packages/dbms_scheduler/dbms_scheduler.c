@@ -1674,9 +1674,14 @@ ora_dbms_scheduler_drop_job(PG_FUNCTION_ARGS)
 	values[1] = CStringGetTextDatum(job.name);
 	if (!force && !defer)
 	{
-		running = sched_meta_select("SELECT 1 FROM sys.scheduler_job_run_details"
-								 " WHERE job_owner = $1 AND job_name = $2"
-								 "   AND status = 'r' LIMIT 1",
+		/* Wait for any concurrent launcher claim before inspecting run logs. */
+		sched_meta_select("SELECT 1 FROM sys.scheduler_jobs"
+						  " WHERE job_owner = $1 AND job_name = $2 FOR UPDATE",
+						  2, argtypes, values, NULL);
+		running = sched_meta_select("SELECT 1 FROM sys.scheduler_job_run_details r"
+								 " JOIN sys.scheduler_jobs j ON j.job_id = r.job_id"
+								 " WHERE j.job_owner = $1 AND j.job_name = $2"
+								 "   AND r.status = 'r' LIMIT 1",
 								 2, argtypes, values, NULL);
 		if (running > 0)
 			ereport(ERROR,
