@@ -1014,9 +1014,9 @@ FROM
     JOIN pg_catalog.pg_attribute attr  ON attr.attrelid = cls.oid
                                       AND attr.attnum = pos.attnum
 WHERE
-    con.contype IN ('p', 'u', 'f', 'c', 'n')
+    con.contype IN ('p', 'u', 'f', 'c', 'n', 'x')
     AND nsp.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-    AND cls.relkind IN ('r', 'v', 'm', 'p')
+    AND cls.relkind IN ('r', 'v', 'm', 'p', 'f')
     AND attr.attnum > 0
     AND NOT attr.attisdropped
     AND pg_catalog.has_schema_privilege(nsp.oid, 'USAGE')
@@ -1046,10 +1046,10 @@ FROM
     JOIN pg_catalog.pg_attribute attr  ON attr.attrelid = cls.oid
                                       AND attr.attnum = pos.attnum
 WHERE
-    con.contype IN ('p', 'u', 'f', 'c', 'n')
+    con.contype IN ('p', 'u', 'f', 'c', 'n', 'x')
     AND cls.relowner = CURRENT_USER::pg_catalog.regrole
     AND nsp.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-    AND cls.relkind IN ('r', 'v', 'm', 'p')
+    AND cls.relkind IN ('r', 'v', 'm', 'p', 'f')
     AND attr.attnum > 0
     AND NOT attr.attisdropped
     AND (con.contype <> 'n' OR NOT EXISTS (
@@ -1077,9 +1077,9 @@ FROM
     JOIN pg_catalog.pg_attribute attr  ON attr.attrelid = cls.oid
                                       AND attr.attnum = pos.attnum
 WHERE
-    con.contype IN ('p', 'u', 'f', 'c', 'n')
+    con.contype IN ('p', 'u', 'f', 'c', 'n', 'x')
     AND nsp.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-    AND cls.relkind IN ('r', 'v', 'm', 'p')
+    AND cls.relkind IN ('r', 'v', 'm', 'p', 'f')
     AND attr.attnum > 0
     AND NOT attr.attisdropped
     AND (con.contype <> 'n' OR NOT EXISTS (

@@ -3,7 +3,8 @@
  * 1.1 synthesized "<table>_<column>_NOT_NULL" rows from pg_attribute and, in
  * DBA_CONS_COLUMNS, did not exclude system columns or primary-key columns.
  * All three views now report the real constraint names and one row per
- * constraint column.  Column names, order and types are unchanged from 1.1,
+ * constraint column, including exclusion constraints and CHECK constraints
+ * on foreign tables.  Column names, order and types are unchanged from 1.1,
  * so CREATE OR REPLACE VIEW keeps the owner, ACLs, comments, pg_init_privs
  * and dependent objects; only reloptions are reset (restored below).
  * VARCHAR2 is taken from the existing views because nls_length_semantics
@@ -43,10 +44,10 @@ JOIN pg_catalog.pg_class cls      ON con.conrelid = cls.oid
 JOIN pg_catalog.pg_namespace nsp  ON cls.relnamespace = nsp.oid
 CROSS JOIN LATERAL pg_catalog.unnest(con.conkey) WITH ORDINALITY AS pos(attnum, pos)
 JOIN pg_catalog.pg_attribute attr ON attr.attrelid = cls.oid AND attr.attnum = pos.attnum
-WHERE con.contype IN ('p', 'u', 'f', 'c', 'n')
+WHERE con.contype IN ('p', 'u', 'f', 'c', 'n', 'x')
   AND cls.relowner = CURRENT_USER::pg_catalog.regrole
   AND nsp.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-  AND cls.relkind IN ('r', 'v', 'm', 'p')
+  AND cls.relkind IN ('r', 'v', 'm', 'p', 'f')
   AND attr.attnum > 0 AND NOT attr.attisdropped
   AND (con.contype <> 'n' OR NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_constraint pk
@@ -68,9 +69,9 @@ JOIN pg_catalog.pg_class cls      ON con.conrelid = cls.oid
 JOIN pg_catalog.pg_namespace nsp  ON cls.relnamespace = nsp.oid
 CROSS JOIN LATERAL pg_catalog.unnest(con.conkey) WITH ORDINALITY AS pos(attnum, pos)
 JOIN pg_catalog.pg_attribute attr ON attr.attrelid = cls.oid AND attr.attnum = pos.attnum
-WHERE con.contype IN ('p', 'u', 'f', 'c', 'n')
+WHERE con.contype IN ('p', 'u', 'f', 'c', 'n', 'x')
   AND nsp.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-  AND cls.relkind IN ('r', 'v', 'm', 'p')
+  AND cls.relkind IN ('r', 'v', 'm', 'p', 'f')
   AND attr.attnum > 0 AND NOT attr.attisdropped
   AND (con.contype <> 'n' OR NOT EXISTS (
         SELECT 1 FROM pg_catalog.pg_constraint pk
@@ -92,9 +93,9 @@ JOIN pg_catalog.pg_class cls      ON con.conrelid = cls.oid
 JOIN pg_catalog.pg_namespace nsp  ON cls.relnamespace = nsp.oid
 CROSS JOIN LATERAL pg_catalog.unnest(con.conkey) WITH ORDINALITY AS pos(attnum, pos)
 JOIN pg_catalog.pg_attribute attr ON attr.attrelid = cls.oid AND attr.attnum = pos.attnum
-WHERE con.contype IN ('p', 'u', 'f', 'c', 'n')
+WHERE con.contype IN ('p', 'u', 'f', 'c', 'n', 'x')
   AND nsp.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-  AND cls.relkind IN ('r', 'v', 'm', 'p')
+  AND cls.relkind IN ('r', 'v', 'm', 'p', 'f')
   AND attr.attnum > 0 AND NOT attr.attisdropped
   AND pg_catalog.has_schema_privilege(nsp.oid, 'USAGE')
   AND pg_catalog.has_table_privilege(cls.oid, 'SELECT')
