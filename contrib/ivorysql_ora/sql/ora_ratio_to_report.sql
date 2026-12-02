@@ -171,6 +171,30 @@ FROM (
 GROUP BY grp
 ORDER BY grp;
 
+-- Volatile argument consistency: volatile expressions (nextval, random) must be
+-- evaluated once per row so every numerator matches the partition total and
+-- ratios sum exactly to 1.
+CREATE TEMP SEQUENCE ora_rtr_seq;
+SELECT id, round(r, 6) AS rtr_seq
+FROM (
+    SELECT g AS id, ratio_to_report(nextval('ora_rtr_seq')) OVER () AS r
+    FROM generate_series(1, 5) g
+) sub
+ORDER BY id;
+SELECT currval('ora_rtr_seq') AS seq_eval_count;
+DROP SEQUENCE ora_rtr_seq;
+
+-- Volatile random() across multiple partitions + mixed NULLs
+SELECT grp, round(sum(r), 6) AS sum_random_rtr
+FROM (
+    SELECT (g % 3) AS grp,
+           ratio_to_report(CASE WHEN g % 7 = 0 THEN NULL ELSE random() + 1.0 END)
+               OVER (PARTITION BY (g % 3)) AS r
+    FROM generate_series(1, 30) g
+) sub
+GROUP BY grp
+ORDER BY grp;
+
 -- Error cases: missing OVER clause and unsupported IGNORE NULLS
 SELECT ratio_to_report(sal) FROM ora_rtr_emp;
 SELECT ratio_to_report(sal) IGNORE NULLS OVER () FROM ora_rtr_emp;
