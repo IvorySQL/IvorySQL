@@ -258,6 +258,28 @@ WITH FUNCTION shows_body(n NUMBER) RETURN NUMBER IS
 BEGIN RETURN n + 100; END;
 SELECT shows_body(5) FROM dual;
 
+-- X04: a view defined with WITH FUNCTION deparses to real SQL (not "(null)")
+-- and the deparsed text is executable, so pg_dump output can be restored.
+BEGIN
+  EXECUTE 'CREATE VIEW wf_dep_v AS
+           WITH FUNCTION dep_fn(n NUMBER) RETURN NUMBER IS
+           BEGIN RETURN n * 2; END;
+           SELECT dep_fn(5) AS v FROM dual';
+END;
+/
+SELECT pg_get_viewdef('wf_dep_v'::regclass, true) AS viewdef;
+SELECT position('(null)' in pg_get_viewdef('wf_dep_v'::regclass, true)) AS null_pos;
+DECLARE
+  vd VARCHAR2(8000);
+BEGIN
+  SELECT pg_get_viewdef('wf_dep_v'::regclass, true) INTO vd;
+  EXECUTE 'DROP VIEW wf_dep_v';
+  EXECUTE 'CREATE VIEW wf_dep_v AS ' || vd;
+END;
+/
+SELECT * FROM wf_dep_v;
+DROP VIEW wf_dep_v;
+
 -- T21: Nested WITH FUNCTION via EXECUTE (different signatures must not collide or crash)
 WITH
   FUNCTION outer_fn(x INT) RETURN INT IS

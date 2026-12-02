@@ -35,6 +35,8 @@
 #include "parser/parse_target.h"
 #include "parser/parse_expr.h"
 #include "nodes/nodeFuncs.h"
+#include "nodes/readfuncs.h"
+#include "catalog/namespace.h"
 #include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
 #include "utils/builtins.h"
@@ -1094,7 +1096,22 @@ plisql_get_func_name(FuncExpr *fexpr)
 		elog(ERROR, "FuncExpr is not a internal function");
 
 	if (fexpr->parent_func == NULL)
+	{
+		/*
+		 * No compiled function is attached when a stored view/rule (or an
+		 * EXPLAIN VERBOSE plan) is deparsed outside the owning backend.  The
+		 * parser saves the call name in the FuncExpr for that case; use it
+		 * instead of failing.  A NULL result is reported by the caller.
+		 */
+		if (fexpr->function_name != NULL)
+		{
+			List	   *namelist = (List *) stringToNode(fexpr->function_name);
+
+			return NameListToQuotedString(namelist);
+		}
+
 		return NULL;
+	}
 
 	function = (PLiSQL_function *) fexpr->parent_func;
 

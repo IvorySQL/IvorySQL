@@ -434,6 +434,8 @@ static void get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 						  int prettyFlags, int wrapColumn, int startIndent);
 static void get_values_def(List *values_lists, deparse_context *context);
 static void get_with_clause(Query *query, deparse_context *context);
+static void get_with_func_defs(Query *query, deparse_context *context);
+static void append_with_func_typename(StringInfo buf, TypeName *tname);
 static void get_select_query_def(Query *query, deparse_context *context);
 static void get_insert_query_def(Query *query, deparse_context *context);
 static void get_update_query_def(Query *query, deparse_context *context);
@@ -6457,6 +6459,7 @@ get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 	deparse_context context;
 	deparse_namespace dpns;
 	int			rtable_size;
+	bool		wrap_with_func_defs;
 
 	/* Guard against excessively long or deeply-nested queries */
 	CHECK_FOR_INTERRUPTS();
@@ -6509,6 +6512,20 @@ get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 
 	set_deparse_for_query(&dpns, query, parentnamespace);
 
+	/*
+	 * A query carrying WITH-clause inline subprograms is deparsed together
+	 * with their bodies, which contain semicolons.  Parenthesizing the whole
+	 * definition keeps client-side statement splitters (psql) from cutting a
+	 * dumped view or rule definition apart, and a parenthesized statement is
+	 * accepted wherever a single statement is expected.
+	 */
+	wrap_with_func_defs = (query->withFuncDefs != NIL &&
+						   parentnamespace == NIL &&
+						   query->commandType != CMD_NOTHING);
+
+	if (wrap_with_func_defs)
+		appendStringInfoChar(buf, '(');
+
 	switch (query->commandType)
 	{
 		case CMD_SELECT:
@@ -6546,6 +6563,9 @@ get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 				 query->commandType);
 			break;
 	}
+
+	if (wrap_with_func_defs)
+		appendStringInfoChar(buf, ')');
 }
 
 /* ----------
@@ -6602,7 +6622,7 @@ get_with_clause(Query *query, deparse_context *context)
 	const char *sep;
 	ListCell   *l;
 
-	if (query->cteList == NIL)
+	if (query->cteList == NIL && query->withFuncDefs == NIL)
 		return;
 
 	if (PRETTY_INDENT(context))
@@ -6611,7 +6631,18 @@ get_with_clause(Query *query, deparse_context *context)
 		appendStringInfoChar(buf, ' ');
 	}
 
-	if (query->hasRecursive)
+	if (query->withFuncDefs != NIL)
+	{
+		/*
+		 * Oracle-compatible WITH FUNCTION/PROCEDURE definitions share the
+		 * WITH keyword with the CTE list: "WITH FUNCTION f() ...; cte AS
+		 * (...)".  get_with_func_defs() terminates every definition with a
+		 * semicolon, so the first CTE is separated by a space, not a comma.
+		 */
+		get_with_func_defs(query, context);
+		sep = " ";
+	}
+	else if (query->hasRecursive)
 		sep = "WITH RECURSIVE ";
 	else
 		sep = "WITH ";
@@ -6728,6 +6759,113 @@ get_with_clause(Query *query, deparse_context *context)
 	}
 	else
 		appendStringInfoChar(buf, ' ');
+}
+
+/* ----------
+ * append_with_func_typename	- Parse back a parameter or return type name
+ *
+ * WITH-clause subprogram signatures keep the parsed TypeName, so resolve it
+ * to a catalog type and let format_type_with_typemod() quote it.  This keeps
+ * typmods (e.g. VARCHAR2(100)) and schema qualification intact.
+ * ----------
+ */
+static void
+append_with_func_typename(StringInfo buf, TypeName *tname)
+{
+	Oid			typoid;
+	int32		typmod;
+
+	typenameTypeIdAndMod(NULL, tname, &typoid, &typmod);
+
+	appendStringInfoString(buf, format_type_with_typemod(typoid, typmod));
+}
+
+/* ----------
+ * get_with_func_defs		- Parse back WITH-clause inline subprogram definitions
+ *
+ * Oracle-compatible WITH FUNCTION/PROCEDURE definitions are kept in
+ * Query.withFuncDefs and never reach the system catalogs, so a view or rule
+ * definition is only re-creatable if they are deparsed along with the query.
+ *
+ * The body is emitted as a string literal and get_query_def() wraps the query
+ * carrying such definitions in parentheses: bodies contain semicolons, which
+ * client-side statement splitters would otherwise take for the end of the
+ * statement.
+ *
+ * Parameter DEFAULT expressions are intentionally not printed: they are kept
+ * as raw parse trees, which ruleutils cannot deparse, and calls inside a
+ * stored query already carry the expanded defaults.
+ * ----------
+ */
+static void
+get_with_func_defs(Query *query, deparse_context *context)
+{
+	StringInfo	buf = context->buf;
+	ListCell   *lc;
+	bool		first = true;
+
+	foreach(lc, query->withFuncDefs)
+	{
+		InlineFunctionDef *ifd = lfirst_node(InlineFunctionDef, lc);
+		ListCell   *arg;
+		bool		firstarg = true;
+
+		if (first)
+		{
+			appendStringInfoString(buf, "WITH ");
+			first = false;
+		}
+		else
+			appendStringInfoChar(buf, ' ');
+
+		appendStringInfoString(buf, ifd->is_proc ? "PROCEDURE " : "FUNCTION ");
+		appendStringInfoString(buf, quote_identifier(ifd->funcname));
+		appendStringInfoChar(buf, '(');
+
+		foreach(arg, ifd->args)
+		{
+			FunctionParameter *fp = lfirst_node(FunctionParameter, arg);
+
+			if (!firstarg)
+				appendStringInfoString(buf, ", ");
+			firstarg = false;
+
+			switch (fp->mode)
+			{
+				case FUNC_PARAM_OUT:
+					appendStringInfoString(buf, "OUT ");
+					break;
+				case FUNC_PARAM_INOUT:
+					appendStringInfoString(buf, "IN OUT ");
+					break;
+				case FUNC_PARAM_VARIADIC:
+					appendStringInfoString(buf, "VARIADIC ");
+					break;
+				default:
+					break;
+			}
+
+			if (fp->name != NULL)
+			{
+				appendStringInfoString(buf, quote_identifier(fp->name));
+				appendStringInfoChar(buf, ' ');
+			}
+
+			append_with_func_typename(buf, fp->argType);
+		}
+
+		appendStringInfoChar(buf, ')');
+
+		if (!ifd->is_proc && ifd->rettype != NULL)
+		{
+			appendStringInfoString(buf, " RETURN ");
+			append_with_func_typename(buf, ifd->rettype);
+		}
+
+		appendStringInfoString(buf, " IS ");
+		appendStringInfoString(buf, quote_literal_cstr(ifd->src));
+		appendStringInfoChar(buf, ';');
+	}
 }
 
 /* ----------
@@ -11859,7 +11997,7 @@ get_func_expr(FuncExpr *expr, deparse_context *context,
 	Oid			argtypes[FUNC_MAX_ARGS];
 	int			nargs;
 	List	   *argnames;
-	bool		use_variadic;
+	bool		use_variadic = false;
 	ListCell   *l;
 
 	/*

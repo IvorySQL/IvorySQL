@@ -1283,6 +1283,18 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 			else
 				funcexpr->function_name = nodeToString(funcname);
 		}
+		else if (FUNC_EXPR_FROM_WITH_CLAUSE(function_from))
+		{
+			/*
+			 * WITH-clause inline functions have no pg_proc entry, and they are
+			 * not compiled into a PL/iSQL_function at deparse time, so save
+			 * the parsed (quoted-case-preserving) name here.  ruleutils uses
+			 * it to print calls from view/rule definitions and from EXPLAIN
+			 * VERBOSE output; without it the name is unavailable outside the
+			 * parsing backend and deparses as "(null)".
+			 */
+			funcexpr->function_name = nodeToString(funcname);
+		}
 		else if (function_from == FUNC_FROM_PG_PROC)
 		{
 			char	  **p_argtypeNames = NULL;
