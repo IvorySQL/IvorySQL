@@ -1307,35 +1307,63 @@ ERROR:  timestamp out of range
 -- Huge, NaN, and infinite numeric day offsets must raise out-of-range
 SELECT (date '2020-01-01' + 1e20::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT (date '2020-01-01' - 1e20::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT (date '2020-01-01' + 'NaN'::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT (date '2020-01-01' + 'Infinity'::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT (date '2020-01-01' - 'Infinity'::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 -- Numeric day offsets at and beyond the float8 range must report the same
 -- timestamp out-of-range error (SQLSTATE 22008), not a float8 conversion error
 SELECT (date '2020-01-01' + 1e308::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT (date '2020-01-01' - 1e308::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT (date '2020-01-01' + 1e309::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT (date '2020-01-01' - 1e309::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT (date '2020-01-01' + 1e400::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT (date '2020-01-01' - 1e400::number);
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 -- Negative offsets in the reverse operand order
 SELECT ((-1e308)::number + date '2020-01-01');
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT ((-1e309)::number + date '2020-01-01');
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 SELECT ((-1e400)::number + date '2020-01-01');
 ERROR:  timestamp out of range
+\echo 'SQLSTATE:' :SQLSTATE
+SQLSTATE: 22008
 -- NULL day offsets propagate NULL (the number operators are strict)
 SELECT (date '2020-01-01' + NULL::number) IS NULL AS null_add_is_null;
  null_add_is_null 

@@ -651,23 +651,37 @@ SELECT ((-1) + timestamp '4714-11-24 00:00:00 BC'::sys.oratimestampltz);
 
 -- Huge, NaN, and infinite numeric day offsets must raise out-of-range
 SELECT (date '2020-01-01' + 1e20::number);
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT (date '2020-01-01' - 1e20::number);
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT (date '2020-01-01' + 'NaN'::number);
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT (date '2020-01-01' + 'Infinity'::number);
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT (date '2020-01-01' - 'Infinity'::number);
+\echo 'SQLSTATE:' :SQLSTATE
 
 -- Numeric day offsets at and beyond the float8 range must report the same
 -- timestamp out-of-range error (SQLSTATE 22008), not a float8 conversion error
 SELECT (date '2020-01-01' + 1e308::number);
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT (date '2020-01-01' - 1e308::number);
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT (date '2020-01-01' + 1e309::number);
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT (date '2020-01-01' - 1e309::number);
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT (date '2020-01-01' + 1e400::number);
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT (date '2020-01-01' - 1e400::number);
+\echo 'SQLSTATE:' :SQLSTATE
 -- Negative offsets in the reverse operand order
 SELECT ((-1e308)::number + date '2020-01-01');
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT ((-1e309)::number + date '2020-01-01');
+\echo 'SQLSTATE:' :SQLSTATE
 SELECT ((-1e400)::number + date '2020-01-01');
+\echo 'SQLSTATE:' :SQLSTATE
 -- NULL day offsets propagate NULL (the number operators are strict)
 SELECT (date '2020-01-01' + NULL::number) IS NULL AS null_add_is_null;
 SELECT (NULL::number + date '2020-01-01') IS NULL AS null_rev_add_is_null;
