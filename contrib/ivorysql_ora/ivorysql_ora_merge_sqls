@@ -6,6 +6,7 @@ src/sysview/sysview
 src/sysview/dual
 src/xml_functions/xml_functions
 src/builtin_packages/dbms_utility/dbms_utility
+src/builtin_functions/ora_ratio_to_report
 src/builtin_packages/dbms_lock/dbms_lock
 src/builtin_packages/utl_raw/utl_raw
 src/builtin_packages/utl_encode/utl_encode
