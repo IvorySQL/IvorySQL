@@ -43,8 +43,21 @@ SELECT stats_t_test_one(x, 0.1, 'DF') AS df_dec,
 FROM (VALUES (0.1::number), (0.1::number), (0.1::number), (0.1::number)) t(x);
 
 -- =========================================================================
--- 2. STATS_T_TEST_ONE accuracy, overloads, NULLs, and special values
+-- 2. STATS_T_TEST_ONE accuracy, return type, overloads, NULLs, and edge cases
 -- =========================================================================
+-- Oracle-compatible NUMBER return type without explicit SQL cast
+SELECT pg_typeof(stats_t_test_one(x)) = 'sys.number'::regtype AS one_is_num,
+       pg_typeof(stats_t_test_one(x, 0, 'DF')) = 'sys.number'::regtype AS one_df_is_num,
+       pg_typeof(stats_t_test_paired(x, y)) = 'sys.number'::regtype AS pair_is_num,
+       pg_typeof(stats_t_test_indep(g, x)) = 'sys.number'::regtype AS indep_is_num,
+       pg_typeof(stats_t_test_indepu(g, x)) = 'sys.number'::regtype AS indepu_is_num,
+       pg_typeof(stats_t_test_one(x)) AS one_type,
+       pg_typeof(stats_t_test_paired(x, y)) AS pair_type,
+       pg_typeof(stats_t_test_indep(g, x)) AS indep_type,
+       pg_typeof(stats_t_test_indepu(g, x)) AS indepu_type,
+       round(stats_t_test_one(x, 0, 'STATISTIC'), 6) AS one_t_no_cast
+FROM (VALUES ('A', 0, 1), ('A', 2, 2), ('B', 4, 3), ('B', 6, 5)) t(g, x, y);
+
 -- Exact Cauchy closed form (df = 1): x = {0, 2}, mean = 1, s = sqrt(2), se = 1
 -- Against mu0 = 0 -> t = 1, p2 = 0.5, p1 = 0.25
 -- Against mu0 = 2 -> t = -1, p2 = 0.5, p1 = 0.75 (upper tail)
@@ -107,6 +120,59 @@ SELECT stats_t_test_one(x::binary_double * 1e-200::binary_double,
                         1e200::binary_double, 'ONE_SIDED_SIG') AS p1_extreme
 FROM (VALUES (1), (2), (3)) t(x);
 
+-- Preserve small (sub-ULP) deviations from a large sample offset (2^52):
+-- {4503599627370496, 4503599627370497} with mu0 = 4503599627370496 has exact
+-- mean = 2^52 + 0.5, se = 0.5, statistic = 1 in both input orders and when
+-- combined from two 1-row partial states.
+SELECT stats_t_test_one(x, 4503599627370496::binary_double, 'STATISTIC') AS off_asc_t
+FROM (VALUES (4503599627370496::binary_double), (4503599627370497::binary_double)) t(x);
+
+SELECT stats_t_test_one(x, 4503599627370496::binary_double, 'STATISTIC') AS off_desc_t
+FROM (VALUES (4503599627370497::binary_double), (4503599627370496::binary_double)) t(x);
+
+CREATE TABLE ora_ttest_off_part (
+    part_id int,
+    x binary_double
+) PARTITION BY RANGE (part_id);
+CREATE TABLE ora_ttest_off_part_p1 PARTITION OF ora_ttest_off_part FOR VALUES FROM (1) TO (2);
+CREATE TABLE ora_ttest_off_part_p2 PARTITION OF ora_ttest_off_part FOR VALUES FROM (2) TO (3);
+INSERT INTO ora_ttest_off_part VALUES (1, 4503599627370496::binary_double);
+INSERT INTO ora_ttest_off_part SELECT 1, NULL::binary_double FROM generate_series(1, 50);
+INSERT INTO ora_ttest_off_part VALUES (2, 4503599627370497::binary_double);
+INSERT INTO ora_ttest_off_part SELECT 2, NULL::binary_double FROM generate_series(1, 50);
+ANALYZE ora_ttest_off_part;
+
+SET enable_partitionwise_aggregate = on;
+SET max_parallel_workers_per_gather = 0;
+
+EXPLAIN (COSTS OFF)
+SELECT stats_t_test_one(x, 4503599627370496::binary_double, 'STATISTIC')
+FROM ora_ttest_off_part;
+
+SELECT stats_t_test_one(x, 4503599627370496::binary_double, 'STATISTIC') AS off_part_asc_t
+FROM ora_ttest_off_part;
+
+TRUNCATE ora_ttest_off_part;
+INSERT INTO ora_ttest_off_part VALUES (1, 4503599627370497::binary_double);
+INSERT INTO ora_ttest_off_part SELECT 1, NULL::binary_double FROM generate_series(1, 50);
+INSERT INTO ora_ttest_off_part VALUES (2, 4503599627370496::binary_double);
+INSERT INTO ora_ttest_off_part SELECT 2, NULL::binary_double FROM generate_series(1, 50);
+ANALYZE ora_ttest_off_part;
+
+SELECT stats_t_test_one(x, 4503599627370496::binary_double, 'STATISTIC') AS off_part_desc_t
+FROM ora_ttest_off_part;
+
+RESET enable_partitionwise_aggregate;
+RESET max_parallel_workers_per_gather;
+DROP TABLE ora_ttest_off_part;
+
+-- df = 2 far tail: {-1, 0, 1} with mu0 = -1e151 gives t ~= 1.732e151 and
+-- representable two-sided probability ~= 3.333333e-303 (must not flush to 0)
+SELECT stats_t_test_one(x, -1e151::binary_double, 'TWO_SIDED_SIG') > 0 AS df2_tail_pos,
+       round(stats_t_test_one(x, -1e151::binary_double, 'TWO_SIDED_SIG') * 1e303::number, 6) AS df2_p2_e303,
+       round(stats_t_test_one(x, -1e151::binary_double, 'ONE_SIDED_SIG') * 1e303::number, 6) AS df2_p1_e303
+FROM (VALUES (-1::binary_double), (0::binary_double), (1::binary_double)) t(x);
+
 -- Tiny |t| where x = df / (df + t^2) rounds to 1.0 in float8 (r^2 < DBL_EPSILON/2):
 -- x = {-1, 1, -1, 1} has mean = 0, df = 3, se = 1/sqrt(3); mu0 = -1e-8/sqrt(3)
 -- gives t = 1e-8, r^2 = 3.33e-17, exact 1 - p2 = (4 / (pi * sqrt(3))) * 1e-8 = 7.351052e-9.
@@ -131,6 +197,8 @@ SELECT stats_t_test_paired(x, y, 'DF') AS df,
        round(stats_t_test_paired(y, x, 'STATISTIC')::numeric, 6) AS t_yx,
        round(stats_t_test_paired(x, y)::numeric, 6) AS p2_default,
        round(stats_t_test_paired(x, y, 'TWO_SIDED_SIG')::numeric, 6) AS p2_xy,
+       round(stats_t_test_paired(x, y, 'ONE_SIDED_SIG'), 6) AS p1_xy,
+       round(stats_t_test_paired(y, x, 'ONE_SIDED_SIG'), 6) AS p1_yx,
        round((stats_t_test_paired(x, y, 'ONE_SIDED_SIG') +
               stats_t_test_paired(y, x, 'ONE_SIDED_SIG'))::numeric, 6) AS p1_sum_one
 FROM (VALUES
@@ -141,6 +209,19 @@ FROM (VALUES
     (18, 12),
     (NULL, 5),
     (5, NULL)
+) t(x, y);
+
+-- Paired large sample offset preservation (both orders)
+SELECT stats_t_test_paired(x, y, 'STATISTIC') AS pair_off_asc_t
+FROM (VALUES
+    (4503599627370496::binary_double, 4503599627370496::binary_double),
+    (4503599627370497::binary_double, 4503599627370496::binary_double)
+) t(x, y);
+
+SELECT stats_t_test_paired(x, y, 'STATISTIC') AS pair_off_desc_t
+FROM (VALUES
+    (4503599627370497::binary_double, 4503599627370496::binary_double),
+    (4503599627370496::binary_double, 4503599627370496::binary_double)
 ) t(x, y);
 
 -- Paired difference overflow safety: x = 1e308, y = -1e308
@@ -253,6 +334,43 @@ SELECT round(stats_t_test_indep(grp, val, 'STATISTIC', 'B')::numeric, 6) =
        round(stats_t_test_indepu(grp, val::binary_double * 1e-150::binary_double, 'STATISTIC', 'B')::numeric, 6) AS u_lo_t_eq
 FROM ora_ttest_samples;
 
+-- Zero group vs subnormal nonzero group: A = {0, 0}, B = {0, 2^-1074}, high = 'B'
+-- Nonzero mean must not be scaled down to the zero group's exponent; both return 1.
+WITH sub AS (
+    SELECT 'A'::varchar2(4) AS g, 0::binary_double AS x
+    UNION ALL SELECT 'A', 0::binary_double
+    UNION ALL SELECT 'B', 0::binary_double
+    UNION ALL SELECT 'B', power(2.0::binary_double, -1074.0::binary_double)::binary_double
+)
+SELECT stats_t_test_indep(g, x, 'STATISTIC', 'B') AS sub_indep_t,
+       stats_t_test_indepu(g, x, 'STATISTIC', 'B') AS sub_indepu_t
+FROM sub;
+
+WITH sub_rev AS (
+    SELECT 'A'::varchar2(4) AS g, 0::binary_double AS x
+    UNION ALL SELECT 'A', 0::binary_double
+    UNION ALL SELECT 'B', power(2.0::binary_double, -1074.0::binary_double)::binary_double
+    UNION ALL SELECT 'B', 0::binary_double
+)
+SELECT stats_t_test_indep(g, x, 'STATISTIC', 'B') AS sub_rev_indep_t,
+       stats_t_test_indepu(g, x, 'STATISTIC', 'B') AS sub_rev_indepu_t
+FROM sub_rev;
+
+-- Large sample offset preservation for INDEP and INDEPU (both input orders)
+SELECT stats_t_test_indep(g, x, 'STATISTIC', 'B') AS indep_off_asc_t,
+       stats_t_test_indepu(g, x, 'STATISTIC', 'B') AS indepu_off_asc_t
+FROM (VALUES
+    ('A', 4503599627370496::binary_double), ('A', 4503599627370496::binary_double),
+    ('B', 4503599627370496::binary_double), ('B', 4503599627370497::binary_double)
+) t(g, x);
+
+SELECT stats_t_test_indep(g, x, 'STATISTIC', 'B') AS indep_off_desc_t,
+       stats_t_test_indepu(g, x, 'STATISTIC', 'B') AS indepu_off_desc_t
+FROM (VALUES
+    ('A', 4503599627370496::binary_double), ('A', 4503599627370496::binary_double),
+    ('B', 4503599627370497::binary_double), ('B', 4503599627370496::binary_double)
+) t(g, x);
+
 -- =========================================================================
 -- 5. Oracle datatype coercion, GROUP BY, FILTER, and window OVER()
 -- =========================================================================
@@ -306,9 +424,19 @@ SELECT stats_t_test_one(x, x, 'STATISTIC') FROM (VALUES (1), (2), (3)) t(x);
 SELECT stats_t_test_one(x, 0, opt) FROM (VALUES (1, 'STATISTIC'), (2, 'DF')) t(x, opt);
 SELECT stats_t_test_indep(g, x, 'STATISTIC', g) FROM (VALUES ('A', 1), ('A', 2), ('B', 3), ('B', 4)) t(g, x);
 
--- More than two distinct non-NULL groups rejected
+-- More than two distinct non-NULL groups rejected (even when measurement is NULL)
 SELECT stats_t_test_indep(g, x) FROM (VALUES ('A', 1), ('B', 2), ('C', 3)) t(g, x);
 SELECT stats_t_test_indepu(g, x) FROM (VALUES ('A', 1), ('B', 2), ('C', 3)) t(g, x);
+SELECT stats_t_test_indep(g, x, 'DF')
+FROM (VALUES ('A', 10), ('A', 12), ('B', 20), ('B', 22), ('C', NULL)) t(g, x);
+SELECT stats_t_test_indepu(g, x, 'DF')
+FROM (VALUES ('A', 10), ('A', 12), ('B', 20), ('B', 22), ('C', NULL)) t(g, x);
+SELECT stats_t_test_indep(g, x, 'STATISTIC', 'A')
+FROM (VALUES ('C', NULL), ('A', 10), ('A', 12), ('B', 20), ('B', 22)) t(g, x);
+-- Two distinct non-NULL groups with NULL measurements preserve exact sample counts
+SELECT stats_t_test_indep(g, x, 'DF') AS two_grp_null_df_p,
+       stats_t_test_indepu(g, x, 'DF') AS two_grp_null_df_u
+FROM (VALUES ('A', NULL), ('A', 10), ('A', 12), ('B', NULL), ('B', 20), ('B', 22)) t(g, x);
 
 -- =========================================================================
 -- 7. Large DF (Stirling path) and PARALLEL SAFE sequential vs parallel parity
@@ -327,6 +455,7 @@ SELECT g % 4,
        (g % 97)::number + CASE WHEN (g / 4) % 2 = 0 THEN 5.5 ELSE 0.0 END,
        (g % 89)::number
 FROM generate_series(1, 5000) g;
+ANALYZE ora_ttest_par;
 
 -- Sequential baseline
 SET max_parallel_workers_per_gather = 0;
@@ -355,10 +484,41 @@ FROM ora_ttest_par
 GROUP BY dept;
 
 -- Force parallel aggregate plans (exercises COMBINEFUNC / SERIALFUNC / DESERIALFUNC)
+-- Disabling leader participation ensures partial states are produced by workers.
 SET max_parallel_workers_per_gather = 2;
 SET parallel_setup_cost = 0;
 SET parallel_tuple_cost = 0;
 SET min_parallel_table_scan_size = 0;
+SET parallel_leader_participation = off;
+
+-- Verify the planner uses Partial + Finalize Aggregate over Gather
+EXPLAIN (COSTS OFF)
+SELECT stats_t_test_one(x, 50, 'DF') AS one_df,
+       round(stats_t_test_one(x, 50, 'STATISTIC')::numeric, 8) AS one_t,
+       round(stats_t_test_one(x, 50, 'TWO_SIDED_SIG')::numeric, 8) AS one_p2,
+       round(stats_t_test_one(x, 50, 'ONE_SIDED_SIG')::numeric, 8) AS one_p1,
+       round(stats_t_test_paired(x, y, 'STATISTIC')::numeric, 8) AS pair_t,
+       round(stats_t_test_paired(x, y, 'TWO_SIDED_SIG')::numeric, 8) AS pair_p2,
+       round(stats_t_test_indep(grp, x, 'STATISTIC', 'HIGH')::numeric, 8) AS ind_t,
+       round(stats_t_test_indep(grp, x, 'TWO_SIDED_SIG')::numeric, 8) AS ind_p2,
+       round(stats_t_test_indepu(grp_num, x, 'DF')::numeric, 8) AS indu_df,
+       round(stats_t_test_indepu(grp_num, x, 'STATISTIC', 20)::numeric, 8) AS indu_t,
+       round(stats_t_test_indepu(grp_num, x, 'ONE_SIDED_SIG', 20)::numeric, 8) AS indu_p1
+FROM ora_ttest_par;
+
+EXPLAIN (COSTS OFF)
+SELECT dept,
+       round(stats_t_test_one(x, 50, 'STATISTIC')::numeric, 8) AS one_t,
+       round(stats_t_test_paired(x, y, 'TWO_SIDED_SIG')::numeric, 8) AS pair_p2,
+       round(stats_t_test_indep(grp, x, 'STATISTIC', 'HIGH')::numeric, 8) AS ind_t,
+       round(stats_t_test_indepu(grp, x, 'TWO_SIDED_SIG')::numeric, 8) AS indu_p2
+FROM ora_ttest_par
+GROUP BY dept;
+
+SELECT pg_stat_force_next_flush();
+SELECT parallel_workers_launched AS par_workers_before
+FROM pg_stat_database
+WHERE datname = current_database() \gset
 
 CREATE TEMP TABLE ora_ttest_par_all AS
 SELECT stats_t_test_one(x, 50, 'DF') AS one_df,
@@ -382,6 +542,12 @@ SELECT dept,
        round(stats_t_test_indepu(grp, x, 'TWO_SIDED_SIG')::numeric, 8) AS indu_p2
 FROM ora_ttest_par
 GROUP BY dept;
+
+-- Confirm parallel workers actually launched and supplied partial states
+SELECT pg_stat_force_next_flush();
+SELECT parallel_workers_launched > :par_workers_before AS par_workers_used
+FROM pg_stat_database
+WHERE datname = current_database();
 
 SELECT s.one_df = p.one_df AS one_df_eq,
        s.one_t = p.one_t AS one_t_eq,
@@ -451,11 +617,10 @@ FROM ora_ttest_dt_seq s, ora_ttest_dt_par p;
 RESET NLS_DATE_FORMAT;
 DROP TABLE ora_ttest_par_date;
 
--- Forced parallel test: NaN and Infinity rows must propagate through
--- ttest_moments_combine even when a partial worker state has n = 0.
--- Leading block of 400 NaN/Infinity rows ensures an early worker sees only
--- non-finite rows (n = 0, has_nan/has_inf = true) before combining with
--- finite workers.
+-- Parallel execution with mixed NaN/Infinity and finite rows must return NULL.
+-- Because parallel scans assign blocks dynamically across workers, deterministic
+-- zero-count flag-only combine coverage (both operand orders) is verified below
+-- using partitionwise partial aggregation.
 CREATE TABLE ora_ttest_par_nan (
     grp varchar2(4),
     x binary_double,
@@ -499,10 +664,121 @@ FROM ora_ttest_par_inf;
 DROP TABLE ora_ttest_par_nan;
 DROP TABLE ora_ttest_par_inf;
 
+RESET parallel_leader_participation;
 RESET max_parallel_workers_per_gather;
 RESET parallel_setup_cost;
 RESET parallel_tuple_cost;
 RESET min_parallel_table_scan_size;
+
+-- Deterministic zero-count non-finite combine coverage (both operand orders):
+-- Partitionwise partial aggregation runs Partial Aggregate independently on
+-- p1 and p2 in strict partition order and feeds both partial states into
+-- COMBINEFUNC (no worker-scheduling dependence):
+--   p1 = nonfinite only (n = 0, flag = true), p2 = finite (n > 0) -> dst->n == 0
+--   p1 = finite (n > 0), p2 = nonfinite only (n = 0, flag = true) -> src->n == 0
+CREATE TABLE ora_ttest_pw_nonfin (
+    part_id int,
+    grp varchar2(4),
+    x binary_double,
+    y binary_double
+) PARTITION BY RANGE (part_id);
+CREATE TABLE ora_ttest_pw_nonfin_p1 PARTITION OF ora_ttest_pw_nonfin FOR VALUES FROM (1) TO (2);
+CREATE TABLE ora_ttest_pw_nonfin_p2 PARTITION OF ora_ttest_pw_nonfin FOR VALUES FROM (2) TO (3);
+
+SET enable_partitionwise_aggregate = on;
+SET max_parallel_workers_per_gather = 0;
+
+-- Control: both partitions finite -> all four aggregates return non-NULL
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 1, CASE WHEN g % 2 = 0 THEN 'A' ELSE 'B' END,
+       (g % 17)::binary_double + 1.0, (g % 13)::binary_double
+FROM generate_series(1, 50) g;
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 2, CASE WHEN g % 2 = 0 THEN 'A' ELSE 'B' END,
+       (g % 19)::binary_double + 2.0, (g % 11)::binary_double
+FROM generate_series(1, 50) g;
+ANALYZE ora_ttest_pw_nonfin;
+
+EXPLAIN (COSTS OFF)
+SELECT stats_t_test_one(x, 0, 'STATISTIC') IS NULL AS pw_one,
+       stats_t_test_paired(x, y, 'STATISTIC') IS NULL AS pw_pair,
+       stats_t_test_indep(grp, x, 'STATISTIC', 'A') IS NULL AS pw_indep,
+       stats_t_test_indepu(grp, x, 'STATISTIC', 'A') IS NULL AS pw_indepu
+FROM ora_ttest_pw_nonfin;
+
+SELECT stats_t_test_one(x, 0, 'STATISTIC') IS NOT NULL AS fin_one,
+       stats_t_test_paired(x, y, 'STATISTIC') IS NOT NULL AS fin_pair,
+       stats_t_test_indep(grp, x, 'STATISTIC', 'A') IS NOT NULL AS fin_indep,
+       stats_t_test_indepu(grp, x, 'STATISTIC', 'A') IS NOT NULL AS fin_indepu
+FROM ora_ttest_pw_nonfin;
+
+-- Order 1 (NaN -> dst->n == 0): p1 has only NaN, p2 has only finite rows
+TRUNCATE ora_ttest_pw_nonfin;
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 1, 'A', 'NaN'::binary_double, 1.0 FROM generate_series(1, 50) g;
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 2, CASE WHEN g % 2 = 0 THEN 'A' ELSE 'B' END,
+       (g % 19)::binary_double + 2.0, (g % 11)::binary_double
+FROM generate_series(1, 50) g;
+ANALYZE ora_ttest_pw_nonfin;
+
+SELECT stats_t_test_one(x, 0, 'STATISTIC') IS NULL AS nan_dst0_one,
+       stats_t_test_paired(x, y, 'STATISTIC') IS NULL AS nan_dst0_pair,
+       stats_t_test_indep(grp, x, 'STATISTIC', 'A') IS NULL AS nan_dst0_indep,
+       stats_t_test_indepu(grp, x, 'STATISTIC', 'A') IS NULL AS nan_dst0_indepu
+FROM ora_ttest_pw_nonfin;
+
+-- Order 2 (NaN -> src->n == 0): p1 has only finite rows, p2 has only NaN
+TRUNCATE ora_ttest_pw_nonfin;
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 1, CASE WHEN g % 2 = 0 THEN 'A' ELSE 'B' END,
+       (g % 19)::binary_double + 2.0, (g % 11)::binary_double
+FROM generate_series(1, 50) g;
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 2, 'A', 'NaN'::binary_double, 1.0 FROM generate_series(1, 50) g;
+ANALYZE ora_ttest_pw_nonfin;
+
+SELECT stats_t_test_one(x, 0, 'STATISTIC') IS NULL AS nan_src0_one,
+       stats_t_test_paired(x, y, 'STATISTIC') IS NULL AS nan_src0_pair,
+       stats_t_test_indep(grp, x, 'STATISTIC', 'A') IS NULL AS nan_src0_indep,
+       stats_t_test_indepu(grp, x, 'STATISTIC', 'A') IS NULL AS nan_src0_indepu
+FROM ora_ttest_pw_nonfin;
+
+-- Order 1 (Infinity -> dst->n == 0): p1 has only Infinity, p2 has only finite rows
+TRUNCATE ora_ttest_pw_nonfin;
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 1, 'A', 'Infinity'::binary_double, 1.0 FROM generate_series(1, 50) g;
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 2, CASE WHEN g % 2 = 0 THEN 'A' ELSE 'B' END,
+       (g % 19)::binary_double + 2.0, (g % 11)::binary_double
+FROM generate_series(1, 50) g;
+ANALYZE ora_ttest_pw_nonfin;
+
+SELECT stats_t_test_one(x, 0, 'STATISTIC') IS NULL AS inf_dst0_one,
+       stats_t_test_paired(x, y, 'STATISTIC') IS NULL AS inf_dst0_pair,
+       stats_t_test_indep(grp, x, 'STATISTIC', 'A') IS NULL AS inf_dst0_indep,
+       stats_t_test_indepu(grp, x, 'STATISTIC', 'A') IS NULL AS inf_dst0_indepu
+FROM ora_ttest_pw_nonfin;
+
+-- Order 2 (Infinity -> src->n == 0): p1 has only finite rows, p2 has only Infinity
+TRUNCATE ora_ttest_pw_nonfin;
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 1, CASE WHEN g % 2 = 0 THEN 'A' ELSE 'B' END,
+       (g % 19)::binary_double + 2.0, (g % 11)::binary_double
+FROM generate_series(1, 50) g;
+INSERT INTO ora_ttest_pw_nonfin
+SELECT 2, 'A', 'Infinity'::binary_double, 1.0 FROM generate_series(1, 50) g;
+ANALYZE ora_ttest_pw_nonfin;
+
+SELECT stats_t_test_one(x, 0, 'STATISTIC') IS NULL AS inf_src0_one,
+       stats_t_test_paired(x, y, 'STATISTIC') IS NULL AS inf_src0_pair,
+       stats_t_test_indep(grp, x, 'STATISTIC', 'A') IS NULL AS inf_src0_indep,
+       stats_t_test_indepu(grp, x, 'STATISTIC', 'A') IS NULL AS inf_src0_indepu
+FROM ora_ttest_pw_nonfin;
+
+RESET enable_partitionwise_aggregate;
+RESET max_parallel_workers_per_gather;
+DROP TABLE ora_ttest_pw_nonfin;
 
 DROP TABLE ora_ttest_par;
 DROP TABLE ora_ttest_samples;

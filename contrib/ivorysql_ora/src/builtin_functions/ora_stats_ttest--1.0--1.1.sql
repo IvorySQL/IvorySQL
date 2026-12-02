@@ -71,7 +71,7 @@ IMMUTABLE
 PARALLEL SAFE;
 
 CREATE FUNCTION sys.ora_stats_ttest_one_finalfn(internal)
-RETURNS float8
+RETURNS sys.number
 AS 'MODULE_PATHNAME', 'ora_stats_ttest_one_finalfn'
 LANGUAGE C
 IMMUTABLE
@@ -123,14 +123,14 @@ IMMUTABLE
 PARALLEL SAFE;
 
 CREATE FUNCTION sys.ora_stats_ttest_indep_finalfn(internal)
-RETURNS float8
+RETURNS sys.number
 AS 'MODULE_PATHNAME', 'ora_stats_ttest_indep_finalfn'
 LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
 CREATE FUNCTION sys.ora_stats_ttest_indepu_finalfn(internal)
-RETURNS float8
+RETURNS sys.number
 AS 'MODULE_PATHNAME', 'ora_stats_ttest_indepu_finalfn'
 LANGUAGE C
 IMMUTABLE
