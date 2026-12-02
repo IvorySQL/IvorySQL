@@ -1,0 +1,649 @@
+--
+-- Oracle-compatible STATS_T_TEST_ONE, STATS_T_TEST_PAIRED,
+-- STATS_T_TEST_INDEP, and STATS_T_TEST_INDEPU statistical aggregates
+--
+-- =========================================================================
+-- 1. Empty sets, all-NULL, insufficient rows, and zero variance
+-- =========================================================================
+SELECT stats_t_test_one(x),
+       stats_t_test_one(x, 10),
+       stats_t_test_one(x, 10, 'STATISTIC'),
+       stats_t_test_one(x, 10, 'DF'),
+       stats_t_test_paired(x, x),
+       stats_t_test_indep(g, x),
+       stats_t_test_indepu(g, x)
+FROM (SELECT NULL::varchar2(4) AS g, NULL::number AS x WHERE false) t;
+ stats_t_test_one | stats_t_test_one | stats_t_test_one | stats_t_test_one | stats_t_test_paired | stats_t_test_indep | stats_t_test_indepu 
+------------------+------------------+------------------+------------------+---------------------+--------------------+---------------------
+                  |                  |                  |                  |                     |                    |                    
+(1 row)
+
+SELECT stats_t_test_one(x),
+       stats_t_test_paired(x, y),
+       stats_t_test_indep(g, x),
+       stats_t_test_indepu(g, x)
+FROM (VALUES (NULL::varchar2(4), NULL::number, NULL::number),
+             (NULL::varchar2(4), NULL::number, NULL::number)) t(g, x, y);
+ stats_t_test_one | stats_t_test_paired | stats_t_test_indep | stats_t_test_indepu 
+------------------+---------------------+--------------------+---------------------
+                  |                     |                    |                    
+(1 row)
+
+-- Single observation (n = 1): all return NULL
+SELECT stats_t_test_one(x, 0, 'DF') AS one_df,
+       stats_t_test_one(x, 0, 'STATISTIC') AS one_t,
+       stats_t_test_paired(x, y, 'DF') AS pair_df,
+       stats_t_test_paired(x, y, 'TWO_SIDED_SIG') AS pair_p2
+FROM (VALUES (42, 10), (NULL, 20), (NULL, NULL)) t(x, y);
+ one_df | one_t | pair_df | pair_p2 
+--------+-------+---------+---------
+        |       |         |        
+(1 row)
+
+-- Zero variance (constant values including non-binary-exact 0.1):
+-- DF is n - 1, STATISTIC / ONE_SIDED_SIG / TWO_SIDED_SIG return NULL
+SELECT stats_t_test_one(x, 5, 'DF') AS df_const,
+       stats_t_test_one(x, 5, 'STATISTIC') IS NULL AS t_null,
+       stats_t_test_one(x, 5, 'ONE_SIDED_SIG') IS NULL AS p1_null,
+       stats_t_test_one(x, 5, 'TWO_SIDED_SIG') IS NULL AS p2_null
+FROM (VALUES (5), (5), (5), (5)) t(x);
+ df_const | t_null | p1_null | p2_null 
+----------+--------+---------+---------
+        3 | t      | t       | t
+(1 row)
+
+SELECT stats_t_test_one(x, 0.1, 'DF') AS df_dec,
+       stats_t_test_one(x, 0.1, 'STATISTIC') IS NULL AS t_null,
+       stats_t_test_one(x, 0.2, 'STATISTIC') IS NULL AS t_diff_null
+FROM (VALUES (0.1::number), (0.1::number), (0.1::number), (0.1::number)) t(x);
+ df_dec | t_null | t_diff_null 
+--------+--------+-------------
+      3 | t      | t
+(1 row)
+
+-- =========================================================================
+-- 2. STATS_T_TEST_ONE accuracy, overloads, NULLs, and special values
+-- =========================================================================
+-- Exact Cauchy closed form (df = 1): x = {0, 2}, mean = 1, s = sqrt(2), se = 1
+-- Against mu0 = 0 -> t = 1, p2 = 0.5, p1 = 0.25
+-- Against mu0 = 2 -> t = -1, p2 = 0.5, p1 = 0.75 (upper tail)
+SELECT stats_t_test_one(x, 0, 'DF') AS df,
+       round(stats_t_test_one(x, 0, 'STATISTIC')::numeric, 6) AS t_pos,
+       round(stats_t_test_one(x)::numeric, 6) AS p2_default,
+       round(stats_t_test_one(x, 0)::numeric, 6) AS p2_2arg,
+       round(stats_t_test_one(x, 0, 'TWO_SIDED_SIG')::numeric, 6) AS p2_pos,
+       round(stats_t_test_one(x, 0, 'ONE_SIDED_SIG')::numeric, 6) AS p1_pos,
+       round(stats_t_test_one(x, 2, 'STATISTIC')::numeric, 6) AS t_neg,
+       round(stats_t_test_one(x, 2, 'TWO_SIDED_SIG')::numeric, 6) AS p2_neg,
+       round(stats_t_test_one(x, 2, 'ONE_SIDED_SIG')::numeric, 6) AS p1_neg
+FROM (VALUES (0), (2), (NULL)) t(x);
+ df |  t_pos   | p2_default | p2_2arg  |  p2_pos  |  p1_pos  |   t_neg   |  p2_neg  |  p1_neg  
+----+----------+------------+----------+----------+----------+-----------+----------+----------
+  1 | 1.000000 |   0.500000 | 0.500000 | 0.500000 | 0.250000 | -1.000000 | 0.500000 | 0.750000
+(1 row)
+
+-- Exact df = 2 closed form and t = 0 symmetry (p2 = 1, p1 = 0.5)
+SELECT stats_t_test_one(x, 2, 'DF') AS df2,
+       round(stats_t_test_one(x, 2, 'STATISTIC')::numeric, 6) AS t_zero,
+       round(stats_t_test_one(x, 2, 'TWO_SIDED_SIG')::numeric, 6) AS p2_zero,
+       round(stats_t_test_one(x, 2, 'ONE_SIDED_SIG')::numeric, 6) AS p1_zero,
+       round(stats_t_test_one(x, 0, 'STATISTIC')::numeric, 6) AS t_df2,
+       round(stats_t_test_one(x, 0, 'TWO_SIDED_SIG')::numeric, 6) AS p2_df2
+FROM (VALUES (1), (2), (3)) t(x);
+ df2 |  t_zero  | p2_zero  | p1_zero  |  t_df2   |  p2_df2  
+-----+----------+----------+----------+----------+----------
+   2 | 0.000000 | 1.000000 | 0.500000 | 3.464102 | 0.074180
+(1 row)
+
+-- General df = 4: x = {10, 12, 14, 16, 18}, mu0 = 10 -> t = 2*sqrt(2) = 2.828427
+SELECT stats_t_test_one(x, 10, 'DF') AS df4,
+       round(stats_t_test_one(x, 10, 'STATISTIC')::numeric, 6) AS t_stat,
+       round(stats_t_test_one(x, 10, 'TWO_SIDED_SIG')::numeric, 6) AS p2,
+       round(stats_t_test_one(x, 10, 'ONE_SIDED_SIG')::numeric, 6) AS p1
+FROM (VALUES (10), (12), (14), (16), (18)) t(x);
+ df4 |  t_stat  |    p2    |    p1    
+-----+----------+----------+----------
+   4 | 2.828427 | 0.047421 | 0.023710
+(1 row)
+
+-- NULL expr2 and NaN/Infinity inputs return NULL
+SELECT stats_t_test_one(x, NULL::number) IS NULL AS null_mu0,
+       stats_t_test_one(x, 'NaN'::binary_double) IS NULL AS nan_mu0,
+       stats_t_test_one(x, 'Infinity'::binary_double) IS NULL AS inf_mu0
+FROM (VALUES (1), (2), (3)) t(x);
+ null_mu0 | nan_mu0 | inf_mu0 
+----------+---------+---------
+ t        | t       | t
+(1 row)
+
+SELECT stats_t_test_one(x, 0, 'STATISTIC') IS NULL AS nan_x,
+       stats_t_test_one(y, 0, 'STATISTIC') IS NULL AS inf_x
+FROM (VALUES (1::binary_double, 1::binary_double),
+             (2::binary_double, 2::binary_double),
+             ('NaN'::binary_double, 'Infinity'::binary_double)) t(x, y);
+ nan_x | inf_x 
+-------+-------
+ t     | t
+(1 row)
+
+-- Numerical stability: large offset, extreme magnitudes (1e200, 1e-200)
+SELECT round(stats_t_test_one(x, 10, 'STATISTIC')::numeric, 6) =
+       round(stats_t_test_one(x + 1000000000, 1000000010, 'STATISTIC')::numeric, 6) AS shift_t_eq,
+       round(stats_t_test_one(x, 10, 'TWO_SIDED_SIG')::numeric, 6) =
+       round(stats_t_test_one(x + 1000000000, 1000000010, 'TWO_SIDED_SIG')::numeric, 6) AS shift_p_eq,
+       round(stats_t_test_one(x, 10, 'STATISTIC')::numeric, 6) =
+       round(stats_t_test_one(x::binary_double * 1e200::binary_double,
+                              10e200::binary_double, 'STATISTIC')::numeric, 6) AS scale_hi_eq,
+       round(stats_t_test_one(x, 10, 'STATISTIC')::numeric, 6) =
+       round(stats_t_test_one(x::binary_double * 1e-200::binary_double,
+                              10e-200::binary_double, 'STATISTIC')::numeric, 6) AS scale_lo_eq
+FROM (VALUES (10), (12), (14), (16), (18)) t(x);
+ shift_t_eq | shift_p_eq | scale_hi_eq | scale_lo_eq 
+------------+------------+-------------+-------------
+ t          | t          | t           | t
+(1 row)
+
+-- Extreme scale separation between sample (~1e-200) and mu0 (~1e200)
+SELECT stats_t_test_one(x::binary_double * 1e-200::binary_double,
+                        1e200::binary_double, 'TWO_SIDED_SIG') AS p2_extreme,
+       stats_t_test_one(x::binary_double * 1e-200::binary_double,
+                        1e200::binary_double, 'ONE_SIDED_SIG') AS p1_extreme
+FROM (VALUES (1), (2), (3)) t(x);
+ p2_extreme | p1_extreme 
+------------+------------
+          0 |          1
+(1 row)
+
+-- Tiny |t| where x = df / (df + t^2) rounds to 1.0 in float8 (r^2 < DBL_EPSILON/2):
+-- x = {-1, 1, -1, 1} has mean = 0, df = 3, se = 1/sqrt(3); mu0 = -1e-8/sqrt(3)
+-- gives t = 1e-8, r^2 = 3.33e-17, exact 1 - p2 = (4 / (pi * sqrt(3))) * 1e-8 = 7.351052e-9.
+SELECT round(((1.0 - stats_t_test_one(x, -1.0e-8 / sqrt(3.0), 'TWO_SIDED_SIG')) * 1.0e9)::numeric, 6) AS tiny_t_1mp2_e9
+FROM (VALUES (-1::binary_double), (1::binary_double), (-1::binary_double), (1::binary_double)) t(x);
+ tiny_t_1mp2_e9 
+----------------
+       7.351052
+(1 row)
+
+-- Large DF (>= 1e5, Hill Algorithm 395 path) with tiny |t| = 1e-3 and moderate |t| = 1.96
+SELECT stats_t_test_one(x, -1.0e-3 / sqrt(100001.0), 'DF') AS big_df,
+       round(stats_t_test_one(x, -1.0e-3 / sqrt(100001.0), 'STATISTIC')::numeric, 6) AS big_t_small,
+       round(stats_t_test_one(x, -1.0e-3 / sqrt(100001.0), 'TWO_SIDED_SIG')::numeric, 9) AS big_p2_small,
+       round(stats_t_test_one(x, -1.96 / sqrt(100001.0), 'TWO_SIDED_SIG')::numeric, 9) AS big_p2_196
+FROM (
+    SELECT CASE WHEN g % 2 = 0 THEN 1.0::binary_double ELSE -1.0::binary_double END AS x
+    FROM generate_series(1, 100002) g
+) t;
+ big_df | big_t_small | big_p2_small | big_p2_196  
+--------+-------------+--------------+-------------
+ 100001 |    0.001000 |  0.999202118 | 0.049998563
+(1 row)
+
+-- =========================================================================
+-- 3. STATS_T_TEST_PAIRED accuracy, NULL pair filtering, and symmetry
+-- =========================================================================
+SELECT stats_t_test_paired(x, y, 'DF') AS df,
+       round(stats_t_test_paired(x, y, 'STATISTIC')::numeric, 6) AS t_xy,
+       round(stats_t_test_paired(y, x, 'STATISTIC')::numeric, 6) AS t_yx,
+       round(stats_t_test_paired(x, y)::numeric, 6) AS p2_default,
+       round(stats_t_test_paired(x, y, 'TWO_SIDED_SIG')::numeric, 6) AS p2_xy,
+       round((stats_t_test_paired(x, y, 'ONE_SIDED_SIG') +
+              stats_t_test_paired(y, x, 'ONE_SIDED_SIG'))::numeric, 6) AS p1_sum_one
+FROM (VALUES
+    (10, 8),
+    (12, 9),
+    (14, 15),
+    (16, 10),
+    (18, 12),
+    (NULL, 5),
+    (5, NULL)
+) t(x, y);
+ df |   t_xy   |   t_yx    | p2_default |  p2_xy   | p1_sum_one 
+----+----------+-----------+------------+----------+------------
+  4 | 2.425914 | -2.425914 |   0.072299 | 0.072299 |   1.000000
+(1 row)
+
+-- Paired difference overflow safety: x = 1e308, y = -1e308
+SELECT stats_t_test_paired(x, y, 'DF') AS df_big,
+       round(stats_t_test_paired(x, y, 'STATISTIC')::numeric, 6) AS t_big,
+       round(stats_t_test_paired(x, y, 'TWO_SIDED_SIG')::numeric, 6) AS p2_big
+FROM (VALUES
+    (1.0e308::binary_double, -1.0e308::binary_double),
+    (1.1e308::binary_double, -1.0e308::binary_double),
+    (1.2e308::binary_double, -1.0e308::binary_double),
+    (1.3e308::binary_double, -1.0e308::binary_double)
+) t(x, y);
+ df_big |   t_big   |  p2_big  
+--------+-----------+----------
+      3 | 33.307657 | 0.000059
+(1 row)
+
+-- =========================================================================
+-- 4. STATS_T_TEST_INDEP (pooled) & STATS_T_TEST_INDEPU (Welch unpooled)
+-- =========================================================================
+CREATE TEMP TABLE ora_ttest_samples (
+    grp varchar2(10),
+    val number
+);
+INSERT INTO ora_ttest_samples VALUES
+    ('A', 10), ('A', 12), ('A', 14), ('A', 16),
+    ('B', 20), ('B', 25), ('B', 30), ('B', 35), ('B', 40),
+    (NULL, 999), ('A', NULL), ('B', NULL);
+-- Pooled INDEP: default 2-arg, 3-arg, and 4-arg high-group orientation
+SELECT stats_t_test_indep(grp, val, 'DF') AS df_p,
+       round(stats_t_test_indep(grp, val)::numeric, 6) AS p2_def,
+       round(stats_t_test_indep(grp, val, 'TWO_SIDED_SIG')::numeric, 6) AS p2_p,
+       round(stats_t_test_indep(grp, val, 'STATISTIC')::numeric, 6) AS t_canon,
+       round(stats_t_test_indep(grp, val, 'STATISTIC', 'B')::numeric, 6) AS t_b,
+       round(stats_t_test_indep(grp, val, 'STATISTIC', 'A')::numeric, 6) AS t_a,
+       round(stats_t_test_indep(grp, val, 'ONE_SIDED_SIG', 'B')::numeric, 6) AS p1_b,
+       round(stats_t_test_indep(grp, val, 'ONE_SIDED_SIG', 'A')::numeric, 6) AS p1_a
+FROM ora_ttest_samples;
+ df_p |  p2_def  |   p2_p   | t_canon  |   t_b    |    t_a    |   p1_b   |   p1_a   
+------+----------+----------+----------+----------+-----------+----------+----------
+    7 | 0.004687 | 0.004687 | 4.080466 | 4.080466 | -4.080466 | 0.002343 | 0.997657
+(1 row)
+
+-- Unpooled Welch INDEPU: fractional Welch-Satterthwaite DF and orientation
+SELECT round(stats_t_test_indepu(grp, val, 'DF')::numeric, 6) AS df_u,
+       round(stats_t_test_indepu(grp, val)::numeric, 6) AS p2_def,
+       round(stats_t_test_indepu(grp, val, 'TWO_SIDED_SIG')::numeric, 6) AS p2_u,
+       round(stats_t_test_indepu(grp, val, 'STATISTIC')::numeric, 6) AS t_canon,
+       round(stats_t_test_indepu(grp, val, 'STATISTIC', 'B')::numeric, 6) AS t_b,
+       round(stats_t_test_indepu(grp, val, 'STATISTIC', 'A')::numeric, 6) AS t_a,
+       round(stats_t_test_indepu(grp, val, 'ONE_SIDED_SIG', 'B')::numeric, 6) AS p1_b,
+       round(stats_t_test_indepu(grp, val, 'ONE_SIDED_SIG', 'A')::numeric, 6) AS p1_a
+FROM ora_ttest_samples;
+   df_u   |  p2_def  |   p2_u   | t_canon  |   t_b    |    t_a    |   p1_b   |   p1_a   
+----------+----------+----------+----------+----------+-----------+----------+----------
+ 5.018813 | 0.006245 | 0.006245 | 4.516636 | 4.516636 | -4.516636 | 0.003123 | 0.996877
+(1 row)
+
+-- Polymorphic grouping types: CHAR(n) blank-padded equality, NUMBER + int4 expr3, INTEGER, DATE
+SELECT stats_t_test_indep(g, x, 'DF') AS char_df,
+       round(stats_t_test_indep(g, x, 'STATISTIC', 'A')::numeric, 6) AS char_t
+FROM (VALUES
+    ('A'::char(5), 10), ('A   '::char(5), 12), ('A '::char(5), 14),
+    ('B'::char(5), 20), ('B  '::char(5), 22), ('B    '::char(5), 24)
+) t(g, x);
+ char_df |  char_t   
+---------+-----------
+       4 | -6.123724
+(1 row)
+
+SELECT stats_t_test_indep(g, x, 'DF') AS num_df,
+       round(stats_t_test_indep(g, x, 'STATISTIC', 10)::numeric, 6) AS num_t,
+       round(stats_t_test_indepu(g, x, 'DF')::numeric, 6) AS num_df_u
+FROM (VALUES
+    (10::number, 100), (10.00::number, 110), (10.0::number, 120),
+    (20::number, 200), (20.00::number, 215), (20.0::number, 230)
+) t(g, x);
+ num_df |   num_t    | num_df_u 
+--------+------------+----------
+      4 | -10.088074 | 3.484536
+(1 row)
+
+SELECT stats_t_test_indep(g, x, 'DF') AS date_df,
+       round(stats_t_test_indep(g, x, 'STATISTIC', DATE '2026-01-01')::numeric, 6) AS date_t
+FROM (VALUES
+    (DATE '2026-01-01', 10), (DATE '2026-01-01', 14), (DATE '2026-01-01', 18),
+    (DATE '2026-01-02', 20), (DATE '2026-01-02', 24), (DATE '2026-01-02', 28)
+) t(g, x);
+ date_df |  date_t   
+---------+-----------
+       4 | -3.061862
+(1 row)
+
+-- Edge cases: n1 = 1 (valid for INDEP, NULL for INDEPU), single group, unmatched/NULL expr3
+SELECT stats_t_test_indep(g, x, 'DF') AS p_n1_df,
+       round(stats_t_test_indep(g, x, 'STATISTIC', 'A')::numeric, 6) AS p_n1_t,
+       stats_t_test_indepu(g, x, 'DF') IS NULL AS u_n1_null,
+       stats_t_test_indepu(g, x, 'STATISTIC', 'A') IS NULL AS u_n1_t_null
+FROM (VALUES ('A', 10), ('B', 20), ('B', 22), ('B', 24)) t(g, x);
+ p_n1_df |  p_n1_t   | u_n1_null | u_n1_t_null 
+---------+-----------+-----------+-------------
+       2 | -5.196152 | t         | t
+(1 row)
+
+SELECT stats_t_test_indep(g, x) IS NULL AS one_grp_p,
+       stats_t_test_indepu(g, x) IS NULL AS one_grp_u
+FROM (VALUES ('A', 10), ('A', 12), ('A', 14)) t(g, x);
+ one_grp_p | one_grp_u 
+-----------+-----------
+ t         | t
+(1 row)
+
+SELECT stats_t_test_indep(grp, val, 'STATISTIC', 'NONEXISTENT') IS NULL AS missing_high_p,
+       stats_t_test_indepu(grp, val, 'ONE_SIDED_SIG', 'NONEXISTENT') IS NULL AS missing_high_u,
+       stats_t_test_indep(grp, val, 'STATISTIC', NULL::varchar2(10)) IS NULL AS null_high_p,
+       stats_t_test_indepu(grp, val, 'ONE_SIDED_SIG', NULL::varchar2(10)) IS NULL AS null_high_u
+FROM ora_ttest_samples;
+ missing_high_p | missing_high_u | null_high_p | null_high_u 
+----------------+----------------+-------------+-------------
+ t              | t              | t           | t
+(1 row)
+
+-- One group constant (zero variance), other group non-zero variance
+SELECT stats_t_test_indep(g, x, 'DF') AS df_oneconst_p,
+       round(stats_t_test_indep(g, x, 'STATISTIC', 'B')::numeric, 6) AS t_oneconst_p,
+       round(stats_t_test_indepu(g, x, 'DF')::numeric, 6) AS df_oneconst_u,
+       round(stats_t_test_indepu(g, x, 'STATISTIC', 'B')::numeric, 6) AS t_oneconst_u
+FROM (VALUES ('A', 10), ('A', 10), ('A', 10), ('B', 20), ('B', 22), ('B', 24)) t(g, x);
+ df_oneconst_p | t_oneconst_p | df_oneconst_u | t_oneconst_u 
+---------------+--------------+---------------+--------------
+             4 |    10.392305 |      2.000000 |    10.392305
+(1 row)
+
+-- Both groups zero variance: INDEP returns DF (NULL for stat/sig); INDEPU returns NULL for all
+SELECT stats_t_test_indep(g, x, 'DF') AS df_bothconst_p,
+       stats_t_test_indep(g, x, 'STATISTIC', 'B') IS NULL AS t_bothconst_p,
+       stats_t_test_indepu(g, x, 'DF') IS NULL AS df_bothconst_u,
+       stats_t_test_indepu(g, x, 'STATISTIC', 'B') IS NULL AS t_bothconst_u
+FROM (VALUES ('A', 10), ('A', 10), ('B', 20), ('B', 20)) t(g, x);
+ df_bothconst_p | t_bothconst_p | df_bothconst_u | t_bothconst_u 
+----------------+---------------+----------------+---------------
+              2 | t             | t              | t
+(1 row)
+
+-- Scale invariance at 1e150 and 1e-150 for INDEP and INDEPU
+SELECT round(stats_t_test_indep(grp, val, 'STATISTIC', 'B')::numeric, 6) =
+       round(stats_t_test_indep(grp, val::binary_double * 1e150::binary_double, 'STATISTIC', 'B')::numeric, 6) AS p_hi_eq,
+       round(stats_t_test_indep(grp, val, 'STATISTIC', 'B')::numeric, 6) =
+       round(stats_t_test_indep(grp, val::binary_double * 1e-150::binary_double, 'STATISTIC', 'B')::numeric, 6) AS p_lo_eq,
+       round(stats_t_test_indepu(grp, val, 'DF')::numeric, 6) =
+       round(stats_t_test_indepu(grp, val::binary_double * 1e150::binary_double, 'DF')::numeric, 6) AS u_hi_df_eq,
+       round(stats_t_test_indepu(grp, val, 'STATISTIC', 'B')::numeric, 6) =
+       round(stats_t_test_indepu(grp, val::binary_double * 1e-150::binary_double, 'STATISTIC', 'B')::numeric, 6) AS u_lo_t_eq
+FROM ora_ttest_samples;
+ p_hi_eq | p_lo_eq | u_hi_df_eq | u_lo_t_eq 
+---------+---------+------------+-----------
+ t       | t       | t          | t
+(1 row)
+
+-- =========================================================================
+-- 5. Oracle datatype coercion, GROUP BY, FILTER, and window OVER()
+-- =========================================================================
+SELECT round(stats_t_test_one(v_num, 10, 'STATISTIC')::numeric, 6) AS t_num,
+       round(stats_t_test_one(v_bf, 10, 'STATISTIC')::numeric, 6) AS t_bf,
+       round(stats_t_test_one(v_bd, 10, 'STATISTIC')::numeric, 6) AS t_bd,
+       round(stats_t_test_one(v_vc, 10, 'STATISTIC')::numeric, 6) AS t_vc
+FROM (VALUES
+    (10::number, 10::binary_float, 10::binary_double, '10'::varchar2(10)),
+    (12::number, 12::binary_float, 12::binary_double, '12'::varchar2(10)),
+    (14::number, 14::binary_float, 14::binary_double, '14'::varchar2(10)),
+    (16::number, 16::binary_float, 16::binary_double, '16'::varchar2(10)),
+    (18::number, 18::binary_float, 18::binary_double, '18'::varchar2(10))
+) t(v_num, v_bf, v_bd, v_vc);
+  t_num   |   t_bf   |   t_bd   |   t_vc   
+----------+----------+----------+----------
+ 2.828427 | 2.828427 | 2.828427 | 2.828427
+(1 row)
+
+-- GROUP BY + FILTER + Window OVER (PARTITION BY ...)
+SELECT dept,
+       stats_t_test_one(sal, 1500, 'DF') AS df,
+       round(stats_t_test_one(sal, 1500, 'STATISTIC')::numeric, 6) AS t_stat,
+       round(stats_t_test_one(sal, 1500, 'TWO_SIDED_SIG') FILTER (WHERE sal > 1000)::numeric, 6) AS p2_filt
+FROM (VALUES
+    (10, 1000), (10, 1500), (10, 2000), (10, 2500),
+    (20, 2000), (20, 2200), (20, 2400), (20, 2600)
+) t(dept, sal)
+GROUP BY dept
+ORDER BY dept;
+ dept | df |  t_stat  | p2_filt  
+------+----+----------+----------
+   10 |  3 | 0.774597 | 0.225403
+   20 |  3 | 6.196773 | 0.008466
+(2 rows)
+
+SELECT dept, sal,
+       round(stats_t_test_one(sal, 1500, 'STATISTIC') OVER (PARTITION BY dept)::numeric, 6) AS win_t
+FROM (VALUES
+    (10, 1000), (10, 2000), (10, 3000),
+    (20, 2000), (20, 2500), (20, 3000)
+) t(dept, sal)
+ORDER BY dept, sal;
+ dept | sal  |  win_t   
+------+------+----------
+   10 | 1000 | 0.866025
+   10 | 2000 | 0.866025
+   10 | 3000 | 0.866025
+   20 | 2000 | 3.464102
+   20 | 2500 | 3.464102
+   20 | 3000 | 3.464102
+(6 rows)
+
+-- =========================================================================
+-- 6. Error handling & Oracle parameter validation
+-- =========================================================================
+-- Invalid return_value
+SELECT stats_t_test_one(x, 0, 'INVALID_OPT') FROM (VALUES (1), (2), (3)) t(x);
+ERROR:  invalid return value "INVALID_OPT" for STATS_T_TEST
+HINT:  Valid values are 'STATISTIC', 'DF', 'ONE_SIDED_SIG', and 'TWO_SIDED_SIG'.
+SELECT stats_t_test_paired(x, y, 'BOGUS') FROM (VALUES (1, 2), (3, 4)) t(x, y);
+ERROR:  invalid return value "BOGUS" for STATS_T_TEST
+HINT:  Valid values are 'STATISTIC', 'DF', 'ONE_SIDED_SIG', and 'TWO_SIDED_SIG'.
+SELECT stats_t_test_indep(g, x, 'NO_SUCH') FROM (VALUES ('A', 1), ('B', 2)) t(g, x);
+ERROR:  invalid return value "NO_SUCH" for STATS_T_TEST
+HINT:  Valid values are 'STATISTIC', 'DF', 'ONE_SIDED_SIG', and 'TWO_SIDED_SIG'.
+SELECT stats_t_test_indepu(g, x, NULL) FROM (VALUES ('A', 1), ('B', 2)) t(g, x);
+ERROR:  return_value argument in STATS_T_TEST_INDEP/INDEPU cannot be NULL
+-- Fourth argument rejected for TWO_SIDED_SIG and DF
+SELECT stats_t_test_indep(grp, val, 'TWO_SIDED_SIG', 'A') FROM ora_ttest_samples;
+ERROR:  fourth argument (high group value) is only valid for 'STATISTIC' and 'ONE_SIDED_SIG'
+SELECT stats_t_test_indepu(grp, val, 'DF', 'A') FROM ora_ttest_samples;
+ERROR:  fourth argument (high group value) is only valid for 'STATISTIC' and 'ONE_SIDED_SIG'
+-- Non-constant expr2 / return_value / expr3 rejected
+SELECT stats_t_test_one(x, x, 'STATISTIC') FROM (VALUES (1), (2), (3)) t(x);
+ERROR:  constant mean argument in STATS_T_TEST_ONE must be constant across rows
+SELECT stats_t_test_one(x, 0, opt) FROM (VALUES (1, 'STATISTIC'), (2, 'DF')) t(x, opt);
+ERROR:  return_value argument in STATS_T_TEST must be constant across rows
+SELECT stats_t_test_indep(g, x, 'STATISTIC', g) FROM (VALUES ('A', 1), ('A', 2), ('B', 3), ('B', 4)) t(g, x);
+ERROR:  fourth argument in STATS_T_TEST_INDEP/INDEPU must be constant across rows
+-- More than two distinct non-NULL groups rejected
+SELECT stats_t_test_indep(g, x) FROM (VALUES ('A', 1), ('B', 2), ('C', 3)) t(g, x);
+ERROR:  grouping expression in STATS_T_TEST_INDEP/INDEPU must have at most two distinct values
+SELECT stats_t_test_indepu(g, x) FROM (VALUES ('A', 1), ('B', 2), ('C', 3)) t(g, x);
+ERROR:  grouping expression in STATS_T_TEST_INDEP/INDEPU must have at most two distinct values
+-- =========================================================================
+-- 7. Large DF (Stirling path) and PARALLEL SAFE sequential vs parallel parity
+-- =========================================================================
+CREATE TABLE ora_ttest_par (
+    dept int,
+    grp varchar2(8),
+    grp_num number,
+    x number,
+    y number
+);
+INSERT INTO ora_ttest_par
+SELECT g % 4,
+       CASE WHEN (g / 4) % 2 = 0 THEN 'HIGH' ELSE 'LOW' END,
+       CASE WHEN (g / 4) % 2 = 0 THEN 20::number ELSE 10::number END,
+       (g % 97)::number + CASE WHEN (g / 4) % 2 = 0 THEN 5.5 ELSE 0.0 END,
+       (g % 89)::number
+FROM generate_series(1, 5000) g;
+-- Sequential baseline
+SET max_parallel_workers_per_gather = 0;
+CREATE TEMP TABLE ora_ttest_seq_all AS
+SELECT stats_t_test_one(x, 50, 'DF') AS one_df,
+       round(stats_t_test_one(x, 50, 'STATISTIC')::numeric, 8) AS one_t,
+       round(stats_t_test_one(x, 50, 'TWO_SIDED_SIG')::numeric, 8) AS one_p2,
+       round(stats_t_test_one(x, 50, 'ONE_SIDED_SIG')::numeric, 8) AS one_p1,
+       round(stats_t_test_paired(x, y, 'STATISTIC')::numeric, 8) AS pair_t,
+       round(stats_t_test_paired(x, y, 'TWO_SIDED_SIG')::numeric, 8) AS pair_p2,
+       round(stats_t_test_indep(grp, x, 'STATISTIC', 'HIGH')::numeric, 8) AS ind_t,
+       round(stats_t_test_indep(grp, x, 'TWO_SIDED_SIG')::numeric, 8) AS ind_p2,
+       round(stats_t_test_indepu(grp_num, x, 'DF')::numeric, 8) AS indu_df,
+       round(stats_t_test_indepu(grp_num, x, 'STATISTIC', 20)::numeric, 8) AS indu_t,
+       round(stats_t_test_indepu(grp_num, x, 'ONE_SIDED_SIG', 20)::numeric, 8) AS indu_p1
+FROM ora_ttest_par;
+CREATE TEMP TABLE ora_ttest_seq_grp AS
+SELECT dept,
+       round(stats_t_test_one(x, 50, 'STATISTIC')::numeric, 8) AS one_t,
+       round(stats_t_test_paired(x, y, 'TWO_SIDED_SIG')::numeric, 8) AS pair_p2,
+       round(stats_t_test_indep(grp, x, 'STATISTIC', 'HIGH')::numeric, 8) AS ind_t,
+       round(stats_t_test_indepu(grp, x, 'TWO_SIDED_SIG')::numeric, 8) AS indu_p2
+FROM ora_ttest_par
+GROUP BY dept;
+-- Force parallel aggregate plans (exercises COMBINEFUNC / SERIALFUNC / DESERIALFUNC)
+SET max_parallel_workers_per_gather = 2;
+SET parallel_setup_cost = 0;
+SET parallel_tuple_cost = 0;
+SET min_parallel_table_scan_size = 0;
+CREATE TEMP TABLE ora_ttest_par_all AS
+SELECT stats_t_test_one(x, 50, 'DF') AS one_df,
+       round(stats_t_test_one(x, 50, 'STATISTIC')::numeric, 8) AS one_t,
+       round(stats_t_test_one(x, 50, 'TWO_SIDED_SIG')::numeric, 8) AS one_p2,
+       round(stats_t_test_one(x, 50, 'ONE_SIDED_SIG')::numeric, 8) AS one_p1,
+       round(stats_t_test_paired(x, y, 'STATISTIC')::numeric, 8) AS pair_t,
+       round(stats_t_test_paired(x, y, 'TWO_SIDED_SIG')::numeric, 8) AS pair_p2,
+       round(stats_t_test_indep(grp, x, 'STATISTIC', 'HIGH')::numeric, 8) AS ind_t,
+       round(stats_t_test_indep(grp, x, 'TWO_SIDED_SIG')::numeric, 8) AS ind_p2,
+       round(stats_t_test_indepu(grp_num, x, 'DF')::numeric, 8) AS indu_df,
+       round(stats_t_test_indepu(grp_num, x, 'STATISTIC', 20)::numeric, 8) AS indu_t,
+       round(stats_t_test_indepu(grp_num, x, 'ONE_SIDED_SIG', 20)::numeric, 8) AS indu_p1
+FROM ora_ttest_par;
+CREATE TEMP TABLE ora_ttest_par_grp AS
+SELECT dept,
+       round(stats_t_test_one(x, 50, 'STATISTIC')::numeric, 8) AS one_t,
+       round(stats_t_test_paired(x, y, 'TWO_SIDED_SIG')::numeric, 8) AS pair_p2,
+       round(stats_t_test_indep(grp, x, 'STATISTIC', 'HIGH')::numeric, 8) AS ind_t,
+       round(stats_t_test_indepu(grp, x, 'TWO_SIDED_SIG')::numeric, 8) AS indu_p2
+FROM ora_ttest_par
+GROUP BY dept;
+SELECT s.one_df = p.one_df AS one_df_eq,
+       s.one_t = p.one_t AS one_t_eq,
+       s.one_p2 = p.one_p2 AS one_p2_eq,
+       s.one_p1 = p.one_p1 AS one_p1_eq,
+       s.pair_t = p.pair_t AS pair_t_eq,
+       s.pair_p2 = p.pair_p2 AS pair_p2_eq,
+       s.ind_t = p.ind_t AS ind_t_eq,
+       s.ind_p2 = p.ind_p2 AS ind_p2_eq,
+       s.indu_df = p.indu_df AS indu_df_eq,
+       s.indu_t = p.indu_t AS indu_t_eq,
+       s.indu_p1 = p.indu_p1 AS indu_p1_eq
+FROM ora_ttest_seq_all s, ora_ttest_par_all p;
+ one_df_eq | one_t_eq | one_p2_eq | one_p1_eq | pair_t_eq | pair_p2_eq | ind_t_eq | ind_p2_eq | indu_df_eq | indu_t_eq | indu_p1_eq 
+-----------+----------+-----------+-----------+-----------+------------+----------+-----------+------------+-----------+------------
+ t         | t        | t         | t         | t         | t          | t        | t         | t          | t         | t
+(1 row)
+
+SELECT s.dept,
+       s.one_t = p.one_t AS one_t_eq,
+       s.pair_p2 = p.pair_p2 AS pair_p2_eq,
+       s.ind_t = p.ind_t AS ind_t_eq,
+       s.indu_p2 = p.indu_p2 AS indu_p2_eq
+FROM ora_ttest_seq_grp s
+JOIN ora_ttest_par_grp p ON s.dept = p.dept
+ORDER BY s.dept;
+ dept | one_t_eq | pair_p2_eq | ind_t_eq | indu_p2_eq 
+------+----------+------------+----------+------------
+    0 | t        | t          | t        | t
+    1 | t        | t          | t        | t
+    2 | t        | t          | t        | t
+    3 | t        | t          | t        | t
+(4 rows)
+
+-- Forced parallel test: Oracle DATE grouping with distinct HH24:MI:SS on the
+-- same calendar day while NLS_DATE_FORMAT omits time (verifies bit-exact
+-- datumSerialize/datumRestore preserves time components across workers).
+SET NLS_DATE_FORMAT = 'YYYY-MM-DD';
+CREATE TABLE ora_ttest_par_date (
+    grp_dt date,
+    x number
+);
+INSERT INTO ora_ttest_par_date
+SELECT CASE WHEN g % 2 = 0
+            THEN to_date('2026-01-01 08:00:00', 'YYYY-MM-DD HH24:MI:SS')
+            ELSE to_date('2026-01-01 16:00:00', 'YYYY-MM-DD HH24:MI:SS')
+       END,
+       (g % 50)::number + CASE WHEN g % 2 = 0 THEN 0.0 ELSE 10.0 END
+FROM generate_series(1, 5000) g;
+SET max_parallel_workers_per_gather = 0;
+CREATE TEMP TABLE ora_ttest_dt_seq AS
+SELECT stats_t_test_indep(grp_dt, x, 'DF') AS p_df,
+       round(stats_t_test_indep(grp_dt, x, 'STATISTIC',
+             to_date('2026-01-01 16:00:00', 'YYYY-MM-DD HH24:MI:SS'))::numeric, 8) AS p_t,
+       round(stats_t_test_indepu(grp_dt, x, 'DF')::numeric, 8) AS u_df,
+       round(stats_t_test_indepu(grp_dt, x, 'STATISTIC',
+             to_date('2026-01-01 16:00:00', 'YYYY-MM-DD HH24:MI:SS'))::numeric, 8) AS u_t
+FROM ora_ttest_par_date;
+SET max_parallel_workers_per_gather = 2;
+CREATE TEMP TABLE ora_ttest_dt_par AS
+SELECT stats_t_test_indep(grp_dt, x, 'DF') AS p_df,
+       round(stats_t_test_indep(grp_dt, x, 'STATISTIC',
+             to_date('2026-01-01 16:00:00', 'YYYY-MM-DD HH24:MI:SS'))::numeric, 8) AS p_t,
+       round(stats_t_test_indepu(grp_dt, x, 'DF')::numeric, 8) AS u_df,
+       round(stats_t_test_indepu(grp_dt, x, 'STATISTIC',
+             to_date('2026-01-01 16:00:00', 'YYYY-MM-DD HH24:MI:SS'))::numeric, 8) AS u_t
+FROM ora_ttest_par_date;
+SELECT s.p_df = 4998 AS df_ok,
+       s.p_t IS NOT NULL AND s.p_t = p.p_t AS p_t_eq,
+       s.u_df IS NOT NULL AND s.u_df = p.u_df AS u_df_eq,
+       s.u_t IS NOT NULL AND s.u_t = p.u_t AS u_t_eq
+FROM ora_ttest_dt_seq s, ora_ttest_dt_par p;
+ df_ok | p_t_eq | u_df_eq | u_t_eq 
+-------+--------+---------+--------
+ t     | t      | t       | t
+(1 row)
+
+RESET NLS_DATE_FORMAT;
+DROP TABLE ora_ttest_par_date;
+-- Forced parallel test: NaN and Infinity rows must propagate through
+-- ttest_moments_combine even when a partial worker state has n = 0.
+-- Leading block of 400 NaN/Infinity rows ensures an early worker sees only
+-- non-finite rows (n = 0, has_nan/has_inf = true) before combining with
+-- finite workers.
+CREATE TABLE ora_ttest_par_nan (
+    grp varchar2(4),
+    x binary_double,
+    y binary_double
+);
+INSERT INTO ora_ttest_par_nan
+SELECT 'A', 'NaN'::binary_double, 1.0
+FROM generate_series(1, 400) g;
+INSERT INTO ora_ttest_par_nan
+SELECT CASE WHEN g % 2 = 0 THEN 'A' ELSE 'B' END,
+       (g % 50)::binary_double,
+       (g % 40)::binary_double
+FROM generate_series(1, 5000) g;
+CREATE TABLE ora_ttest_par_inf (
+    grp varchar2(4),
+    x binary_double,
+    y binary_double
+);
+INSERT INTO ora_ttest_par_inf
+SELECT 'A', 'Infinity'::binary_double, 1.0
+FROM generate_series(1, 400) g;
+INSERT INTO ora_ttest_par_inf
+SELECT CASE WHEN g % 2 = 0 THEN 'A' ELSE 'B' END,
+       (g % 50)::binary_double,
+       (g % 40)::binary_double
+FROM generate_series(1, 5000) g;
+SELECT stats_t_test_one(x, 0, 'STATISTIC') IS NULL AS par_nan_one,
+       stats_t_test_paired(x, y, 'STATISTIC') IS NULL AS par_nan_pair,
+       stats_t_test_indep(grp, x, 'STATISTIC', 'A') IS NULL AS par_nan_indep,
+       stats_t_test_indepu(grp, x, 'STATISTIC', 'A') IS NULL AS par_nan_indepu
+FROM ora_ttest_par_nan;
+ par_nan_one | par_nan_pair | par_nan_indep | par_nan_indepu 
+-------------+--------------+---------------+----------------
+ t           | t            | t             | t
+(1 row)
+
+SELECT stats_t_test_one(x, 0, 'STATISTIC') IS NULL AS par_inf_one,
+       stats_t_test_paired(x, y, 'STATISTIC') IS NULL AS par_inf_pair,
+       stats_t_test_indep(grp, x, 'STATISTIC', 'A') IS NULL AS par_inf_indep,
+       stats_t_test_indepu(grp, x, 'STATISTIC', 'A') IS NULL AS par_inf_indepu
+FROM ora_ttest_par_inf;
+ par_inf_one | par_inf_pair | par_inf_indep | par_inf_indepu 
+-------------+--------------+---------------+----------------
+ t           | t            | t             | t
+(1 row)
+
+DROP TABLE ora_ttest_par_nan;
+DROP TABLE ora_ttest_par_inf;
+RESET max_parallel_workers_per_gather;
+RESET parallel_setup_cost;
+RESET parallel_tuple_cost;
+RESET min_parallel_table_scan_size;
+DROP TABLE ora_ttest_par;
+DROP TABLE ora_ttest_samples;

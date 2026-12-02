@@ -20,6 +20,7 @@ ivorysql_ora_sources = files(
   'src/datatype/raw_long.c',
   'src/datatype/binary_float.c',
   'src/datatype/binary_double.c',
+  'src/builtin_functions/ora_stats_ttest.c',
   'src/builtin_functions/character_datatype_functions.c',
   'src/builtin_functions/datetime_datatype_functions.c',
   'src/builtin_functions/numeric_datatype_functions.c',
@@ -56,6 +57,7 @@ foreach version : ['1.0', '1.0--1.1']
     command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson', version],
     depend_files: version == '1.0--1.1' ? files(
       'src/builtin_functions/builtin_functions--1.0--1.1.sql',
+      'src/builtin_functions/ora_stats_ttest--1.0--1.1.sql',
       'src/sysview/sysview--1.0--1.1.sql',
       'src/sysview/dual--1.0--1.1.sql',
     ) : [],
