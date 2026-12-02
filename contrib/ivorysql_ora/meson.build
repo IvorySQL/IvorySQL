@@ -16,6 +16,7 @@ ivorysql_ora_sources = files(
   'src/datatype/dsinterval.c',
   'src/datatype/compatible_oracle_precedence.c',
   'src/datatype/common_datatypes.c',
+  'src/datatype/number.c',
   'src/datatype/raw_long.c',
   'src/datatype/binary_float.c',
   'src/datatype/binary_double.c',
@@ -51,10 +52,18 @@ endif
 
 foreach version : ['1.0', '1.0--1.1']
   sql_file = 'ivorysql_ora--@0@.sql'.format(version)
+  sql_dependencies = files('src/builtin_packages/dbms_transaction/dbms_transaction--@0@.sql'.format(version))
+  if version == '1.0--1.1'
+    sql_dependencies += files(
+      'src/builtin_functions/builtin_functions--1.0--1.1.sql',
+      'src/sysview/sysview--1.0--1.1.sql',
+      'src/sysview/dual--1.0--1.1.sql',
+    )
+  endif
   custom_target(sql_file,
     output: sql_file,
     command: [perl, files('gensql.pl'), 'meson', version],
-    depend_files: files('src/builtin_packages/dbms_transaction/dbms_transaction--@0@.sql'.format(version)),
+    depend_files: sql_dependencies,
     capture: true,
     install: true,
     install_dir: contrib_data_args['install_dir'],
