@@ -6,6 +6,24 @@
 
 \set EXECUTE_RUN_PREPARE off
 
+-- SET TIMING and \timing share one client setting. Toggle to inspect it
+-- without including elapsed times in the expected output.
+\set QUIET off
+SET TIMING ON
+\if false
+SET TIMING OFF
+\endif
+\timing
+\timing on
+set timi = off;
+\timing
+SET TIMING OFF
+\set QUIET on
+SET timing.sample TO 'server';
+SELECT current_setting('timing.sample') AS sample \gset
+\echo :sample
+SET TIMING invalid
+
 --
 -- VAR[IABLE] command
 --
