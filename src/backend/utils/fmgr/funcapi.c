@@ -1825,13 +1825,31 @@ build_internal_function_result_tupdesc_t(FuncExpr *fexpr)
 char *
 get_internal_function_name(FuncExpr *fexpr)
 {
+	char	   *function_name;
+
 	plisql_internel_funcs_init();
 
 	if (fexpr->function_from == FUNC_FROM_PACKAGE &&
 		fexpr->function_name != NULL)
 	{
-		char	   *function_name;
 		List	   *namelist = stringToNode(fexpr->function_name);
+
+		function_name = NameListToQuotedString(namelist);
+
+		pfree(namelist);
+
+		return function_name;
+	}
+
+	/*
+	 * WITH-clause inline functions are neither in pg_proc nor compiled into a
+	 * PL/iSQL_function when a stored view/rule is deparsed, so their name can
+	 * only be recovered from the name saved by ParseFuncOrColumn().
+	 */
+	if (FUNC_EXPR_FROM_WITH_CLAUSE(fexpr->function_from) &&
+		fexpr->function_name != NULL)
+	{
+		List	   *namelist = (List *) stringToNode(fexpr->function_name);
 
 		function_name = NameListToQuotedString(namelist);
 
@@ -1843,7 +1861,20 @@ get_internal_function_name(FuncExpr *fexpr)
 	if (FUNC_EXPR_FROM_PACKAGE(fexpr->function_from))
 		set_pkginfo_from_funcexpr(fexpr);
 
-	return plisql_internal_funcs.get_internal_func_name(fexpr);
+	function_name = plisql_internal_funcs.get_internal_func_name(fexpr);
+
+	/*
+	 * Never let a NULL name reach a "%s" conversion: deparsing a view or an
+	 * EXPLAIN VERBOSE plan would silently print "(null)" instead of the
+	 * function name.
+	 */
+	if (function_name == NULL)
+		ereport(ERROR,
+				(errcode(ERRCODE_INTERNAL_ERROR),
+				 errmsg("could not determine name of internal function %u",
+						fexpr->funcid)));
+
+	return function_name;
 }
 
 /*

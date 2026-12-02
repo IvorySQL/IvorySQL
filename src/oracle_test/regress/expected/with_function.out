@@ -381,11 +381,49 @@ SELECT shows_body(5) FROM dual;
                         QUERY PLAN                         
 -----------------------------------------------------------
  Seq Scan on sys.dual
-   Output: (null)(VARIADIC (5)::number)
+   Output: shows_body((5)::number)
  WITH Function: shows_body(n sys.number) RETURN sys.number
    Body: BEGIN RETURN n + 100; END
 (4 rows)
 
+-- X04: a view defined with WITH FUNCTION deparses to real SQL (not "(null)")
+-- and the deparsed text is executable, so pg_dump output can be restored.
+BEGIN
+  EXECUTE 'CREATE VIEW wf_dep_v AS
+           WITH FUNCTION dep_fn(n NUMBER) RETURN NUMBER IS
+           BEGIN RETURN n * 2; END;
+           SELECT dep_fn(5) AS v FROM dual';
+END;
+/
+SELECT pg_get_viewdef('wf_dep_v'::regclass, true) AS viewdef;
+                                   viewdef                                    
+------------------------------------------------------------------------------
+ ( WITH FUNCTION dep_fn(n number) RETURN number IS 'BEGIN RETURN n * 2; END';+
+  SELECT dep_fn(5::number) AS v                                              +
+    FROM dual);
+(1 row)
+
+SELECT position('(null)' in pg_get_viewdef('wf_dep_v'::regclass, true)) AS null_pos;
+ null_pos 
+----------
+        0
+(1 row)
+
+DECLARE
+  vd VARCHAR2(8000);
+BEGIN
+  SELECT pg_get_viewdef('wf_dep_v'::regclass, true) INTO vd;
+  EXECUTE 'DROP VIEW wf_dep_v';
+  EXECUTE 'CREATE VIEW wf_dep_v AS ' || vd;
+END;
+/
+SELECT * FROM wf_dep_v;
+ v  
+----
+ 10
+(1 row)
+
+DROP VIEW wf_dep_v;
 -- T21: Nested WITH FUNCTION via EXECUTE (different signatures must not collide or crash)
 WITH
   FUNCTION outer_fn(x INT) RETURN INT IS
