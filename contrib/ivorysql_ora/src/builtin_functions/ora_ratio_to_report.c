@@ -38,6 +38,8 @@
 #include "miscadmin.h"
 #include "nodes/parsenodes.h"
 #include "nodes/supportnodes.h"
+#include "optimizer/clauses.h"
+#include "optimizer/optimizer.h"
 #include "utils/builtins.h"
 #include "utils/memutils.h"
 #include "utils/numeric.h"
@@ -45,9 +47,14 @@
 
 /*
  * Partition-local cache for RATIO_TO_REPORT.
- * total (when non-NULL) is allocated in the partition memory context owning
- * this struct, so it persists across all rows of the partition and is freed
- * automatically when the partition finishes.
+ * total and row_vals (when non-NULL) are allocated in the partition memory
+ * context owning this struct, so they persist across all rows of the
+ * partition and are freed automatically when the partition finishes.
+ *
+ * row_vals is only allocated when argument 0 is volatile or contains a
+ * subplan, preserving O(1) memory for normal (non-volatile) queries while
+ * guaranteeing single evaluation and exact consistency for volatile inputs
+ * such as random() or nextval().
  */
 typedef struct RatioToReportCtx
 {
@@ -55,10 +62,37 @@ typedef struct RatioToReportCtx
 	bool		has_value;
 	bool		is_zero;
 	Numeric		total;
+	Numeric    *row_vals;
+	int64		nrows;
 }			RatioToReportCtx;
 
 PG_FUNCTION_INFO_V1(ora_ratio_to_report);
 PG_FUNCTION_INFO_V1(ora_ratio_to_report_support);
+
+/*
+ * Check whether argument 0 may return different values if evaluated twice.
+ */
+static bool
+ratio_to_report_arg_needs_cache(FunctionCallInfo fcinfo)
+{
+	Node	   *expr;
+	WindowFunc *wfunc;
+	Node	   *arg;
+
+	if (fcinfo->flinfo == NULL || fcinfo->flinfo->fn_expr == NULL)
+		return true;
+
+	expr = fcinfo->flinfo->fn_expr;
+	if (!IsA(expr, WindowFunc))
+		return true;
+
+	wfunc = (WindowFunc *) expr;
+	if (list_length(wfunc->args) < 1)
+		return false;
+
+	arg = (Node *) linitial(wfunc->args);
+	return contain_volatile_functions(arg) || contain_subplans(arg);
+}
 
 /*
  * ora_ratio_to_report
@@ -92,12 +126,23 @@ ora_ratio_to_report(PG_FUNCTION_ARGS)
 		int64		pos;
 		Numeric		acc = NULL;
 		MemoryContext caller_cxt = CurrentMemoryContext;
+		MemoryContext partcxt = GetMemoryChunkContext(ctx);
 		MemoryContext scan_cxt;
+		bool		cache_vals = ratio_to_report_arg_needs_cache(fcinfo);
 
 		if (nrows > PG_INT32_MAX)
 			ereport(ERROR,
 					(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
 					 errmsg("partition size exceeds maximum supported by ratio_to_report")));
+
+		if (cache_vals && nrows > 0)
+		{
+			ctx->row_vals = (Numeric *)
+				MemoryContextAllocExtended(partcxt,
+										   sizeof(Numeric) * (Size) nrows,
+										   MCXT_ALLOC_HUGE | MCXT_ALLOC_ZERO);
+			ctx->nrows = nrows;
+		}
 
 		scan_cxt = AllocSetContextCreate(caller_cxt,
 										 "ratio_to_report scan",
@@ -122,41 +167,54 @@ ora_ratio_to_report(PG_FUNCTION_ARGS)
 				break;
 			}
 
-			if (pos == curpos)
+			if (!isnull)
 			{
-				cur_isnull = isnull;
-				if (!isnull)
+				Numeric		cached = NULL;
+
+				ctx->has_value = true;
+
+				if (ctx->row_vals != NULL)
+				{
+					MemoryContextSwitchTo(partcxt);
+					cached = DatumGetNumericCopy(val);
+					ctx->row_vals[pos] = cached;
+					MemoryContextSwitchTo(caller_cxt);
+				}
+				else if (pos == curpos)
 				{
 					/*
 					 * Copy into caller_cxt before scan_cxt is reset and
 					 * before subsequent WinGetFuncArgInPartition calls
 					 * overwrite the partition tuple slot.
 					 */
+					cur_isnull = false;
 					cur_num = DatumGetNumericCopy(val);
 					cur_copied = true;
 				}
-			}
-
-			if (!isnull)
-			{
-				ctx->has_value = true;
 
 				if (acc == NULL)
 				{
-					acc = DatumGetNumericCopy(val);
+					acc = (cached != NULL) ?
+						DatumGetNumericCopy(NumericGetDatum(cached)) :
+						DatumGetNumericCopy(val);
 				}
 				else
 				{
 					Numeric		vnum;
 					Numeric		next;
 
-					/*
-					 * Detoast val in scan_cxt so any temporary copy is
-					 * reclaimed by MemoryContextReset(scan_cxt) below.
-					 */
-					MemoryContextSwitchTo(scan_cxt);
-					vnum = DatumGetNumeric(val);
-					MemoryContextSwitchTo(caller_cxt);
+					if (cached != NULL)
+						vnum = cached;
+					else
+					{
+						/*
+						 * Detoast val in scan_cxt so any temporary copy is
+						 * reclaimed by MemoryContextReset(scan_cxt) below.
+						 */
+						MemoryContextSwitchTo(scan_cxt);
+						vnum = DatumGetNumeric(val);
+						MemoryContextSwitchTo(caller_cxt);
+					}
 
 					next = DatumGetNumeric(DirectFunctionCall2(numeric_add,
 															   NumericGetDatum(acc),
@@ -164,6 +222,10 @@ ora_ratio_to_report(PG_FUNCTION_ARGS)
 					pfree(acc);
 					acc = next;
 				}
+			}
+			else if (ctx->row_vals == NULL && pos == curpos)
+			{
+				cur_isnull = true;
 			}
 
 			MemoryContextReset(scan_cxt);
@@ -187,7 +249,6 @@ ora_ratio_to_report(PG_FUNCTION_ARGS)
 
 			if (!ctx->is_zero)
 			{
-				MemoryContext partcxt = GetMemoryChunkContext(ctx);
 				MemoryContext oldcxt = MemoryContextSwitchTo(partcxt);
 
 				ctx->total = DatumGetNumericCopy(NumericGetDatum(acc));
@@ -199,7 +260,7 @@ ora_ratio_to_report(PG_FUNCTION_ARGS)
 
 		ctx->computed = true;
 	}
-	else
+	else if (ctx->row_vals == NULL)
 	{
 		Datum		val = WinGetFuncArgCurrent(winobj, 0, &cur_isnull);
 
@@ -207,6 +268,21 @@ ora_ratio_to_report(PG_FUNCTION_ARGS)
 		{
 			cur_num = DatumGetNumeric(val);
 			cur_copied = ((Pointer) cur_num != DatumGetPointer(val));
+		}
+	}
+
+	if (ctx->row_vals != NULL)
+	{
+		if (curpos >= 0 && curpos < ctx->nrows && ctx->row_vals[curpos] != NULL)
+		{
+			cur_isnull = false;
+			cur_num = ctx->row_vals[curpos];
+			cur_copied = false;
+		}
+		else
+		{
+			cur_isnull = true;
+			cur_num = NULL;
 		}
 	}
 
