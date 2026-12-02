@@ -33,6 +33,7 @@ ivorysql_ora_sources = files(
   'src/builtin_packages/dbms_lock/dbms_lock.c',
   'src/builtin_packages/utl_raw/utl_raw.c',
   'src/builtin_packages/utl_encode/utl_encode.c',
+  'src/builtin_functions/ora_ratio_to_report.c',
   'src/builtin_packages/utl_url/utl_url.c',
   'src/builtin_packages/dbms_session/dbms_session.c',
   'src/builtin_packages/dbms_transaction/dbms_transaction.c',
@@ -54,6 +55,7 @@ ivorysql_ora_sql_dependencies = {
   '1.0': [],
   '1.0--1.1': files(
     'src/builtin_functions/builtin_functions--1.0--1.1.sql',
+    'src/builtin_functions/ora_ratio_to_report--1.0--1.1.sql',
     'src/sysview/sysview--1.0--1.1.sql',
     'src/sysview/dual--1.0--1.1.sql',
   ),

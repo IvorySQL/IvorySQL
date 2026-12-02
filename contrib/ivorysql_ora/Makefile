@@ -34,6 +34,7 @@ OBJS = \
 	src/builtin_packages/dbms_utility/dbms_utility.o \
 	src/builtin_packages/dbms_lock/dbms_lock.o \
 	src/builtin_packages/utl_encode/utl_encode.o \
+	src/builtin_functions/ora_ratio_to_report.o \
 	src/builtin_packages/utl_url/utl_url.o \
 	src/builtin_packages/dbms_session/dbms_session.o \
 	src/builtin_packages/dbms_transaction/dbms_transaction.o \
@@ -100,6 +101,7 @@ ORA_REGRESS = \
 	ora_like_operator \
 	ora_like_char \
 	ora_like_bigint \
+	ora_ratio_to_report \
 	ora_xml_functions \
 	dbms_utility \
 	ora_dbms_output \
