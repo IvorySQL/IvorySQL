@@ -473,7 +473,9 @@ MainLoop(FILE *source)
 		        /* Parsing succeeded, this is a valid Oracle client command */
 		        psqlplus_cmd	*psqlpluscmd = pstate->psqlpluscmd;
 
-				if (!conditional_active(cond_stack))
+				/* COLINVISIBLE also frees its parse node in an inactive branch. */
+				if (!conditional_active(cond_stack) &&
+					psqlpluscmd->cmd_type != PSQLPLUS_CMD_COLINVISIBLE)
 					goto psqlplus_next;
 
 		        switch(psqlpluscmd->cmd_type)
@@ -565,6 +567,20 @@ MainLoop(FILE *source)
 							psqlplus_success = PrintBindVariables(pset.vars, pb->print_items);
 		                }
 		                break;
+					case PSQLPLUS_CMD_COLINVISIBLE:
+						{
+							psqlplus_cmd_colinvisible *cmd = (psqlplus_cmd_colinvisible *) psqlpluscmd;
+
+							if (conditional_active(cond_stack))
+							{
+								pset.show_invisible_columns = cmd->enabled;
+								if (!pset.quiet)
+									printf("colinvisible %s\n", cmd->enabled ? "ON" : "OFF");
+							}
+							pg_free(cmd);
+							pstate->psqlpluscmd = NULL;
+						}
+						break;
 					case PSQLPLUS_CMD_EXECUTE:
 						{
 							psqlplus_cmd_execute *exec = (psqlplus_cmd_execute *) pstate->psqlpluscmd;
@@ -636,8 +652,23 @@ MainLoop(FILE *source)
 		        char	*token;
 		        const char	*whitespace = " \t\n\r";
 
+				if (pstate->psqlpluscmd &&
+					pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE)
+				{
+					if (conditional_active(cond_stack))
+					{
+						pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
+						psqlplus_success = false;
+					}
+					pg_free(pstate->psqlpluscmd);
+					pstate->psqlpluscmd = NULL;
+					goto psqlplus_next;
+				}
 				if (!conditional_active(cond_stack))
 					goto psqlplus_next;
+
+				/* A recognized parse failure needs a successful fallback. */
+				psqlplus_success = false;
 
 		        // Get the first token of the command (e.g., VARIABLE or PRINT)
 		        token = strtokx(pstate->scanline, whitespace, NULL, NULL,
@@ -665,7 +696,6 @@ MainLoop(FILE *source)
 		                pg_log_error("Usage: VAR[IABLE] [ <variable> [ NUMBER | CHAR | CHAR (n [CHAR|BYTE]) |\n"
 		                             "\t\t\t VARCHAR2 (n [CHAR|BYTE]) | NCHAR | NCHAR (n) |\n"
 		                             "\t\t\t NVARCHAR2 (n) | BINARY_FLOAT | BINARY_DOUBLE ] ]");
-					psqlplus_success = false;
 		        }
 		        else if (token && pg_strcasecmp(token, "print") == 0)
 		        {
@@ -730,6 +760,8 @@ MainLoop(FILE *source)
 		                }
 		            }
 		        }
+				else
+					pg_log_error("Invalid PSQL*PLUS client command.");
 
 				goto psqlplus_next;
 			}

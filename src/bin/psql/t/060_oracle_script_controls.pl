@@ -23,6 +23,9 @@ my @failures = (
 	[ 'PRINT missing', qr/Bind variable "missing" not declared/i ],
 	[ 'PRINT 1bad', qr/invalid host\/bind variable name/i ],
 	[ 'VARIABLE n unknown_type', qr/Usage: VAR\[IABLE\]/ ],
+	[ 'SET COLINVISIBLE invalid', qr/Usage: SET COLINVISIBLE/ ],
+	[ '/* note */ VARIABLE n unknown_type', qr/Invalid PSQL\*PLUS client command/ ],
+	[ '/* note */ PRINT 1bad', qr/Invalid PSQL\*PLUS client command/ ],
 );
 
 for my $case (@failures)
@@ -41,12 +44,35 @@ is($ret, 0, 'psql continues after a command error with ON_ERROR_STOP off');
 like($stderr, qr/not declared/i, 'continuing still reports the error');
 like($stdout, qr/^after_command$/m, 'the following command runs');
 
+($ret, $stdout, $stderr) = $node->psql('postgres',
+	"/* note */ VARIABLE n unknown_type\n$marker",
+	connstr => $connstr, on_error_stop => 0);
+is($ret, 0, 'a commented parse failure continues with ON_ERROR_STOP off');
+like($stderr, qr/Invalid PSQL\*PLUS client command/,
+	'the commented parse failure reports a diagnostic');
+like($stdout, qr/^after_command$/m, 'the commented failure permits the next command');
+
+my $fallback_print = <<'PSQL';
+VARIABLE n NUMBER = 7
+VARIABLE m NUMBER = 9
+PRINT n m
+PSQL
+($ret, $stdout, $stderr) =
+  $node->psql('postgres', $fallback_print, connstr => $connstr);
+is($ret, 0, 'a successful fallback PRINT clears the parse failure status');
+is($stderr, '', 'the successful fallback PRINT reports no error');
+is($stdout, "7\n9", 'the fallback PRINT displays both variables');
+
 my $conditional_script = <<'PSQL';
 VARIABLE n NUMBER = 7
 \if false
 VARIABLE n = 17
 PRINT missing
 VARIABLE n unknown_type
+SET COLINVISIBLE ON
+SET COLINVISIBLE invalid
+/* note */ VARIABLE n unknown_type
+/* note */ PRINT 1bad
 \endif
 PRINT n
 PSQL
