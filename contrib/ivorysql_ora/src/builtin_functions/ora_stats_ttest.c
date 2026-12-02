@@ -42,6 +42,7 @@
 #include "utils/datum.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
+#include "utils/numeric.h"
 #include "utils/typcache.h"
 
 PG_FUNCTION_INFO_V1(ora_stats_ttest_one_transfn1);
@@ -73,20 +74,24 @@ typedef enum TTestReturnKind
 } TTestReturnKind;
 
 /*
- * Exact power-of-2 scaled Welford/Chan online moment state.
- * Observations are represented as x_s = x * 2^(-scale_exp) so |x_s| <= 1.0
- * and m2 = sum((x_s - mean)^2) never overflows or underflows float8.
+ * Origin-relative, exact power-of-2 scaled Welford/Chan online moment state.
+ * The first finite observation is retained as origin * 2^origin_exp so small
+ * deviations from a large sample offset (e.g. {2^52, 2^52 + 1}) retain exact
+ * sub-ULP mean precision.  Deviations d_i = x_i - origin * 2^origin_exp are
+ * represented as d_i,s = d_i * 2^(-scale_exp) so |d_i,s| <= 1.0 and
+ * m2 = sum((d_i,s - mean_off)^2) never overflows or underflows float8.
  */
 typedef struct TTestMoments
 {
 	int64		n;
+	int32		origin_exp;
+	double		origin;
 	int32		scale_exp;
-	double		mean;
+	double		mean_off;
 	double		m2;
 	bool		has_nan;
 	bool		has_inf;
 	bool		all_equal;
-	double		first_val;
 }			TTestMoments;
 
 typedef struct TTestOneState
@@ -135,6 +140,70 @@ ttest_ldexp_safe(double val, int exp_delta)
 	return ldexp(val, exp_delta);
 }
 
+/*
+ * Compute (a * 2^ea) - (b * 2^eb) as (*mant_out) * 2^(*exp_out), where
+ * *mant_out is either 0.0 (with *exp_out = 0) or normalized in (-1, -0.5] U
+ * [0.5, 1).  Avoids intermediate overflow, subnormal underflow, and
+ * zero-operand scale pollution.
+ */
+static void
+ttest_sub_scaled(double a, int ea, double b, int eb,
+				 double *mant_out, int *exp_out)
+{
+	int			fa = 0;
+	int			fb = 0;
+	double		ma;
+	double		mb;
+	int			exp_a;
+	int			exp_b;
+	int			top_exp;
+	double		diff;
+	int			fd;
+
+	if (a == 0.0 && b == 0.0)
+	{
+		*mant_out = 0.0;
+		*exp_out = 0;
+		return;
+	}
+	if (b == 0.0)
+	{
+		*mant_out = frexp(a, &fa);
+		*exp_out = fa + ea;
+		return;
+	}
+	if (a == 0.0)
+	{
+		*mant_out = frexp(-b, &fb);
+		*exp_out = fb + eb;
+		return;
+	}
+
+	ma = frexp(a, &fa);
+	mb = frexp(b, &fb);
+	exp_a = fa + ea;
+	exp_b = fb + eb;
+	top_exp = Max(exp_a, exp_b);
+
+	diff = ttest_ldexp_safe(ma, exp_a - top_exp) -
+		ttest_ldexp_safe(mb, exp_b - top_exp);
+	if (diff == 0.0)
+	{
+		*mant_out = 0.0;
+		*exp_out = 0;
+		return;
+	}
+	*mant_out = frexp(diff, &fd);
+	*exp_out = top_exp + fd;
+}
+
+static inline void
+ttest_add_scaled(double a, int ea, double b, int eb,
+				 double *mant_out, int *exp_out)
+{
+	ttest_sub_scaled(a, ea, -b, eb, mant_out, exp_out);
+}
+
 static void
 ttest_moments_rescale(TTestMoments * m, int new_exp)
 {
@@ -143,14 +212,14 @@ ttest_moments_rescale(TTestMoments * m, int new_exp)
 	if (new_exp == m->scale_exp)
 		return;
 
-	if (m->mean == 0.0 && m->m2 == 0.0)
+	if (m->mean_off == 0.0 && m->m2 == 0.0)
 	{
 		m->scale_exp = new_exp;
 		return;
 	}
 
 	d = new_exp - m->scale_exp;
-	m->mean = ttest_ldexp_safe(m->mean, -d);
+	m->mean_off = ttest_ldexp_safe(m->mean_off, -d);
 	if (d > 1024)
 		m->m2 = 0.0;
 	else if (d < -1024)
@@ -163,8 +232,10 @@ ttest_moments_rescale(TTestMoments * m, int new_exp)
 static void
 ttest_moments_add_scaled(TTestMoments * m, double x, int extra_exp)
 {
-	int			e = 0;
-	double		xs;
+	int			x_exp;
+	double		dmant;
+	int			dexp;
+	double		ds;
 	double		delta;
 	double		delta2;
 
@@ -179,23 +250,21 @@ ttest_moments_add_scaled(TTestMoments * m, double x, int extra_exp)
 		return;
 	}
 
+	x_exp = (x == 0.0) ? 0 : extra_exp;
+
 	if (m->n == 0)
 	{
-		if (x != 0.0)
-		{
-			(void) frexp(fabs(x), &e);
-			e += extra_exp;
-		}
 		m->n = 1;
-		m->scale_exp = e;
-		m->mean = ttest_ldexp_safe(x, extra_exp - e);
+		m->origin = (x == 0.0) ? 0.0 : x;
+		m->origin_exp = x_exp;
+		m->scale_exp = 0;
+		m->mean_off = 0.0;
 		m->m2 = 0.0;
-		m->all_equal = (extra_exp == 0);
-		m->first_val = x;
+		m->all_equal = true;
 		return;
 	}
 
-	if (extra_exp == 0 && m->all_equal && x == m->first_val)
+	if (m->all_equal && x_exp == m->origin_exp && x == m->origin)
 	{
 		m->n++;
 		return;
@@ -203,21 +272,20 @@ ttest_moments_add_scaled(TTestMoments * m, double x, int extra_exp)
 
 	m->all_equal = false;
 
-	if (x != 0.0)
+	ttest_sub_scaled(x, x_exp, m->origin, m->origin_exp, &dmant, &dexp);
+	if (dmant != 0.0)
 	{
-		(void) frexp(fabs(x), &e);
-		e += extra_exp;
-		if (m->mean == 0.0 && m->m2 == 0.0)
-			m->scale_exp = e;
-		else if (e > m->scale_exp)
-			ttest_moments_rescale(m, e);
+		if (m->mean_off == 0.0 && m->m2 == 0.0)
+			m->scale_exp = dexp;
+		else if (dexp > m->scale_exp)
+			ttest_moments_rescale(m, dexp);
 	}
 
-	xs = ttest_ldexp_safe(x, extra_exp - m->scale_exp);
+	ds = ttest_ldexp_safe(dmant, dexp - m->scale_exp);
 	m->n++;
-	delta = xs - m->mean;
-	m->mean += delta / (double) m->n;
-	delta2 = xs - m->mean;
+	delta = ds - m->mean_off;
+	m->mean_off += delta / (double) m->n;
+	delta2 = ds - m->mean_off;
 	m->m2 += delta * delta2;
 	if (m->m2 < 0.0)
 		m->m2 = 0.0;
@@ -257,8 +325,12 @@ ttest_moments_combine(TTestMoments * dst, const TTestMoments * src)
 {
 	bool		has_nan = dst->has_nan || src->has_nan;
 	bool		has_inf = dst->has_inf || src->has_inf;
-	int			new_exp;
-	double		s_mean;
+	bool		has_exp = false;
+	int			new_exp = 0;
+	double		omant;
+	int			oexp;
+	double		odiff_s;
+	double		s_mean_off;
 	double		s_m2;
 	double		n_a;
 	double		n_b;
@@ -284,7 +356,8 @@ ttest_moments_combine(TTestMoments * dst, const TTestMoments * src)
 	dst->has_nan = has_nan;
 	dst->has_inf = has_inf;
 
-	if (dst->all_equal && src->all_equal && dst->first_val == src->first_val)
+	if (dst->all_equal && src->all_equal &&
+		dst->origin_exp == src->origin_exp && dst->origin == src->origin)
 	{
 		dst->n += src->n;
 		return;
@@ -292,17 +365,33 @@ ttest_moments_combine(TTestMoments * dst, const TTestMoments * src)
 
 	dst->all_equal = false;
 
-	if (dst->mean == 0.0 && dst->m2 == 0.0)
-		new_exp = src->scale_exp;
-	else if (src->mean == 0.0 && src->m2 == 0.0)
+	/* Express src->origin relative to dst->origin as omant * 2^oexp */
+	ttest_sub_scaled(src->origin, src->origin_exp,
+					 dst->origin, dst->origin_exp,
+					 &omant, &oexp);
+
+	if (dst->mean_off != 0.0 || dst->m2 != 0.0)
+	{
 		new_exp = dst->scale_exp;
-	else
-		new_exp = Max(dst->scale_exp, src->scale_exp);
+		has_exp = true;
+	}
+	if (src->mean_off != 0.0 || src->m2 != 0.0)
+	{
+		if (!has_exp || src->scale_exp > new_exp)
+			new_exp = src->scale_exp;
+		has_exp = true;
+	}
+	if (omant != 0.0)
+	{
+		if (!has_exp || oexp > new_exp)
+			new_exp = oexp;
+		has_exp = true;
+	}
 
 	ttest_moments_rescale(dst, new_exp);
 
 	d_src = new_exp - src->scale_exp;
-	s_mean = ttest_ldexp_safe(src->mean, -d_src);
+	s_mean_off = ttest_ldexp_safe(src->mean_off, -d_src);
 	if (d_src > 1024)
 		s_m2 = 0.0;
 	else if (d_src < -1024)
@@ -310,16 +399,51 @@ ttest_moments_combine(TTestMoments * dst, const TTestMoments * src)
 	else
 		s_m2 = ttest_ldexp_safe(src->m2, -2 * d_src);
 
+	odiff_s = ttest_ldexp_safe(omant, oexp - new_exp);
+
 	n_a = (double) dst->n;
 	n_b = (double) src->n;
 	n_ab = n_a + n_b;
-	delta = s_mean - dst->mean;
+	delta = (odiff_s + s_mean_off) - dst->mean_off;
 
-	dst->mean += delta * (n_b / n_ab);
+	dst->mean_off += delta * (n_b / n_ab);
 	dst->m2 += s_m2 + delta * delta * ((n_a / n_ab) * n_b);
 	dst->n += src->n;
 	if (dst->m2 < 0.0)
 		dst->m2 = 0.0;
+
+	/* Keep |mean_off| < 1.0 across arbitrary combine trees */
+	if (fabs(dst->mean_off) >= 1.0)
+	{
+		int			me;
+
+		(void) frexp(fabs(dst->mean_off), &me);
+		if (me > 0)
+			ttest_moments_rescale(dst, dst->scale_exp + me);
+	}
+}
+
+/*
+ * Compute (mean1 - mean2) as (*mant_out) * 2^(*exp_out), preserving small
+ * differences across large shared offsets and avoiding zero-group scale
+ * pollution when one group has zero mean.
+ */
+static void
+ttest_moments_mean_diff(const TTestMoments * m1, const TTestMoments * m2,
+						double *mant_out, int *exp_out)
+{
+	double		omant;
+	int			oexp;
+	double		off_mant;
+	int			off_exp;
+
+	ttest_sub_scaled(m1->origin, m1->origin_exp,
+					 m2->origin, m2->origin_exp,
+					 &omant, &oexp);
+	ttest_sub_scaled(m1->mean_off, m1->scale_exp,
+					 m2->mean_off, m2->scale_exp,
+					 &off_mant, &off_exp);
+	ttest_add_scaled(omant, oexp, off_mant, off_exp, mant_out, exp_out);
 }
 
 static void
@@ -335,11 +459,12 @@ ttest_moments_send(StringInfo buf, const TTestMoments * m)
 		flags |= 4;
 
 	pq_sendint64(buf, m->n);
+	pq_sendint32(buf, (uint32) m->origin_exp);
+	pq_sendfloat8(buf, m->origin);
 	pq_sendint32(buf, (uint32) m->scale_exp);
-	pq_sendfloat8(buf, m->mean);
+	pq_sendfloat8(buf, m->mean_off);
 	pq_sendfloat8(buf, m->m2);
 	pq_sendbyte(buf, flags);
-	pq_sendfloat8(buf, m->first_val);
 }
 
 static void
@@ -348,14 +473,15 @@ ttest_moments_recv(StringInfo buf, TTestMoments * m)
 	uint8		flags;
 
 	m->n = pq_getmsgint64(buf);
+	m->origin_exp = (int32) pq_getmsgint(buf, 4);
+	m->origin = pq_getmsgfloat8(buf);
 	m->scale_exp = (int32) pq_getmsgint(buf, 4);
-	m->mean = pq_getmsgfloat8(buf);
+	m->mean_off = pq_getmsgfloat8(buf);
 	m->m2 = pq_getmsgfloat8(buf);
 	flags = (uint8) pq_getmsgbyte(buf);
 	m->has_nan = (flags & 1) != 0;
 	m->has_inf = (flags & 2) != 0;
 	m->all_equal = (flags & 4) != 0;
-	m->first_val = pq_getmsgfloat8(buf);
 }
 
 /*
@@ -499,12 +625,19 @@ student_t_two_sided_p(double t_stat, double df)
 
 	if (df == 2.0)
 	{
-		double		s;
+		if (at >= 1.0e8)
+		{
+			double		u = 1.0 / at;
+			double		r2 = sqrt(1.0 + 2.0 * u * u);
 
-		if (at > 1.0e150)
-			return 0.0;
-		s = hypot(at, M_SQRT2);
-		return 2.0 / (s * (s + at));
+			return (u / r2) * ((2.0 * u) / (r2 + 1.0));
+		}
+		else
+		{
+			double		s = hypot(at, M_SQRT2);
+
+			return 2.0 / (s * (s + at));
+		}
 	}
 
 	r = at / sqrt(df);
@@ -615,6 +748,14 @@ check_ttest_return_kind_consistent(TTestReturnKind * dst, TTestReturnKind incomi
 				 errmsg("return_value argument in STATS_T_TEST must be constant across rows")));
 }
 
+static inline Datum
+ttest_float8_to_number(double val)
+{
+	if (val == 0.0)
+		val = 0.0;				/* normalize -0.0 to +0.0 */
+	return DirectFunctionCall1(float8_numeric, Float8GetDatum(val));
+}
+
 static Datum
 ttest_finish_result(TTestReturnKind ret_kind, double t_stat, double df, bool *isnull)
 {
@@ -623,14 +764,14 @@ ttest_finish_result(TTestReturnKind ret_kind, double t_stat, double df, bool *is
 	switch (ret_kind)
 	{
 		case TTEST_RET_DF:
-			return Float8GetDatum(df);
+			return ttest_float8_to_number(df);
 		case TTEST_RET_STATISTIC:
-			return Float8GetDatum(t_stat);
+			return ttest_float8_to_number(t_stat);
 		case TTEST_RET_ONE_SIDED_SIG:
-			return Float8GetDatum(student_t_one_sided_p(t_stat, df));
+			return ttest_float8_to_number(student_t_one_sided_p(t_stat, df));
 		case TTEST_RET_TWO_SIDED_SIG:
 		case TTEST_RET_UNSET:
-			return Float8GetDatum(student_t_two_sided_p(t_stat, df));
+			return ttest_float8_to_number(student_t_two_sided_p(t_stat, df));
 	}
 
 	*isnull = true;
@@ -877,9 +1018,10 @@ ora_stats_ttest_one_finalfn(PG_FUNCTION_ARGS)
 	double		df;
 	double		se_at_m;
 	double		t_stat;
-	int			common_exp;
-	double		mean_s;
-	double		mu0_s;
+	double		omant;
+	int			oexp;
+	double		dmant;
+	int			dexp;
 	bool		isnull = false;
 	Datum		res;
 
@@ -894,9 +1036,10 @@ ora_stats_ttest_one_finalfn(PG_FUNCTION_ARGS)
 	if (state->m.has_nan || state->m.has_inf || state->m.n < 2)
 		PG_RETURN_NULL();
 
-	df = (double) (state->m.n - 1);
 	if (state->ret_kind == TTEST_RET_DF)
-		PG_RETURN_FLOAT8(df);
+		PG_RETURN_NUMERIC(int64_to_numeric(state->m.n - 1));
+
+	df = (double) (state->m.n - 1);
 
 	if (state->m.all_equal || state->m.m2 <= 0.0 || !isfinite(state->m.m2))
 		PG_RETURN_NULL();
@@ -905,20 +1048,21 @@ ora_stats_ttest_one_finalfn(PG_FUNCTION_ARGS)
 	if (se_at_m <= 0.0 || !isfinite(se_at_m))
 		PG_RETURN_NULL();
 
-	if (state->mu0 == 0.0)
-	{
-		t_stat = state->m.mean / se_at_m;
-	}
+	ttest_sub_scaled(state->m.origin, state->m.origin_exp,
+					 state->mu0, 0, &omant, &oexp);
+	ttest_add_scaled(omant, oexp,
+					 state->m.mean_off, state->m.scale_exp,
+					 &dmant, &dexp);
+
+	if (dmant == 0.0)
+		t_stat = 0.0;
 	else
 	{
-		int			mu0_exp = 0;
+		int			se_e;
+		double		se_m = frexp(se_at_m, &se_e);
 
-		(void) frexp(fabs(state->mu0), &mu0_exp);
-		common_exp = Max(state->m.scale_exp, mu0_exp);
-		mean_s = ttest_ldexp_safe(state->m.mean, state->m.scale_exp - common_exp);
-		mu0_s = ttest_ldexp_safe(state->mu0, -common_exp);
-		t_stat = ttest_ldexp_safe((mean_s - mu0_s) / se_at_m,
-								  common_exp - state->m.scale_exp);
+		t_stat = ttest_ldexp_safe(dmant / se_m,
+								  dexp - (state->m.scale_exp + se_e));
 	}
 
 	if (isnan(t_stat))
@@ -1028,7 +1172,8 @@ record_ttest_indep_high(TTestIndepState * state, bool isnull, Datum val,
 }
 
 static void
-add_ttest_indep_row(TTestIndepState * state, Datum grp_key, double val,
+add_ttest_indep_row(TTestIndepState * state, Datum grp_key,
+					bool val_isnull, double val,
 					MemoryContext aggcontext)
 {
 	int			i;
@@ -1037,7 +1182,8 @@ add_ttest_indep_row(TTestIndepState * state, Datum grp_key, double val,
 	{
 		if (ttest_indep_cmp(state, state->grp_key[i], grp_key) == 0)
 		{
-			ttest_moments_add(&state->grp_m[i], val);
+			if (!val_isnull)
+				ttest_moments_add(&state->grp_m[i], val);
 			return;
 		}
 	}
@@ -1052,7 +1198,8 @@ add_ttest_indep_row(TTestIndepState * state, Datum grp_key, double val,
 										state->grp_typlen);
 		MemoryContextSwitchTo(oldcxt);
 		memset(&state->grp_m[idx], 0, sizeof(TTestMoments));
-		ttest_moments_add(&state->grp_m[idx], val);
+		if (!val_isnull)
+			ttest_moments_add(&state->grp_m[idx], val);
 		state->ngroups++;
 		return;
 	}
@@ -1070,8 +1217,10 @@ ora_stats_ttest_indep_transfn2(PG_FUNCTION_ARGS)
 
 	check_ttest_return_kind_consistent(&state->ret_kind, TTEST_RET_TWO_SIDED_SIG);
 
-	if (!PG_ARGISNULL(1) && !PG_ARGISNULL(2))
-		add_ttest_indep_row(state, PG_GETARG_DATUM(1), PG_GETARG_FLOAT8(2),
+	if (!PG_ARGISNULL(1))
+		add_ttest_indep_row(state, PG_GETARG_DATUM(1),
+							PG_ARGISNULL(2),
+							PG_ARGISNULL(2) ? 0.0 : PG_GETARG_FLOAT8(2),
 							aggcontext);
 
 	PG_RETURN_POINTER(state);
@@ -1097,8 +1246,10 @@ ora_stats_ttest_indep_transfn3(PG_FUNCTION_ARGS)
 	}
 	check_ttest_return_kind_consistent(&state->ret_kind, kind);
 
-	if (!PG_ARGISNULL(1) && !PG_ARGISNULL(2))
-		add_ttest_indep_row(state, PG_GETARG_DATUM(1), PG_GETARG_FLOAT8(2),
+	if (!PG_ARGISNULL(1))
+		add_ttest_indep_row(state, PG_GETARG_DATUM(1),
+							PG_ARGISNULL(2),
+							PG_ARGISNULL(2) ? 0.0 : PG_GETARG_FLOAT8(2),
 							aggcontext);
 
 	PG_RETURN_POINTER(state);
@@ -1127,8 +1278,10 @@ ora_stats_ttest_indep_transfn4(PG_FUNCTION_ARGS)
 							PG_ARGISNULL(4) ? (Datum) 0 : PG_GETARG_DATUM(4),
 							aggcontext);
 
-	if (!PG_ARGISNULL(1) && !PG_ARGISNULL(2))
-		add_ttest_indep_row(state, PG_GETARG_DATUM(1), PG_GETARG_FLOAT8(2),
+	if (!PG_ARGISNULL(1))
+		add_ttest_indep_row(state, PG_GETARG_DATUM(1),
+							PG_ARGISNULL(2),
+							PG_ARGISNULL(2) ? 0.0 : PG_GETARG_FLOAT8(2),
 							aggcontext);
 
 	PG_RETURN_POINTER(state);
@@ -1379,9 +1532,8 @@ ttest_indep_finalize_common(FunctionCallInfo fcinfo, bool pooled, bool *isnull)
 	const		TTestMoments *m2;
 	double		df;
 	double		t_stat;
-	int			common_exp;
-	double		mean1_s;
-	double		mean2_s;
+	double		dmant;
+	int			dexp;
 	double		m2_1_s;
 	double		m2_2_s;
 
@@ -1455,12 +1607,13 @@ ttest_indep_finalize_common(FunctionCallInfo fcinfo, bool pooled, bool *isnull)
 		if (m1->n < 1 || m2->n < 1 || (m1->n + m2->n) < 3)
 			return (Datum) 0;
 
-		df = (double) (m1->n + m2->n - 2);
 		if (state->ret_kind == TTEST_RET_DF)
 		{
 			*isnull = false;
-			return Float8GetDatum(df);
+			return NumericGetDatum(int64_to_numeric(m1->n + m2->n - 2));
 		}
+
+		df = (double) (m1->n + m2->n - 2);
 
 		if (m1->m2 <= 0.0 && m2->m2 <= 0.0)
 			return (Datum) 0;
@@ -1483,11 +1636,17 @@ ttest_indep_finalize_common(FunctionCallInfo fcinfo, bool pooled, bool *isnull)
 		if (se_s <= 0.0 || !isfinite(se_s))
 			return (Datum) 0;
 
-		common_exp = Max(m1->scale_exp, m2->scale_exp);
-		mean1_s = ttest_ldexp_safe(m1->mean, m1->scale_exp - common_exp);
-		mean2_s = ttest_ldexp_safe(m2->mean, m2->scale_exp - common_exp);
-		t_stat = ttest_ldexp_safe((mean1_s - mean2_s) / se_s,
-								  common_exp - var_exp);
+		ttest_moments_mean_diff(m1, m2, &dmant, &dexp);
+		if (dmant == 0.0)
+			t_stat = 0.0;
+		else
+		{
+			int			se_e;
+			double		se_m = frexp(se_s, &se_e);
+
+			t_stat = ttest_ldexp_safe(dmant / se_m,
+									  dexp - (var_exp + se_e));
+		}
 	}
 	else
 	{
@@ -1533,18 +1692,24 @@ ttest_indep_finalize_common(FunctionCallInfo fcinfo, bool pooled, bool *isnull)
 		if (state->ret_kind == TTEST_RET_DF)
 		{
 			*isnull = false;
-			return Float8GetDatum(df);
+			return ttest_float8_to_number(df);
 		}
 
 		se_s = sqrt(wsum);
 		if (se_s <= 0.0 || !isfinite(se_s))
 			return (Datum) 0;
 
-		common_exp = Max(m1->scale_exp, m2->scale_exp);
-		mean1_s = ttest_ldexp_safe(m1->mean, m1->scale_exp - common_exp);
-		mean2_s = ttest_ldexp_safe(m2->mean, m2->scale_exp - common_exp);
-		t_stat = ttest_ldexp_safe((mean1_s - mean2_s) / se_s,
-								  common_exp - var_exp);
+		ttest_moments_mean_diff(m1, m2, &dmant, &dexp);
+		if (dmant == 0.0)
+			t_stat = 0.0;
+		else
+		{
+			int			se_e;
+			double		se_m = frexp(se_s, &se_e);
+
+			t_stat = ttest_ldexp_safe(dmant / se_m,
+									  dexp - (var_exp + se_e));
+		}
 	}
 
 	if (isnan(t_stat))
