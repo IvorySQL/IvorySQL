@@ -58,6 +58,71 @@ PARALLEL SAFE
 STRICT
 IMMUTABLE;
 
+/* Oracle-compatible STATS_ONE_WAY_ANOVA(expr1, expr2 [, return_value]) */
+CREATE FUNCTION sys.ora_stats_anova_transfn2(internal, anycompatible, float8)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_transfn2'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_transfn3(internal, anycompatible, float8, text)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_transfn3'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_combine(internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_combine'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_serialize(internal)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ora_stats_anova_serialize'
+LANGUAGE C
+STRICT
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_deserialize(bytea, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_anova_deserialize'
+LANGUAGE C
+STRICT
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_finalfn(internal)
+RETURNS float8
+AS 'MODULE_PATHNAME', 'ora_stats_anova_finalfn'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, float8) (
+	SFUNC = sys.ora_stats_anova_transfn2,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_anova_finalfn,
+	COMBINEFUNC = sys.ora_stats_anova_combine,
+	SERIALFUNC = sys.ora_stats_anova_serialize,
+	DESERIALFUNC = sys.ora_stats_anova_deserialize,
+	PARALLEL = SAFE
+);
+
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, float8, text) (
+	SFUNC = sys.ora_stats_anova_transfn3,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_anova_finalfn,
+	COMBINEFUNC = sys.ora_stats_anova_combine,
+	SERIALFUNC = sys.ora_stats_anova_serialize,
+	DESERIALFUNC = sys.ora_stats_anova_deserialize,
+	PARALLEL = SAFE
+);
+
 /* Keep string literals as text when the position and length are fractional. */
 CREATE FUNCTION sys.substr(pg_catalog.text, pg_catalog.float8, pg_catalog.float8)
 RETURNS pg_catalog.text
