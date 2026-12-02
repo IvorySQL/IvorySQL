@@ -363,6 +363,79 @@ NOTICE:  f.datatype = 1
 NOTICE:  >>🚀 Rocket and 💡 Idea<<
 NOTICE:  >> € / ¥ / ₿<<
 NOTICE:  >>۱۲۳۴۵۶۷۸۹۰ — Multilingual: مرحبا, 你好, Привет<<
+-- test utl_file.umask validation and FCOPY umask handling
+show utl_file.umask;
+ utl_file.umask 
+----------------
+ 0077
+(1 row)
+
+set utl_file.umask = '';
+ERROR:  invalid value for parameter "utl_file.umask": ""
+DETAIL:  umask cannot be empty
+set utl_file.umask = '1000';
+ERROR:  invalid value for parameter "utl_file.umask": "1000"
+DETAIL:  umask value must be between 0000 and 0777
+set utl_file.umask = '7777';
+ERROR:  invalid value for parameter "utl_file.umask": "7777"
+DETAIL:  umask value must be between 0000 and 0777
+set utl_file.umask = '0888';
+ERROR:  invalid value for parameter "utl_file.umask": "0888"
+DETAIL:  invalid octal digit
+set utl_file.umask = '00077';
+ERROR:  invalid value for parameter "utl_file.umask": "00077"
+DETAIL:  number is too big (only four digits are allowed)
+show utl_file.umask;
+ utl_file.umask 
+----------------
+ 0077
+(1 row)
+
+set utl_file.umask = '0022';
+show utl_file.umask;
+ utl_file.umask 
+----------------
+ 0022
+(1 row)
+
+declare
+    f UTL_FILE.FILE_TYPE;
+    line text;
+begin
+    f := utl_file.fopen('data_directory', 'regress_umask_src.txt', 'w');
+    utl_file.put_line(f, 'umask copy test');
+    utl_file.fclose(f);
+    utl_file.fcopy('data_directory', 'regress_umask_src.txt', 'data_directory', 'regress_umask_dst.txt');
+    f := utl_file.fopen('data_directory', 'regress_umask_dst.txt', 'r');
+    utl_file.get_line(f, line);
+    raise notice 'fcopy line = >>%<<', line;
+    utl_file.fclose(f);
+    utl_file.fremove('data_directory', 'regress_umask_src.txt');
+    utl_file.fremove('data_directory', 'regress_umask_dst.txt');
+end;
+/
+NOTICE:  fcopy line = >>umask copy test<<
+set utl_file.umask = '0777';
+show utl_file.umask;
+ utl_file.umask 
+----------------
+ 0777
+(1 row)
+
+set utl_file.umask = '0000';
+show utl_file.umask;
+ utl_file.umask 
+----------------
+ 0000
+(1 row)
+
+reset utl_file.umask;
+show utl_file.umask;
+ utl_file.umask 
+----------------
+ 0077
+(1 row)
+
 -- clean up
 delete from sys.utl_file_directory where dirname = 'data_directory';
 /

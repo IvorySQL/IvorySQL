@@ -482,9 +482,10 @@ ora_utl_file_fcopy(PG_FUNCTION_ARGS)
 	char	   *dstpath;
 	int			start_line;
 	int			end_line;
-	int 		copy_result;
+	int			copy_result;
 	FILE	   *srcfile;
 	FILE	   *dstfile;
+	mode_t		oldmask;
 
 	NOT_NULL_ARG(0);
 	NOT_NULL_ARG(1);
@@ -514,7 +515,9 @@ ora_utl_file_fcopy(PG_FUNCTION_ARGS)
 		IO_EXCEPTION();
 	}
 
+	oldmask = umask((mode_t) utl_file_umask);
 	dstfile = fopen(dstpath, "wt");
+	umask(oldmask);
 
 	if (dstfile == NULL)
 	{
@@ -1446,6 +1449,7 @@ utl_file_umask_check_hook(char **newval, void **extra, GucSource source)
 {
 	int			digits = 0;
 	char	   *ptr = *newval;
+	long		umask_val;
 	int		   *myextra;
 
 	if (IsNormalProcessingMode() && IsTransactionState())
@@ -1475,6 +1479,12 @@ utl_file_umask_check_hook(char **newval, void **extra, GucSource source)
 		}
 	}
 
+	if (ptr == NULL || *ptr == '\0')
+	{
+		GUC_check_errdetail("umask cannot be empty");
+		return false;
+	}
+
 	while (*ptr)
 	{
 		if (*ptr < '0' || *ptr > '7')
@@ -1493,6 +1503,13 @@ utl_file_umask_check_hook(char **newval, void **extra, GucSource source)
 		digits++;
 	}
 
+	umask_val = strtol(*newval, NULL, 8);
+	if (umask_val < 0 || umask_val > 0777)
+	{
+		GUC_check_errdetail("umask value must be between 0000 and 0777");
+		return false;
+	}
+
 #if PG_VERSION_NUM >=  160000
 
 	myextra = (int *) guc_malloc(LOG, sizeof(int));
@@ -1506,7 +1523,7 @@ utl_file_umask_check_hook(char **newval, void **extra, GucSource source)
 	if (!myextra)
 		return false;
 
-	*myextra = (int) strtol(*newval, NULL, 8);
+	*myextra = (int) umask_val;
 	*extra = (void *) myextra;
 
 	return true;

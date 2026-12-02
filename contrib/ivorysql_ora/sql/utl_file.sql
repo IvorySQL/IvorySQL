@@ -343,6 +343,40 @@ begin
 end;
 /
 
+-- test utl_file.umask validation and FCOPY umask handling
+show utl_file.umask;
+set utl_file.umask = '';
+set utl_file.umask = '1000';
+set utl_file.umask = '7777';
+set utl_file.umask = '0888';
+set utl_file.umask = '00077';
+show utl_file.umask;
+
+set utl_file.umask = '0022';
+show utl_file.umask;
+declare
+    f UTL_FILE.FILE_TYPE;
+    line text;
+begin
+    f := utl_file.fopen('data_directory', 'regress_umask_src.txt', 'w');
+    utl_file.put_line(f, 'umask copy test');
+    utl_file.fclose(f);
+    utl_file.fcopy('data_directory', 'regress_umask_src.txt', 'data_directory', 'regress_umask_dst.txt');
+    f := utl_file.fopen('data_directory', 'regress_umask_dst.txt', 'r');
+    utl_file.get_line(f, line);
+    raise notice 'fcopy line = >>%<<', line;
+    utl_file.fclose(f);
+    utl_file.fremove('data_directory', 'regress_umask_src.txt');
+    utl_file.fremove('data_directory', 'regress_umask_dst.txt');
+end;
+/
+set utl_file.umask = '0777';
+show utl_file.umask;
+set utl_file.umask = '0000';
+show utl_file.umask;
+reset utl_file.umask;
+show utl_file.umask;
+
 -- clean up
 delete from sys.utl_file_directory where dirname = 'data_directory';
 /
