@@ -6762,27 +6762,6 @@ get_with_clause(Query *query, deparse_context *context)
 }
 
 /* ----------
- * with_func_arg_type_oid	- resolved argument type of a WITH subprogram
- *
- * Parse analysis writes the resolved OID/typmod back into the TypeName, so
- * names are normally NIL and no catalog name lookup (nor search_path) is
- * involved here.  Keep the fallback for defensive completeness.
- * ----------
- */
-static Oid
-with_func_arg_type_oid(TypeName *tname)
-{
-	Oid			typoid;
-	int32		typmod;
-
-	if (tname->names == NIL)
-		return tname->typeOid;
-
-	typenameTypeIdAndMod(NULL, tname, &typoid, &typmod);
-	return typoid;
-}
-
-/* ----------
  * append_with_func_typename	- Parse back a parameter or return type name
  *
  * WITH-clause subprogram signatures keep the TypeName whose type was resolved
@@ -6809,19 +6788,21 @@ append_with_func_typename(StringInfo buf, TypeName *tname)
 }
 
 /* ----------
- * check_with_func_duplicate_signatures - reject flat lists that cannot be
- *										  represented as one WITH clause
+ * check_with_func_duplicate_names - reject flat lists that cannot be
+ *									 represented as one WITH clause
  *
  * Parse analysis attaches the definitions from every query scope to the root
  * Query, and the deparser emits them all in one WITH clause.  Sibling
- * subqueries may legally declare the same signature in separate scopes, but
- * the flattened text would be rejected on restore (or, with an outer
- * definition of the same name, silently change which function a call
- * resolves to).  Fail loudly instead of emitting SQL that cannot round-trip.
+ * subqueries may legally declare different overloads of the same name in
+ * separate scopes, but the flattened text loses that scoping: restore either
+ * rejects the definition or, worse, rebinds calls to the other overload and
+ * fails only when the view is queried.  Since the deparser cannot represent
+ * the original scopes, fail loudly for any duplicate name instead of
+ * emitting SQL that cannot round-trip.
  * ----------
  */
 static void
-check_with_func_duplicate_signatures(List *withFuncDefs)
+check_with_func_duplicate_names(List *withFuncDefs)
 {
 	ListCell   *lc1;
 
@@ -6833,35 +6814,16 @@ check_with_func_duplicate_signatures(List *withFuncDefs)
 		for_each_cell(lc2, withFuncDefs, lnext(withFuncDefs, lc1))
 		{
 			InlineFunctionDef *ifd2 = lfirst_node(InlineFunctionDef, lc2);
-			ListCell   *a1;
-			ListCell   *a2;
-			bool		same = true;
 
 			if (strcmp(ifd1->funcname, ifd2->funcname) != 0)
 				continue;
-			if (list_length(ifd1->args) != list_length(ifd2->args))
-				continue;
 
-			forboth(a1, ifd1->args, a2, ifd2->args)
-			{
-				FunctionParameter *fp1 = lfirst_node(FunctionParameter, a1);
-				FunctionParameter *fp2 = lfirst_node(FunctionParameter, a2);
-
-				if (with_func_arg_type_oid(fp1->argType) !=
-					with_func_arg_type_oid(fp2->argType))
-				{
-					same = false;
-					break;
-				}
-			}
-
-			if (same)
-				ereport(ERROR,
-						(errcode(ERRCODE_DUPLICATE_FUNCTION),
-						 errmsg("cannot deparse query with multiple WITH FUNCTION definitions of \"%s\" with the same argument types",
-								ifd1->funcname),
-						 errdetail("The definitions were declared in different query scopes, but stored query deparsing emits all WITH FUNCTION definitions in a single scope."),
-						 errhint("Rename one of the subprograms or give it a different signature; scope-aware deparsing of nested WITH FUNCTION definitions is not supported yet.")));
+			ereport(ERROR,
+					(errcode(ERRCODE_DUPLICATE_FUNCTION),
+					 errmsg("cannot deparse query with multiple WITH FUNCTION definitions of \"%s\"",
+							ifd1->funcname),
+					 errdetail("Stored query deparsing emits all WITH FUNCTION definitions in a single scope, which cannot preserve nested scopes or overload resolution."),
+					 errhint("Rename one of the subprograms; scope-aware deparsing of nested WITH FUNCTION definitions is not supported yet.")));
 		}
 	}
 }
@@ -6893,10 +6855,10 @@ get_with_func_defs(Query *query, deparse_context *context)
 
 	/*
 	 * The deparser flattens definitions from all query scopes into one WITH
-	 * clause.  Reject duplicate signatures here rather than emitting SQL that
+	 * clause.  Reject duplicate names here rather than emitting SQL that
 	 * cannot be restored or that silently changes call resolution.
 	 */
-	check_with_func_duplicate_signatures(query->withFuncDefs);
+	check_with_func_duplicate_names(query->withFuncDefs);
 
 	foreach(lc, query->withFuncDefs)
 	{
