@@ -274,6 +274,32 @@ FROM ora_ttest_off_part;
            0.5773502692
 (1 row)
 
+-- The two non-NULL pairs reside in different partial aggregation states.
+TRUNCATE ora_ttest_off_part;
+INSERT INTO ora_ttest_off_part VALUES (1, 0::binary_double),
+    (2, 0.000000000000000000867361737988403547205962240695953369140625::binary_double);
+INSERT INTO ora_ttest_off_part SELECT p, NULL::binary_double
+  FROM generate_series(1, 2) p, generate_series(1, 50);
+ANALYZE ora_ttest_off_part;
+EXPLAIN (COSTS OFF)
+SELECT stats_t_test_paired(1::binary_double, x, 'STATISTIC') FROM ora_ttest_off_part;
+                                QUERY PLAN                                
+--------------------------------------------------------------------------
+ Finalize Aggregate
+   ->  Append
+         ->  Partial Aggregate
+               ->  Seq Scan on ora_ttest_off_part_p1 ora_ttest_off_part
+         ->  Partial Aggregate
+               ->  Seq Scan on ora_ttest_off_part_p2 ora_ttest_off_part_1
+(6 rows)
+
+SELECT stats_t_test_paired(1::binary_double, x, 'STATISTIC') = 2305843009213693951
+       AS paired_partial_residual FROM ora_ttest_off_part;
+ paired_partial_residual 
+-------------------------
+ t
+(1 row)
+
 RESET enable_partitionwise_aggregate;
 RESET max_parallel_workers_per_gather;
 DROP TABLE ora_ttest_off_part;
@@ -676,29 +702,149 @@ FROM (VALUES (4503599627370496::binary_double), (4503599627370501::binary_double
  1801439850948199.4
 (1 row)
 
--- Two-band Shewchuk expansion preserves tiny residuals alongside 1e308 in both row orders
-SELECT stats_t_test_paired(a, b, 'STATISTIC') AS twoband_hi_first_t,
-       stats_t_test_paired(a, b, 'TWO_SIDED_SIG') AS twoband_hi_first_p2
-FROM (VALUES
-    (1e308::binary_double, 1e308::binary_double),
-    (1e-290::binary_double, 0::binary_double)
-) t(a, b);
- twoband_hi_first_t | twoband_hi_first_p2 
---------------------+---------------------
- 1                  | 0.5
+-- Paired sum and variance retain the same binary subtraction residual.
+SELECT 'paired residual', stats_t_test_paired(x,y,'STATISTIC' ORDER BY ord)=2305843009213693951,
+       stats_t_test_paired(x,y,'STATISTIC' ORDER BY ord DESC)=2305843009213693951,
+       stats_t_test_paired(x,y,'TWO_SIDED_SIG') > 0
+  FROM (VALUES (1,1::pg_catalog.float8,0::pg_catalog.float8),
+               (2,1::pg_catalog.float8,0.000000000000000000867361737988403547205962240695953369140625::pg_catalog.float8)) v(ord,x,y);
+    ?column?     | ?column? | ?column? | ?column? 
+-----------------+----------+----------+----------
+ paired residual | t        | t        | t
 (1 row)
 
-SELECT stats_t_test_paired(a, b, 'STATISTIC') AS twoband_lo_first_t,
-       stats_t_test_paired(a, b, 'TWO_SIDED_SIG') AS twoband_lo_first_p2
-FROM (VALUES
-    (1e-290::binary_double, 0::binary_double),
-    (1e308::binary_double, 1e308::binary_double)
-) t(a, b);
- twoband_lo_first_t | twoband_lo_first_p2 
---------------------+---------------------
- 1                  | 0.5
+-- Distinct pairs may still have exactly equal differences.
+SELECT 'equal differences', stats_t_test_paired(x,y,'STATISTIC') IS NULL
+  FROM (VALUES (1::pg_catalog.float8,0::pg_catalog.float8),(2::pg_catalog.float8,1::pg_catalog.float8)) v(x,y);
+     ?column?      | ?column? 
+-------------------+----------
+ equal differences | t
 (1 row)
 
+-- Large terms cancel across pairs, with the tiny component live in between.
+SELECT 'cross-row tiny', abs(stats_t_test_paired(x,y,'STATISTIC' ORDER BY ord)*'1e598'::pg_catalog.numeric+0.5)<0.0000000001,
+       abs(stats_t_test_paired(x,y,'STATISTIC' ORDER BY ord DESC)*'1e598'::pg_catalog.numeric+0.5)<0.0000000001
+  FROM (VALUES (1,'1e308'::pg_catalog.float8,'1e-290'::pg_catalog.float8),(2,'-1e308'::pg_catalog.float8,0::pg_catalog.float8)) v(ord,x,y);
+    ?column?    | ?column? | ?column? 
+----------------+----------+----------
+ cross-row tiny | t        | t
+(1 row)
+
+-- Preserve the reference mean across cancellation in the overflow fallback.
+SELECT 'scaled fallback', abs(stats_t_test_one(x,'1e131050'::pg_catalog.numeric,'STATISTIC')*'9e21'::pg_catalog.numeric+1)<0.00000001, stats_t_test_one(x,0,'STATISTIC')=0
+  FROM (VALUES ('9e131071'::pg_catalog.numeric),('-9e131071'::pg_catalog.numeric)) v(x);
+    ?column?     | ?column? | ?column? 
+-----------------+----------+----------
+ scaled fallback | t        | t
+(1 row)
+
+SELECT 'tiny quotient', stats_t_test_one(x,1,'STATISTIC') * '1e1001'::pg_catalog.numeric = -1
+  FROM (VALUES ('1e1001'::pg_catalog.numeric),('-1e1001'::pg_catalog.numeric)) v(x);
+   ?column?    | ?column? 
+---------------+----------
+ tiny quotient | t
+(1 row)
+
+-- For these Welch samples df = .2525^2 / (.25^2 + .0025^2).
+-- Reference tail constants follow from the leading Student tail density integral.
+SELECT 'Welch tails '|| scale, abs(stats_t_test_indepu(g,x,'TWO_SIDED_SIG') *
+         CASE WHEN scale=200 THEN '1e205'::pg_catalog.numeric ELSE '1e317'::pg_catalog.numeric END -
+         CASE WHEN scale=200 THEN 3.17080775 ELSE 2.00165806 END) < 0.0001,
+       stats_t_test_indepu(g,x,'ONE_SIDED_SIG','B') > 0
+  FROM (VALUES (200,'1e200'::pg_catalog.numeric),(310,'1e310'::pg_catalog.numeric)) h(scale,off)
+ CROSS JOIN LATERAL (VALUES ('A'::text,0::pg_catalog.numeric),('A'::text,1::pg_catalog.numeric),('B'::text,h.off),('B'::text,h.off+0.1)) v(g,x)
+ GROUP BY scale ORDER BY scale;
+    ?column?     | ?column? | ?column? 
+-----------------+----------+----------
+ Welch tails 200 | t        | t
+ Welch tails 310 | t        | t
+(2 rows)
+
+-- A float8 reference cannot collapse two distinct bigint grouping keys.
+SELECT 'native group', stats_t_test_indep(g,x,'STATISTIC','9007199254740992'::pg_catalog.float8)=stats_t_test_indep(g,x,'STATISTIC','9007199254740992'::pg_catalog.int8),
+       stats_t_test_indepu(g,x,'STATISTIC','9007199254740992'::pg_catalog.float8)=stats_t_test_indepu(g,x,'STATISTIC','9007199254740992'::pg_catalog.int8)
+  FROM (VALUES (9007199254740992::pg_catalog.int8,1::pg_catalog.numeric),(9007199254740992::pg_catalog.int8,2::pg_catalog.numeric),
+               (9007199254740993::pg_catalog.int8,5::pg_catalog.numeric),(9007199254740993::pg_catalog.int8,6::pg_catalog.numeric)) v(g,x);
+   ?column?   | ?column? | ?column? 
+--------------+----------+----------
+ native group | t        | t
+(1 row)
+
+-- The final packed decimal place is still representable.
+SELECT stats_t_test_one(x,1,'STATISTIC') * '1e16383'::pg_catalog.numeric = -1 AS min_scale
+FROM (VALUES ('1e16383'::pg_catalog.numeric),('-1e16383'::pg_catalog.numeric)) v(x);
+ min_scale 
+-----------
+ t
+(1 row)
+
+-- Mixed date/timestamp selection preserves the time of day. Untyped and
+-- explicitly NULL references retain their existing behavior.
+SELECT stats_t_test_indep(g,x,'STATISTIC', timestamp '2026-01-01 12:00:00') IS NULL AS no_midday,
+       stats_t_test_indepu(g,x,'STATISTIC','2026-01-01') < 0 AS literal_selected,
+       stats_t_test_indep(g,x,'STATISTIC', NULL::pg_catalog.text) IS NULL AS null_ref
+  FROM (VALUES (date '2026-01-01',1),(date '2026-01-01',2),
+               (date '2026-01-02',5),(date '2026-01-02',6)) v(g,x);
+ no_midday | literal_selected | null_ref 
+-----------+------------------+----------
+ t         | t                | t
+(1 row)
+
+-- A parameter with no declared type inherits the type of its known peer.
+PREPARE r3_high_text AS SELECT sys.stats_t_test_indep(g,x,'STATISTIC',$1)
+  FROM (VALUES ('A'::pg_catalog.text,1::pg_catalog.int8),('A',2),('B',5),('B',6)) v(g,x);
+PREPARE r3_high_int AS SELECT sys.stats_t_test_indepu(g,x,'STATISTIC',$1)
+  FROM (VALUES (9007199254740992::pg_catalog.int8,1::pg_catalog.int8),
+               (9007199254740992,2),(9007199254740993,5),(9007199254740993,6)) v(g,x);
+PREPARE r3_known(pg_catalog.float8) AS SELECT sys.stats_t_test_indep(g,x,'STATISTIC',$1)
+  FROM (VALUES (9007199254740992::pg_catalog.int8,1::pg_catalog.int8),
+               (9007199254740992,2),(9007199254740993,5),(9007199254740993,6)) v(g,x);
+PREPARE r3_key AS SELECT sys.stats_t_test_indep($1,1::pg_catalog.int8,'STATISTIC',3::pg_catalog.int8);
+PREPARE r3_both AS SELECT sys.stats_t_test_indepu($1,1::pg_catalog.int8,'STATISTIC',$2);
+SELECT name, parameter_types = CASE name
+       WHEN 'r3_high_text' THEN ARRAY['pg_catalog.text'::regtype]
+       WHEN 'r3_known' THEN ARRAY['pg_catalog.float8'::regtype]
+       WHEN 'r3_both' THEN ARRAY['pg_catalog.text'::regtype,'pg_catalog.text'::regtype]
+       ELSE ARRAY['pg_catalog.int8'::regtype] END AS inferred
+  FROM pg_prepared_statements WHERE name LIKE 'r3_%' ORDER BY name;
+     name     | inferred 
+--------------+----------
+ r3_both      | t
+ r3_high_int  | t
+ r3_high_text | t
+ r3_key       | t
+ r3_known     | t
+(5 rows)
+
+-- Use an untyped extended-protocol bind whose last integer is not exact in float8.
+SELECT sys.stats_t_test_indepu(g,x,'STATISTIC',$1) > 0 AS bound_high
+  FROM (VALUES (9007199254740992::pg_catalog.int8,1::pg_catalog.int8),
+               (9007199254740992,2),(9007199254740993,5),(9007199254740993,6)) v(g,x)
+\bind 9007199254740993
+\g
+ bound_high 
+------------
+ t
+(1 row)
+
+DEALLOCATE r3_high_text;
+DEALLOCATE r3_high_int;
+DEALLOCATE r3_known;
+DEALLOCATE r3_key;
+DEALLOCATE r3_both;
+-- Matching by name alone would also change this user-defined aggregate.
+CREATE AGGREGATE pg_temp.stats_t_test_indep(anycompatible, pg_catalog.int8,
+    sys.ora_stats_ttest_selector, pg_catalog.any) (
+    SFUNC = sys.ora_stats_ttest_indep_int8_transfn4, STYPE = internal,
+    FINALFUNC = sys.ora_stats_ttest_indep_finalfn);
+PREPARE r3_shadow AS SELECT pg_temp.stats_t_test_indep('A'::pg_catalog.text,
+    1::pg_catalog.int8,'STATISTIC',$1);
+ERROR:  could not determine data type of parameter $1
+-- Other uses of "any" still require a type for an external parameter.
+PREPARE r3_ordinary AS SELECT pg_catalog.pg_typeof($1);
+ERROR:  could not determine data type of parameter $1
+DROP AGGREGATE pg_temp.stats_t_test_indep(anycompatible, pg_catalog.int8,
+    sys.ora_stats_ttest_selector, pg_catalog.any);
 -- Extreme NUMBER values near Numeric overflow ceiling (1e131072) fall back cleanly
 SELECT stats_t_test_one(v, 0, 'STATISTIC') AS ext_one_opp_t,
        stats_t_test_one(v, 0, 'TWO_SIDED_SIG') AS ext_one_opp_p2

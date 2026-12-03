@@ -16,10 +16,13 @@
 #include "postgres.h"
 
 #include "access/htup_details.h"
+#include "catalog/dependency.h"
 #include "catalog/pg_aggregate.h"
+#include "catalog/pg_namespace_d.h"
 #include "catalog/pg_package.h"
 #include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
+#include "commands/extension.h"
 #include "funcapi.h"
 #include "lib/stringinfo.h"
 #include "nodes/makefuncs.h"
@@ -1165,6 +1168,40 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 			}
 			nargs = new_nargs;
 			nargsplusdefs = nargs;
+		}
+	}
+
+	/*
+	 * The independent t-tests keep the key and high-group value in their
+	 * own types. A still-untyped external parameter has no representation
+	 * to preserve: infer it from its peer, as the original SQL API did.
+	 * Restrict this to the resolved extension member, including through
+	 * search_path. Unrelated aggregates with an "any" argument are unchanged.
+	 */
+	if (fdresult == FUNCDETAIL_AGGREGATE && nargs == 4 &&
+		declared_arg_types[0] == ANYCOMPATIBLEOID && declared_arg_types[3] == ANYOID &&
+		((actual_arg_types[0] == UNKNOWNOID && IsA(linitial(fargs), Param) &&
+		  ((Param *) linitial(fargs))->paramkind == PARAM_EXTERN) ||
+		 (actual_arg_types[3] == UNKNOWNOID && IsA(llast(fargs), Param) &&
+		  ((Param *) llast(fargs))->paramkind == PARAM_EXTERN)))
+	{
+		const char *name = strVal(llast(funcname));
+
+		if ((strcmp(name, "stats_t_test_indep") == 0 ||
+			 strcmp(name, "stats_t_test_indepu") == 0) &&
+			get_func_namespace(funcid) == PG_SYS_NAMESPACE)
+		{
+			Oid			extid = get_extension_oid("ivorysql_ora", true);
+
+			if (OidIsValid(extid) &&
+				getExtensionOfObject(ProcedureRelationId, funcid) == extid)
+			{
+				if (actual_arg_types[0] == UNKNOWNOID && actual_arg_types[3] != UNKNOWNOID)
+					declared_arg_types[0] = actual_arg_types[3];
+				if (actual_arg_types[3] == UNKNOWNOID)
+					declared_arg_types[3] = actual_arg_types[0] == UNKNOWNOID ?
+						TEXTOID : actual_arg_types[0];
+			}
 		}
 	}
 

@@ -44,7 +44,12 @@
 #include "catalog/pg_type.h"
 #include "fmgr.h"
 #include "libpq/pqformat.h"
+#include "nodes/makefuncs.h"
 #include "nodes/miscnodes.h"
+#include "nodes/nodeFuncs.h"
+#include "optimizer/optimizer.h"
+#include "parser/parse_collate.h"
+#include "parser/parse_coerce.h"
 #include "utils/builtins.h"
 #include "utils/datum.h"
 #include "utils/fmgrprotos.h"
@@ -144,6 +149,7 @@ typedef struct TTestMoments
 	int64		n;
 	int32		origin_exp;
 	double		origin;
+	double		origin_sub;		/* paired subtrahend y0 in float8 mode */
 	Numeric		origin_num;
 	Numeric		sum_off_num;
 	TTestExp2	sum_x;
@@ -177,6 +183,10 @@ typedef struct TTestIndepState
 	bool		grp_typbyval;
 	bool		cmp_initialized;
 	FmgrInfo	cmp_finfo;
+
+	Oid			high_type;
+	int16		high_typlen;
+	bool		high_typbyval;
 
 	TTestReturnKind ret_kind;
 	bool		is_numeric_mode;
@@ -729,11 +739,117 @@ ttest_sub_scaled(double a, int32 ea, double b, int32 eb,
 	*exp_out = (int32) (top_exp + (int64) fd);
 }
 
-static inline void
-ttest_add_scaled(double a, int32 ea, double b, int32 eb,
-				 double *mant_out, int32 *exp_out)
+/*
+ * Exact Shewchuk-compensated sum of up to 4 power-of-2 scaled binary64 terms
+ * sum(m_in[i] * 2^e_in[i]).  Preserves smaller terms (such as mu0 or mean_off)
+ * whenever larger terms cancel across arbitrary exponent gaps.
+ */
+static void
+ttest_sum_scaled_terms(const double *m_in, const int32 *e_in, int count,
+					   double *mant_out, int32 *exp_out)
 {
-	ttest_sub_scaled(a, ea, -b, eb, mant_out, exp_out);
+	double		tm[4];
+	int64		te[4];
+	int			n = 0;
+	int			i;
+	int			idx = 0;
+	TTestBand	band;
+	int64		base_exp = 0;
+
+	Assert(count >= 0 && count <= 4);
+
+	for (i = 0; i < count; i++)
+	{
+		if (m_in[i] != 0.0)
+		{
+			int			fe;
+
+			tm[n] = frexp(m_in[i], &fe);
+			te[n] = (int64) e_in[i] + (int64) fe;
+			n++;
+		}
+	}
+
+	if (n == 0)
+	{
+		*mant_out = 0.0;
+		*exp_out = 0;
+		return;
+	}
+
+	/* Insertion-sort descending by exponent */
+	for (i = 1; i < n; i++)
+	{
+		double		km = tm[i];
+		int64		ke = te[i];
+		int			j = i - 1;
+
+		while (j >= 0 && te[j] < ke)
+		{
+			tm[j + 1] = tm[j];
+			te[j + 1] = te[j];
+			j--;
+		}
+		tm[j + 1] = km;
+		te[j + 1] = ke;
+	}
+
+	band.len = 0;
+	for (;;)
+	{
+		int			fe;
+		int64		top_e;
+		double		top;
+
+		if (band.len == 0)
+		{
+			if (idx >= n)
+			{
+				*mant_out = 0.0;
+				*exp_out = 0;
+				return;
+			}
+			base_exp = te[idx];
+			ttest_band_add(&band, tm[idx]);
+			idx++;
+		}
+
+		while (idx < n && (base_exp - te[idx]) <= 212)
+		{
+			ttest_band_add(&band, ldexp(tm[idx], (int) (te[idx] - base_exp)));
+			idx++;
+		}
+
+		if (band.len == 0)
+			continue;
+
+		(void) frexp(band.e[band.len - 1], &fe);
+		top_e = base_exp + (int64) fe;
+
+		if (idx < n && (top_e - te[idx]) <= 212)
+		{
+			int64		shift = base_exp - top_e;
+			int			j;
+
+			for (j = 0; j < band.len; j++)
+				band.e[j] = ttest_ldexp_safe(band.e[j], shift);
+			base_exp = top_e;
+			continue;
+		}
+
+		top = band.e[band.len - 1];
+		if (band.len >= 2)
+			top += band.e[band.len - 2];
+		if (top == 0.0)
+		{
+			*mant_out = 0.0;
+			*exp_out = 0;
+			return;
+		}
+		*mant_out = frexp(top, &fe);
+		*exp_out = (int32) (base_exp + (int64) fe);
+		return;
+	}
 }
 
 /*
@@ -1003,10 +1119,17 @@ ttest_moments_welford_step(TTestMoments * m, bool is_nonzero,
 		m->m2 = 0.0;
 }
 
+/*
+ * Accumulate one finite float8 observation (x - y) into the Welford variance
+ * state without rounding away paired-difference residuals.  When both y == 0
+ * and m->origin_sub == 0 (single-sample / independent-samples paths), uses
+ * direct scaled subtraction; otherwise forms the exact shifted difference
+ * (x - y) - (origin - origin_sub) in a two-band Shewchuk expansion so variance
+ * sees the exact same paired differences as sum_x.
+ */
 static void
-ttest_moments_add_float8_welford(TTestMoments * m, double x, int32 extra_exp)
+ttest_moments_add_float8_pair(TTestMoments * m, double x, double y)
 {
-	int32		x_exp = (x == 0.0) ? 0 : extra_exp;
 	double		dmant;
 	int32		dexp;
 
@@ -1014,7 +1137,8 @@ ttest_moments_add_float8_welford(TTestMoments * m, double x, int32 extra_exp)
 	{
 		m->n = 1;
 		m->origin = (x == 0.0) ? 0.0 : x;
-		m->origin_exp = x_exp;
+		m->origin_sub = (y == 0.0) ? 0.0 : y;
+		m->origin_exp = 0;
 		m->scale_exp = 0;
 		m->mean_off = 0.0;
 		m->m2 = 0.0;
@@ -1022,15 +1146,45 @@ ttest_moments_add_float8_welford(TTestMoments * m, double x, int32 extra_exp)
 		return;
 	}
 
-	if (m->all_equal && x_exp == m->origin_exp && x == m->origin)
+	if (y == 0.0 && m->origin_sub == 0.0)
+	{
+		if (m->all_equal && x == m->origin)
+		{
+			m->n++;
+			return;
+		}
+		m->all_equal = false;
+		ttest_sub_scaled(x, 0, m->origin, 0, &dmant, &dexp);
+		ttest_moments_welford_step(m, dmant != 0.0, dmant, dexp);
+		return;
+	}
+
+	if (m->all_equal && x == m->origin && y == m->origin_sub)
 	{
 		m->n++;
 		return;
 	}
 
-	m->all_equal = false;
-	ttest_sub_scaled(x, x_exp, m->origin, m->origin_exp, &dmant, &dexp);
-	ttest_moments_welford_step(m, dmant != 0.0, dmant, dexp);
+	{
+		TTestExp2	diff_exp;
+		bool		is_nonzero;
+
+		memset(&diff_exp, 0, sizeof(TTestExp2));
+		ttest_exp2_add_scaled(&diff_exp, x, 0);
+		ttest_exp2_add_scaled(&diff_exp, -y, 0);
+		ttest_exp2_add_scaled(&diff_exp, -m->origin, 0);
+		ttest_exp2_add_scaled(&diff_exp, m->origin_sub, 0);
+
+		is_nonzero = ttest_exp2_to_scaled(&diff_exp, &dmant, &dexp);
+		if (!is_nonzero && m->all_equal)
+		{
+			m->n++;
+			return;
+		}
+
+		m->all_equal = false;
+		ttest_moments_welford_step(m, is_nonzero, dmant, dexp);
+	}
 }
 
 static void
@@ -1048,14 +1202,12 @@ ttest_moments_add(TTestMoments * m, double x)
 	}
 
 	ttest_exp2_add_scaled(&m->sum_x, x, 0);
-	ttest_moments_add_float8_welford(m, x, 0);
+	ttest_moments_add_float8_pair(m, x, 0.0);
 }
 
 static void
 ttest_moments_add_diff(TTestMoments * m, double x, double y)
 {
-	double		d;
-
 	if (isnan(x) || isnan(y))
 	{
 		m->has_nan = true;
@@ -1069,16 +1221,12 @@ ttest_moments_add_diff(TTestMoments * m, double x, double y)
 
 	/*
 	 * Accumulate +x and -y separately so large cancelling terms keep
-	 * residuals
+	 * residuals, and feed the same exact paired difference (x - y) into
+	 * Welford variance tracking.
 	 */
 	ttest_exp2_add_scaled(&m->sum_x, x, 0);
 	ttest_exp2_add_scaled(&m->sum_x, -y, 0);
-
-	d = x - y;
-	if (isinf(d))
-		ttest_moments_add_float8_welford(m, 0.5 * x - 0.5 * y, 1);
-	else
-		ttest_moments_add_float8_welford(m, d, 0);
+	ttest_moments_add_float8_pair(m, x, y);
 }
 
 static void
@@ -1276,18 +1424,19 @@ ttest_moments_mean_diff_scaled_fallback(const TTestMoments * m1,
 										const TTestMoments * m2,
 										double *mant_out, int32 *exp_out)
 {
-	double		omant;
-	int32		oexp;
-	double		off_mant;
-	int32		off_exp;
+	double		m_terms[4];
+	int32		e_terms[4];
 
-	ttest_sub_scaled(m1->origin, m1->origin_exp,
-					 m2->origin, m2->origin_exp,
-					 &omant, &oexp);
-	ttest_sub_scaled(m1->mean_off, m1->scale_exp,
-					 m2->mean_off, m2->scale_exp,
-					 &off_mant, &off_exp);
-	ttest_add_scaled(omant, oexp, off_mant, off_exp, mant_out, exp_out);
+	m_terms[0] = m1->origin;
+	e_terms[0] = m1->origin_exp;
+	m_terms[1] = m1->mean_off;
+	e_terms[1] = m1->scale_exp;
+	m_terms[2] = -m2->origin;
+	e_terms[2] = m2->origin_exp;
+	m_terms[3] = -m2->mean_off;
+	e_terms[3] = m2->scale_exp;
+
+	ttest_sum_scaled_terms(m_terms, e_terms, 4, mant_out, exp_out);
 }
 
 /*
@@ -1574,9 +1723,17 @@ ttest_moments_combine(TTestMoments * dst, const TTestMoments * src,
 		TTestExp2	delta_num;
 		double		nmant;
 		int32		nexp;
+		bool		delta_nz;
 
-		if (dst->all_equal && src->all_equal &&
-			dst->origin_exp == src->origin_exp && dst->origin == src->origin)
+		/*
+		 * Exact mean difference (mean_src - mean_dst) without losing paired
+		 * or subnormal residuals.  When both partial states are constant,
+		 * they remain constant iff this exact mean difference is zero.
+		 */
+		ttest_moments_mean_diff_exp_num(src, dst, &delta_num);
+		delta_nz = ttest_exp2_to_scaled(&delta_num, &nmant, &nexp);
+
+		if (dst->all_equal && src->all_equal && !delta_nz)
 		{
 			ttest_exp2_add_exp(&dst->sum_x, &src->sum_x);
 			dst->n += src->n;
@@ -1585,12 +1742,7 @@ ttest_moments_combine(TTestMoments * dst, const TTestMoments * src,
 
 		dst->all_equal = false;
 
-		/*
-		 * Exact mean difference (mean_src - mean_dst) without losing
-		 * residuals
-		 */
-		ttest_moments_mean_diff_exp_num(src, dst, &delta_num);
-		if (ttest_exp2_to_scaled(&delta_num, &nmant, &nexp))
+		if (delta_nz)
 			ttest_div_scaled_int64_pair(nmant, nexp, src->n, dst->n,
 										&del_m, &del_e);
 
@@ -1757,6 +1909,7 @@ ttest_moments_send(StringInfo buf, const TTestMoments * m, bool is_numeric_mode)
 	{
 		int			i;
 
+		pq_sendfloat8(buf, m->origin_sub);
 		pq_sendint32(buf, (uint32) m->sum_x.hi.len);
 		for (i = 0; i < m->sum_x.hi.len; i++)
 			pq_sendfloat8(buf, m->sum_x.hi.e[i]);
@@ -1801,6 +1954,7 @@ ttest_moments_recv(StringInfo buf, TTestMoments * m, bool is_numeric_mode)
 	{
 		int			i;
 
+		m->origin_sub = pq_getmsgfloat8(buf);
 		m->sum_x.hi.len = (int32) pq_getmsgint(buf, 4);
 		if (m->sum_x.hi.len < 0 || m->sum_x.hi.len > TTEST_BAND_MAX)
 			elog(ERROR, "invalid serialized hi-band length %d in STATS_T_TEST",
@@ -1901,6 +2055,32 @@ betacf(double a, double b, double x)
 }
 
 /*
+ * Exact leading-term Student's t far-tail probability for r = |t|/sqrt(df)
+ * >= 2^44 (~1.76e13) and df < 1e5, where df/r^2 < 3.3e-22 << DBL_EPSILON
+ * and I_{1/(1+r^2)}(df/2, 1/2) = r^(-df) / (a * B(a, 1/2)) * (1 + O(1e-21)).
+ * Evaluates in base-2 log space so both huge finite |t| (e.g. 1e200) and
+ * float8-overflowing |t| (e.g. 1e310) preserve representable normal and
+ * subnormal probabilities for integer and fractional Welch degrees of freedom.
+ */
+static double
+student_t_far_tail_p(double log2_r, double df, bool one_sided_upper)
+{
+	double		a = 0.5 * df;
+	double		log2_p;
+	double		k_d;
+
+	log2_p = -df * log2_r - (log(a) + log_beta_half(a)) / M_LN2;
+	if (one_sided_upper)
+		log2_p -= 1.0;
+
+	k_d = floor(log2_p);
+	if (k_d < -1075.0)
+		return 0.0;
+
+	return ttest_ldexp_safe(exp2(log2_p - k_d), (int64) k_d);
+}
+
+/*
  * Two-sided p-value P(|T_df| >= |t|) = I_{df / (df + t^2)}(df / 2, 1 / 2).
  */
 static double
@@ -1979,8 +2159,8 @@ student_t_two_sided_p(double t_stat, double df)
 	}
 
 	r = at / sqrt(df);
-	if (r > 1.0e150)
-		return 0.0;
+	if (r > 1.0e14)
+		return student_t_far_tail_p(log2(r), df, false);
 
 	if (r >= 1.0)
 	{
@@ -2028,8 +2208,9 @@ student_t_two_sided_p(double t_stat, double df)
 
 /*
  * Scaled two-sided p-value for t = t_mant * 2^t_exp (t_mant == 0 means t = 0).
- * Retains representable subnormal df = 1 (Cauchy) tail probabilities even
- * when |t| overflows float8 (~1.8e308 < |t| < ~1.3e323).
+ * Retains representable normal and subnormal tail probabilities for both
+ * Cauchy (df = 1) and arbitrary fractional Welch degrees of freedom even when
+ * |t| is huge (e.g. 1e200) or overflows float8 (e.g. 1e310).
  */
 static double
 student_t_two_sided_p_scaled(double t_mant, int64 t_exp, double df)
@@ -2039,11 +2220,21 @@ student_t_two_sided_p_scaled(double t_mant, int64 t_exp, double df)
 	if (t_mant == 0.0)
 		return 1.0;
 
+	if (df < 1.0e5 && df != 1.0 && df != 2.0)
+	{
+		double		log2_r = log2(fabs(t_mant)) + (double) t_exp - 0.5 * log2(df);
+
+		if (log2_r > 44.0)
+			return student_t_far_tail_p(log2_r, df, false);
+	}
+
 	t_stat = ttest_ldexp_safe(t_mant, t_exp);
 	if (isinf(t_stat))
 	{
 		if (df == 1.0)
 			return ttest_ldexp_safe((2.0 / M_PI) / fabs(t_mant), -t_exp);
+		if (df == 2.0)
+			return ttest_ldexp_safe(1.0 / (t_mant * t_mant), -2 * t_exp);
 		return 0.0;
 	}
 
@@ -2056,8 +2247,23 @@ student_t_two_sided_p_scaled(double t_mant, int64 t_exp, double df)
 static double
 student_t_one_sided_p_scaled(double t_mant, int64 t_exp, double df)
 {
-	double		p2 = student_t_two_sided_p_scaled(t_mant, t_exp, df);
+	double		p2;
 
+	if (t_mant > 0.0)
+	{
+		if (df == 1.0 && isinf(ttest_ldexp_safe(t_mant, t_exp)))
+			return ttest_ldexp_safe((1.0 / M_PI) / fabs(t_mant), -t_exp);
+
+		if (df < 1.0e5 && df != 1.0 && df != 2.0)
+		{
+			double		log2_r = log2(fabs(t_mant)) + (double) t_exp - 0.5 * log2(df);
+
+			if (log2_r > 44.0)
+				return student_t_far_tail_p(log2_r, df, true);
+		}
+	}
+
+	p2 = student_t_two_sided_p_scaled(t_mant, t_exp, df);
 	if (t_mant >= 0.0)
 		return 0.5 * p2;
 	return 1.0 - 0.5 * p2;
@@ -2236,11 +2442,91 @@ ttest_exp2_div_to_number(const TTestExp2 * num, double denom_m, int64 denom_e)
 	return ttest_float8_to_number(ttest_ldexp_safe(m1 / denom_m, q_e1));
 }
 
+/* Packed Numeric uses fourteen bits for its fractional scale. */
+#define TTEST_NUMERIC_STORAGE_SCALE 16383
+
+static Numeric
+ttest_make_pow10_numeric(int exp10)
+{
+	char		buf[32];
+
+	snprintf(buf, sizeof(buf), "1e%d", exp10);
+	return DatumGetNumeric(DirectFunctionCall3(numeric_in,
+											   CStringGetDatum(buf),
+											   ObjectIdGetDatum(InvalidOid),
+											   Int32GetDatum(-1)));
+}
+
+/*
+ * Convert a scaled nonzero binary64 value (mant * 2^exp2) that underflows
+ * float8 into Numeric, rounding at the maximum packed fractional scale
+ * after conversion of the binary exponent to a decimal exponent.
+ */
+static Datum
+ttest_scaled_float_to_numeric_sci(double mant, int64 exp2)
+{
+	/* Split log10(2) into exact 26-bit high part + residual for large exp2 */
+	const double log10_2_hi = 20201781.0 / 67108864.0;
+	const double log10_2_lo = 0.30102999566398119521373889472449 - log10_2_hi;
+	double		log10_val;
+	int64		e10;
+	double		frac;
+	double		m10;
+	char		buf[64];
+	Numeric		num;
+	Datum		trimmed;
+
+	log10_val = log10(fabs(mant)) + (double) exp2 * log10_2_hi +
+		(double) exp2 * log10_2_lo;
+	e10 = (int64) floor(log10_val);
+	frac = log10_val - (double) e10;
+	m10 = pow(10.0, frac);
+	if (m10 >= 10.0)
+	{
+		m10 *= 0.1;
+		e10++;
+	}
+	if (mant < 0.0)
+		m10 = -m10;
+
+	/*
+	 * Build the mantissa and the decimal scale separately. numeric_in would
+	 * reject a mantissa with 16 fraction digits and exponent -16383, even
+	 * when the rounded product still fits. numeric_mul rounds at that limit.
+	 */
+	if (e10 < -TTEST_NUMERIC_STORAGE_SCALE - 1)
+		return NumericGetDatum(int64_to_numeric(0));
+	if (e10 == -TTEST_NUMERIC_STORAGE_SCALE - 1)
+	{
+		m10 *= 0.1;
+		e10++;
+	}
+	snprintf(buf, sizeof(buf), "%.17g", m10);
+	num = DatumGetNumeric(DirectFunctionCall3(numeric_in, CStringGetDatum(buf),
+								ObjectIdGetDatum(InvalidOid), Int32GetDatum(-1)));
+	{
+		Numeric		power10 = ttest_make_pow10_numeric((int) e10);
+		Numeric		product = numeric_mul_safe(num, power10, NULL);
+
+		trimmed = DirectFunctionCall1(numeric_trim_scale, NumericGetDatum(product));
+		pfree(product);
+		pfree(power10);
+		pfree(num);
+	}
+	return trimmed;
+}
+
 /*
  * Format STATISTIC = num / denom from an exact Numeric numerator.  When
  * exact_denom != NULL (e.g. n == 2 where n * SE == |sum_off_num|), divides in
  * pure Numeric arithmetic; otherwise converts the exact 53-bit binary64
  * denominator (denom_m * 2^denom_e) to Numeric without %.15g truncation.
+ *
+ * When the quotient magnitude lies below the standard division scale (where select_div_scale()'s
+ * NUMERIC_MAX_DISPLAY_SCALE = 1000 clamp would round tiny nonzero statistics
+ * such as -1e-1001 to zero) but within Numeric's fractional scale limit
+ * (up to 16383 fractional digits), rescales by an exact power of 10 before dividing and rescales
+ * the trimmed quotient back via numeric_mul_safe().
  */
 static Datum
 ttest_numeric_div_to_number(Numeric num, double denom_m, int64 denom_e,
@@ -2248,14 +2534,19 @@ ttest_numeric_div_to_number(Numeric num, double denom_m, int64 denom_e,
 {
 	double		nmant;
 	int32		nexp;
+	int64		q_exp2;
+	int64		q10;
 	ErrorSaveContext escontext = {T_ErrorSaveContext};
 	Numeric		d_num = NULL;
 	bool		free_d = false;
-	Numeric		q;
+	Numeric		q = NULL;
 	Datum		trimmed;
 
 	if (!ttest_numeric_to_scaled(num, &nmant, &nexp))
 		return ttest_float8_to_number(0.0);
+
+	q_exp2 = (int64) nexp - denom_e;
+	q10 = (int64) floor((double) q_exp2 * 0.3010299956639812);
 
 	if (exact_denom != NULL)
 		d_num = exact_denom;
@@ -2267,7 +2558,37 @@ ttest_numeric_div_to_number(Numeric num, double denom_m, int64 denom_e,
 
 	if (d_num != NULL && !escontext.error_occurred)
 	{
-		q = ttest_numeric_div_min_scale(num, d_num, &escontext);
+		if (q10 < -(NUMERIC_MAX_DISPLAY_SCALE - 32))
+		{
+			/*
+			 * Shift only the numerator. Leave eight decimal orders of
+			 * headroom below the denominator so the intermediate cannot
+			 * overflow even when the denominator is near Numeric's limit.
+			 * Multiplying back rounds only at the true storage scale.
+			 */
+			int			shift = (int) Min(-q10 - 8, TTEST_NUMERIC_STORAGE_SCALE);
+			Numeric		up = ttest_make_pow10_numeric(shift);
+			Numeric		down = ttest_make_pow10_numeric(-shift);
+			Numeric		shifted = numeric_mul_safe(num, up, (Node *) &escontext);
+
+			if (!escontext.error_occurred)
+			{
+				Numeric		mid = ttest_numeric_div_min_scale(shifted, d_num,
+														  &escontext);
+
+				if (!escontext.error_occurred)
+				{
+					q = numeric_mul_safe(mid, down, (Node *) &escontext);
+					pfree(mid);
+				}
+				pfree(shifted);
+			}
+			pfree(up);
+			pfree(down);
+		}
+		else
+			q = ttest_numeric_div_min_scale(num, d_num, &escontext);
+
 		if (free_d)
 			pfree(d_num);
 		if (q != NULL && !escontext.error_occurred)
@@ -2280,8 +2601,16 @@ ttest_numeric_div_to_number(Numeric num, double denom_m, int64 denom_e,
 	else if (free_d)
 		pfree(d_num);
 
-	return ttest_float8_to_number(ttest_ldexp_safe(nmant / denom_m,
-												   (int64) nexp - denom_e));
+	{
+		int			qfe;
+		double		qm = frexp(nmant / denom_m, &qfe);
+		int64		qe = q_exp2 + (int64) qfe;
+
+		if (q10 < -300)
+			return ttest_scaled_float_to_numeric_sci(qm, qe);
+
+		return ttest_float8_to_number(ttest_ldexp_safe(qm, qe));
+	}
 }
 
 static Datum
@@ -2296,6 +2625,13 @@ ttest_finish_result_scaled(TTestReturnKind ret_kind,
 		case TTEST_RET_DF:
 			return ttest_float8_to_number(df);
 		case TTEST_RET_STATISTIC:
+			if (t_mant != 0.0)
+			{
+				int64		q10 = (int64) floor((double) t_exp * 0.3010299956639812);
+
+				if (q10 < -300)
+					return ttest_scaled_float_to_numeric_sci(t_mant, t_exp);
+			}
 			return ttest_float8_to_number(ttest_ldexp_safe(t_mant, t_exp));
 		case TTEST_RET_ONE_SIDED_SIG:
 			return ttest_float8_to_number(student_t_one_sided_p_scaled(t_mant,
@@ -3022,16 +3358,20 @@ ora_stats_ttest_one_finalfn(PG_FUNCTION_ARGS)
 		{
 			double		mu_m = 0.0;
 			int32		mu_e = 0;
-			double		omant;
-			int32		oexp;
+			double		m_terms[3];
+			int32		e_terms[3];
 
 			if (state->mu0_num != NULL)
 				(void) ttest_numeric_to_scaled(state->mu0_num, &mu_m, &mu_e);
-			ttest_sub_scaled(state->m.origin, state->m.origin_exp,
-							 mu_m, mu_e, &omant, &oexp);
-			ttest_add_scaled(omant, oexp,
-							 state->m.mean_off, state->m.scale_exp,
-							 &dmant, &dexp);
+
+			m_terms[0] = state->m.origin;
+			e_terms[0] = state->m.origin_exp;
+			m_terms[1] = state->m.mean_off;
+			e_terms[1] = state->m.scale_exp;
+			m_terms[2] = -mu_m;
+			e_terms[2] = mu_e;
+
+			ttest_sum_scaled_terms(m_terms, e_terms, 3, &dmant, &dexp);
 		}
 	}
 	else
@@ -3144,19 +3484,172 @@ ttest_indep_cmp(TTestIndepState * state, Datum a, Datum b)
 										   a, b));
 }
 
+/*
+ * The fourth SQL argument has type "any": its type must never widen the
+ * grouping expression. Keep its own representation all the way through
+ * combine and serialization, including the cstring of an unknown literal.
+ */
 static void
-record_ttest_indep_high(TTestIndepState * state, bool isnull, Datum val,
+ttest_init_high(TTestIndepState *state, Oid type)
+{
+	if (!OidIsValid(type))
+		elog(ERROR, "could not determine high group argument type");
+	state->high_type = type;
+	get_typlenbyval(type, &state->high_typlen, &state->high_typbyval);
+}
+
+static int32
+ttest_high_cmp(TTestIndepState *state, Datum a, Datum b)
+{
+	TypeCacheEntry *entry;
+
+	if (state->high_type == state->grp_type)
+		return ttest_indep_cmp(state, a, b);
+	if (state->high_type == UNKNOWNOID)
+		return strcmp(DatumGetCString(a), DatumGetCString(b));
+	entry = lookup_type_cache(state->high_type, TYPECACHE_CMP_PROC_FINFO);
+	if (!OidIsValid(entry->cmp_proc_finfo.fn_oid))
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_FUNCTION),
+				 errmsg("could not identify a comparison function for type %s",
+						format_type_be(state->high_type))));
+	return DatumGetInt32(FunctionCall2Coll(&entry->cmp_proc_finfo,
+										  OidIsValid(state->grp_collation) ? state->grp_collation :
+										  get_typcollation(state->high_type), a, b));
+}
+
+/* Distinct integer keys above 2^53 must not collapse when selecting them. */
+static bool
+ttest_exact_numeric_type(Oid type)
+{
+	switch (type)
+	{
+		case INT2OID:
+		case INT4OID:
+		case INT8OID:
+		case FLOAT4OID:
+		case FLOAT8OID:
+		case BINARY_FLOATOID:
+		case BINARY_DOUBLEOID:
+		case NUMERICOID:
+		case NUMBEROID:
+			return true;
+		default:
+			return false;
+	}
+}
+
+static Numeric
+ttest_high_numeric(Oid type, Datum v)
+{
+	double		d;
+	ErrorSaveContext escontext = {T_ErrorSaveContext};
+
+	switch (type)
+	{
+		case INT2OID:
+			return int64_to_numeric(DatumGetInt16(v));
+		case INT4OID:
+			return int64_to_numeric(DatumGetInt32(v));
+		case INT8OID:
+			return int64_to_numeric(DatumGetInt64(v));
+		case NUMERICOID:
+		case NUMBEROID:
+			return DatumGetNumeric(v);
+		case FLOAT4OID:
+		case BINARY_FLOATOID:
+			d = (double) DatumGetFloat4(v);
+			break;
+		case FLOAT8OID:
+		case BINARY_DOUBLEOID:
+			d = DatumGetFloat8(v);
+			break;
+		default:
+			elog(ERROR, "unexpected numeric group type %u", type);
+			return NULL;
+	}
+	if (!isfinite(d))
+		return ttest_make_special_numeric(isnan(d) ? "NaN" :
+										  (d > 0 ? "Infinity" : "-Infinity"));
+	/* Every finite binary32/binary64 converts exactly within Numeric range. */
+	return ttest_float8_exact_to_numeric(d, &escontext);
+}
+
+static Const *
+ttest_cast_group_const(Const *v, Oid target)
+{
+	Node	   *coerced = coerce_to_common_type(NULL, (Node *) v, target,
+											   "STATS_T_TEST_INDEP");
+
+	if (IsA(coerced, Const))
+		return (Const *) coerced;
+	assign_expr_collations(NULL, coerced);
+	return (Const *) evaluate_expr((Expr *) coerced, target, -1,
+										exprCollation(coerced));
+}
+
+/*
+ * Apply ordinary common-type coercion only when matching the final two
+ * keys. Unknown literals infer the key type. For mixed numeric arguments
+ * use an exact common representation even if SQL would prefer float8.
+ */
+static bool
+ttest_matches_high(TTestIndepState *state, Datum key)
+{
+	Oid			kt = getBaseType(state->grp_type);
+	Oid			ht = getBaseType(state->high_type);
+	Const	   *k;
+	Const	   *h;
+	Oid			common;
+	TypeCacheEntry *entry;
+	Oid			collation;
+
+	if (kt == ht)
+		return ttest_indep_cmp(state, key, state->high_val) == 0;
+	if (ttest_exact_numeric_type(kt) && ttest_exact_numeric_type(ht))
+		return DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+							NumericGetDatum(ttest_high_numeric(kt, key)),
+							NumericGetDatum(ttest_high_numeric(ht, state->high_val)))) == 0;
+
+	k = makeConst(state->grp_type, -1, state->grp_collation, state->grp_typlen,
+				  key, false, state->grp_typbyval);
+	h = makeConst(state->high_type, -1,
+				  type_is_collatable(state->high_type) && OidIsValid(state->grp_collation) ?
+				  state->grp_collation : get_typcollation(state->high_type),
+				  state->high_typlen, state->high_val, false, state->high_typbyval);
+	common = select_common_type(NULL, list_make2(k, h), "STATS_T_TEST_INDEP", NULL);
+	k = ttest_cast_group_const(k, common);
+	h = ttest_cast_group_const(h, common);
+	if (k->constisnull || h->constisnull)
+		return false;
+	if (common == state->grp_type)
+		return ttest_indep_cmp(state, k->constvalue, h->constvalue) == 0;
+	entry = lookup_type_cache(common, TYPECACHE_CMP_PROC_FINFO);
+	if (!OidIsValid(entry->cmp_proc_finfo.fn_oid))
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_FUNCTION),
+				 errmsg("could not identify a comparison function for type %s",
+						format_type_be(common))));
+	collation = OidIsValid(state->grp_collation) ? state->grp_collation :
+		get_typcollation(common);
+	return DatumGetInt32(FunctionCall2Coll(&entry->cmp_proc_finfo, collation,
+										  k->constvalue, h->constvalue)) == 0;
+}
+
+static void
+record_ttest_indep_high(TTestIndepState * state, Oid type, bool isnull, Datum val,
 						MemoryContext aggcontext)
 {
 	if (!state->has_high_arg)
 	{
+		ttest_init_high(state, type);
 		state->has_high_arg = true;
 		state->high_is_null = isnull;
 		if (!isnull)
 		{
 			MemoryContext oldcxt = MemoryContextSwitchTo(aggcontext);
 
-			state->high_val = datumCopy(val, state->grp_typbyval, state->grp_typlen);
+			state->high_val = datumCopy(val, state->high_typbyval, state->high_typlen);
 			MemoryContextSwitchTo(oldcxt);
 			state->has_high_val = true;
 		}
@@ -3168,7 +3661,7 @@ record_ttest_indep_high(TTestIndepState * state, bool isnull, Datum val,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("fourth argument in STATS_T_TEST_INDEP/INDEPU must be constant across rows")));
 
-	if (!isnull && ttest_indep_cmp(state, state->high_val, val) != 0)
+	if (!isnull && ttest_high_cmp(state, state->high_val, val) != 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("fourth argument in STATS_T_TEST_INDEP/INDEPU must be constant across rows")));
@@ -3232,7 +3725,8 @@ ttest_indep_float8_transfn_common(FunctionCallInfo fcinfo, TTestReturnKind kind,
 
 	check_ttest_return_kind_consistent(&state->ret_kind, kind);
 	if (has_high_arg)
-		record_ttest_indep_high(state, PG_ARGISNULL(4),
+		record_ttest_indep_high(state, get_fn_expr_argtype(fcinfo->flinfo, 4),
+								PG_ARGISNULL(4),
 								PG_ARGISNULL(4) ? (Datum) 0 : PG_GETARG_DATUM(4),
 								aggcontext);
 
@@ -3258,7 +3752,8 @@ ttest_indep_num_transfn_common(FunctionCallInfo fcinfo, TTestReturnKind kind,
 
 	check_ttest_return_kind_consistent(&state->ret_kind, kind);
 	if (has_high_arg)
-		record_ttest_indep_high(state, PG_ARGISNULL(4),
+		record_ttest_indep_high(state, get_fn_expr_argtype(fcinfo->flinfo, 4),
+								PG_ARGISNULL(4),
 								PG_ARGISNULL(4) ? (Datum) 0 : PG_GETARG_DATUM(4),
 								aggcontext);
 
@@ -3289,7 +3784,8 @@ ttest_indep_int8_transfn_common(FunctionCallInfo fcinfo, TTestReturnKind kind,
 
 	check_ttest_return_kind_consistent(&state->ret_kind, kind);
 	if (has_high_arg)
-		record_ttest_indep_high(state, PG_ARGISNULL(4),
+		record_ttest_indep_high(state, get_fn_expr_argtype(fcinfo->flinfo, 4),
+								PG_ARGISNULL(4),
 								PG_ARGISNULL(4) ? (Datum) 0 : PG_GETARG_DATUM(4),
 								aggcontext);
 
@@ -3320,7 +3816,8 @@ ttest_indep_text_transfn_common(FunctionCallInfo fcinfo, TTestReturnKind kind,
 
 	check_ttest_return_kind_consistent(&state->ret_kind, kind);
 	if (has_high_arg)
-		record_ttest_indep_high(state, PG_ARGISNULL(4),
+		record_ttest_indep_high(state, get_fn_expr_argtype(fcinfo->flinfo, 4),
+								PG_ARGISNULL(4),
 								PG_ARGISNULL(4) ? (Datum) 0 : PG_GETARG_DATUM(4),
 								aggcontext);
 
@@ -3462,6 +3959,8 @@ ora_stats_ttest_indep_combine(PG_FUNCTION_ARGS)
 								   state2->grp_collation, aggcontext);
 		state1->ret_kind = state2->ret_kind;
 		state1->is_numeric_mode = state2->is_numeric_mode;
+		if (state2->has_high_arg)
+			ttest_init_high(state1, state2->high_type);
 		state1->has_high_arg = state2->has_high_arg;
 		state1->high_is_null = state2->high_is_null;
 		state1->has_high_val = state2->has_high_val;
@@ -3470,8 +3969,8 @@ ora_stats_ttest_indep_combine(PG_FUNCTION_ARGS)
 		oldcxt = MemoryContextSwitchTo(aggcontext);
 		if (state2->has_high_val)
 			state1->high_val = datumCopy(state2->high_val,
-										 state1->grp_typbyval,
-										 state1->grp_typlen);
+										 state1->high_typbyval,
+										 state1->high_typlen);
 		for (i = 0; i < state2->ngroups; i++)
 			state1->grp_key[i] = datumCopy(state2->grp_key[i],
 										   state1->grp_typbyval,
@@ -3496,7 +3995,7 @@ ora_stats_ttest_indep_combine(PG_FUNCTION_ARGS)
 		check_ttest_return_kind_consistent(&state1->ret_kind, state2->ret_kind);
 
 	if (state2->has_high_arg)
-		record_ttest_indep_high(state1, state2->high_is_null,
+		record_ttest_indep_high(state1, state2->high_type, state2->high_is_null,
 								state2->has_high_val ? state2->high_val : (Datum) 0,
 								aggcontext);
 
@@ -3572,9 +4071,11 @@ ora_stats_ttest_indep_serialize(PG_FUNCTION_ARGS)
 	pq_sendbyte(&buf, flags);
 	pq_sendbyte(&buf, (uint8) state->ngroups);
 
+	if (state->has_high_arg)
+		pq_sendint32(&buf, state->high_type);
 	if (state->has_high_val)
 		ttest_send_datum(&buf, state->high_val,
-						 state->grp_typbyval, state->grp_typlen,
+						 state->high_typbyval, state->high_typlen,
 						 "high group key");
 
 	for (i = 0; i < state->ngroups; i++)
@@ -3625,8 +4126,10 @@ ora_stats_ttest_indep_deserialize(PG_FUNCTION_ARGS)
 		elog(ERROR, "invalid serialized group count %d in STATS_T_TEST_INDEP",
 			 state->ngroups);
 
+	if (state->has_high_arg)
+		ttest_init_high(state, (Oid) pq_getmsgint(&buf, 4));
 	if (state->has_high_val)
-		state->high_val = ttest_recv_datum(&buf, state->grp_typbyval,
+		state->high_val = ttest_recv_datum(&buf, state->high_typbyval,
 										   "high group key");
 
 	for (i = 0; i < state->ngroups; i++)
@@ -3696,12 +4199,12 @@ ttest_indep_finalize_common(FunctionCallInfo fcinfo, bool pooled, bool *isnull)
 
 	if (state->has_high_arg)
 	{
-		if (ttest_indep_cmp(state, state->grp_key[0], state->high_val) == 0)
+		if (ttest_matches_high(state, state->grp_key[0]))
 		{
 			idx1 = 0;
 			idx2 = 1;
 		}
-		else if (ttest_indep_cmp(state, state->grp_key[1], state->high_val) == 0)
+		else if (ttest_matches_high(state, state->grp_key[1]))
 		{
 			idx1 = 1;
 			idx2 = 0;
