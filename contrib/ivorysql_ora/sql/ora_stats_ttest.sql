@@ -162,9 +162,46 @@ ANALYZE ora_ttest_off_part;
 SELECT stats_t_test_one(x, 4503599627370496::binary_double, 'STATISTIC') AS off_part_desc_t
 FROM ora_ttest_off_part;
 
+-- Compensated summation: retain small mu0 and low-order partial-merge residuals
+-- when large opposite-sign sample terms cancel ([2^100, -2^100], mu0 = 1 -> -2^-100;
+-- partial merge [1] + [2^100, -2^100] in BOTH orders -> mean = 1/3, t = 2^-100/sqrt(3)).
+SELECT round(stats_t_test_one(x, 1::binary_double, 'STATISTIC') * power(2::binary_double, 100)::number, 10) AS cancel_mu0_scaled
+FROM (VALUES (power(2::binary_double, 100)::binary_double),
+             (-power(2::binary_double, 100)::binary_double)) t(x);
+
+TRUNCATE ora_ttest_off_part;
+INSERT INTO ora_ttest_off_part VALUES (1, 1::binary_double);
+INSERT INTO ora_ttest_off_part SELECT 1, NULL::binary_double FROM generate_series(1, 50);
+INSERT INTO ora_ttest_off_part VALUES (2, power(2::binary_double, 100)::binary_double),
+                                      (2, -power(2::binary_double, 100)::binary_double);
+INSERT INTO ora_ttest_off_part SELECT 2, NULL::binary_double FROM generate_series(1, 50);
+ANALYZE ora_ttest_off_part;
+
+SELECT round(stats_t_test_one(x, 0::binary_double, 'STATISTIC') * power(2::binary_double, 100)::number, 10) AS merge_cancel_ab_scaled
+FROM ora_ttest_off_part;
+
+TRUNCATE ora_ttest_off_part;
+INSERT INTO ora_ttest_off_part VALUES (1, power(2::binary_double, 100)::binary_double),
+                                      (1, -power(2::binary_double, 100)::binary_double);
+INSERT INTO ora_ttest_off_part SELECT 1, NULL::binary_double FROM generate_series(1, 50);
+INSERT INTO ora_ttest_off_part VALUES (2, 1::binary_double);
+INSERT INTO ora_ttest_off_part SELECT 2, NULL::binary_double FROM generate_series(1, 50);
+ANALYZE ora_ttest_off_part;
+
+SELECT round(stats_t_test_one(x, 0::binary_double, 'STATISTIC') * power(2::binary_double, 100)::number, 10) AS merge_cancel_ba_scaled
+FROM ora_ttest_off_part;
+
 RESET enable_partitionwise_aggregate;
 RESET max_parallel_workers_per_gather;
 DROP TABLE ora_ttest_off_part;
+
+-- df = 1 far tail where |t| overflows float8: [0, 1] with mu0 = -1e308 has
+-- se = 0.5, t ~= 2e308 (overflows float8), representable Cauchy p2 ~= 3.183099e-309
+SELECT stats_t_test_one(x, -1e308::binary_double, 'TWO_SIDED_SIG') > 0 AS df1_tail_pos,
+       round(stats_t_test_one(x, -1e308::binary_double, 'TWO_SIDED_SIG') * 1e309::number, 6) AS df1_p2_e309,
+       round(stats_t_test_one(x, -1e308::binary_double, 'ONE_SIDED_SIG') * 1e309::number, 6) AS df1_p1_e309,
+       stats_t_test_one(x, 1e308::binary_double, 'ONE_SIDED_SIG') AS df1_p1_neg_t
+FROM (VALUES (0::binary_double), (1::binary_double)) t(x);
 
 -- df = 2 far tail: {-1, 0, 1} with mu0 = -1e151 gives t ~= 1.732e151 and
 -- representable two-sided probability ~= 3.333333e-303 (must not flush to 0)
@@ -211,17 +248,18 @@ FROM (VALUES
     (5, NULL)
 ) t(x, y);
 
--- Paired large sample offset preservation (both orders)
+-- Paired large sample offset preservation (both orders):
+-- y = 0 so accumulated differences are 2^52 and 2^52 + 1 -> exact statistic = 9007199254740993
 SELECT stats_t_test_paired(x, y, 'STATISTIC') AS pair_off_asc_t
 FROM (VALUES
-    (4503599627370496::binary_double, 4503599627370496::binary_double),
-    (4503599627370497::binary_double, 4503599627370496::binary_double)
+    (4503599627370496::binary_double, 0::binary_double),
+    (4503599627370497::binary_double, 0::binary_double)
 ) t(x, y);
 
 SELECT stats_t_test_paired(x, y, 'STATISTIC') AS pair_off_desc_t
 FROM (VALUES
-    (4503599627370497::binary_double, 4503599627370496::binary_double),
-    (4503599627370496::binary_double, 4503599627370496::binary_double)
+    (4503599627370497::binary_double, 0::binary_double),
+    (4503599627370496::binary_double, 0::binary_double)
 ) t(x, y);
 
 -- Paired difference overflow safety: x = 1e308, y = -1e308
@@ -371,20 +409,151 @@ FROM (VALUES
     ('B', 4503599627370497::binary_double), ('B', 4503599627370496::binary_double)
 ) t(g, x);
 
+-- Compensated independent group mean difference: high = [2^100, -2^100] vs other = [1, 1]
+-- Both pooled (INDEP) and Welch (INDEPU) must preserve -2^-100 rather than cancelling to 0.
+SELECT round(stats_t_test_indep(g, x, 'STATISTIC', 'H') * power(2::binary_double, 100)::number, 10) AS indep_cancel_scaled,
+       round(stats_t_test_indepu(g, x, 'STATISTIC', 'H') * power(2::binary_double, 100)::number, 10) AS indepu_cancel_scaled
+FROM (VALUES
+    ('H', power(2::binary_double, 100)::binary_double),
+    ('H', -power(2::binary_double, 100)::binary_double),
+    ('L', 1::binary_double),
+    ('L', 1::binary_double)
+) t(g, x);
+
+-- Exact NUMBER, pg_catalog.numeric, int8, and varchar2 precision above 2^53
+-- (measurements must not fold to identical float8 values before differencing)
+SELECT stats_t_test_one(x, 9007199254740992::number, 'STATISTIC') AS num53_one_t,
+       stats_t_test_one(x, 9007199254740992::number, 'TWO_SIDED_SIG') AS num53_one_p2,
+       stats_t_test_paired(x, 0::number, 'STATISTIC') AS num53_pair_t
+FROM (VALUES (9007199254740992::number), (9007199254740993::number)) t(x);
+
+SELECT round(stats_t_test_indep(g, x, 'STATISTIC', 'B'), 6) AS num53_indep_t,
+       round(stats_t_test_indepu(g, x, 'STATISTIC', 'B'), 6) AS num53_indepu_t
+FROM (VALUES
+    ('A', 9007199254740992::number), ('A', 9007199254740993::number),
+    ('B', 9007199254740996::number), ('B', 9007199254740997::number)
+) t(g, x);
+
+SELECT stats_t_test_one(x_i8, 9007199254740992::int8, 'STATISTIC') AS i8_one_t,
+       stats_t_test_one(x_pn, 9007199254740992::pg_catalog.numeric, 'STATISTIC') AS pgnum_one_t,
+       stats_t_test_one(x_vc, '9007199254740992'::varchar2(20), 'STATISTIC') AS vc53_one_t
+FROM (VALUES
+    (9007199254740992::int8, 9007199254740992::pg_catalog.numeric, '9007199254740992'::varchar2(20)),
+    (9007199254740993::int8, 9007199254740993::pg_catalog.numeric, '9007199254740993'::varchar2(20))
+) t(x_i8, x_pn, x_vc);
+
+-- Extreme NUMBER magnitudes outside float8 range (1e500)
+SELECT round(stats_t_test_one(x, 0::number, 'STATISTIC'), 6) AS num_1e500_t,
+       round(stats_t_test_one(x, 0::number, 'TWO_SIDED_SIG'), 6) AS num_1e500_p2
+FROM (VALUES (0::number), (('2' || repeat('0', 500))::number)) t(x);
+
+-- Exact high-precision STATISTIC formatting (zero %.15g intermediate rounding)
+SELECT stats_t_test_one(v, 0, 'STATISTIC') AS exact_dec_close
+FROM (VALUES (1.2345678901234567::number), (1.2345678901234569::number)) t(v);
+
+SELECT stats_t_test_one(v, 0, 'STATISTIC') AS exact_dec_wide
+FROM (VALUES (1.2345678901234567::number), (4.2345678901234567::number)) t(v);
+
+SELECT stats_t_test_one(v, 0, 'STATISTIC') AS exact_u64_div3
+FROM (VALUES (9223372036854775808::number), (9223372036854775811::number)) t(v);
+
+SELECT stats_t_test_one(v, 0, 'STATISTIC') AS exact_u64_int
+FROM (VALUES (18446744073709551616::number), (18446744073709551618::number)) t(v);
+
+SELECT stats_t_test_one(v, 0, 'STATISTIC') AS exact_bd_2p52
+FROM (VALUES (4503599627370496::binary_double), (4503599627370501::binary_double)) t(v);
+
+-- Two-band Shewchuk expansion preserves tiny residuals alongside 1e308 in both row orders
+SELECT stats_t_test_paired(a, b, 'STATISTIC') AS twoband_hi_first_t,
+       stats_t_test_paired(a, b, 'TWO_SIDED_SIG') AS twoband_hi_first_p2
+FROM (VALUES
+    (1e308::binary_double, 1e308::binary_double),
+    (1e-290::binary_double, 0::binary_double)
+) t(a, b);
+
+SELECT stats_t_test_paired(a, b, 'STATISTIC') AS twoband_lo_first_t,
+       stats_t_test_paired(a, b, 'TWO_SIDED_SIG') AS twoband_lo_first_p2
+FROM (VALUES
+    (1e-290::binary_double, 0::binary_double),
+    (1e308::binary_double, 1e308::binary_double)
+) t(a, b);
+
+-- Extreme NUMBER values near Numeric overflow ceiling (1e131072) fall back cleanly
+SELECT stats_t_test_one(v, 0, 'STATISTIC') AS ext_one_opp_t,
+       stats_t_test_one(v, 0, 'TWO_SIDED_SIG') AS ext_one_opp_p2
+FROM (VALUES (9e131071::number), (-9e131071::number)) t(v);
+
+SELECT round(stats_t_test_one(v, 0, 'STATISTIC')::numeric, 6) AS ext_one_sum_t,
+       round(stats_t_test_one(v, 0, 'TWO_SIDED_SIG')::numeric, 6) AS ext_one_sum_p2
+FROM (VALUES (0::number), (6e131071::number), (6e131071::number)) t(v);
+
+SELECT round(stats_t_test_one(v, -9e131071::number, 'STATISTIC')::numeric, 6) AS ext_one_mu0_t,
+       round(stats_t_test_one(v, -9e131071::number, 'TWO_SIDED_SIG')::numeric, 6) AS ext_one_mu0_p2
+FROM (VALUES (9e131071::number), (9e131071::number - 1e131070::number)) t(v);
+
+SELECT round(stats_t_test_paired(a, b, 'STATISTIC')::numeric, 6) AS ext_pair_t,
+       round(stats_t_test_paired(a, b, 'TWO_SIDED_SIG')::numeric, 6) AS ext_pair_p2
+FROM (VALUES
+    (9e131071::number, -9e131071::number),
+    (8e131071::number, -8e131071::number)
+) t(a, b);
+
+SELECT round(stats_t_test_indep(g, v, 'STATISTIC')::numeric, 6) AS ext_indep_t,
+       round(stats_t_test_indepu(g, v, 'STATISTIC')::numeric, 6) AS ext_indepu_t
+FROM (VALUES
+    ('a', 9e131071::number), ('a', 8e131071::number),
+    ('b', -9e131071::number), ('b', -8e131071::number)
+) t(g, v);
+
 -- =========================================================================
 -- 5. Oracle datatype coercion, GROUP BY, FILTER, and window OVER()
 -- =========================================================================
-SELECT round(stats_t_test_one(v_num, 10, 'STATISTIC')::numeric, 6) AS t_num,
+SELECT round(stats_t_test_one(v_i2, 10, 'STATISTIC')::numeric, 6) AS t_i2,
+       round(stats_t_test_one(v_i4, 10, 'STATISTIC')::numeric, 6) AS t_i4,
+       round(stats_t_test_one(v_i8, 10, 'STATISTIC')::numeric, 6) AS t_i8,
+       round(stats_t_test_one(v_pn, 10, 'STATISTIC')::numeric, 6) AS t_pgnum,
+       round(stats_t_test_one(v_num, 10, 'STATISTIC')::numeric, 6) AS t_num,
+       round(stats_t_test_one(v_f4, 10, 'STATISTIC')::numeric, 6) AS t_f4,
+       round(stats_t_test_one(v_f8, 10, 'STATISTIC')::numeric, 6) AS t_f8,
        round(stats_t_test_one(v_bf, 10, 'STATISTIC')::numeric, 6) AS t_bf,
        round(stats_t_test_one(v_bd, 10, 'STATISTIC')::numeric, 6) AS t_bd,
-       round(stats_t_test_one(v_vc, 10, 'STATISTIC')::numeric, 6) AS t_vc
+       round(stats_t_test_one(v_vc, 10, 'STATISTIC')::numeric, 6) AS t_vc,
+       round(stats_t_test_one(v_vc)::numeric, 6) AS p2_vc_1arg,
+       stats_t_test_one(NULL) IS NULL AS one_null_ok,
+       stats_t_test_paired(NULL, NULL) IS NULL AS pair_null_ok
 FROM (VALUES
-    (10::number, 10::binary_float, 10::binary_double, '10'::varchar2(10)),
-    (12::number, 12::binary_float, 12::binary_double, '12'::varchar2(10)),
-    (14::number, 14::binary_float, 14::binary_double, '14'::varchar2(10)),
-    (16::number, 16::binary_float, 16::binary_double, '16'::varchar2(10)),
-    (18::number, 18::binary_float, 18::binary_double, '18'::varchar2(10))
-) t(v_num, v_bf, v_bd, v_vc);
+    (10::int2, 10::int4, 10::int8, 10::pg_catalog.numeric, 10::number, 10::float4, 10::float8, 10::binary_float, 10::binary_double, '10'::varchar2(10)),
+    (12::int2, 12::int4, 12::int8, 12::pg_catalog.numeric, 12::number, 12::float4, 12::float8, 12::binary_float, 12::binary_double, '12'::varchar2(10)),
+    (14::int2, 14::int4, 14::int8, 14::pg_catalog.numeric, 14::number, 14::float4, 14::float8, 14::binary_float, 14::binary_double, '14'::varchar2(10)),
+    (16::int2, 16::int4, 16::int8, 16::pg_catalog.numeric, 16::number, 16::float4, 16::float8, 16::binary_float, 16::binary_double, '16'::varchar2(10)),
+    (18::int2, 18::int4, 18::int8, 18::pg_catalog.numeric, 18::number, 18::float4, 18::float8, 18::binary_float, 18::binary_double, '18'::varchar2(10))
+) t(v_i2, v_i4, v_i8, v_pn, v_num, v_f4, v_f8, v_bf, v_bd, v_vc);
+
+-- Mixed-type concrete overloads preserve full precision (no float4 downcast or %.15g text rounding)
+SELECT stats_t_test_one(v, 0::float4, 'STATISTIC') AS mix_i4_f4_one,
+       stats_t_test_paired(v, 0::float4, 'STATISTIC') AS mix_i4_f4_pair
+FROM (VALUES (16777216::int4), (16777217::int4)) t(v);
+
+SELECT stats_t_test_one(v, '0'::varchar2(10), 'STATISTIC') AS mix_bd_vc_one,
+       stats_t_test_paired(v, '0'::varchar2(10), 'STATISTIC') AS mix_bd_vc_pair
+FROM (VALUES (4503599627370496::binary_double), (4503599627370497::binary_double)) t(v);
+
+-- Non-collatable return_value selector avoids collation conflicts with expr1
+SELECT round(stats_t_test_indep(g COLLATE "POSIX", x, 'STATISTIC'::text COLLATE "C")::numeric, 6) AS sel_col_indep,
+       round(stats_t_test_indepu(g COLLATE "POSIX", x, 'STATISTIC'::text COLLATE "C")::numeric, 6) AS sel_col_indepu,
+       round(stats_t_test_indep(g COLLATE "POSIX", x, 'STATISTIC'::text COLLATE "C", 'a'::text COLLATE "POSIX")::numeric, 6) AS sel_col_indep4
+FROM (VALUES ('a', 1::number), ('a', 2::number), ('b', 5::number), ('b', 6::number)) t(g, x);
+
+-- Blank-padded CHAR(n) / bpchar return_value selectors strip trailing spaces
+SELECT stats_t_test_one(x, 0, 'STATISTIC'::char(20)) AS one_sel_char,
+       stats_t_test_one(x, 0, 'STATISTIC'::char(20 byte)) AS one_sel_char_byte,
+       stats_t_test_one(x, 0, 'STATISTIC'::pg_catalog.bpchar(20)) AS one_sel_bpchar
+FROM (VALUES (1::number), (2::number)) t(x);
+
+SELECT round(stats_t_test_indep(g, x, 'STATISTIC'::char(20))::numeric, 6) AS indep_sel_char,
+       round(stats_t_test_indep(g, x, 'STATISTIC'::char(20 byte))::numeric, 6) AS indep_sel_char_byte,
+       round(stats_t_test_indep(g, x, 'STATISTIC'::pg_catalog.bpchar(20))::numeric, 6) AS indep_sel_bpchar
+FROM (VALUES ('a', 1::number), ('a', 2::number), ('b', 5::number), ('b', 6::number)) t(g, x);
 
 -- GROUP BY + FILTER + Window OVER (PARTITION BY ...)
 SELECT dept,
@@ -409,6 +578,13 @@ ORDER BY dept, sal;
 -- =========================================================================
 -- 6. Error handling & Oracle parameter validation
 -- =========================================================================
+-- Non-numeric argument types rejected at parse time (including zero-row queries)
+SELECT stats_t_test_one(d, d) FROM (VALUES (DATE '2026-01-01'), (DATE '2026-01-02')) t(d);
+SELECT stats_t_test_one(1, true) WHERE false;
+SELECT stats_t_test_one('{}'::jsonb, 1, 'STATISTIC') WHERE false;
+SELECT stats_t_test_paired(ARRAY[1], 1) WHERE false;
+SELECT stats_t_test_paired(true, false) FILTER (WHERE false);
+
 -- Invalid return_value
 SELECT stats_t_test_one(x, 0, 'INVALID_OPT') FROM (VALUES (1), (2), (3)) t(x);
 SELECT stats_t_test_paired(x, y, 'BOGUS') FROM (VALUES (1, 2), (3, 4)) t(x, y);
@@ -516,7 +692,7 @@ FROM ora_ttest_par
 GROUP BY dept;
 
 SELECT pg_stat_force_next_flush();
-SELECT parallel_workers_launched AS par_workers_before
+SELECT parallel_workers_launched AS par_all_workers_before
 FROM pg_stat_database
 WHERE datname = current_database() \gset
 
@@ -534,6 +710,17 @@ SELECT stats_t_test_one(x, 50, 'DF') AS one_df,
        round(stats_t_test_indepu(grp_num, x, 'ONE_SIDED_SIG', 20)::numeric, 8) AS indu_p1
 FROM ora_ttest_par;
 
+-- Confirm the global parallel query independently launched workers
+SELECT pg_stat_force_next_flush();
+SELECT parallel_workers_launched > :par_all_workers_before AS par_all_workers_used
+FROM pg_stat_database
+WHERE datname = current_database();
+
+SELECT pg_stat_force_next_flush();
+SELECT parallel_workers_launched AS par_grp_workers_before
+FROM pg_stat_database
+WHERE datname = current_database() \gset
+
 CREATE TEMP TABLE ora_ttest_par_grp AS
 SELECT dept,
        round(stats_t_test_one(x, 50, 'STATISTIC')::numeric, 8) AS one_t,
@@ -543,9 +730,9 @@ SELECT dept,
 FROM ora_ttest_par
 GROUP BY dept;
 
--- Confirm parallel workers actually launched and supplied partial states
+-- Confirm the grouped parallel query independently launched workers
 SELECT pg_stat_force_next_flush();
-SELECT parallel_workers_launched > :par_workers_before AS par_workers_used
+SELECT parallel_workers_launched > :par_grp_workers_before AS par_grp_workers_used
 FROM pg_stat_database
 WHERE datname = current_database();
 
@@ -616,6 +803,65 @@ FROM ora_ttest_dt_seq s, ora_ttest_dt_par p;
 
 RESET NLS_DATE_FORMAT;
 DROP TABLE ora_ttest_par_date;
+
+-- Forced parallel test: NUMBER values above 2^53 across all four aggregates
+-- (verifies exact Numeric origin/offset-sum serialization and parallel combine).
+CREATE TABLE ora_ttest_par_num53 (
+    grp varchar2(4),
+    x number,
+    y number
+);
+INSERT INTO ora_ttest_par_num53
+SELECT CASE WHEN g % 2 = 0 THEN 'A' ELSE 'B' END,
+       CASE WHEN g % 2 = 0
+            THEN 9007199254740992::number + ((g / 2) % 2)
+            ELSE 9007199254740996::number + ((g / 2) % 2)
+       END,
+       0::number
+FROM generate_series(0, 3999) g;
+ANALYZE ora_ttest_par_num53;
+
+SET max_parallel_workers_per_gather = 0;
+CREATE TEMP TABLE ora_ttest_num53_seq AS
+SELECT round(stats_t_test_one(x, 9007199254740992::number, 'STATISTIC')::numeric, 8) AS one_t,
+       stats_t_test_paired(x, y, 'STATISTIC') AS pair_t,
+       round(stats_t_test_indep(grp, x, 'STATISTIC', 'B')::numeric, 8) AS ind_t,
+       round(stats_t_test_indepu(grp, x, 'STATISTIC', 'B')::numeric, 8) AS indu_t
+FROM ora_ttest_par_num53;
+
+SET max_parallel_workers_per_gather = 2;
+
+EXPLAIN (COSTS OFF)
+SELECT round(stats_t_test_one(x, 9007199254740992::number, 'STATISTIC')::numeric, 8) AS one_t,
+       stats_t_test_paired(x, y, 'STATISTIC') AS pair_t,
+       round(stats_t_test_indep(grp, x, 'STATISTIC', 'B')::numeric, 8) AS ind_t,
+       round(stats_t_test_indepu(grp, x, 'STATISTIC', 'B')::numeric, 8) AS indu_t
+FROM ora_ttest_par_num53;
+
+SELECT pg_stat_force_next_flush();
+SELECT parallel_workers_launched AS num53_workers_before
+FROM pg_stat_database
+WHERE datname = current_database() \gset
+
+CREATE TEMP TABLE ora_ttest_num53_par AS
+SELECT round(stats_t_test_one(x, 9007199254740992::number, 'STATISTIC')::numeric, 8) AS one_t,
+       stats_t_test_paired(x, y, 'STATISTIC') AS pair_t,
+       round(stats_t_test_indep(grp, x, 'STATISTIC', 'B')::numeric, 8) AS ind_t,
+       round(stats_t_test_indepu(grp, x, 'STATISTIC', 'B')::numeric, 8) AS indu_t
+FROM ora_ttest_par_num53;
+
+SELECT pg_stat_force_next_flush();
+SELECT parallel_workers_launched > :num53_workers_before AS num53_workers_used
+FROM pg_stat_database
+WHERE datname = current_database();
+
+SELECT s.one_t IS NOT NULL AND s.one_t = p.one_t AS one_num53_par_eq,
+       s.pair_t IS NOT NULL AND abs(s.pair_t - p.pair_t) / abs(s.pair_t) < 1e-14 AS pair_num53_par_eq,
+       s.ind_t IS NOT NULL AND s.ind_t = p.ind_t AS ind_num53_par_eq,
+       s.indu_t IS NOT NULL AND s.indu_t = p.indu_t AS indu_num53_par_eq
+FROM ora_ttest_num53_seq s, ora_ttest_num53_par p;
+
+DROP TABLE ora_ttest_par_num53;
 
 -- Parallel execution with mixed NaN/Infinity and finite rows must return NULL.
 -- Because parallel scans assign blocks dynamically across workers, deterministic
