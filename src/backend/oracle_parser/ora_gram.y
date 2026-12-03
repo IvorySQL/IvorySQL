@@ -450,7 +450,7 @@ static bool oracleJoinOpExists(const Node *expr);
 				stats_params
 				opt_include opt_c_include index_including_params
 				name_list role_list from_clause from_list opt_array_bounds
-				qualified_name_list any_name any_name_list type_name_list
+				qualified_name_list any_name any_name_list type_name_list RefTypeName
 				any_operator expr_list xmlf_expr_list attrs
 				distinct_clause opt_distinct_clause
 				target_list opt_target_list insert_column_list set_target_list
@@ -555,6 +555,7 @@ static bool oracleJoinOpExists(const Node *expr);
 %type <list>	ExclusionConstraintList ExclusionConstraintElem
 %type <list>	func_arg_list func_arg_list_opt
 %type <node>	func_arg_expr
+%type <boolean> opt_listagg_distinct
 %type <list>	row explicit_row implicit_row type_list array_expr_list
 %type <node>	case_expr case_arg when_clause case_default
 %type <list>	when_clause_list
@@ -789,7 +790,7 @@ static bool oracleJoinOpExists(const Node *expr);
 	CHARACTER CHARACTERISTICS CHECK CHECKPOINT CLASS CLOSE
 	CLUSTER COALESCE COLLATE COLLATION COLUMN COLUMNS COMMENT COMMENTS COMMIT
 	COMMITTED COMPRESSION CONCURRENTLY CONDITIONAL CONFIGURATION CONFLICT
-	CONNECTION CONSTRAINT CONSTRAINTS CONTENT_P CONTINUE_P CONVERSION_P COPY
+	CONNECTION CONSTRAINT CONSTRAINTS CONSTRUCTOR CONTENT_P CONTINUE_P CONVERSION_P COPY
 	COST CREATE CROSS CSV CUBE CURRENT_P
 	CURRENT_CATALOG CURRENT_DATE CURRENT_ROLE CURRENT_SCHEMA
 	CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURSOR CYCLE
@@ -803,7 +804,7 @@ static bool oracleJoinOpExists(const Node *expr);
 	EVENT EXCEPT EXCLUDE EXCLUDING EXCLUSIVE EXEC EXECUTE EXISTS EXPLAIN EXPRESSION EXTEND
 	EXTENSION EXTERNAL
 
-	FALSE_P FAMILY FETCH FILTER FINALIZE FIRST_P FLOAT_P FOLLOWING FOR
+	FALSE_P FAMILY FETCH FILTER FINAL_P FINALIZE FIRST_P FLOAT_P FOLLOWING FOR
 	FORCE FOREIGN FORMAT FORWARD FREEZE FROM FULL FUNCTION FUNCTIONS
 
 	GENERATED GLOBAL GRANT GRANTED GRAPH GRAPH_TABLE GREATEST GROUP_P GROUPING GROUPS
@@ -812,7 +813,7 @@ static bool oracleJoinOpExists(const Node *expr);
 
 	IDENTITY_P IF_P IGNORE_P ILIKE IMMEDIATE IMMUTABLE IMPLICIT_P IMPORT_P IN_P INCLUDE
 	INCLUDING INCREMENT INDENT INDEX INDEXES INHERIT INHERITS INITIALLY INLINE_P
-	INNER_P INOUT INPUT_P INSENSITIVE INSERT INSTEAD INT_P INTEGER
+	INNER_P INOUT INPUT_P INSENSITIVE INSERT INSTANTIABLE INSTEAD INT_P INTEGER
 	INTERSECT INTERVAL INTO INVISIBLE INVOKER IS ISNULL ISOLATION
 
 	JOIN JSON JSON_ARRAY JSON_ARRAYAGG JSON_EXISTS JSON_OBJECT JSON_OBJECTAGG
@@ -824,12 +825,12 @@ static bool oracleJoinOpExists(const Node *expr);
 	LEADING LEAKPROOF LEAST LEFT LEVEL LIKE LIMIT LISTEN LOAD LOCAL
 	LOCALTIME LOCALTIMESTAMP LOCATION LOCK_P LOCKED LOGGED
 
-	MAPPING MATCH MATCHED MATERIALIZED MAXVALUE MERGE MERGE_ACTION METHOD
+	MAP_P MAPPING MATCH MATCHED MATERIALIZED MAXVALUE MEMBER MERGE MERGE_ACTION METHOD
 	MINUTE_P MINVALUE MODE MODIFY MONTH_P MOVE
 
 	NAME_P NAMES NATIONAL NATURAL NCHAR NESTED NEW NEXT NFC NFD NFKC NFKD NO NODE NOCACHE NOCYCLE
 	NOMAXVALUE NOMINVALUE NONE NOORDER NOPARALLEL
-	NOEXTEND NOKEEP NORMALIZE NORMALIZED NOSCALE NOSHARD
+	NOEXTEND NOFORCE NOKEEP NORMALIZE NORMALIZED NOSCALE NOSHARD
 	NOT NOTHING NOTIFY NOTNULL NOWAIT NULL_P NULLIF
 	NULLS_P NUMBER_P NUMERIC NVL NVL2
 
@@ -846,14 +847,14 @@ static bool oracleJoinOpExists(const Node *expr);
 
 	RANGE READ REAL REASSIGN REBUILD RECHECK RECURSIVE REF_P REFERENCES REFERENCING
 	REFRESH REINDEX RELATIONSHIP RELATIVE_P RELEASE RENAME REPACK REPEATABLE REPLACE REPLICA
-	RESET RESPECT_P RESTART RESTRICT RETURN RETURNING RETURNS REVOKE RIGHT ROLE ROLLBACK ROLLUP
+	RESET RESPECT_P RESTART RESTRICT RESULT_P RETURN RETURNING RETURNS REVOKE RIGHT ROLE ROLLBACK ROLLUP
 	ROUTINE ROUTINES ROW ROWID ROWNUM ROWS  ROWTYPE RULE
 
-	SAVEPOINT SCALAR SCALE SCHEMA SCHEMAS SCROLL SEARCH SECOND_P SECURITY SELECT
+	SAVEPOINT SCALAR SCALE SCHEMA SCHEMAS SCROLL SEARCH SECOND_P SECURITY SELECT SELF_P
 	SEQUENCE SEQUENCES
 	SERIALIZABLE SERVER SESSION SESSION_USER SET SETS SETOF SHARD SHARE SHOW
 	SIMILAR SIMPLE SKIP SMALLINT SNAPSHOT SOME SOURCE SPECIFICATION SPLIT SQL_P STABLE STANDALONE_P
-	START STATEMENT STATISTICS STDIN STDOUT STORAGE STORED STRICT_P STRING_P STRIP_P
+	START STATEMENT STATIC_P STATISTICS STDIN STDOUT STORAGE STORED STRICT_P STRING_P STRIP_P
 	SUBSCRIPTION SUBSTRING SUPPORT SYMMETRIC SYSDATE SYSID SYSTEM_P SYSTEM_USER SYSTIMESTAMP
 
 	TABLE TABLES TABLESAMPLE TABLESPACE TARGET TEMP TEMPLATE TEMPORARY TEXT_P THEN
@@ -890,6 +891,7 @@ static bool oracleJoinOpExists(const Node *expr);
 %type <ival>	opt_unit_kind
 %type <str>	any_identifier
 %type <boolean> opt_ora_editioned ora_editioned
+%type <ival>	opt_package_body_edition
 
 %type <node>	ivy_routine_body accessor_item sql_macro_options implementation_package_type
 							ora_streaming_type opt_parallel_enable_partiton_clause
@@ -912,12 +914,18 @@ static bool oracleJoinOpExists(const Node *expr);
 
 %token <keyword> LISTAGG
 
-%type <node> CreatePackageStmt CreatePackageBodyStmt AlterPackageStmt
+%type <node> CreatePackageStmt CreatePackageBodyStmt AlterPackageStmt CreateTypeBodyStmt
 %type <node> package_proper_item
 %type <list> package_proper package_proper_list package_names package_names_list
 %type <str> package_src
 %type <objtype> package_type
 %type <boolean> package_is_or_as package_body_is_or_as
+
+%type <node> ObjectTypeElement ObjectTypeMethod
+%type <list> OptObjectTypeElementList ObjectTypeElementList
+%type <boolean> opt_object_method_deterministic type_body_is_or_as
+%type <boolean> type_body_create
+%type <ival> object_type_modifiers
 
 
 %type <boolean> OptViewForce
@@ -935,7 +943,8 @@ static bool oracleJoinOpExists(const Node *expr);
  * FORMAT_LA, NULLS_LA, WITH_LA, and WITHOUT_LA are needed to make the grammar
  * LALR(1).
  */
-%token		FORMAT_LA NOT_LA NULLS_LA WITH_LA WITHOUT_LA PACKAGE_BODY
+%token		CONSTRUCTOR_LA FORMAT_LA MEMBER_LA NOT_LA NULLS_LA REF_LA
+			STATIC_LA WITH_LA WITHOUT_LA PACKAGE_BODY TYPE_BODY
 
 /*
  * The grammar likewise thinks these tokens are keywords, but they are never
@@ -954,6 +963,7 @@ static bool oracleJoinOpExists(const Node *expr);
 %token          MODE_PLISQL_ASSIGN1
 %token          MODE_PLISQL_ASSIGN2
 %token          MODE_PLISQL_ASSIGN3
+%token <str>	INSERT_TARGET_ALIAS
 
 
 /* Precedence: lowest to highest */
@@ -1295,6 +1305,7 @@ stmt:
 			| WaitStmt
 			| CreatePackageStmt
 			| CreatePackageBodyStmt
+			| CreateTypeBodyStmt
 			| AlterPackageStmt
 			| /*EMPTY*/
 				{ $$ = NULL; }
@@ -4498,6 +4509,26 @@ columnDef:	ColId Typename opt_column_storage opt_column_compression create_gener
 					n->location = @1;
 					$$ = (Node *) n;
 				}
+			| ColId REF_LA RefTypeName opt_column_storage opt_column_compression create_generic_options ColQualList column_invisible
+				{
+					ColumnDef *n = makeNode(ColumnDef);
+					TypeName *t = makeNode(TypeName);
+
+					t->refTypeName = makeTypeNameFromNameList($3);
+					t->location = @2;
+					n->colname = $1;
+					n->typeName = t;
+					n->storage_name = $4;
+					n->compression = $5;
+					n->is_local = true;
+					n->collOid = InvalidOid;
+					n->fdwoptions = $6;
+					SplitColQualList($7, &n->constraints, &n->collClause,
+									 yyscanner);
+					n->is_invisible = $8;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
 		;
 
 columnOptions:	ColId ColQualList column_invisible
@@ -7138,6 +7169,73 @@ DefineStmt:
 					n->coldeflist = $6;
 					$$ = (Node *) n;
 				}
+			| CREATE TYPE_P any_name AS OBJECT_P
+			  '(' OptObjectTypeElementList ')' object_type_modifiers
+				{
+					CompositeTypeStmt *n = makeNode(CompositeTypeStmt);
+					ListCell   *lc;
+					const char *scanbuf = pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf;
+
+					/* can't use qualified_name, sigh */
+					if ($7 != NIL && IsA(llast($7), ObjectTypeMethod))
+						llast_node(ObjectTypeMethod, $7)->end_location = @8;
+					n->typevar = makeRangeVarFromAnyName($3, @3, yyscanner);
+					n->coldeflist = NIL;
+					n->methods = NIL;
+					foreach(lc, $7)
+					{
+						Node *element = lfirst(lc);
+
+						if (IsA(element, ColumnDef))
+							n->coldeflist = lappend(n->coldeflist, element);
+						else
+						{
+							ObjectTypeMethod *method = castNode(ObjectTypeMethod, element);
+
+							method->source = pnstrdup(scanbuf + method->location,
+														method->end_location - method->location);
+							n->methods = lappend(n->methods, element);
+						}
+					}
+					n->is_object = true;
+					n->replace = false;
+					n->instantiable = ($9 & 1) != 0;
+					n->final = ($9 & 2) != 0;
+					$$ = (Node *) n;
+				}
+			| CREATE OR REPLACE TYPE_P any_name AS OBJECT_P
+			  '(' OptObjectTypeElementList ')' object_type_modifiers
+				{
+					CompositeTypeStmt *n = makeNode(CompositeTypeStmt);
+					ListCell   *lc;
+					const char *scanbuf = pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf;
+
+					if ($9 != NIL && IsA(llast($9), ObjectTypeMethod))
+						llast_node(ObjectTypeMethod, $9)->end_location = @10;
+					n->typevar = makeRangeVarFromAnyName($5, @5, yyscanner);
+					n->coldeflist = NIL;
+					n->methods = NIL;
+					foreach(lc, $9)
+					{
+						Node *element = lfirst(lc);
+
+						if (IsA(element, ColumnDef))
+							n->coldeflist = lappend(n->coldeflist, element);
+						else
+						{
+							ObjectTypeMethod *method = castNode(ObjectTypeMethod, element);
+
+							method->source = pnstrdup(scanbuf + method->location,
+														method->end_location - method->location);
+							n->methods = lappend(n->methods, element);
+						}
+					}
+					n->is_object = true;
+					n->replace = true;
+					n->instantiable = ($11 & 1) != 0;
+					n->final = ($11 & 2) != 0;
+					$$ = (Node *) n;
+				}
 			| CREATE TYPE_P any_name AS ENUM_P '(' opt_enum_val_list ')'
 				{
 					CreateEnumStmt *n = makeNode(CreateEnumStmt);
@@ -7857,6 +7955,11 @@ object_type_name_on_any_name:
 any_name_list:
 			any_name								{ $$ = list_make1($1); }
 			| any_name_list ',' any_name			{ $$ = lappend($1, $3); }
+		;
+
+/* A REF target is an object type name, not a column-storage option. */
+RefTypeName: IDENT					{ $$ = list_make1(makeString($1)); }
+			| IDENT '.' IDENT			{ $$ = list_make2(makeString($1), makeString($3)); }
 		;
 
 any_name:	ColId						{ $$ = list_make1(makeString($1)); }
@@ -10164,10 +10267,12 @@ ora_func_is_or_as:
 			IS
 				{
 					set_oracle_plsql_body(yyscanner, OraBody_FUNC);
+					set_oracle_plsql_bodystart(yyscanner, @1 + 2, 0);
 				}
 			| AS
 				{
 					set_oracle_plsql_body(yyscanner, OraBody_FUNC);
+					set_oracle_plsql_bodystart(yyscanner, @1 + 2, 0);
 				}
 		;
 
@@ -10683,21 +10788,48 @@ package_is_or_as:
 package_src:	Sconst	{ $$ = $1; }
 		;
 CreatePackageBodyStmt:
-			CREATE opt_or_replace opt_ora_editioned PACKAGE_BODY BODY package_names
+			CREATE opt_or_replace opt_package_body_edition PACKAGE_BODY BODY package_names
 			opt_ora_sharing_clause package_body_is_or_as package_src
 				{
 					CreatePackageBodyStmt *n = makeNode(CreatePackageBodyStmt);
 					n->replace = $2;
-					n->editable = $3;
+					n->edition = $3;
 					n->pkgname = $6;
 					n->bodysrc = $9;
 					$$ = (Node *)n;
 				}
 			;
+opt_package_body_edition:
+			ora_editioned		{ $$ = $1 ? PACKAGE_BODY_EDITIONABLE : PACKAGE_BODY_NONEDITIONABLE; }
+			| /* EMPTY */		{ $$ = PACKAGE_BODY_EDITION_INHERIT; }
+			;
 package_body_is_or_as:
 				IS	{ set_oracle_plsql_body(yyscanner, OraBody_PACKAGEBODY); }
 				|AS	{ set_oracle_plsql_body(yyscanner, OraBody_PACKAGEBODY); }
 				;
+
+CreateTypeBodyStmt:
+			type_body_create any_name type_body_is_or_as package_src
+				{
+					CreateTypeBodyStmt *n = makeNode(CreateTypeBodyStmt);
+
+					n->replace = $1;
+					n->typeName = $2;
+					n->body = $4;
+					$$ = (Node *) n;
+				}
+			;
+
+type_body_create:
+			CREATE TYPE_BODY BODY				{ $$ = false; }
+			| CREATE OR REPLACE TYPE_BODY BODY	{ $$ = true; }
+			;
+
+type_body_is_or_as:
+				IS	{ set_oracle_plsql_body(yyscanner, OraBody_TYPEBODY); }
+				|AS	{ set_oracle_plsql_body(yyscanner, OraBody_TYPEBODY); }
+				;
+
 AlterPackageStmt:
 			ALTER PACKAGE package_names ora_editioned
 				{
@@ -13630,6 +13762,7 @@ opt_check_option:
 
 OptViewForce:
 		NO FORCE				{ $$ = false; }
+		| NOFORCE				{ $$ = false; }
 		| FORCE					{ $$ = true; }
 		| /* EMPTY */			{ $$ = false; }
 		;
@@ -14525,23 +14658,20 @@ DeallocateStmt: DEALLOCATE name
  *****************************************************************************/
 
 InsertStmt:
-			opt_with_clause INSERT INTO insert_target insert_rest
+			opt_with_clause INSERT INTO
+				{ pg_yyget_extra(yyscanner)->insert_target_state = ORA_INSERT_TARGET_NAME; }
+			insert_target insert_rest
 			opt_on_conflict returning_clause
 				{
-					$5->relation = $4;
-					$5->onConflictClause = $6;
-					$5->returningClause = $7;
-					$5->withClause = $1;
-					$$ = (Node *) $5;
+					$6->relation = $5;
+					$6->onConflictClause = $7;
+					$6->returningClause = $8;
+					$6->withClause = $1;
+					$$ = (Node *) $6;
 				}
 		;
 
-/*
- * Can't easily make AS optional here, because VALUES in insert_rest would
- * have a shift/reduce conflict with VALUES as an optional alias.  We could
- * easily allow unreserved_keywords as optional aliases, but that'd be an odd
- * divergence from other places.  So just require AS for now.
- */
+/* The lexer marks a bare alias separately to avoid grammar conflicts. */
 insert_target:
 			qualified_name
 				{
@@ -14550,6 +14680,11 @@ insert_target:
 			| qualified_name AS ColId
 				{
 					$1->alias = makeAlias($3, NIL);
+					$$ = $1;
+				}
+			| qualified_name INSERT_TARGET_ALIAS
+				{
+					$1->alias = makeAlias($2, NIL);
 					$$ = $1;
 				}
 		;
@@ -16566,6 +16701,172 @@ TableFuncElement:	ColId Typename opt_collate_clause
 		;
 
 /*
+ * Oracle object type elements are either stored attributes or routine
+ * declarations.  Keep them as separate node kinds so type creation can build
+ * the composite relation first and then compile the method specification.
+ */
+OptObjectTypeElementList:
+			ObjectTypeElementList			{ $$ = $1; }
+			| /*EMPTY*/					{ $$ = NIL; }
+		;
+
+ObjectTypeElementList:
+			ObjectTypeElement				{ $$ = list_make1($1); }
+			| ObjectTypeElementList ',' ObjectTypeElement
+										{
+											if (IsA(llast($1), ObjectTypeMethod))
+												llast_node(ObjectTypeMethod, $1)->end_location = @2;
+											$$ = lappend($1, $3);
+										}
+		;
+
+ObjectTypeElement:
+			ColId Typename opt_collate_clause
+				{
+					ColumnDef *n = makeNode(ColumnDef);
+
+					n->colname = $1;
+					n->typeName = $2;
+					n->inhcount = 0;
+					n->is_local = true;
+					n->is_not_null = false;
+					n->is_from_type = false;
+					n->storage = 0;
+					n->raw_default = NULL;
+					n->cooked_default = NULL;
+					n->collClause = (CollateClause *) $3;
+					n->collOid = InvalidOid;
+					n->constraints = NIL;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| ColId REF_LA RefTypeName
+				{
+					ColumnDef *n = makeNode(ColumnDef);
+					TypeName *t = makeNode(TypeName);
+
+					n->colname = $1;
+					t->refTypeName = makeTypeNameFromNameList($3);
+					t->location = @2;
+					n->typeName = t;
+					n->is_local = true;
+					n->collOid = InvalidOid;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| ObjectTypeMethod				{ $$ = $1; }
+		;
+
+ObjectTypeMethod:
+			MEMBER_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN Typename opt_object_method_deterministic
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_MEMBER_FUNCTION;
+					n->name = $3;
+					n->parameters = $4;
+					n->returnType = $6;
+					n->deterministic = $7;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| MEMBER_LA PROCEDURE ColId opt_ora_func_args_with_defaults
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_MEMBER_PROCEDURE;
+					n->name = $3;
+					n->parameters = $4;
+					n->returnType = NULL;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| STATIC_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN Typename opt_object_method_deterministic
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_STATIC_FUNCTION;
+					n->name = $3;
+					n->parameters = $4;
+					n->returnType = $6;
+					n->deterministic = $7;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| STATIC_LA PROCEDURE ColId opt_ora_func_args_with_defaults
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_STATIC_PROCEDURE;
+					n->name = $3;
+					n->parameters = $4;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| MAP_P MEMBER_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN Typename opt_object_method_deterministic
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_MAP;
+					n->name = $4;
+					n->parameters = $5;
+					n->returnType = $7;
+					n->deterministic = $8;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| ORDER MEMBER_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN Typename opt_object_method_deterministic
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_ORDER;
+					n->name = $4;
+					n->parameters = $5;
+					n->returnType = $7;
+					n->deterministic = $8;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| CONSTRUCTOR_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN SELF_P AS RESULT_P
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_CONSTRUCTOR;
+					n->name = $3;
+					n->parameters = $4;
+					n->returnType = NULL;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+		;
+
+opt_object_method_deterministic:
+			DETERMINISTIC					{ $$ = true; }
+			| /*EMPTY*/					{ $$ = false; }
+		;
+
+object_type_modifiers:
+			/*EMPTY*/						{ $$ = 3; }
+			| INSTANTIABLE					{ $$ = 3; }
+			| NOT INSTANTIABLE				{ $$ = 2; }
+			| FINAL_P						{ $$ = 3; }
+			| NOT FINAL_P					{ $$ = 1; }
+			| INSTANTIABLE FINAL_P			{ $$ = 3; }
+			| INSTANTIABLE NOT FINAL_P		{ $$ = 1; }
+			| NOT INSTANTIABLE FINAL_P		{ $$ = 2; }
+			| NOT INSTANTIABLE NOT FINAL_P	{ $$ = 0; }
+			| FINAL_P INSTANTIABLE			{ $$ = 3; }
+			| FINAL_P NOT INSTANTIABLE		{ $$ = 2; }
+			| NOT FINAL_P INSTANTIABLE		{ $$ = 1; }
+			| NOT FINAL_P NOT INSTANTIABLE	{ $$ = 0; }
+		;
+
+/*
  * XMLTABLE
  */
 xmltable:
@@ -18324,12 +18625,25 @@ a_expr:		c_expr									{ $$ = $1; }
 
 			| a_expr LIKE a_expr
 				{
+					Node	   *pattern = $3;
+					A_Const    *aconst = IsA(pattern, A_Const) ?
+						(A_Const *) pattern : NULL;
+
+					/* Only plain string constants can safely skip conversion. */
+					if (aconst == NULL || aconst->isnull ||
+						!IsA(&aconst->val, String) ||
+						strchr(strVal(&aconst->val), '\\') != NULL)
+						pattern = (Node *) makeFuncCall(OracleSystemFuncName("like_escape"),
+														   list_make1(pattern),
+														   COERCE_EXPLICIT_CALL,
+														   @2);
+
 					$$ = (Node *) makeSimpleA_Expr(AEXPR_LIKE, "~~",
-												   $1, $3, @2);
+												   $1, pattern, @2);
 				}
 			| a_expr LIKE a_expr ESCAPE a_expr					%prec LIKE
 				{
-					FuncCall   *n = makeFuncCall(SystemFuncName("like_escape"),
+					FuncCall   *n = makeFuncCall(OracleSystemFuncName("like_escape"),
 												 list_make2($3, $5),
 												 COERCE_EXPLICIT_CALL,
 												 @2);
@@ -18338,12 +18652,25 @@ a_expr:		c_expr									{ $$ = $1; }
 				}
 			| a_expr NOT_LA LIKE a_expr							%prec NOT_LA
 				{
+					Node	   *pattern = $4;
+					A_Const    *aconst = IsA(pattern, A_Const) ?
+						(A_Const *) pattern : NULL;
+
+					/* Only plain string constants can safely skip conversion. */
+					if (aconst == NULL || aconst->isnull ||
+						!IsA(&aconst->val, String) ||
+						strchr(strVal(&aconst->val), '\\') != NULL)
+						pattern = (Node *) makeFuncCall(OracleSystemFuncName("like_escape"),
+														   list_make1(pattern),
+														   COERCE_EXPLICIT_CALL,
+														   @2);
+
 					$$ = (Node *) makeSimpleA_Expr(AEXPR_LIKE, "!~~",
-												   $1, $4, @2);
+												   $1, pattern, @2);
 				}
 			| a_expr NOT_LA LIKE a_expr ESCAPE a_expr			%prec NOT_LA
 				{
-					FuncCall   *n = makeFuncCall(SystemFuncName("like_escape"),
+					FuncCall   *n = makeFuncCall(OracleSystemFuncName("like_escape"),
 												 list_make2($4, $6),
 												 COERCE_EXPLICIT_CALL,
 												 @2);
@@ -19135,40 +19462,40 @@ func_expr: func_application within_group_clause filter_clause null_treatment ove
 				}
 			| func_expr_common_subexpr
 				{ $$ = $1; }
+			| LISTAGG '(' opt_listagg_distinct func_arg_list ')' within_group_clause filter_clause over_clause
+				{
+					FuncCall   *string_agg_n;
+					FuncCall   *check_n;
 
-
-                        | LISTAGG '(' func_arg_list ')' within_group_clause filter_clause over_clause 
-                	{
-	                    FuncCall *string_agg_n;
-	                    FuncCall *check_n;
-
-                            if ($5 == NIL)
+					if ($6 == NIL)
 						ereport(ERROR,
 								(errcode(ERRCODE_SYNTAX_ERROR),
 								 errmsg("LISTAGG requires WITHIN GROUP (ORDER BY ...)"),
 								 parser_errposition(@1)));
-						/*
-						* If no delimiter provided (single arg), append empty string
-						* so string_agg always receives exactly 2 arguments.
-						*/
-						if (list_length($3) == 1)
-							$3 = lappend($3, makeStringConst("", @3));
 
-						string_agg_n = makeFuncCall(SystemFuncName("string_agg"),
-													$3,
-													COERCE_EXPLICIT_CALL, @1);
-	                    string_agg_n->agg_order = $5;
-                            string_agg_n->agg_filter = $6;
-                            string_agg_n->over = $7;
+					/* Supply an empty delimiter for the single-argument form. */
+					if (list_length($4) == 1)
+						$4 = lappend($4, makeStringConst("", @4));
 
-			    /* Wrap with sys.listagg_check to enforce the 4000-byte limit */
-			    check_n = makeFuncCall(OracleSystemFuncName("ora_listagg_check"),
-			    			   list_make1((Node *) string_agg_n),
-						 COERCE_EXPLICIT_CALL, @1);
-			    $$ = (Node *) check_n;
+					string_agg_n = makeFuncCall(SystemFuncName("string_agg"),
+												$4, COERCE_EXPLICIT_CALL, @1);
+					string_agg_n->agg_distinct = $3;
+					string_agg_n->agg_order = $6;
+					string_agg_n->agg_filter = $7;
+					string_agg_n->over = $8;
 
-			  }
+					/* Enforce Oracle's 4000-byte result limit. */
+					check_n = makeFuncCall(OracleSystemFuncName("ora_listagg_check"),
+										   list_make1((Node *) string_agg_n),
+										   COERCE_EXPLICIT_CALL, @1);
+					$$ = (Node *) check_n;
+				}
 
+		;
+
+opt_listagg_distinct:
+			DISTINCT		{ $$ = true; }
+			| /*EMPTY*/		{ $$ = false; }
 		;
 
 /*
@@ -21731,6 +22058,7 @@ unreserved_keyword:
 			| CONFLICT
 			| CONNECTION
 			| CONSTRAINTS
+			| CONSTRUCTOR
 			| CONTENT_P
 			| CONTINUE_P
 			| CONVERSION_P
@@ -21789,6 +22117,7 @@ unreserved_keyword:
 			| EXTERNAL
 			| FAMILY
 			| FILTER
+			| FINAL_P
 			| FINALIZE
 			| FIRST_P
 			| FOLLOWING
@@ -21826,6 +22155,7 @@ unreserved_keyword:
 			| INPUT_P
 			| INSENSITIVE
 			| INSERT
+			| INSTANTIABLE
 			| INSTEAD
 			| INVISIBLE
 			| INVOKER
@@ -21855,6 +22185,7 @@ unreserved_keyword:
 			| MATCHED
 			| MATERIALIZED
 			| MAXVALUE
+			| MEMBER
 			| MERGE
 			| METADATA
 			| METHOD
@@ -21877,6 +22208,7 @@ unreserved_keyword:
 			| NOCACHE
 			| NODE
 			| NOEXTEND
+			| NOFORCE
 			| NOKEEP
 			| NOMAXVALUE
 			| NOMINVALUE
@@ -21965,6 +22297,7 @@ unreserved_keyword:
 			| RESPECT_P
 			| RESTART
 			| RESTRICT
+			| RESULT_P
 			| RESULT_CACHE
 			| RETURN
 			| RETURNS
@@ -21989,6 +22322,7 @@ unreserved_keyword:
 			| SEARCH
 			| SECOND_P
 			| SECURITY
+			| SELF_P
 			| SEQUENCE
 			| SEQUENCES
 			| SERIALIZABLE
@@ -22013,6 +22347,7 @@ unreserved_keyword:
 			| STANDALONE_P
 			| START
 			| STATEMENT
+			| STATIC_P
 			| STATISTICS
 			| STDIN
 			| STDOUT
@@ -22265,6 +22600,7 @@ reserved_keyword:
 			| LISTAGG
 			| LOCALTIME
 			| LOCALTIMESTAMP
+			| MAP_P
 			| NAN_P
 			| NOCOPY
 			| NOCYCLE
@@ -22598,6 +22934,7 @@ bare_label_keyword:
 			| NOCYCLE
 			| NODE
 			| NOEXTEND
+			| NOFORCE
 			| NOKEEP
 			| NOMAXVALUE
 			| NOMINVALUE
