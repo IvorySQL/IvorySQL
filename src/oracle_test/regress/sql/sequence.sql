@@ -2,6 +2,12 @@
 -- CREATE SEQUENCE
 --
 SET ivorysql.enable_seq_scale_fixed = TRUE;
+-- A failed first SCALE call must not expose internal session-ID allocation.
+CREATE SEQUENCE lastval_first_error MAXVALUE 999 NOCACHE SCALE;
+SELECT nextval('lastval_first_error'); -- error
+SELECT pg_catalog.lastval(); -- error: no successful NEXTVAL in this session
+DROP SEQUENCE lastval_first_error;
+
 -- various error cases
 CREATE SEQUENCE sequence_testx INCREMENT BY 0;
 CREATE SEQUENCE sequence_testx INCREMENT BY -1 MINVALUE 20;
@@ -560,6 +566,110 @@ select seq.nextval from dual;
 DROP SEQUENCE seq;
 
 --test scale option
+-- LASTVAL returns the generated value, including SCALE's prefix.
+CREATE SEQUENCE lastval_scale MINVALUE 1 MAXVALUE 99999999 CACHE 2 SCALE EXTEND;
+CREATE SEQUENCE lastval_plain START WITH 100;
+SELECT nextval('lastval_scale') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS scale_first;
+
+-- Switching back to a cached SCALE sequence must change the last-used sequence.
+SELECT nextval('lastval_plain') AS lastval_plain_value \gset
+SELECT pg_catalog.lastval() = :lastval_plain_value AS plain_value;
+SELECT nextval('lastval_scale') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS scale_cached;
+SELECT nextval('lastval_plain') AS lastval_plain_value \gset
+SELECT nextval('lastval_scale') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS scale_refill;
+
+-- SETVAL(false) preserves the returned value; SETVAL(true) replaces it.
+SELECT setval('lastval_scale', 9, false);
+SELECT pg_catalog.lastval() = :lastval_value AS setval_false;
+SELECT nextval('lastval_scale') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS next_after_setval;
+SELECT setval('lastval_scale', 99, true);
+SELECT pg_catalog.lastval() = 99 AS setval_true;
+SELECT nextval('lastval_plain') AS lastval_plain_value \gset
+SELECT setval('lastval_scale', 50, true);
+SELECT pg_catalog.lastval() = :lastval_plain_value AS setval_other_sequence;
+SELECT nextval('lastval_scale') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS scaled_after_setval;
+
+-- Changing SCALE options does not reinterpret the previously returned value.
+ALTER SEQUENCE lastval_scale SCALE NOEXTEND;
+SELECT pg_catalog.lastval() = :lastval_value AS after_noextend;
+ALTER SEQUENCE lastval_scale MAXVALUE 99999999999999 NOSCALE;
+SELECT pg_catalog.lastval() = :lastval_value AS after_noscale;
+SELECT nextval('lastval_scale') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS unscaled_value;
+ALTER SEQUENCE lastval_scale SCALE EXTEND;
+SELECT pg_catalog.lastval() = :lastval_value AS after_scale;
+
+-- NOEXTEND must also report full values on both cache misses and cache hits.
+CREATE SEQUENCE lastval_noextend MINVALUE 1 MAXVALUE 99999999 CACHE 2 SCALE NOEXTEND;
+SELECT nextval('lastval_noextend') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS noextend_first;
+SELECT nextval('lastval_plain') AS lastval_plain_value \gset
+SELECT nextval('lastval_noextend') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS noextend_cached;
+
+-- Descending NOCACHE sequences exercise negative EXTEND and NOEXTEND values.
+CREATE SEQUENCE lastval_desc_extend INCREMENT BY -1 MINVALUE -99999999
+    MAXVALUE -1 START WITH -1 NOCACHE SCALE EXTEND;
+SELECT nextval('lastval_desc_extend') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS desc_extend_first;
+SELECT nextval('lastval_desc_extend') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS desc_extend_next;
+CREATE SEQUENCE lastval_desc_noextend INCREMENT BY -1 MINVALUE -99999999
+    MAXVALUE -1 START WITH -1 NOCACHE SCALE NOEXTEND;
+SELECT nextval('lastval_desc_noextend') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS desc_noextend_first;
+SELECT nextval('lastval_desc_noextend') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS desc_noextend_next;
+
+-- A failed first call must not displace the last successful sequence.
+CREATE SEQUENCE lastval_too_narrow MAXVALUE 999 NOCACHE SCALE;
+SELECT nextval('lastval_too_narrow'); -- error
+SELECT pg_catalog.lastval() = :lastval_value AS after_failed_first;
+
+-- Width errors on cached calls preserve the last successful value, too.
+CREATE SEQUENCE lastval_width_error START WITH 8 MAXVALUE 9999999 CACHE 20 SCALE;
+SELECT nextval('lastval_width_error') AS lastval_value \gset
+SELECT nextval('lastval_width_error') AS lastval_value \gset
+SELECT nextval('lastval_width_error'); -- error
+SELECT pg_catalog.lastval() = :lastval_value AS after_failed_cached;
+SELECT nextval('lastval_plain') AS lastval_plain_value \gset
+SELECT nextval('lastval_width_error'); -- error
+SELECT pg_catalog.lastval() = :lastval_plain_value AS after_failed_switch;
+ALTER SEQUENCE lastval_width_error NOCACHE;
+SELECT nextval('lastval_width_error'); -- error
+SELECT pg_catalog.lastval() = :lastval_plain_value AS after_failed_uncached;
+
+-- Taking a scaled parent key and then LASTVAL must link the child to that parent.
+CREATE SEQUENCE lastval_parent_key MAXVALUE 99999999 CACHE 2 SCALE EXTEND;
+CREATE TABLE lastval_parent (id bigint PRIMARY KEY, label text);
+CREATE TABLE lastval_child (parent_id bigint REFERENCES lastval_parent(id));
+INSERT INTO lastval_parent VALUES (1, 'existing parent');
+SELECT nextval('lastval_parent_key') AS lastval_parent_id \gset
+INSERT INTO lastval_parent VALUES (:lastval_parent_id, 'new parent');
+INSERT INTO lastval_child VALUES (pg_catalog.lastval());
+SELECT label AS linked_parent FROM lastval_child
+    JOIN lastval_parent ON lastval_parent.id = lastval_child.parent_id;
+DROP TABLE lastval_child, lastval_parent;
+DROP SEQUENCE lastval_parent_key;
+
+SELECT nextval('lastval_scale') AS lastval_value \gset
+DISCARD SEQUENCES;
+SELECT pg_catalog.lastval(); -- error
+SELECT nextval('lastval_scale') AS lastval_value \gset
+SELECT pg_catalog.lastval() = :lastval_value AS after_discard;
+DROP SEQUENCE lastval_scale;
+SELECT pg_catalog.lastval(); -- error
+DROP SEQUENCE lastval_plain, lastval_noextend, lastval_desc_extend,
+    lastval_desc_noextend, lastval_too_narrow, lastval_width_error;
+\unset lastval_value
+\unset lastval_plain_value
+\unset lastval_parent_id
+
 CREATE SEQUENCE seq scale extend;
 select seq.nextval from dual;
 select seq.currval from dual;
