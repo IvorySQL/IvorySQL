@@ -426,6 +426,59 @@ INSERT INTO number_extreme_scale VALUES ('9.0000000001e131071'::number, 1000::nu
 SELECT pg_temp.gist_probe_buffers('number_extreme_scale', '9.00000000005e131071'::number) >= 2 AS ext_scale_prefer_small_ok,
        pg_temp.gist_probe_buffers('number_extreme_scale', '9.05e131071'::number) = 1 AS ext_scale_right_clean_ok;
 
+-- Verify monotonic ordering across the exp10 = 300..301 transition between
+-- log1p() and log(significand) + exp10 * ln(10):
+--   [-Infinity, -1e300] (b=0) must beat [1e301, Infinity] (b=1000) when
+--   inserting (0, 1000).
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+
+CREATE TABLE number_halfbound_transition (a number, b number);
+INSERT INTO number_halfbound_transition VALUES ('-1e300'::number, 0::number), ('1e301'::number, 1000::number);
+INSERT INTO number_halfbound_transition
+SELECT CASE WHEN g % 2 = 0 THEN '-Infinity'::number ELSE 'Infinity'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 2 * GREATEST(16, current_setting('block_size')::int / 40)) g;
+CREATE INDEX number_halfbound_transition_idx ON number_halfbound_transition USING gist (a, b);
+SELECT pg_relation_size('number_halfbound_transition_idx') / current_setting('block_size')::int >= 3 AS hb_trans_split_ok;
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+
+SELECT pg_temp.gist_probe_buffers('number_halfbound_transition', '-5e299'::number) = 1 AS hb_trans_pre_left_clean,
+       pg_temp.gist_probe_buffers('number_halfbound_transition', '5e300'::number) = 1 AS hb_trans_pre_right_clean;
+
+INSERT INTO number_halfbound_transition VALUES (0::number, 1000::number);
+
+SELECT pg_temp.gist_probe_buffers('number_halfbound_transition', '-5e299'::number) >= 2 AS hb_trans_prefer_1e300_ok,
+       pg_temp.gist_probe_buffers('number_halfbound_transition', '5e300'::number) = 1 AS hb_trans_right_clean_ok;
+
+-- Verify extreme half-bounded expansions (-1e100000 vs 1e100100) do not tie
+-- in float4 when inserting (0, 1000):
+--   [-Infinity, -1e100000] (b=0) must beat [1e100100, Infinity] (b=1000).
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+
+CREATE TABLE number_halfbound_extreme_order (a number, b number);
+INSERT INTO number_halfbound_extreme_order VALUES ('-1e100000'::number, 0::number), ('1e100100'::number, 1000::number);
+INSERT INTO number_halfbound_extreme_order
+SELECT CASE WHEN g % 2 = 0 THEN '-Infinity'::number ELSE 'Infinity'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 2 * GREATEST(16, current_setting('block_size')::int / 40)) g;
+CREATE INDEX number_halfbound_extreme_order_idx ON number_halfbound_extreme_order USING gist (a, b);
+SELECT pg_relation_size('number_halfbound_extreme_order_idx') / current_setting('block_size')::int >= 3 AS hb_ext_order_split_ok;
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+
+SELECT pg_temp.gist_probe_buffers('number_halfbound_extreme_order', '-5e99999'::number) = 1 AS hb_ext_order_pre_left_clean,
+       pg_temp.gist_probe_buffers('number_halfbound_extreme_order', '5e100099'::number) = 1 AS hb_ext_order_pre_right_clean;
+
+INSERT INTO number_halfbound_extreme_order VALUES (0::number, 1000::number);
+
+SELECT pg_temp.gist_probe_buffers('number_halfbound_extreme_order', '-5e99999'::number) >= 2 AS hb_ext_order_prefer_1e100000_ok,
+       pg_temp.gist_probe_buffers('number_halfbound_extreme_order', '5e100099'::number) = 1 AS hb_ext_order_right_clean_ok;
+
 -- EXCLUDE USING gist with special values
 RESET enable_seqscan;
 RESET enable_bitmapscan;
@@ -438,6 +491,8 @@ INSERT INTO number_excl VALUES ('Infinity');
 INSERT INTO number_excl VALUES ('NaN');
 
 DROP TABLE number_excl;
+DROP TABLE number_halfbound_extreme_order;
+DROP TABLE number_halfbound_transition;
 DROP TABLE number_extreme_scale;
 DROP TABLE number_extreme_hb;
 DROP TABLE number_extreme_fin;

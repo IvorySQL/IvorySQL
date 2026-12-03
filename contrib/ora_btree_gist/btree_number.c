@@ -197,6 +197,77 @@ gbt_number_scale_down(Numeric num, Numeric scale, Node *escontext)
 	return scaled;
 }
 
+/*
+ * Natural log of 10 and upper bound on ln(1 + delta) across all finite
+ * Numeric spans (delta < 2 * 10^131072 => ln(1 + delta) < 301805.33).
+ */
+#define GBT_NUMBER_LN10				2.30258509299404568402
+#define GBT_NUMBER_HALFBOUND_LOG_MAX	302000.0
+
+/*
+ * Compute ln(1 + delta) for a positive finite Numeric using a bounded
+ * scientific-notation representation ("d.dddddddddddddddde+nnnnn") derived
+ * directly from the stored NumericVar weight.  This avoids formatting huge
+ * fixed-point decimal strings (e.g., 100,001 digits for 1e100000) and avoids
+ * arbitrary-precision numeric_ln().
+ *
+ * Ordinary deltas (exp10 <= 300, strictly within float8 range) use log1p() on
+ * the float8 value so small-delta ordering is preserved.  Larger deltas use
+ * log(significand) + exp10 * ln(10), which agrees with log1p(delta) to full
+ * float8 precision at the exp10 = 300..301 transition.
+ */
+static float8
+gbt_number_halfbound_log1p(Numeric delta)
+{
+	char	   *sci;
+	char	   *ep;
+	float8		sig;
+	long		exp10;
+	float8		res;
+
+	sci = numeric_out_sci(delta, 16);
+	ep = strchr(sci, 'e');
+	if (ep == NULL)
+		ep = strchr(sci, 'E');
+
+	if (ep == NULL)
+	{
+		float8		dval = strtod(sci, NULL);
+
+		pfree(sci);
+		if (isnan(dval) || dval <= 0.0)
+			return 0.0;
+		return log1p(dval);
+	}
+
+	exp10 = strtol(ep + 1, NULL, 10);
+	if (exp10 <= -325)
+	{
+		pfree(sci);
+		return 0.0;
+	}
+
+	if (exp10 <= 300)
+	{
+		float8		dval = strtod(sci, NULL);
+
+		pfree(sci);
+		if (isnan(dval) || dval <= 0.0)
+			return 0.0;
+		return log1p(dval);
+	}
+
+	*ep = '\0';
+	sig = strtod(sci, NULL);
+	pfree(sci);
+
+	if (isnan(sig) || sig <= 0.0)
+		return 0.0;
+
+	res = log(sig) + (float8) exp10 * GBT_NUMBER_LN10;
+	return (isnan(res) || res <= 0.0) ? 0.0 : res;
+}
+
 Datum
 gbt_number_penalty(PG_FUNCTION_ARGS)
 {
@@ -386,15 +457,24 @@ gbt_number_penalty(PG_FUNCTION_ARGS)
 			/*
 			 * One bound is fixed at a non-finite boundary (-Infinity,
 			 * +Infinity, or NaN) while the opposite finite bound expanded.
-			 * Compress the positive delta via log1p(delta) / (log1p(delta) +
-			 * 1) so scores stay strictly below the cross-category penalty
-			 * (1.0f) while retaining float4-distinguishable monotonic
-			 * ordering across wide delta magnitudes through the full numeric
-			 * range (falling back to numeric_ln when delta overflows float8,
-			 * and scaling down by 1e-4 if delta overflows
-			 * NUMERIC_WEIGHT_MAX). The final nextafterf guard is only a
-			 * defensive safety cap if an extreme value ever rounds up to 1.0f
-			 * in float4.
+			 *
+			 * Because GiST's penalty callback returns a single float4, no
+			 * score mapping can strictly separate every pair of distinct
+			 * arbitrary-precision NUMBER deltas (for example, 1e100000 vs
+			 * 1.000001e100000).  Our routing resolution contract is to keep
+			 * all half-bounded scores strictly below the cross-category
+			 * penalty (1.0f) while retaining float4-distinguishable monotonic
+			 * ordering across: - ordinary expansions via the concave term
+			 * log_d / (log_d + 1) - extreme magnitudes up to the full finite
+			 * Numeric span (delta < 2 * 10^131072, log_d < 301806 < 302000)
+			 * down to single-decade steps (e.g., 1e100000 vs 1e100001 and
+			 * 1e100000 vs 1e100100) via the linear-log term log_d /
+			 * GBT_NUMBER_HALFBOUND_LOG_MAX.
+			 *
+			 * Blending both monotonic terms 50/50 maps log_d into (0,
+			 * ~0.9997) (>5,000 float4 ULPs below 1.0f) with ~64 ULPs per
+			 * factor-of-10 step even at 1e100000.  The final nextafterf guard
+			 * remains only as a defensive safety cap.
 			 */
 			ErrorSaveContext escontext = {T_ErrorSaveContext};
 			Numeric		hi_end = NULL;
@@ -455,45 +535,23 @@ gbt_number_penalty(PG_FUNCTION_ARGS)
 													  NumericGetDatum(delta),
 													  NumericGetDatum(zero))))
 			{
-				float8		dval;
 				float8		log_d;
 				float8		rval;
 
-				dval = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
-														  NumericGetDatum(delta)));
-				if (isinf(dval) && dval > 0.0)
-				{
-					/*
-					 * delta > DBL_MAX (~1.8e308), so ln(1 + delta) agrees
-					 * with ln(trunc(delta, 0)) to full float8 precision while
-					 * avoiding unnecessary fractional-digit work in
-					 * numeric_ln().
-					 */
-					Numeric		delta_int;
-					Numeric		ln_num;
-
-					delta_int = DatumGetNumeric(DirectFunctionCall2(numeric_trunc,
-																	NumericGetDatum(delta),
-																	Int32GetDatum(0)));
-					ln_num = DatumGetNumeric(DirectFunctionCall1(numeric_ln,
-																 NumericGetDatum(delta_int)));
-					log_d = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
-															   NumericGetDatum(ln_num))) +
-						log_offset;
-					pfree(delta_int);
-					pfree(ln_num);
-				}
-				else if (isnan(dval) || dval < 0.0)
-					log_d = 0.0;
-				else
-					log_d = log1p(dval) + log_offset;
+				log_d = gbt_number_halfbound_log1p(delta) + log_offset;
 
 				if (isnan(log_d) || log_d <= 0.0)
 					rval = 0.0;
 				else if (isinf(log_d))
 					rval = 1.0;
 				else
-					rval = log_d / (log_d + 1.0);
+				{
+					float8		lin = log_d / GBT_NUMBER_HALFBOUND_LOG_MAX;
+
+					if (lin > 1.0)
+						lin = 1.0;
+					rval = 0.5 * (log_d / (log_d + 1.0)) + 0.5 * lin;
+				}
 
 				*result = FLT_MIN + (float4) rval;
 				if (*result >= 1.0f)
