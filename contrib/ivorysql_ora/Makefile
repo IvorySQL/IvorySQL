@@ -55,7 +55,7 @@ install: install-data
 clean: cleansql
 
 # SQL(s) merge using perl
-$(DATA_built): gensql.pl ivorysql_ora_merge_sqls $(wildcard src/*/*--*.sql src/*/*/*--*.sql)
+$(DATA_built): gensql.pl ivorysql_ora_merge_sqls
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
@@ -134,6 +134,10 @@ top_builddir = ../..
 include $(top_builddir)/src/Makefile.global
 include $(top_srcdir)/contrib/contrib-global.mk
 endif
+
+# Track SQL fragments in both in-tree and VPATH/out-of-tree builds while
+# keeping gensql.pl as the first prerequisite ($<) in the recipe above.
+$(DATA_built): $(wildcard $(srcdir)/src/*/*--*.sql $(srcdir)/src/*/*/*--*.sql)
 
 ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
