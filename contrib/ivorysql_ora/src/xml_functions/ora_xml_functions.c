@@ -754,7 +754,8 @@ ivy_xml_free_children(xmlNodePtr cur)
 	xmlNodePtr	child;
 	xmlNodePtr	next;
 
-	if (cur == NULL || cur->type == XML_DOCUMENT_NODE)
+	if (cur == NULL ||
+		(cur->type != XML_ELEMENT_NODE && cur->type != XML_ATTRIBUTE_NODE))
 		return;
 
 	for (child = cur->children; child != NULL; child = next)
@@ -936,7 +937,10 @@ ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar *new_node)
 				for (i = num - 1; i >= 0; i--)
 				{
 					cur = xpathobj->nodesetval->nodeTab[i];
-					ivy_xml_free_children(cur);
+					if (cur->type == XML_TEXT_NODE)
+						xmlNodeSetContent(cur, new_node);
+					else
+						ivy_xml_free_children(cur);
 				}
 			}
 			else

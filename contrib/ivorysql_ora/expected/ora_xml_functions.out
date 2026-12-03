@@ -428,6 +428,28 @@ SELECT updatexml(XMLType('<a><b/><c/></a>'), '/a', '') FROM dual;
  <a/>
 (1 row)
 
+SELECT updatexml(XMLType('<a><b/><c/></a>'), '/a', NULL) FROM dual;
+ updatexml 
+-----------
+ <a/>
+(1 row)
+
+SELECT updatexml(XMLType('<a><b>x</b></a>'), '/a/b/text()', '') FROM dual;
+ updatexml 
+-----------
+ <a>      +
+   <b></b>+
+ </a>
+(1 row)
+
+SELECT updatexml(XMLType('<a><b>x</b></a>'), '/a/b/child::node()', '') FROM dual;
+ updatexml 
+-----------
+ <a>      +
+   <b></b>+
+ </a>
+(1 row)
+
 SELECT updatexml(XMLType('<a><b>1<u/>2</b></a>'), '//*[text()]', '') FROM dual;
  updatexml 
 -----------
@@ -446,6 +468,12 @@ SELECT updatexml(XMLType('<a>x<b>1<u/>2</b></a>'), '//*[text()]', '') FROM dual;
  updatexml 
 -----------
  <a/>
+(1 row)
+
+SELECT updatexml(XMLType('<a xmlns:x="u"/>'), '//namespace::*', '') FROM dual;
+    updatexml     
+------------------
+ <a xmlns:x="u"/>
 (1 row)
 
 --
