@@ -908,7 +908,7 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
-CREATE FUNCTION sys.ora_stats_ttest_indep_transfn4(internal, anycompatible, float8, sys.ora_stats_ttest_selector, anycompatible)
+CREATE FUNCTION sys.ora_stats_ttest_indep_transfn4(internal, anycompatible, float8, sys.ora_stats_ttest_selector, pg_catalog.any)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_ttest_indep_transfn4'
 LANGUAGE C
@@ -929,7 +929,7 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
-CREATE FUNCTION sys.ora_stats_ttest_indep_num_transfn4(internal, anycompatible, sys.number, sys.ora_stats_ttest_selector, anycompatible)
+CREATE FUNCTION sys.ora_stats_ttest_indep_num_transfn4(internal, anycompatible, sys.number, sys.ora_stats_ttest_selector, pg_catalog.any)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_ttest_indep_num_transfn4'
 LANGUAGE C
@@ -950,7 +950,7 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
-CREATE FUNCTION sys.ora_stats_ttest_indep_pgnum_transfn4(internal, anycompatible, pg_catalog.numeric, sys.ora_stats_ttest_selector, anycompatible)
+CREATE FUNCTION sys.ora_stats_ttest_indep_pgnum_transfn4(internal, anycompatible, pg_catalog.numeric, sys.ora_stats_ttest_selector, pg_catalog.any)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_ttest_indep_num_transfn4'
 LANGUAGE C
@@ -971,7 +971,7 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
-CREATE FUNCTION sys.ora_stats_ttest_indep_int8_transfn4(internal, anycompatible, int8, sys.ora_stats_ttest_selector, anycompatible)
+CREATE FUNCTION sys.ora_stats_ttest_indep_int8_transfn4(internal, anycompatible, int8, sys.ora_stats_ttest_selector, pg_catalog.any)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_ttest_indep_int8_transfn4'
 LANGUAGE C
@@ -992,7 +992,7 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
-CREATE FUNCTION sys.ora_stats_ttest_indep_text_transfn4(internal, anycompatible, text, sys.ora_stats_ttest_selector, anycompatible)
+CREATE FUNCTION sys.ora_stats_ttest_indep_text_transfn4(internal, anycompatible, text, sys.ora_stats_ttest_selector, pg_catalog.any)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_ttest_indep_text_transfn4'
 LANGUAGE C
@@ -2112,7 +2112,7 @@ CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, float8, sys.ora_stats_tte
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, float8, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, float8, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indep_finalfn,
@@ -2142,7 +2142,7 @@ CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, sys.number, sys.ora_stats
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, sys.number, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, sys.number, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_num_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indep_finalfn,
@@ -2172,7 +2172,7 @@ CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, pg_catalog.numeric, sys.o
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, pg_catalog.numeric, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, pg_catalog.numeric, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_pgnum_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indep_finalfn,
@@ -2202,7 +2202,7 @@ CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, int8, sys.ora_stats_ttest
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, int8, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, int8, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_int8_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indep_finalfn,
@@ -2232,7 +2232,7 @@ CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, text, sys.ora_stats_ttest
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, text, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indep(anycompatible, text, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_text_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indep_finalfn,
@@ -2264,7 +2264,7 @@ CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, float8, sys.ora_stats_tt
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, float8, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, float8, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indepu_finalfn,
@@ -2294,7 +2294,7 @@ CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, sys.number, sys.ora_stat
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, sys.number, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, sys.number, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_num_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indepu_finalfn,
@@ -2324,7 +2324,7 @@ CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, pg_catalog.numeric, sys.
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, pg_catalog.numeric, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, pg_catalog.numeric, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_pgnum_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indepu_finalfn,
@@ -2354,7 +2354,7 @@ CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, int8, sys.ora_stats_ttes
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, int8, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, int8, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_int8_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indepu_finalfn,
@@ -2384,7 +2384,7 @@ CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, text, sys.ora_stats_ttes
     PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, text, sys.ora_stats_ttest_selector, anycompatible) (
+CREATE AGGREGATE sys.stats_t_test_indepu(anycompatible, text, sys.ora_stats_ttest_selector, pg_catalog.any) (
     SFUNC = sys.ora_stats_ttest_indep_text_transfn4,
     STYPE = internal,
     FINALFUNC = sys.ora_stats_ttest_indepu_finalfn,
