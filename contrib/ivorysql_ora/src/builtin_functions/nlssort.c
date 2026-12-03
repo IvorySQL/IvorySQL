@@ -32,6 +32,7 @@
 #include "catalog/pg_namespace.h"
 #include "common/unicode_case.h"
 #include "fmgr.h"
+#include "lib/stringinfo.h"
 #include "mb/pg_wchar.h"
 #include "nodes/nodeFuncs.h"
 #include "utils/builtins.h"
@@ -247,19 +248,25 @@ parse_nlssort_param(const char *param)
  * Compute case-insensitive, accent-sensitive binary sort key
  * (NLS_SORT = BINARY_CI).
  *
- * Use PostgreSQL's built-in Unicode simple case folding on UTF-8 (converting
- * from non-UTF8 server encodings to UTF-8 when a default conversion exists)
- * so non-ASCII case pairs such as 'É'/'é' fold identically even when the
- * database LC_CTYPE is C/POSIX, while keeping accented and unaccented
- * characters distinct.
+ * In UTF-8 databases, apply PostgreSQL's built-in Unicode simple case folding
+ * directly so non-ASCII case pairs fold identically even when the database
+ * LC_CTYPE is C/POSIX, while keeping accented and unaccented characters
+ * distinct.
+ *
+ * In non-UTF-8 databases with default conversions to and from UTF-8, fold
+ * each character through Unicode and convert folded codepoints back to the
+ * server encoding (retaining original server bytes for caseless characters
+ * and for folded codepoints unrepresentable in the server encoding, such as
+ * LATIN1 0xB5 -> U+03BC).  This preserves server-encoding BINARY byte order
+ * for caseless characters while folding case pairs representable in the
+ * database encoding.
  */
 static bytea *
 nlssort_binary_ci(const char *src, size_t len)
 {
 	int			enc = GetDatabaseEncoding();
-	const char *utf8_src = NULL;
-	size_t		utf8_len = 0;
-	bool		free_utf8 = false;
+	Oid			to_utf8 = InvalidOid;
+	Oid			from_utf8 = InvalidOid;
 	bytea	   *result;
 
 	if (len == 0)
@@ -267,47 +274,130 @@ nlssort_binary_ci(const char *src, size_t len)
 
 	if (enc == PG_UTF8)
 	{
-		utf8_src = src;
-		utf8_len = len;
-	}
-	else if (enc != PG_SQL_ASCII &&
-			 OidIsValid(FindDefaultConversionProc(enc, PG_UTF8)))
-	{
-		char	   *converted = pg_server_to_any(src, (int) len, PG_UTF8);
-
-		utf8_src = converted;
-		utf8_len = strlen(converted);
-		free_utf8 = (converted != src);
-	}
-
-	if (utf8_src != NULL)
-	{
-		size_t		dstsize = utf8_len + 1;
+		size_t		dstsize = len + 1;
 		char	   *dst = palloc(dstsize);
 		size_t		needed;
 
-		needed = unicode_strfold(dst, dstsize, utf8_src, utf8_len, false);
+		needed = unicode_strfold(dst, dstsize, src, len, false);
 		if (needed + 1 > dstsize)
 		{
 			if (needed > MaxAllocSize - VARHDRSZ - 1)
 			{
 				pfree(dst);
-				if (free_utf8)
-					pfree(unconstify(char *, utf8_src));
 				ereport(ERROR,
 						(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
 						 errmsg("sort key length exceeds maximum allowed size")));
 			}
 			dstsize = needed + 1;
 			dst = repalloc(dst, dstsize);
-			needed = unicode_strfold(dst, dstsize, utf8_src, utf8_len, false);
+			needed = unicode_strfold(dst, dstsize, src, len, false);
 			Assert(needed + 1 <= dstsize);
 		}
 
 		result = make_raw_sortkey(dst, needed);
 		pfree(dst);
-		if (free_utf8)
-			pfree(unconstify(char *, utf8_src));
+	}
+	else if (enc != PG_SQL_ASCII &&
+			 OidIsValid(to_utf8 = FindDefaultConversionProc(enc, PG_UTF8)) &&
+			 OidIsValid(from_utf8 = FindDefaultConversionProc(PG_UTF8, enc)))
+	{
+		StringInfoData buf;
+		FmgrInfo	to_utf8_flinfo;
+		FmgrInfo	from_utf8_flinfo;
+		const char *p = src;
+		const char *end = src + len;
+
+		fmgr_info(to_utf8, &to_utf8_flinfo);
+		fmgr_info(from_utf8, &from_utf8_flinfo);
+		initStringInfo(&buf);
+
+		while (p < end)
+		{
+			unsigned char ch = (unsigned char) *p;
+
+			if (ch < 0x80)
+			{
+				appendStringInfoChar(&buf, (char) ((ch >= 'A' && ch <= 'Z') ?
+												   (ch + ('a' - 'A')) : ch));
+				p++;
+			}
+			else
+			{
+				int			clen;
+				char		c_buf[MAX_MULTIBYTE_CHAR_LEN + 1];
+				unsigned char u_buf[MAX_MULTIBYTE_CHAR_LEN * 4 + 1];
+				char		f_buf[MAX_MULTIBYTE_CHAR_LEN * 4 + 1];
+				unsigned char s_buf[MAX_MULTIBYTE_CHAR_LEN * 4 + 1];
+				int			conv_src;
+				size_t		u_len;
+				size_t		f_len;
+
+				clen = pg_encoding_mblen_or_incomplete(enc, p,
+													   (size_t) (end - p));
+				if (clen <= 0 || clen > (int) (end - p) ||
+					clen > MAX_MULTIBYTE_CHAR_LEN)
+					clen = 1;
+
+				memcpy(c_buf, p, clen);
+				c_buf[clen] = '\0';
+				u_buf[0] = '\0';
+
+				conv_src = DatumGetInt32(FunctionCall6(&to_utf8_flinfo,
+													   Int32GetDatum(enc),
+													   Int32GetDatum(PG_UTF8),
+													   CStringGetDatum(c_buf),
+													   CStringGetDatum((char *) u_buf),
+													   Int32GetDatum(clen),
+													   BoolGetDatum(true)));
+				if (conv_src != clen)
+				{
+					appendBinaryStringInfo(&buf, p, clen);
+					p += clen;
+					continue;
+				}
+
+				u_len = strlen((char *) u_buf);
+				f_len = unicode_strfold(f_buf, sizeof(f_buf),
+										(char *) u_buf, u_len, false);
+
+				if (f_len >= sizeof(f_buf) ||
+					(f_len == u_len && memcmp(f_buf, u_buf, u_len) == 0))
+				{
+					appendBinaryStringInfo(&buf, p, clen);
+				}
+				else
+				{
+					int			back_src;
+
+					s_buf[0] = '\0';
+					back_src = DatumGetInt32(FunctionCall6(&from_utf8_flinfo,
+														   Int32GetDatum(PG_UTF8),
+														   Int32GetDatum(enc),
+														   CStringGetDatum(f_buf),
+														   CStringGetDatum((char *) s_buf),
+														   Int32GetDatum((int) f_len),
+														   BoolGetDatum(true)));
+					if (back_src == (int) f_len)
+						appendBinaryStringInfo(&buf, (char *) s_buf,
+											   strlen((char *) s_buf));
+					else
+						appendBinaryStringInfo(&buf, p, clen);
+				}
+
+				p += clen;
+			}
+		}
+
+		if ((size_t) buf.len > MaxAllocSize - VARHDRSZ)
+		{
+			pfree(buf.data);
+			ereport(ERROR,
+					(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+					 errmsg("sort key length exceeds maximum allowed size")));
+		}
+
+		result = make_raw_sortkey(buf.data, (size_t) buf.len);
+		pfree(buf.data);
 	}
 	else
 	{
