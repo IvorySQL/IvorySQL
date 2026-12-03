@@ -441,10 +441,30 @@ SELECT * FROM wf_dep_dup;
 (1 row)
 
 SELECT pg_get_viewdef('wf_dep_dup'::regclass, true);
-ERROR:  cannot deparse query with multiple WITH FUNCTION definitions of "f" with the same argument types
-DETAIL:  The definitions were declared in different query scopes, but stored query deparsing emits all WITH FUNCTION definitions in a single scope.
-HINT:  Rename one of the subprograms or give it a different signature; scope-aware deparsing of nested WITH FUNCTION definitions is not supported yet.
+ERROR:  cannot deparse query with multiple WITH FUNCTION definitions of "f"
+DETAIL:  Stored query deparsing emits all WITH FUNCTION definitions in a single scope, which cannot preserve nested scopes or overload resolution.
+HINT:  Rename one of the subprograms; scope-aware deparsing of nested WITH FUNCTION definitions is not supported yet.
 DROP VIEW wf_dep_dup;
+-- X05b: nested sibling definitions with the same name but different
+-- signatures are also flattened; deparse must fail instead of producing SQL
+-- that rebinds g(varchar2) calls to g(number) after restore.
+CREATE VIEW wf_dep_dup_sig AS
+SELECT (WITH FUNCTION g(n NUMBER) RETURN NUMBER IS BEGIN RETURN n + 1; END;
+        SELECT g(1) FROM dual) AS a,
+       (WITH FUNCTION g(s VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN s || 'x'; END;
+        SELECT g('q') FROM dual) AS b
+FROM dual;
+SELECT * FROM wf_dep_dup_sig;
+ a | b  
+---+----
+ 2 | qx
+(1 row)
+
+SELECT pg_get_viewdef('wf_dep_dup_sig'::regclass, true);
+ERROR:  cannot deparse query with multiple WITH FUNCTION definitions of "g"
+DETAIL:  Stored query deparsing emits all WITH FUNCTION definitions in a single scope, which cannot preserve nested scopes or overload resolution.
+HINT:  Rename one of the subprograms; scope-aware deparsing of nested WITH FUNCTION definitions is not supported yet.
+DROP VIEW wf_dep_dup_sig;
 -- X06: an unqualified domain parameter/return type keeps its creation-time
 -- identity when the deparse session only has pg_catalog in search_path.  The
 -- deparsed definition must schema-qualify the domain and be executable.

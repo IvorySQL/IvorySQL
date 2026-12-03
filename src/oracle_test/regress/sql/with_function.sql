@@ -294,6 +294,19 @@ SELECT * FROM wf_dep_dup;
 SELECT pg_get_viewdef('wf_dep_dup'::regclass, true);
 DROP VIEW wf_dep_dup;
 
+-- X05b: nested sibling definitions with the same name but different
+-- signatures are also flattened; deparse must fail instead of producing SQL
+-- that rebinds g(varchar2) calls to g(number) after restore.
+CREATE VIEW wf_dep_dup_sig AS
+SELECT (WITH FUNCTION g(n NUMBER) RETURN NUMBER IS BEGIN RETURN n + 1; END;
+        SELECT g(1) FROM dual) AS a,
+       (WITH FUNCTION g(s VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN s || 'x'; END;
+        SELECT g('q') FROM dual) AS b
+FROM dual;
+SELECT * FROM wf_dep_dup_sig;
+SELECT pg_get_viewdef('wf_dep_dup_sig'::regclass, true);
+DROP VIEW wf_dep_dup_sig;
+
 -- X06: an unqualified domain parameter/return type keeps its creation-time
 -- identity when the deparse session only has pg_catalog in search_path.  The
 -- deparsed definition must schema-qualify the domain and be executable.
