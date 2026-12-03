@@ -6762,11 +6762,33 @@ get_with_clause(Query *query, deparse_context *context)
 }
 
 /* ----------
+ * with_func_arg_type_oid	- resolved argument type of a WITH subprogram
+ *
+ * Parse analysis writes the resolved OID/typmod back into the TypeName, so
+ * names are normally NIL and no catalog name lookup (nor search_path) is
+ * involved here.  Keep the fallback for defensive completeness.
+ * ----------
+ */
+static Oid
+with_func_arg_type_oid(TypeName *tname)
+{
+	Oid			typoid;
+	int32		typmod;
+
+	if (tname->names == NIL)
+		return tname->typeOid;
+
+	typenameTypeIdAndMod(NULL, tname, &typoid, &typmod);
+	return typoid;
+}
+
+/* ----------
  * append_with_func_typename	- Parse back a parameter or return type name
  *
- * WITH-clause subprogram signatures keep the parsed TypeName, so resolve it
- * to a catalog type and let format_type_with_typemod() quote it.  This keeps
- * typmods (e.g. VARCHAR2(100)) and schema qualification intact.
+ * WITH-clause subprogram signatures keep the TypeName whose type was resolved
+ * during parse analysis, so print it with format_type_with_typemod().  This
+ * keeps typmods (e.g. VARCHAR2(100)) and schema qualification intact, and
+ * makes the output independent of the deparsing session's search_path.
  * ----------
  */
 static void
@@ -6775,9 +6797,73 @@ append_with_func_typename(StringInfo buf, TypeName *tname)
 	Oid			typoid;
 	int32		typmod;
 
-	typenameTypeIdAndMod(NULL, tname, &typoid, &typmod);
+	if (tname->names == NIL)
+	{
+		typoid = tname->typeOid;
+		typmod = tname->typemod;
+	}
+	else
+		typenameTypeIdAndMod(NULL, tname, &typoid, &typmod);
 
 	appendStringInfoString(buf, format_type_with_typemod(typoid, typmod));
+}
+
+/* ----------
+ * check_with_func_duplicate_signatures - reject flat lists that cannot be
+ *										  represented as one WITH clause
+ *
+ * Parse analysis attaches the definitions from every query scope to the root
+ * Query, and the deparser emits them all in one WITH clause.  Sibling
+ * subqueries may legally declare the same signature in separate scopes, but
+ * the flattened text would be rejected on restore (or, with an outer
+ * definition of the same name, silently change which function a call
+ * resolves to).  Fail loudly instead of emitting SQL that cannot round-trip.
+ * ----------
+ */
+static void
+check_with_func_duplicate_signatures(List *withFuncDefs)
+{
+	ListCell   *lc1;
+
+	foreach(lc1, withFuncDefs)
+	{
+		InlineFunctionDef *ifd1 = lfirst_node(InlineFunctionDef, lc1);
+		ListCell   *lc2;
+
+		for_each_cell(lc2, withFuncDefs, lnext(withFuncDefs, lc1))
+		{
+			InlineFunctionDef *ifd2 = lfirst_node(InlineFunctionDef, lc2);
+			ListCell   *a1;
+			ListCell   *a2;
+			bool		same = true;
+
+			if (strcmp(ifd1->funcname, ifd2->funcname) != 0)
+				continue;
+			if (list_length(ifd1->args) != list_length(ifd2->args))
+				continue;
+
+			forboth(a1, ifd1->args, a2, ifd2->args)
+			{
+				FunctionParameter *fp1 = lfirst_node(FunctionParameter, a1);
+				FunctionParameter *fp2 = lfirst_node(FunctionParameter, a2);
+
+				if (with_func_arg_type_oid(fp1->argType) !=
+					with_func_arg_type_oid(fp2->argType))
+				{
+					same = false;
+					break;
+				}
+			}
+
+			if (same)
+				ereport(ERROR,
+						(errcode(ERRCODE_DUPLICATE_FUNCTION),
+						 errmsg("cannot deparse query with multiple WITH FUNCTION definitions of \"%s\" with the same argument types",
+								ifd1->funcname),
+						 errdetail("The definitions were declared in different query scopes, but stored query deparsing emits all WITH FUNCTION definitions in a single scope."),
+						 errhint("Rename one of the subprograms or give it a different signature; scope-aware deparsing of nested WITH FUNCTION definitions is not supported yet.")));
+		}
+	}
 }
 
 /* ----------
@@ -6792,9 +6878,10 @@ append_with_func_typename(StringInfo buf, TypeName *tname)
  * client-side statement splitters would otherwise take for the end of the
  * statement.
  *
- * Parameter DEFAULT expressions are intentionally not printed: they are kept
- * as raw parse trees, which ruleutils cannot deparse, and calls inside a
- * stored query already carry the expanded defaults.
+ * Parameter DEFAULT expressions are printed from the analyzed expressions
+ * saved by parse analysis.  A function body may call itself (or a sibling
+ * subprogram) while omitting a defaulted argument, so dropping DEFAULT would
+ * restore successfully but fail on the first query.
  * ----------
  */
 static void
@@ -6804,10 +6891,18 @@ get_with_func_defs(Query *query, deparse_context *context)
 	ListCell   *lc;
 	bool		first = true;
 
+	/*
+	 * The deparser flattens definitions from all query scopes into one WITH
+	 * clause.  Reject duplicate signatures here rather than emitting SQL that
+	 * cannot be restored or that silently changes call resolution.
+	 */
+	check_with_func_duplicate_signatures(query->withFuncDefs);
+
 	foreach(lc, query->withFuncDefs)
 	{
 		InlineFunctionDef *ifd = lfirst_node(InlineFunctionDef, lc);
 		ListCell   *arg;
+		ListCell   *defarg = list_head(ifd->analyzeddefaults);
 		bool		firstarg = true;
 
 		if (first)
@@ -6825,6 +6920,17 @@ get_with_func_defs(Query *query, deparse_context *context)
 		foreach(arg, ifd->args)
 		{
 			FunctionParameter *fp = lfirst_node(FunctionParameter, arg);
+			Node	   *defexpr = NULL;
+
+			/*
+			 * analyzeddefaults is positional, one entry per arg (including
+			 * OUT parameters, where it is always NULL).
+			 */
+			if (defarg != NULL)
+			{
+				defexpr = (Node *) lfirst(defarg);
+				defarg = lnext(ifd->analyzeddefaults, defarg);
+			}
 
 			if (!firstarg)
 				appendStringInfoString(buf, ", ");
@@ -6852,6 +6958,14 @@ get_with_func_defs(Query *query, deparse_context *context)
 			}
 
 			append_with_func_typename(buf, fp->argType);
+
+			if (defexpr != NULL)
+			{
+				appendStringInfoString(buf, " DEFAULT ");
+				appendStringInfoString(buf,
+									   deparse_expression(defexpr, NIL,
+														  false, false));
+			}
 		}
 
 		appendStringInfoChar(buf, ')');

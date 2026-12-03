@@ -361,6 +361,31 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 		}
 	}
 	/*
+	 * If p_with_func_list is set but the hook is NOT withFuncLookupHook (e.g.
+	 * inside a PL/iSQL body that is part of a WITH-clause function executing
+	 * recursively), try the current state's WITH-clause lookup directly.  An
+	 * inner definition must shadow an outer one with the same signature, so
+	 * this must run before the ancestor walk below.  It also covers T10
+	 * recursive and mutually-recursive WITH function calls.
+	 */
+	if (fdresult == FUNCDETAIL_NOTFOUND &&
+		pstate->p_with_func_list != NIL &&
+		pstate->p_subprocfunc_hook != withFuncLookupHook)
+	{
+		fdresult = withFuncLookupHook(pstate, funcname, &fargs,
+									  argnames, nargs, actual_arg_types,
+									  !func_variadic, true, proc_call,
+									  &funcid, &rettype, &retset,
+									  &nvargs, &vatype,
+									  &declared_arg_types, &argdefaults,
+									  &pfunc);
+		if (fdresult != FUNCDETAIL_NOTFOUND)
+			function_from = (pstate->p_with_func_scope_id != 0)
+				? FUNC_FROM_WITH_CLAUSE
+				: FUNC_FROM_OUTER_WITH_CLAUSE;
+	}
+
+	/*
 	 * If the current pstate doesn't have a WITH-clause hook (e.g. the SELECT
 	 * inside INSERT...SELECT lives in a child pstate), walk up the parent
 	 * chain and retry the WITH-clause lookup.  Standard subproc hooks are
@@ -388,29 +413,6 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 			}
 			ancestor = ancestor->parentParseState;
 		}
-	}
-
-	/*
-	 * If p_with_func_list is set but the hook is NOT withFuncLookupHook (e.g.
-	 * inside a PL/iSQL body that is part of a WITH-clause function executing
-	 * recursively), try the WITH-clause lookup directly.  This covers T10
-	 * recursive and mutually-recursive WITH function calls.
-	 */
-	if (fdresult == FUNCDETAIL_NOTFOUND &&
-		pstate->p_with_func_list != NIL &&
-		pstate->p_subprocfunc_hook != withFuncLookupHook)
-	{
-		fdresult = withFuncLookupHook(pstate, funcname, &fargs,
-									  argnames, nargs, actual_arg_types,
-									  !func_variadic, true, proc_call,
-									  &funcid, &rettype, &retset,
-									  &nvargs, &vatype,
-									  &declared_arg_types, &argdefaults,
-									  &pfunc);
-		if (fdresult != FUNCDETAIL_NOTFOUND)
-			function_from = (pstate->p_with_func_scope_id != 0)
-				? FUNC_FROM_WITH_CLAUSE
-				: FUNC_FROM_OUTER_WITH_CLAUSE;
 	}
 
 	if (fdresult == FUNCDETAIL_NOTFOUND)
