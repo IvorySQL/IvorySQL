@@ -58,6 +58,120 @@ PARALLEL SAFE
 STRICT
 IMMUTABLE;
 
+/*
+ * Non-collatable selector type for STATS_ONE_WAY_ANOVA return_value so that
+ * explicit COLLATE clauses on the selector are resolved independently and
+ * never participate in or conflict with expr1's grouping collation.
+ */
+CREATE TYPE sys.ora_stats_anova_selector;
+
+CREATE FUNCTION sys.ora_stats_anova_selector_in(cstring)
+RETURNS sys.ora_stats_anova_selector
+AS 'MODULE_PATHNAME', 'ora_stats_anova_selector_in'
+LANGUAGE C
+IMMUTABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_selector_out(sys.ora_stats_anova_selector)
+RETURNS cstring
+AS 'MODULE_PATHNAME', 'ora_stats_anova_selector_out'
+LANGUAGE C
+IMMUTABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_selector_recv(internal)
+RETURNS sys.ora_stats_anova_selector
+AS 'textrecv'
+LANGUAGE internal
+STABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_selector_send(sys.ora_stats_anova_selector)
+RETURNS bytea
+AS 'textsend'
+LANGUAGE internal
+STABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE TYPE sys.ora_stats_anova_selector (
+	INPUT = sys.ora_stats_anova_selector_in,
+	OUTPUT = sys.ora_stats_anova_selector_out,
+	RECEIVE = sys.ora_stats_anova_selector_recv,
+	SEND = sys.ora_stats_anova_selector_send,
+	INTERNALLENGTH = VARIABLE,
+	ALIGNMENT = int4,
+	STORAGE = extended,
+	COLLATABLE = false
+);
+
+CREATE FUNCTION sys.ora_stats_anova_selector_from_bpchar(pg_catalog.bpchar)
+RETURNS sys.ora_stats_anova_selector
+AS 'rtrim1'
+LANGUAGE internal
+IMMUTABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_selector_from_oracharchar(sys.oracharchar)
+RETURNS sys.ora_stats_anova_selector
+AS 'MODULE_PATHNAME', 'rtrim'
+LANGUAGE C
+IMMUTABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_selector_from_oracharbyte(sys.oracharbyte)
+RETURNS sys.ora_stats_anova_selector
+AS 'MODULE_PATHNAME', 'rtrim'
+LANGUAGE C
+IMMUTABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_selector_from_name(pg_catalog.name)
+RETURNS sys.ora_stats_anova_selector
+AS 'name_text'
+LANGUAGE internal
+IMMUTABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_anova_selector_from_char(pg_catalog.char)
+RETURNS sys.ora_stats_anova_selector
+AS 'char_text'
+LANGUAGE internal
+IMMUTABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE CAST (pg_catalog.text AS sys.ora_stats_anova_selector)
+	WITHOUT FUNCTION AS IMPLICIT;
+CREATE CAST (pg_catalog.varchar AS sys.ora_stats_anova_selector)
+	WITHOUT FUNCTION AS IMPLICIT;
+CREATE CAST (sys.oravarcharchar AS sys.ora_stats_anova_selector)
+	WITHOUT FUNCTION AS IMPLICIT;
+CREATE CAST (sys.oravarcharbyte AS sys.ora_stats_anova_selector)
+	WITHOUT FUNCTION AS IMPLICIT;
+CREATE CAST (pg_catalog.bpchar AS sys.ora_stats_anova_selector)
+	WITH FUNCTION sys.ora_stats_anova_selector_from_bpchar(pg_catalog.bpchar)
+	AS IMPLICIT;
+CREATE CAST (sys.oracharchar AS sys.ora_stats_anova_selector)
+	WITH FUNCTION sys.ora_stats_anova_selector_from_oracharchar(sys.oracharchar)
+	AS IMPLICIT;
+CREATE CAST (sys.oracharbyte AS sys.ora_stats_anova_selector)
+	WITH FUNCTION sys.ora_stats_anova_selector_from_oracharbyte(sys.oracharbyte)
+	AS IMPLICIT;
+CREATE CAST (pg_catalog.name AS sys.ora_stats_anova_selector)
+	WITH FUNCTION sys.ora_stats_anova_selector_from_name(pg_catalog.name)
+	AS IMPLICIT;
+CREATE CAST (pg_catalog.char AS sys.ora_stats_anova_selector)
+	WITH FUNCTION sys.ora_stats_anova_selector_from_char(pg_catalog.char)
+	AS IMPLICIT;
+
 /* Oracle-compatible STATS_ONE_WAY_ANOVA(expr1, expr2 [, return_value]) */
 CREATE FUNCTION sys.ora_stats_anova_transfn2(internal, anycompatible, float8)
 RETURNS internal
@@ -66,7 +180,7 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
-CREATE FUNCTION sys.ora_stats_anova_transfn3(internal, anycompatible, float8, text)
+CREATE FUNCTION sys.ora_stats_anova_transfn3(internal, anycompatible, float8, sys.ora_stats_anova_selector)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_anova_transfn3'
 LANGUAGE C
@@ -80,7 +194,7 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
-CREATE FUNCTION sys.ora_stats_anova_num_transfn3(internal, anycompatible, sys.number, text)
+CREATE FUNCTION sys.ora_stats_anova_num_transfn3(internal, anycompatible, sys.number, sys.ora_stats_anova_selector)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_anova_num_transfn3'
 LANGUAGE C
@@ -94,7 +208,7 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
-CREATE FUNCTION sys.ora_stats_anova_pgnum_transfn3(internal, anycompatible, pg_catalog.numeric, text)
+CREATE FUNCTION sys.ora_stats_anova_pgnum_transfn3(internal, anycompatible, pg_catalog.numeric, sys.ora_stats_anova_selector)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_anova_num_transfn3'
 LANGUAGE C
@@ -108,7 +222,7 @@ LANGUAGE C
 IMMUTABLE
 PARALLEL SAFE;
 
-CREATE FUNCTION sys.ora_stats_anova_int8_transfn3(internal, anycompatible, int8, text)
+CREATE FUNCTION sys.ora_stats_anova_int8_transfn3(internal, anycompatible, int8, sys.ora_stats_anova_selector)
 RETURNS internal
 AS 'MODULE_PATHNAME', 'ora_stats_anova_int8_transfn3'
 LANGUAGE C
@@ -138,6 +252,13 @@ STRICT
 IMMUTABLE
 PARALLEL SAFE;
 
+CREATE FUNCTION sys.ora_stats_anova_finalfn2(internal)
+RETURNS sys.number
+AS 'MODULE_PATHNAME', 'ora_stats_anova_finalfn2'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
 CREATE FUNCTION sys.ora_stats_anova_finalfn(internal)
 RETURNS sys.number
 AS 'MODULE_PATHNAME', 'ora_stats_anova_finalfn'
@@ -148,14 +269,14 @@ PARALLEL SAFE;
 CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, float8) (
 	SFUNC = sys.ora_stats_anova_transfn2,
 	STYPE = internal,
-	FINALFUNC = sys.ora_stats_anova_finalfn,
+	FINALFUNC = sys.ora_stats_anova_finalfn2,
 	COMBINEFUNC = sys.ora_stats_anova_combine,
 	SERIALFUNC = sys.ora_stats_anova_serialize,
 	DESERIALFUNC = sys.ora_stats_anova_deserialize,
 	PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, float8, text) (
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, float8, sys.ora_stats_anova_selector) (
 	SFUNC = sys.ora_stats_anova_transfn3,
 	STYPE = internal,
 	FINALFUNC = sys.ora_stats_anova_finalfn,
@@ -168,14 +289,14 @@ CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, float8, text) (
 CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, sys.number) (
 	SFUNC = sys.ora_stats_anova_num_transfn2,
 	STYPE = internal,
-	FINALFUNC = sys.ora_stats_anova_finalfn,
+	FINALFUNC = sys.ora_stats_anova_finalfn2,
 	COMBINEFUNC = sys.ora_stats_anova_combine,
 	SERIALFUNC = sys.ora_stats_anova_serialize,
 	DESERIALFUNC = sys.ora_stats_anova_deserialize,
 	PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, sys.number, text) (
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, sys.number, sys.ora_stats_anova_selector) (
 	SFUNC = sys.ora_stats_anova_num_transfn3,
 	STYPE = internal,
 	FINALFUNC = sys.ora_stats_anova_finalfn,
@@ -188,14 +309,14 @@ CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, sys.number, text) (
 CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, pg_catalog.numeric) (
 	SFUNC = sys.ora_stats_anova_pgnum_transfn2,
 	STYPE = internal,
-	FINALFUNC = sys.ora_stats_anova_finalfn,
+	FINALFUNC = sys.ora_stats_anova_finalfn2,
 	COMBINEFUNC = sys.ora_stats_anova_combine,
 	SERIALFUNC = sys.ora_stats_anova_serialize,
 	DESERIALFUNC = sys.ora_stats_anova_deserialize,
 	PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, pg_catalog.numeric, text) (
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, pg_catalog.numeric, sys.ora_stats_anova_selector) (
 	SFUNC = sys.ora_stats_anova_pgnum_transfn3,
 	STYPE = internal,
 	FINALFUNC = sys.ora_stats_anova_finalfn,
@@ -208,14 +329,14 @@ CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, pg_catalog.numeric, text
 CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, int8) (
 	SFUNC = sys.ora_stats_anova_int8_transfn2,
 	STYPE = internal,
-	FINALFUNC = sys.ora_stats_anova_finalfn,
+	FINALFUNC = sys.ora_stats_anova_finalfn2,
 	COMBINEFUNC = sys.ora_stats_anova_combine,
 	SERIALFUNC = sys.ora_stats_anova_serialize,
 	DESERIALFUNC = sys.ora_stats_anova_deserialize,
 	PARALLEL = SAFE
 );
 
-CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, int8, text) (
+CREATE AGGREGATE sys.stats_one_way_anova(anycompatible, int8, sys.ora_stats_anova_selector) (
 	SFUNC = sys.ora_stats_anova_int8_transfn3,
 	STYPE = internal,
 	FINALFUNC = sys.ora_stats_anova_finalfn,

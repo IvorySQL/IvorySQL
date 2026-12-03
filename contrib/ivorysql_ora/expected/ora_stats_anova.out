@@ -229,14 +229,23 @@ FROM (VALUES ('10'::xid, 1), ('10'::xid, 2), ('11'::xid, 3)) t(g, x);
  1       | 1
 (1 row)
 
--- Selector collation must not override expr1 grouping collation
+-- Selector collation must not override or conflict with expr1 grouping collation
 DO $$
 DECLARE
-    has_icu boolean;
-    dfb_def number;
-    dfb_c   number;
-    dfb_win number;
-    dfb_par number;
+    has_icu   boolean;
+    dfb_def   number;
+    dfb_c     number;
+    dfb_exp   number;
+    dfb_dbl   number;
+    dfb_pgnum number;
+    dfb_int8  number;
+    dfb_inner number;
+    dfb_win   number;
+    dfb_mix   number;
+    dfb_mix_c number;
+    dfb_k_c   number;
+    n_mix     bigint;
+    dfb_par   number;
 BEGIN
     SELECT EXISTS (SELECT 1 FROM pg_collation WHERE collprovider = 'i')
       INTO has_icu;
@@ -252,14 +261,39 @@ BEGIN
          || 'stats_one_way_anova(k, v, ''DF_BETWEEN''::text COLLATE "C") '
          || 'FROM ora_anova_ci_t'
       INTO dfb_def, dfb_c;
-    IF dfb_def <> 1 OR dfb_c <> 1 THEN
+    IF dfb_def IS DISTINCT FROM 1 OR dfb_c IS DISTINCT FROM 1 THEN
         RAISE EXCEPTION 'expected DF_BETWEEN = 1, got % and %', dfb_def, dfb_c;
+    END IF;
+
+    EXECUTE 'SELECT stats_one_way_anova(k COLLATE ora_anova_ci, v, ''DF_BETWEEN''::text COLLATE "C"), '
+         || 'stats_one_way_anova(k COLLATE ora_anova_ci, v::binary_double, ''DF_BETWEEN''::text COLLATE "C"), '
+         || 'stats_one_way_anova(k COLLATE ora_anova_ci, v::pg_catalog.numeric, ''DF_BETWEEN''::text COLLATE "C"), '
+         || 'stats_one_way_anova(k COLLATE ora_anova_ci, v::int8, ''DF_BETWEEN''::text COLLATE "C"), '
+         || 'stats_one_way_anova(k COLLATE ora_anova_ci, v, (''DF_'' COLLATE "C" || ''BETWEEN'')) '
+         || 'FROM ora_anova_ci_t'
+      INTO dfb_exp, dfb_dbl, dfb_pgnum, dfb_int8, dfb_inner;
+    IF dfb_exp IS DISTINCT FROM 1 OR dfb_dbl IS DISTINCT FROM 1 OR
+       dfb_pgnum IS DISTINCT FROM 1 OR dfb_int8 IS DISTINCT FROM 1 OR
+       dfb_inner IS DISTINCT FROM 1 THEN
+        RAISE EXCEPTION 'expected explicit-collation DF_BETWEEN = 1, got %, %, %, %, %',
+            dfb_exp, dfb_dbl, dfb_pgnum, dfb_int8, dfb_inner;
     END IF;
 
     EXECUTE 'SELECT DISTINCT stats_one_way_anova(k, v, ''DF_BETWEEN''::text COLLATE "C") OVER () FROM ora_anova_ci_t'
       INTO dfb_win;
-    IF dfb_win <> 1 THEN
+    IF dfb_win IS DISTINCT FROM 1 THEN
         RAISE EXCEPTION 'expected window DF_BETWEEN = 1, got %', dfb_win;
+    END IF;
+
+    EXECUTE 'SELECT DISTINCT stats_one_way_anova(k, v, ''DF_BETWEEN'') OVER (), '
+         || 'stats_one_way_anova(k, v, ''DF_BETWEEN''::text COLLATE "C") OVER (), '
+         || 'stats_one_way_anova(k COLLATE "C", v, ''DF_BETWEEN'') OVER (), '
+         || 'count(k COLLATE "C") OVER () FROM ora_anova_ci_t'
+      INTO dfb_mix, dfb_mix_c, dfb_k_c, n_mix;
+    IF dfb_mix IS DISTINCT FROM 1 OR dfb_mix_c IS DISTINCT FROM 1 OR
+       dfb_k_c IS DISTINCT FROM 3 OR n_mix IS DISTINCT FROM 4 THEN
+        RAISE EXCEPTION 'expected DF_BETWEEN = 1/1/3 with sibling C window, got %/%/% (rows %)',
+            dfb_mix, dfb_mix_c, dfb_k_c, n_mix;
     END IF;
 
     EXECUTE 'INSERT INTO ora_anova_ci_t '
@@ -271,7 +305,7 @@ BEGIN
     PERFORM set_config('min_parallel_table_scan_size', '0', true);
     EXECUTE 'SELECT stats_one_way_anova(k, v, ''DF_BETWEEN''::text COLLATE "C") FROM ora_anova_ci_t'
       INTO dfb_par;
-    IF dfb_par <> 1 THEN
+    IF dfb_par IS DISTINCT FROM 1 THEN
         RAISE EXCEPTION 'expected parallel DF_BETWEEN = 1, got %', dfb_par;
     END IF;
 
@@ -471,7 +505,7 @@ SELECT stats_one_way_anova(g, x, 'F_RATIO') AS f_spread_overflow
 FROM (VALUES ('A', 1e200::binary_double), ('A', 1e200::binary_double),
              ('B', 1::binary_double), ('B', 3::binary_double)) t(g, x);
 ERROR:  value out of range: overflow
--- NaN / Infinity inputs return NULL cleanly
+-- NaN / Infinity inputs return NULL cleanly (even when paired with NULL grouping key)
 SELECT stats_one_way_anova(g, x) IS NULL AS nan_null
 FROM (VALUES ('A', 1::binary_double), ('A', 'NaN'::binary_double),
              ('B', 3::binary_double), ('B', 4::binary_double)) t(g, x);
@@ -486,6 +520,134 @@ FROM (VALUES ('A', 1::binary_double), ('A', 'Infinity'::binary_double),
  inf_null 
 ----------
  t
+(1 row)
+
+SELECT stats_one_way_anova(g, x, 'F_RATIO') IS NULL AS nan_null_key_last
+FROM (VALUES ('A', 0::binary_double), ('A', 2::binary_double),
+             ('B', 4::binary_double), (NULL, 'NaN'::binary_double)) t(g, x);
+ nan_null_key_last 
+-------------------
+ t
+(1 row)
+
+SELECT stats_one_way_anova(g, x, 'F_RATIO') IS NULL AS nan_null_key_first
+FROM (VALUES (NULL, 'NaN'::binary_double), ('A', 0::binary_double),
+             ('A', 2::binary_double), ('B', 4::binary_double)) t(g, x);
+ nan_null_key_first 
+--------------------
+ t
+(1 row)
+
+SELECT stats_one_way_anova(g, x, 'F_RATIO') IS NULL AS num_nan_null_key_first
+FROM (VALUES (NULL, 'NaN'::pg_catalog.numeric), ('A', 0::pg_catalog.numeric),
+             ('A', 2::pg_catalog.numeric), ('B', 4::pg_catalog.numeric)) t(g, x);
+ num_nan_null_key_first 
+------------------------
+ t
+(1 row)
+
+-- Float8 catastrophic cancellation [2^100, 1, -2^100] vs [0] -> SSB = 1/12
+SELECT round(stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN'), 12) AS ssb_cancel_1_12
+FROM (VALUES ('A',  power(2::binary_double, 100)),
+             ('A',  1::binary_double),
+             ('A', -power(2::binary_double, 100)),
+             ('B',  0::binary_double)) t(g, x);
+ ssb_cancel_1_12 
+-----------------
+  0.083333333333
+(1 row)
+
+-- Cross-band float8 cancellation [1, -(1 - 2^-53)] vs [0] -> SSB = (1/6) * 2^-106
+SELECT round(stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN') * power(2::binary_double, 106), 10) AS ssb_cross_band
+FROM (VALUES ('A',  1.0::binary_double),
+             ('A', -(1.0 - power(2::binary_double, -53))::binary_double),
+             ('B',  0.0::binary_double)) t(g, x);
+ ssb_cross_band 
+----------------
+   0.1666666667
+(1 row)
+
+-- Subnormal mean midpoint preservation: t = 2^-1074, A = [0, t], B = [t] -> F_RATIO = 1/3
+SELECT round(stats_one_way_anova(g, x, 'F_RATIO'), 12) AS f_subnormal_1_3
+FROM (VALUES ('A', 0::binary_double),
+             ('A', power(2::binary_double, -1074)),
+             ('B', power(2::binary_double, -1074))) t(g, x);
+ f_subnormal_1_3 
+-----------------
+  0.333333333333
+(1 row)
+
+-- Numeric common-denominator mean difference: H = 10^20 (scale-0)
+-- A = [0, H, 1-H] vs B = [H, 0, 1-H] -> exact SSB = 0; A = [0, H, 2-H] -> SSB = 1/6
+WITH h AS (SELECT ('1' || repeat('0', 20))::pg_catalog.numeric AS h)
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN') AS ssb_num_h20_eq
+FROM (
+    SELECT 'A' AS g, 0::pg_catalog.numeric AS x FROM h
+    UNION ALL SELECT 'A', h FROM h
+    UNION ALL SELECT 'A', 1 - h FROM h
+    UNION ALL SELECT 'B', h FROM h
+    UNION ALL SELECT 'B', 0::pg_catalog.numeric FROM h
+    UNION ALL SELECT 'B', 1 - h FROM h
+) t;
+ ssb_num_h20_eq 
+----------------
+ 0
+(1 row)
+
+WITH h AS (SELECT ('1' || repeat('0', 20))::pg_catalog.numeric AS h)
+SELECT round(stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN'), 12) AS ssb_num_h20_neq
+FROM (
+    SELECT 'A' AS g, 0::pg_catalog.numeric AS x FROM h
+    UNION ALL SELECT 'A', h FROM h
+    UNION ALL SELECT 'A', 2 - h FROM h
+    UNION ALL SELECT 'B', h FROM h
+    UNION ALL SELECT 'B', 0::pg_catalog.numeric FROM h
+    UNION ALL SELECT 'B', 1 - h FROM h
+) t;
+ ssb_num_h20_neq 
+-----------------
+  0.166666666667
+(1 row)
+
+-- Extreme finite Numeric: DF_BETWEEN/DF_WITHIN must not overflow on 9e131071 vs -9e131071
+SELECT stats_one_way_anova(g, x, 'DF_BETWEEN') AS dfb_ext_num,
+       stats_one_way_anova(g, x, 'DF_WITHIN') AS dfw_ext_num
+FROM (VALUES ('A', ('9' || repeat('0', 131071))::pg_catalog.numeric),
+             ('A', ('-9' || repeat('0', 131071))::pg_catalog.numeric),
+             ('B', 0::pg_catalog.numeric)) t(g, x);
+ dfb_ext_num | dfw_ext_num 
+-------------+-------------
+ 1           | 1
+(1 row)
+
+SELECT stats_one_way_anova(g, x, 'DF_WITHIN') IS NULL AS dfw_ext_nan_null
+FROM (VALUES ('A', ('9' || repeat('0', 131071))::pg_catalog.numeric),
+             ('A', 'NaN'::pg_catalog.numeric),
+             ('B', 0::pg_catalog.numeric)) t(g, x);
+ dfw_ext_nan_null 
+------------------
+ t
+(1 row)
+
+-- Extreme between-group Numeric separation must not fail SSW / MSW
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_WITHIN') AS ssw_ext_1row,
+       stats_one_way_anova(g, x, 'MEAN_SQUARES_WITHIN') IS NULL AS msw_ext_1row_null
+FROM (VALUES ('A', ('9' || repeat('0', 131071))::pg_catalog.numeric),
+             ('B', ('-9' || repeat('0', 131071))::pg_catalog.numeric)) t(g, x);
+ ssw_ext_1row | msw_ext_1row_null 
+--------------+-------------------
+ 0            | t
+(1 row)
+
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_WITHIN') AS ssw_ext_2row,
+       stats_one_way_anova(g, x, 'MEAN_SQUARES_WITHIN') AS msw_ext_2row
+FROM (VALUES ('A', ('9' || repeat('0', 131071))::pg_catalog.numeric),
+             ('A', ('9' || repeat('0', 131071))::pg_catalog.numeric),
+             ('B', ('-9' || repeat('0', 131071))::pg_catalog.numeric),
+             ('B', ('-9' || repeat('0', 131071))::pg_catalog.numeric)) t(g, x);
+ ssw_ext_2row | msw_ext_2row 
+--------------+--------------
+ 0            | 0
 (1 row)
 
 -- =========================================================================
@@ -635,6 +797,53 @@ FROM ora_anova_num_par;
  1000        | 63968     | 15992
 (1 row)
 
+-- Parallel float8 Shewchuk cancellation, subnormal midpoint, and extreme-Numeric DF
+CREATE TABLE ora_anova_r2_par (
+    g varchar2(4),
+    x_cancel binary_double,
+    x_sub binary_double,
+    x_ext pg_catalog.numeric
+);
+INSERT INTO ora_anova_r2_par
+SELECT 'A',
+       CASE WHEN i % 3 = 0 THEN power(2::binary_double, 100)
+            WHEN i % 3 = 1 THEN 1::binary_double
+            ELSE -power(2::binary_double, 100) END,
+       CASE WHEN i % 2 = 0 THEN 0::binary_double
+            ELSE power(2::binary_double, -1074) END,
+       CASE WHEN i % 500 = 0 THEN ('9' || repeat('0', 131071))::pg_catalog.numeric
+            WHEN i % 500 = 1 THEN ('-9' || repeat('0', 131071))::pg_catalog.numeric
+            ELSE 0::pg_catalog.numeric END
+FROM generate_series(0, 2999) i
+UNION ALL
+SELECT 'B', 0::binary_double, power(2::binary_double, -1074), 0::pg_catalog.numeric
+FROM generate_series(1, 1000);
+EXPLAIN (COSTS OFF)
+SELECT round(stats_one_way_anova(g, x_cancel, 'SUM_SQUARES_BETWEEN')::numeric, 10),
+       round(stats_one_way_anova(g, x_sub, 'F_RATIO')::numeric, 10),
+       stats_one_way_anova(g, x_ext, 'DF_BETWEEN'),
+       stats_one_way_anova(g, x_ext, 'DF_WITHIN')
+FROM ora_anova_r2_par;
+                       QUERY PLAN                        
+---------------------------------------------------------
+ Finalize Aggregate
+   ->  Gather
+         Workers Planned: 2
+         ->  Partial Aggregate
+               ->  Parallel Seq Scan on ora_anova_r2_par
+(5 rows)
+
+SELECT round(stats_one_way_anova(g, x_cancel, 'SUM_SQUARES_BETWEEN')::numeric, 10) AS par_cancel_ssb,
+       round(stats_one_way_anova(g, x_sub, 'F_RATIO')::numeric, 10) AS par_sub_f,
+       stats_one_way_anova(g, x_ext, 'DF_BETWEEN') AS par_ext_dfb,
+       stats_one_way_anova(g, x_ext, 'DF_WITHIN') AS par_ext_dfw
+FROM ora_anova_r2_par;
+ par_cancel_ssb |   par_sub_f    | par_ext_dfb | par_ext_dfw 
+----------------+----------------+-------------+-------------
+  83.3333333333 | 999.5000000000 | 1           | 3998
+(1 row)
+
+DROP TABLE ora_anova_r2_par;
 -- Parallel empty scan validates invalid/NULL selectors and returns NULL for valid
 SELECT stats_one_way_anova(grp_str, val, 'F_RATIO') AS par_empty_valid
 FROM ora_anova_par
@@ -709,6 +918,18 @@ CONTEXT:  SQL statement "SELECT stats_one_way_anova(g, x, rv)              FROM 
 PL/iSQL function inline_code_block line 6 at SQL statement
 SELECT stats_one_way_anova(g, x, rv)
 FROM (VALUES ('A', 10, 'F_RATIO'), ('B', 20, 'SIG')) t(g, x, rv);
-ERROR:  return_value argument in STATS_ONE_WAY_ANOVA must be constant across rows
+ERROR:  return_value argument in STATS_ONE_WAY_ANOVA must be a constant expression
+SELECT rv, stats_one_way_anova(g, x, rv)
+FROM (VALUES ('F_RATIO', 'A', 0), ('F_RATIO', 'A', 2), ('F_RATIO', 'B', 4),
+             ('SIG', 'A', 0), ('SIG', 'A', 2), ('SIG', 'B', 4)) t(rv, g, x)
+GROUP BY rv;
+ERROR:  return_value argument in STATS_ONE_WAY_ANOVA must be a constant expression
+SELECT rv, stats_one_way_anova(g, x, rv) OVER (PARTITION BY rv)
+FROM (VALUES ('F_RATIO', 'A', 0), ('F_RATIO', 'A', 2), ('F_RATIO', 'B', 4)) t(rv, g, x);
+ERROR:  return_value argument in STATS_ONE_WAY_ANOVA must be a constant expression
+SELECT stats_one_way_anova(deptno, sal, dname)
+FROM ora_anova_emp
+WHERE false;
+ERROR:  return_value argument in STATS_ONE_WAY_ANOVA must be a constant expression
 DROP TABLE ora_anova_par;
 DROP TABLE ora_anova_emp;

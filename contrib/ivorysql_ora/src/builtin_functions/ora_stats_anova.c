@@ -27,10 +27,11 @@
  * Per-group moments are accumulated relative to each group's first finite
  * observation using power-of-2 scaled Welford/Chan updates.  Exact NUMBER,
  * numeric, and int8 inputs keep exact Numeric group origins and offset sums
- * so 53+ bit differences are never lost to early float8 coercion, while
- * BINARY_DOUBLE/float8 inputs keep exact IEEE-754 origin-relative offsets
- * and double-double group means so 1-ULP variance and half-ULP midpoints
- * are preserved in both serial and parallel execution.
+ * so 53+ bit differences are never lost to early float8 coercion and mean
+ * differences are formed over a common denominator before scaling, while
+ * BINARY_DOUBLE/float8 inputs maintain exact two-band scaled Shewchuk
+ * expansions for group sums so catastrophic cancellation and subnormal mean
+ * midpoints are preserved in both serial and parallel execution.
  *
  * Portions Copyright (c) 2023-2026, IvorySQL Global Development Team
  *
@@ -46,6 +47,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "access/htup_details.h"
+#include "catalog/pg_aggregate.h"
 #include "catalog/pg_type.h"
 #include "executor/executor.h"
 #include "fmgr.h"
@@ -53,6 +56,7 @@
 #include "libpq/pqformat.h"
 #include "miscadmin.h"
 #include "nodes/execnodes.h"
+#include "nodes/miscnodes.h"
 #include "nodes/nodeFuncs.h"
 #include "optimizer/clauses.h"
 #include "optimizer/optimizer.h"
@@ -63,6 +67,7 @@
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/numeric.h"
+#include "utils/syscache.h"
 #include "utils/typcache.h"
 
 typedef enum AnovaReturnKind
@@ -79,10 +84,32 @@ typedef enum AnovaReturnKind
 } AnovaReturnKind;
 
 /*
- * Per-group origin-relative power-of-2 scaled Welford moments.
+ * Maximum component count for a single scaled Shewchuk expansion band.
+ * Each band spans ~1200 binary exponent bits (<= 24 strictly non-overlapping
+ * IEEE-754 binary64 components after compression), leaving ample headroom
+ * before compression triggers.
+ */
+#define ANOVA_EXP_MAX 64
+
+typedef struct AnovaExpansion
+{
+	double	   *comps;
+	int32		len;
+	int32		cap;
+}			AnovaExpansion;
+
+typedef struct AnovaStackExp
+{
+	int32		len;
+	double		comps[ANOVA_EXP_MAX];
+}			AnovaStackExp;
+
+/*
+ * Per-group origin-relative power-of-2 scaled Welford moments plus exact
+ * group-sum accumulators.
  *
  * In float8 mode (is_numeric_mode == false):
- *   actual_mean = origin + mean_off * 2^(scale_exp)
+ *   exact_sum   = sum_hi * 2^(+512) + sum_lo * 2^(-512)
  *   actual_M2   = m2 * 2^(2 * scale_exp)
  *
  * In numeric mode (is_numeric_mode == true):
@@ -95,6 +122,8 @@ typedef struct AnovaGroupMoments
 	double		origin;
 	Numeric		origin_num;
 	Numeric		sum_off_num;
+	AnovaExpansion sum_hi;
+	AnovaExpansion sum_lo;
 	int32		scale_exp;
 	bool		has_nonzero;
 	double		mean_off;
@@ -128,6 +157,8 @@ typedef struct AnovaState
 	int32	   *buckets;
 }			AnovaState;
 
+PG_FUNCTION_INFO_V1(ora_stats_anova_selector_in);
+PG_FUNCTION_INFO_V1(ora_stats_anova_selector_out);
 PG_FUNCTION_INFO_V1(ora_stats_anova_transfn2);
 PG_FUNCTION_INFO_V1(ora_stats_anova_transfn3);
 PG_FUNCTION_INFO_V1(ora_stats_anova_num_transfn2);
@@ -137,6 +168,7 @@ PG_FUNCTION_INFO_V1(ora_stats_anova_int8_transfn3);
 PG_FUNCTION_INFO_V1(ora_stats_anova_combine);
 PG_FUNCTION_INFO_V1(ora_stats_anova_serialize);
 PG_FUNCTION_INFO_V1(ora_stats_anova_deserialize);
+PG_FUNCTION_INFO_V1(ora_stats_anova_finalfn2);
 PG_FUNCTION_INFO_V1(ora_stats_anova_finalfn);
 
 /* -------------------------------------------------------------------------
@@ -302,58 +334,659 @@ anova_numeric_to_scaled(Numeric num, double *mant_out, int32 *exp2_out)
 }
 
 /*
- * Represent a float8-mode group's mean (origin + mean_off * 2^scale_exp) as
- * a 106-bit double-double pair (*hi_out + *lo_out).  Since the true mean of
- * finite float8 values always lies within [-DBL_MAX, +DBL_MAX], scaling down
- * by 2 bits during TwoSum prevents intermediate overflow when origin and
- * offset have extreme opposite signs, and scales back cleanly.
+ * Veltkamp's exact 26+27 bit split of a normal-range binary64 value:
+ * a == *hi_out + *lo_out with |*hi_out| having at most 26 significant bits
+ * and |*lo_out| having at most 27 significant bits.  Using volatile for the
+ * intermediate product prevents FMA contraction (-ffp-contract=fast) from
+ * eliding the rounding step in (c - a).
+ */
+static inline void
+anova_split_double(double a, double *hi_out, double *lo_out)
+{
+	volatile double c = 134217729.0 * a;
+	double		abig = c - a;
+	double		ahi = c - abig;
+
+	*hi_out = ahi;
+	*lo_out = a - ahi;
+}
+
+/*
+ * Compress a Shewchuk floating-point expansion in-place into strictly
+ * non-overlapping ascending magnitude order without losing any bits.
+ * Guarantees *len_p <= 24 for values within a 1200-bit exponent span.
  */
 static void
-anova_float8_group_mean_dd(const AnovaGroupMoments * m,
-						   double *hi_out, double *lo_out)
+anova_exp_compress_buf(double *e, int32 *len_p)
 {
-	double		a = m->origin;
-	double		b;
-	int			a_exp = 0;
-	int			shift = 0;
-	double		s;
-	double		err;
+	int32		m = *len_p;
+	int			pass;
 
-	if (!m->has_nonzero || m->mean_off == 0.0)
+	if (m <= 1)
 	{
-		*hi_out = a;
-		*lo_out = 0.0;
+		if (m == 1 && e[0] == 0.0)
+			*len_p = 0;
 		return;
 	}
 
-	if (a != 0.0)
-		(void) frexp(a, &a_exp);
-
-	if (a_exp > 1018 || m->scale_exp > 1018)
-		shift = 2;
-
-	if (shift > 0)
+	for (pass = 0; pass < 16 && m > 1; pass++)
 	{
-		a = ldexp(a, -shift);
-		b = anova_ldexp_signed(m->mean_off, (int64) m->scale_exp - shift);
+		int32		i;
+		int32		bottom;
+		int32		top;
+		double		q;
+		bool		clean;
+
+		/* Strip zeros and insertion-sort by ascending magnitude */
+		top = 0;
+		for (i = 0; i < m; i++)
+		{
+			if (e[i] != 0.0)
+			{
+				double		val = e[i];
+				double		aval = fabs(val);
+				int32		j = top;
+
+				while (j > 0 && fabs(e[j - 1]) > aval)
+				{
+					e[j] = e[j - 1];
+					j--;
+				}
+				e[j] = val;
+				top++;
+			}
+		}
+		m = top;
+		if (m <= 1)
+			break;
+
+		/* Top-down sweep */
+		q = e[m - 1];
+		bottom = m - 1;
+		for (i = m - 2; i >= 0; i--)
+		{
+			double		qnew;
+			double		err;
+
+			anova_two_sum(q, e[i], &qnew, &err);
+			if (err != 0.0)
+			{
+				e[bottom--] = qnew;
+				q = err;
+			}
+			else
+			{
+				q = qnew;
+			}
+		}
+		e[bottom] = q;
+
+		/* Bottom-up sweep */
+		top = 0;
+		q = e[bottom];
+		for (i = bottom + 1; i < m; i++)
+		{
+			double		qnew;
+			double		err;
+
+			anova_two_sum(e[i], q, &qnew, &err);
+			if (err != 0.0)
+				e[top++] = err;
+			q = qnew;
+		}
+		if (q != 0.0)
+			e[top++] = q;
+
+		m = top;
+		if (m <= 1)
+			break;
+
+		/* Verify strong non-overlapping invariant in ascending order */
+		clean = true;
+		for (i = 0; i < m - 1; i++)
+		{
+			double		s;
+			double		err;
+
+			if (fabs(e[i]) > fabs(e[i + 1]))
+			{
+				clean = false;
+				break;
+			}
+			anova_two_sum(e[i + 1], e[i], &s, &err);
+			if (s != e[i + 1] || err != e[i])
+			{
+				clean = false;
+				break;
+			}
+		}
+		if (clean)
+			break;
+	}
+
+	*len_p = m;
+}
+
+static void
+anova_exp_grow(AnovaExpansion * acc, double b, MemoryContext aggcontext)
+{
+	double		q;
+	int32		out;
+	int32		i;
+
+	if (b == 0.0)
+		return;
+
+	if (acc->comps == NULL)
+	{
+		acc->cap = 4;
+		acc->comps = (double *) MemoryContextAlloc(aggcontext,
+												   sizeof(double) * acc->cap);
+		acc->comps[0] = b;
+		acc->len = 1;
+		return;
+	}
+
+	if (acc->len + 1 > acc->cap)
+	{
+		if (acc->len >= 4)
+			anova_exp_compress_buf(acc->comps, &acc->len);
+
+		if (acc->len + 1 > acc->cap)
+		{
+			int32		new_cap = acc->cap * 2;
+
+			if (new_cap > ANOVA_EXP_MAX)
+				new_cap = ANOVA_EXP_MAX;
+			Assert(acc->len + 1 <= new_cap);
+			acc->comps = (double *) repalloc(acc->comps,
+											 sizeof(double) * new_cap);
+			acc->cap = new_cap;
+		}
+	}
+
+	q = b;
+	out = 0;
+	for (i = 0; i < acc->len; i++)
+	{
+		double		s;
+		double		h;
+
+		anova_two_sum(q, acc->comps[i], &s, &h);
+		q = s;
+		if (h != 0.0)
+			acc->comps[out++] = h;
+	}
+	if (q != 0.0)
+		acc->comps[out++] = q;
+	acc->len = out;
+}
+
+static void
+anova_exp_copy(AnovaExpansion * dst, const AnovaExpansion * src,
+			   MemoryContext aggcontext)
+{
+	if (src->len <= 0 || src->comps == NULL)
+	{
+		dst->comps = NULL;
+		dst->len = 0;
+		dst->cap = 0;
+		return;
+	}
+
+	Assert(src->len <= ANOVA_EXP_MAX);
+	dst->cap = (src->len < 4) ? 4 : src->len;
+	if (dst->cap > ANOVA_EXP_MAX)
+		dst->cap = ANOVA_EXP_MAX;
+	dst->comps = (double *) MemoryContextAlloc(aggcontext,
+											   sizeof(double) * dst->cap);
+	memcpy(dst->comps, src->comps, sizeof(double) * src->len);
+	dst->len = src->len;
+}
+
+static void
+anova_exp_merge(AnovaExpansion * dst, const AnovaExpansion * src,
+				MemoryContext aggcontext)
+{
+	int32		i;
+
+	for (i = 0; i < src->len; i++)
+		anova_exp_grow(dst, src->comps[i], aggcontext);
+}
+
+/*
+ * Accumulate one finite float8 observation into the group's exact two-band
+ * scaled sum:
+ *   |x| >= 1.0  -> sum_hi stores ldexp(x, -512) (represents val * 2^+512)
+ *   0 < |x| < 1 -> sum_lo stores ldexp(x, +512) (represents val * 2^-512)
+ *
+ * Every scaled term lies strictly in normal binary64 range [2^-564, 2^511],
+ * so TwoSum neither overflows (even for 2^62 rows of DBL_MAX) nor produces
+ * subnormals (even for 2^-1074).
+ */
+static void
+anova_exp_add_float8_obs(AnovaGroupMoments * m, double x,
+						 MemoryContext aggcontext)
+{
+	if (x == 0.0)
+		return;
+
+	if (fabs(x) >= 1.0)
+		anova_exp_grow(&m->sum_hi, ldexp(x, -512), aggcontext);
+	else
+		anova_exp_grow(&m->sum_lo, ldexp(x, 512), aggcontext);
+}
+
+static void
+anova_stack_exp_grow(AnovaStackExp * acc, double b)
+{
+	double		q;
+	int32		out;
+	int32		i;
+
+	if (b == 0.0)
+		return;
+
+	if (acc->len >= ANOVA_EXP_MAX - 1)
+		anova_exp_compress_buf(acc->comps, &acc->len);
+
+	q = b;
+	out = 0;
+	for (i = 0; i < acc->len; i++)
+	{
+		double		s;
+		double		h;
+
+		anova_two_sum(q, acc->comps[i], &s, &h);
+		q = s;
+		if (h != 0.0)
+			acc->comps[out++] = h;
+	}
+	if (q != 0.0)
+		acc->comps[out++] = q;
+	acc->len = out;
+}
+
+/*
+ * Exact multiplication-accumulation: dst += sign * factor * src, where
+ * factor is a positive int64 split into three exact 21-bit parts so each
+ * 26/27-bit Veltkamp half times a 21-bit chunk fits in <= 48 bits (exact).
+ */
+static void
+anova_stack_exp_add_mul_int64(AnovaStackExp * dst,
+							  const AnovaExpansion * src,
+							  int64 factor,
+							  double sign)
+{
+	double		c0;
+	double		c1;
+	double		c2;
+	int32		i;
+
+	if (src->len == 0 || factor == 0)
+		return;
+
+	c0 = sign * (double) (factor & 0x1FFFFFULL);
+	c1 = sign * (double) ((factor >> 21) & 0x1FFFFFULL) * 2097152.0;
+	c2 = sign * (double) (factor >> 42) * 4398046511104.0;
+
+	for (i = 0; i < src->len; i++)
+	{
+		double		ahi;
+		double		alo;
+
+		anova_split_double(src->comps[i], &ahi, &alo);
+		if (c0 != 0.0)
+		{
+			anova_stack_exp_grow(dst, ahi * c0);
+			anova_stack_exp_grow(dst, alo * c0);
+		}
+		if (c1 != 0.0)
+		{
+			anova_stack_exp_grow(dst, ahi * c1);
+			anova_stack_exp_grow(dst, alo * c1);
+		}
+		if (c2 != 0.0)
+		{
+			anova_stack_exp_grow(dst, ahi * c2);
+			anova_stack_exp_grow(dst, alo * c2);
+		}
+	}
+}
+
+/*
+ * Compute the exact centered mean difference (mu_i - mu_0) in float8 mode:
+ *   mu_i - mu_0 = (n0 * S_i - ni * S_0) / (ni * n0)
+ *
+ * Keeps the numerator in exact scaled Shewchuk space through subtraction and
+ * divides by (ni * n0) directly in normalized (mant, exp2) form so neither
+ * large cancelling observations (e.g. [2^100, 1, -2^100]) nor subnormal
+ * midpoints (e.g. [0, 2^-1074] vs [2^-1074]) are lost.
+ */
+static bool
+anova_float8_mean_diff_to_scaled(const AnovaGroupMoments * mi,
+								 const AnovaGroupMoments * m0,
+								 double *mant_out,
+								 int32 *exp2_out)
+{
+	AnovaStackExp hi_diff;
+	AnovaStackExp lo_diff;
+	double		num_mant;
+	int32		num_exp;
+	double		m_ni;
+	double		m_n0;
+	double		q_val;
+	int			e_ni;
+	int			e_n0;
+	int			e_q;
+
+	hi_diff.len = 0;
+	lo_diff.len = 0;
+
+	anova_stack_exp_add_mul_int64(&hi_diff, &mi->sum_hi, m0->n, 1.0);
+	anova_stack_exp_add_mul_int64(&hi_diff, &m0->sum_hi, mi->n, -1.0);
+	anova_exp_compress_buf(hi_diff.comps, &hi_diff.len);
+
+	anova_stack_exp_add_mul_int64(&lo_diff, &mi->sum_lo, m0->n, 1.0);
+	anova_stack_exp_add_mul_int64(&lo_diff, &m0->sum_lo, mi->n, -1.0);
+	anova_exp_compress_buf(lo_diff.comps, &lo_diff.len);
+
+	/*
+	 * Each hi_diff term scales by 2^+512; each lo_diff term scales by 2^-512
+	 * with |lo_diff * 2^-512| < 2^126.  If |hi_top| >= 2^-256 (true magnitude
+	 * >= 2^256), hi_diff dominates lo_diff by > 2^130.  Otherwise every term
+	 * of hi_diff has |h| < 2^-256, so ldexp(h, 1024) fits strictly in normal
+	 * range (< 2^768) and merges cleanly into lo_diff.
+	 */
+	if (hi_diff.len > 0 &&
+		fabs(hi_diff.comps[hi_diff.len - 1]) >= ldexp(1.0, -256))
+	{
+		int			e_top;
+		double		top = hi_diff.comps[hi_diff.len - 1];
+
+		if (hi_diff.len >= 2)
+			top += hi_diff.comps[hi_diff.len - 2];
+		num_mant = frexp(top, &e_top);
+		num_exp = (int32) e_top + 512;
 	}
 	else
 	{
-		b = anova_ldexp_signed(m->mean_off, (int64) m->scale_exp);
+		int32		j;
+
+		for (j = 0; j < hi_diff.len; j++)
+			anova_stack_exp_grow(&lo_diff, ldexp(hi_diff.comps[j], 1024));
+		anova_exp_compress_buf(lo_diff.comps, &lo_diff.len);
+
+		if (lo_diff.len == 0)
+		{
+			*mant_out = 0.0;
+			*exp2_out = 0;
+			return false;
+		}
+		else
+		{
+			int			e_top;
+			double		top = lo_diff.comps[lo_diff.len - 1];
+
+			if (lo_diff.len >= 2)
+				top += lo_diff.comps[lo_diff.len - 2];
+			num_mant = frexp(top, &e_top);
+			num_exp = (int32) e_top - 512;
+		}
 	}
 
-	anova_two_sum(a, b, &s, &err);
+	m_ni = frexp((double) mi->n, &e_ni);
+	m_n0 = frexp((double) m0->n, &e_n0);
+	q_val = num_mant / (m_ni * m_n0);
+	*mant_out = frexp(q_val, &e_q);
+	*exp2_out = num_exp - (int32) e_ni - (int32) e_n0 + (int32) e_q;
+	return true;
+}
 
-	if (shift > 0)
+/*
+ * Combine up to 4 power-of-2 scaled terms into a single normalized (mant,
+ * exp2) value.  Returns false iff the combined sum is zero.
+ */
+static bool
+anova_combine_scaled_terms(int nterms,
+						   const double *mants,
+						   const int32 *exps,
+						   const bool *nz,
+						   double *mant_out,
+						   int32 *exp2_out)
+{
+	int32		max_exp = 0;
+	bool		have_nz = false;
+	double		acc = 0.0;
+	int			i;
+	int			e_acc;
+
+	for (i = 0; i < nterms; i++)
 	{
-		*hi_out = ldexp(s, shift);
-		*lo_out = ldexp(err, shift);
+		if (nz[i] && (!have_nz || exps[i] > max_exp))
+		{
+			max_exp = exps[i];
+			have_nz = true;
+		}
 	}
-	else
+	if (!have_nz)
 	{
-		*hi_out = s;
-		*lo_out = err;
+		*mant_out = 0.0;
+		*exp2_out = 0;
+		return false;
 	}
+
+	for (i = 0; i < nterms; i++)
+	{
+		if (nz[i])
+			acc += anova_ldexp_down(mants[i], (int64) max_exp - (int64) exps[i]);
+	}
+	if (acc == 0.0)
+	{
+		*mant_out = 0.0;
+		*exp2_out = 0;
+		return false;
+	}
+
+	*mant_out = frexp(acc, &e_acc);
+	*exp2_out = max_exp + (int32) e_acc;
+	return true;
+}
+
+/*
+ * Compute the exact centered mean difference (mu_i - mu_0) in Numeric mode:
+ *   mu_i - mu_0 = [n0 * (ni * (origin_i - origin_0) + sum_off_i)
+ *                  - ni * sum_off_0] / (ni * n0)
+ *
+ * Forming the exact Numeric numerator over a common denominator avoids
+ * per-group numeric_div_safe scale rounding (e.g. when sum_off_num has >16
+ * integer digits).  If an extreme Numeric near 10^131071 overflows exact
+ * intermediate multiplication/subtraction, falls back to scaled power-of-2
+ * combination of the individual components.
+ */
+static bool
+anova_numeric_mean_diff_to_scaled(const AnovaGroupMoments * mi,
+								  const AnovaGroupMoments * m0,
+								  double *mant_out,
+								  int32 *exp2_out)
+{
+	ErrorSaveContext escontext = {T_ErrorSaveContext};
+	Numeric		d_orig = NULL;
+	Numeric		num = NULL;
+	bool		have_d_orig = false;
+	double		m_num;
+	int32		e_num;
+
+	d_orig = numeric_sub_safe(mi->origin_num, m0->origin_num,
+							  (Node *) &escontext);
+	if (!escontext.error_occurred)
+		have_d_orig = true;
+
+	/* Fast path: zero offset sums on both groups -> mu_i - mu_0 = d_orig */
+	if (have_d_orig && mi->sum_off_num == NULL && m0->sum_off_num == NULL)
+	{
+		bool		nz = anova_numeric_to_scaled(d_orig, mant_out, exp2_out);
+
+		pfree(d_orig);
+		return nz;
+	}
+
+	if (have_d_orig)
+	{
+		Numeric		ni_num = int64_to_numeric(mi->n);
+		Numeric		n0_num = int64_to_numeric(m0->n);
+		Numeric		term_i = NULL;
+		Numeric		lhs = NULL;
+		Numeric		rhs = NULL;
+
+		term_i = numeric_mul_safe(ni_num, d_orig, (Node *) &escontext);
+		if (!escontext.error_occurred && mi->sum_off_num != NULL)
+		{
+			Numeric		tmp = numeric_add_safe(term_i, mi->sum_off_num,
+											   (Node *) &escontext);
+
+			pfree(term_i);
+			term_i = tmp;
+		}
+		if (!escontext.error_occurred)
+			lhs = numeric_mul_safe(n0_num, term_i, (Node *) &escontext);
+		if (!escontext.error_occurred)
+		{
+			if (m0->sum_off_num != NULL)
+			{
+				rhs = numeric_mul_safe(ni_num, m0->sum_off_num,
+									   (Node *) &escontext);
+				if (!escontext.error_occurred)
+					num = numeric_sub_safe(lhs, rhs, (Node *) &escontext);
+			}
+			else
+			{
+				num = lhs;
+				lhs = NULL;
+			}
+		}
+
+		if (rhs != NULL)
+			pfree(rhs);
+		if (lhs != NULL)
+			pfree(lhs);
+		if (term_i != NULL)
+			pfree(term_i);
+		pfree(ni_num);
+		pfree(n0_num);
+	}
+
+	if (!escontext.error_occurred && num != NULL)
+	{
+		bool		nz = anova_numeric_to_scaled(num, &m_num, &e_num);
+
+		pfree(num);
+		if (d_orig != NULL)
+			pfree(d_orig);
+
+		if (!nz)
+		{
+			*mant_out = 0.0;
+			*exp2_out = 0;
+			return false;
+		}
+		else
+		{
+			int			e_ni;
+			int			e_n0;
+			int			e_q;
+			double		m_ni = frexp((double) mi->n, &e_ni);
+			double		m_n0 = frexp((double) m0->n, &e_n0);
+			double		q_val = m_num / (m_ni * m_n0);
+
+			*mant_out = frexp(q_val, &e_q);
+			*exp2_out = e_num - (int32) e_ni - (int32) e_n0 + (int32) e_q;
+			return true;
+		}
+	}
+
+	/* Extreme-range overflow fallback (> 10^131072) */
+	{
+		double		tm[4] = {0.0, 0.0, 0.0, 0.0};
+		int32		te[4] = {0, 0, 0, 0};
+		bool		tnz[4] = {false, false, false, false};
+		int			nt = 0;
+
+		if (have_d_orig)
+		{
+			tnz[nt] = anova_numeric_to_scaled(d_orig, &tm[nt], &te[nt]);
+			nt++;
+		}
+		else
+		{
+			tnz[nt] = anova_numeric_to_scaled(mi->origin_num, &tm[nt], &te[nt]);
+			nt++;
+			tnz[nt] = anova_numeric_to_scaled(m0->origin_num, &tm[nt], &te[nt]);
+			if (tnz[nt])
+				tm[nt] = -tm[nt];
+			nt++;
+		}
+
+		if (mi->sum_off_num != NULL)
+		{
+			double		ms;
+			int32		es;
+
+			if (anova_numeric_to_scaled(mi->sum_off_num, &ms, &es))
+			{
+				int			e_ni;
+				int			e_q;
+				double		m_ni = frexp((double) mi->n, &e_ni);
+
+				tm[nt] = frexp(ms / m_ni, &e_q);
+				te[nt] = es - (int32) e_ni + (int32) e_q;
+				tnz[nt] = true;
+			}
+			nt++;
+		}
+
+		if (m0->sum_off_num != NULL)
+		{
+			double		ms;
+			int32		es;
+
+			if (anova_numeric_to_scaled(m0->sum_off_num, &ms, &es))
+			{
+				int			e_n0;
+				int			e_q;
+				double		m_n0 = frexp((double) m0->n, &e_n0);
+
+				tm[nt] = -frexp(ms / m_n0, &e_q);
+				te[nt] = es - (int32) e_n0 + (int32) e_q;
+				tnz[nt] = true;
+			}
+			nt++;
+		}
+
+		if (d_orig != NULL)
+			pfree(d_orig);
+
+		return anova_combine_scaled_terms(nt, tm, te, tnz, mant_out, exp2_out);
+	}
+}
+
+/*
+ * I/O functions for the non-collatable sys.ora_stats_anova_selector type.
+ */
+Datum
+ora_stats_anova_selector_in(PG_FUNCTION_ARGS)
+{
+	const char *str = PG_GETARG_CSTRING(0);
+
+	PG_RETURN_TEXT_P(cstring_to_text(str));
+}
+
+Datum
+ora_stats_anova_selector_out(PG_FUNCTION_ARGS)
+{
+	Datum		txt = PG_GETARG_DATUM(0);
+
+	PG_RETURN_CSTRING(TextDatumGetCString(txt));
 }
 
 /*
@@ -570,6 +1203,89 @@ parse_anova_return_kind(const text *arg)
 	return ANOVA_RET_UNSET;		/* keep compiler quiet */
 }
 
+/*
+ * Test whether a WindowFunc corresponds to a 3-argument STATS_ONE_WAY_ANOVA
+ * aggregate matching fnoid (either its aggtransfn or its aggfinalfn).
+ */
+static bool
+anova_wfunc_matches_fnoid(WindowFunc *wfunc, Oid fnoid, bool match_final)
+{
+	HeapTuple	aggTuple;
+	Form_pg_aggregate aggform;
+	bool		matches;
+
+	if (wfunc == NULL || !wfunc->winagg || list_length(wfunc->args) < 3)
+		return false;
+
+	aggTuple = SearchSysCache1(AGGFNOID, ObjectIdGetDatum(wfunc->winfnoid));
+	if (!HeapTupleIsValid(aggTuple))
+		return false;
+	aggform = (Form_pg_aggregate) GETSTRUCT(aggTuple);
+	matches = match_final ?
+		(aggform->aggfinalfn == fnoid) :
+		(aggform->aggtransfn == fnoid);
+	ReleaseSysCache(aggTuple);
+	return matches;
+}
+
+/*
+ * Reject non-constant return_value expressions (including GROUP BY columns
+ * and correlated subplans) while permitting literals, bind parameters, and
+ * constant expressions.
+ */
+static void
+anova_check_selector_expr_constant(Expr *sel_expr)
+{
+	if (sel_expr != NULL &&
+		(contain_var_clause((Node *) sel_expr) ||
+		 contain_subplans((Node *) sel_expr)))
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("return_value argument in STATS_ONE_WAY_ANOVA must be a constant expression")));
+}
+
+static void
+anova_check_selector_is_constant(FunctionCallInfo fcinfo)
+{
+	Aggref	   *aggref;
+
+	if (PG_NARGS() < 4)
+		return;
+
+	aggref = AggGetAggref(fcinfo);
+	if (aggref != NULL)
+	{
+		if (list_length(aggref->args) >= 3)
+		{
+			TargetEntry *sel_tle = (TargetEntry *) list_nth(aggref->args, 2);
+
+			anova_check_selector_expr_constant(sel_tle->expr);
+		}
+		return;
+	}
+
+	if (fcinfo->context != NULL && IsA(fcinfo->context, WindowAggState))
+	{
+		WindowAggState *winstate = (WindowAggState *) fcinfo->context;
+		ListCell   *lc;
+
+		foreach(lc, winstate->funcs)
+		{
+			WindowFuncExprState *wfes = (WindowFuncExprState *) lfirst(lc);
+
+			if (wfes != NULL &&
+				anova_wfunc_matches_fnoid(wfes->wfunc,
+										  fcinfo->flinfo->fn_oid,
+										  false))
+			{
+				Expr	   *sel_expr = (Expr *) list_nth(wfes->wfunc->args, 2);
+
+				anova_check_selector_expr_constant(sel_expr);
+			}
+		}
+	}
+}
+
 static void
 check_anova_return_kind(AnovaState * state, AnovaReturnKind kind)
 {
@@ -634,52 +1350,28 @@ anova_find_orig_aggref(AggState *aggstate, Aggref *aggref)
 	return NULL;
 }
 
-/*
- * When zero rows reach the transition function (e.g. ungrouped WHERE false
- * or FILTER (WHERE false)), evaluate and validate the 3rd return_value
- * argument if it does not depend on input tuple columns.
- */
 static void
-anova_validate_empty_selector(FunctionCallInfo fcinfo)
+anova_eval_and_validate_selector_expr(Expr *sel_expr, PlanState *ps)
 {
-	Aggref	   *aggref;
-	AggState   *aggstate;
-	TargetEntry *sel_tle;
-	Expr	   *sel_expr;
 	ExprState  *es;
 	Datum		sel_datum;
 	bool		sel_isnull = false;
 	text	   *ret_arg;
 
-	if (fcinfo->context == NULL || !IsA(fcinfo->context, AggState))
-		return;
-
-	aggref = AggGetAggref(fcinfo);
-	if (aggref == NULL)
-		return;
-
-	aggstate = (AggState *) fcinfo->context;
-	aggref = anova_find_orig_aggref(aggstate, aggref);
-	if (aggref == NULL || list_length(aggref->args) < 3)
-		return;
-
-	sel_tle = (TargetEntry *) list_nth(aggref->args, 2);
-	sel_expr = sel_tle->expr;
 	if (sel_expr == NULL)
 		return;
 
-	/*
-	 * Evaluate constant, bind-parameter, and non-column expressions.  Skip
-	 * expressions referencing input relation Vars or SubPlans because no
-	 * input tuple exists on an empty scan.
-	 */
-	if (contain_var_clause((Node *) sel_expr) ||
-		contain_subplans((Node *) sel_expr))
-		return;
+	anova_check_selector_expr_constant(sel_expr);
 
+	/*
+	 * Use ExecInitExprWithParams so state->parent stays NULL and LLVM JIT
+	 * never compiles per-group/per-frame empty-selector checks into
+	 * TopMemoryContext, while still supporting both PARAM_EXTERN ($1) and
+	 * PARAM_EXEC (InitPlan) values via ps->ps_ExprContext.
+	 */
 	es = ExecInitExprWithParams(sel_expr,
-								aggstate->ss.ps.state->es_param_list_info);
-	sel_datum = ExecEvalExpr(es, aggstate->ss.ps.ps_ExprContext, &sel_isnull);
+								ps->state != NULL ? ps->state->es_param_list_info : NULL);
+	sel_datum = ExecEvalExpr(es, ps->ps_ExprContext, &sel_isnull);
 	if (sel_isnull)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
@@ -687,6 +1379,58 @@ anova_validate_empty_selector(FunctionCallInfo fcinfo)
 
 	ret_arg = DatumGetTextPP(sel_datum);
 	(void) parse_anova_return_kind(ret_arg);
+}
+
+/*
+ * When zero rows reach the transition function (e.g. ungrouped WHERE false,
+ * FILTER (WHERE false), or an empty window frame), validate the 3rd
+ * return_value argument.
+ */
+static void
+anova_validate_empty_selector(FunctionCallInfo fcinfo)
+{
+	if (fcinfo->context == NULL)
+		return;
+
+	if (IsA(fcinfo->context, AggState))
+	{
+		Aggref	   *aggref = AggGetAggref(fcinfo);
+		AggState   *aggstate = (AggState *) fcinfo->context;
+		TargetEntry *sel_tle;
+
+		if (aggref == NULL)
+			return;
+
+		aggref = anova_find_orig_aggref(aggstate, aggref);
+		if (aggref == NULL || list_length(aggref->args) < 3)
+			return;
+
+		sel_tle = (TargetEntry *) list_nth(aggref->args, 2);
+		anova_eval_and_validate_selector_expr(sel_tle->expr, &aggstate->ss.ps);
+		return;
+	}
+
+	if (IsA(fcinfo->context, WindowAggState))
+	{
+		WindowAggState *winstate = (WindowAggState *) fcinfo->context;
+		ListCell   *lc;
+
+		foreach(lc, winstate->funcs)
+		{
+			WindowFuncExprState *wfes = (WindowFuncExprState *) lfirst(lc);
+
+			if (wfes != NULL &&
+				anova_wfunc_matches_fnoid(wfes->wfunc,
+										  fcinfo->flinfo->fn_oid,
+										  true))
+			{
+				Expr	   *sel_expr = (Expr *) list_nth(wfes->wfunc->args, 2);
+
+				anova_eval_and_validate_selector_expr(sel_expr,
+													  &winstate->ss.ps);
+			}
+		}
+	}
 }
 
 /* -------------------------------------------------------------------------
@@ -755,7 +1499,8 @@ anova_moments_add_shifted(AnovaGroupMoments * m,
 }
 
 static void
-anova_moments_add_float8(AnovaGroupMoments * m, double x)
+anova_moments_add_float8(AnovaGroupMoments * m, double x,
+						 MemoryContext aggcontext)
 {
 	double		diff_val;
 	int32		diff_exp;
@@ -767,6 +1512,13 @@ anova_moments_add_float8(AnovaGroupMoments * m, double x)
 		m->origin = x;
 		m->origin_num = NULL;
 		m->sum_off_num = NULL;
+		m->sum_hi.comps = NULL;
+		m->sum_hi.len = 0;
+		m->sum_hi.cap = 0;
+		m->sum_lo.comps = NULL;
+		m->sum_lo.len = 0;
+		m->sum_lo.cap = 0;
+		anova_exp_add_float8_obs(m, x, aggcontext);
 		m->scale_exp = 0;
 		m->has_nonzero = false;
 		m->mean_off = 0.0;
@@ -774,6 +1526,7 @@ anova_moments_add_float8(AnovaGroupMoments * m, double x)
 		return;
 	}
 
+	anova_exp_add_float8_obs(m, x, aggcontext);
 	is_nonzero = anova_float8_diff_to_scaled(x, m->origin,
 											 &diff_val, &diff_exp);
 	anova_moments_add_shifted(m, is_nonzero, diff_val, diff_exp);
@@ -861,6 +1614,11 @@ anova_moments_combine(AnovaGroupMoments * dst, const AnovaGroupMoments * src,
 				dst->sum_off_num = DatumGetNumericCopy(NumericGetDatum(src->sum_off_num));
 			MemoryContextSwitchTo(oldcxt);
 		}
+		else
+		{
+			anova_exp_copy(&dst->sum_hi, &src->sum_hi, aggcontext);
+			anova_exp_copy(&dst->sum_lo, &src->sum_lo, aggcontext);
+		}
 		return;
 	}
 
@@ -919,6 +1677,8 @@ anova_moments_combine(AnovaGroupMoments * dst, const AnovaGroupMoments * src,
 	}
 	else
 	{
+		anova_exp_merge(&dst->sum_hi, &src->sum_hi, aggcontext);
+		anova_exp_merge(&dst->sum_lo, &src->sum_lo, aggcontext);
 		d_nonzero = anova_float8_diff_to_scaled(src->origin, dst->origin,
 												&d_val, &d_exp);
 	}
@@ -978,8 +1738,11 @@ anova_moments_combine(AnovaGroupMoments * dst, const AnovaGroupMoments * src,
 
 /*
  * Resolve the grouping collation strictly from expr1 (argument 0 of the SQL
- * aggregate) so an explicit COLLATE on the 3rd selector argument never alters
- * key hashing or equality semantics.
+ * aggregate).  Because expr2 (numeric/float8/int8) and the 3rd selector type
+ * (sys.ora_stats_anova_selector) are both non-collatable, the per-call
+ * inputcollid passed via PG_GET_COLLATION() in both AggState and
+ * WindowAggState reflects this specific call's expr1 alone, independent of
+ * selector collations and sibling window functions in the same WindowAgg.
  */
 static Oid
 anova_resolve_grp_collation(FunctionCallInfo fcinfo)
@@ -991,44 +1754,6 @@ anova_resolve_grp_collation(FunctionCallInfo fcinfo)
 		TargetEntry *tle = linitial_node(TargetEntry, aggref->args);
 
 		return exprCollation((Node *) tle->expr);
-	}
-
-	if (fcinfo->context != NULL && IsA(fcinfo->context, WindowAggState))
-	{
-		WindowAggState *winstate = (WindowAggState *) fcinfo->context;
-
-		if (winstate->funcs != NIL)
-		{
-			ListCell   *lc;
-			bool		found = false;
-			bool		consistent = true;
-			Oid			found_coll = InvalidOid;
-
-			foreach(lc, winstate->funcs)
-			{
-				WindowFuncExprState *wfes = (WindowFuncExprState *) lfirst(lc);
-
-				if (wfes != NULL && wfes->wfunc != NULL &&
-					wfes->wfunc->args != NIL)
-				{
-					Oid			c = exprCollation((Node *) linitial(wfes->wfunc->args));
-
-					if (!found)
-					{
-						found_coll = c;
-						found = true;
-					}
-					else if (found_coll != c)
-					{
-						consistent = false;
-						break;
-					}
-				}
-			}
-
-			if (found && consistent)
-				return found_coll;
-		}
 	}
 
 	return PG_GET_COLLATION();
@@ -1319,6 +2044,44 @@ anova_recv_datum(StringInfo buf, bool typbyval, const char *what)
 	return res;
 }
 
+static void
+anova_send_expansion(StringInfo buf, const AnovaExpansion * acc)
+{
+	int32		j;
+
+	pq_sendint32(buf, (uint32) acc->len);
+	for (j = 0; j < acc->len; j++)
+		pq_sendfloat8(buf, acc->comps[j]);
+}
+
+static void
+anova_recv_expansion(StringInfo buf, AnovaExpansion * acc, const char *what)
+{
+	int32		len = (int32) pq_getmsgint(buf, 4);
+	int32		j;
+
+	if (len < 0 || len > ANOVA_EXP_MAX)
+		elog(ERROR, "invalid serialized %s length in STATS_ONE_WAY_ANOVA", what);
+
+	acc->len = len;
+	acc->cap = len;
+	if (len == 0)
+	{
+		acc->comps = NULL;
+		return;
+	}
+
+	acc->comps = (double *) palloc(sizeof(double) * len);
+	for (j = 0; j < len; j++)
+	{
+		double		v = pq_getmsgfloat8(buf);
+
+		if (!isfinite(v))
+			elog(ERROR, "nonfinite serialized %s component in STATS_ONE_WAY_ANOVA", what);
+		acc->comps[j] = v;
+	}
+}
+
 /* -------------------------------------------------------------------------
  * Aggregate transition, combine, serialize, deserialize, and final functions
  * -------------------------------------------------------------------------
@@ -1329,6 +2092,9 @@ anova_get_arg3_kind(FunctionCallInfo fcinfo)
 {
 	text	   *ret_arg;
 	AnovaReturnKind kind;
+
+	if (PG_ARGISNULL(0))
+		anova_check_selector_is_constant(fcinfo);
 
 	if (PG_ARGISNULL(3))
 		ereport(ERROR,
@@ -1341,15 +2107,19 @@ anova_get_arg3_kind(FunctionCallInfo fcinfo)
 	return kind;
 }
 
-Datum
-ora_stats_anova_transfn2(PG_FUNCTION_ARGS)
+static Datum
+anova_float8_transfn_common(FunctionCallInfo fcinfo, AnovaReturnKind kind)
 {
 	MemoryContext aggcontext;
 	AnovaState *state = get_or_init_anova_state(fcinfo, false, &aggcontext);
 
-	check_anova_return_kind(state, ANOVA_RET_SIG);
+	check_anova_return_kind(state, kind);
 
-	if (!PG_ARGISNULL(1) && !PG_ARGISNULL(2))
+	/*
+	 * Check every non-NULL observation for finiteness before discarding rows
+	 * with NULL grouping keys so (NULL, NaN/Inf) still propagates NULL.
+	 */
+	if (!PG_ARGISNULL(2))
 	{
 		double		val = PG_GETARG_FLOAT8(2);
 
@@ -1357,13 +2127,17 @@ ora_stats_anova_transfn2(PG_FUNCTION_ARGS)
 		{
 			state->has_nonfinite = true;
 		}
-		else if (!state->has_nonfinite)
+		else if (!PG_ARGISNULL(1) && !state->has_nonfinite)
 		{
 			AnovaGroup *grp = anova_find_or_insert_group(state,
 														 PG_GETARG_DATUM(1),
 														 aggcontext);
 
-			anova_moments_add_float8(&grp->m, val);
+			if (state->ret_kind == ANOVA_RET_DFB ||
+				state->ret_kind == ANOVA_RET_DFW)
+				grp->m.n++;
+			else
+				anova_moments_add_float8(&grp->m, val, aggcontext);
 		}
 	}
 
@@ -1371,33 +2145,17 @@ ora_stats_anova_transfn2(PG_FUNCTION_ARGS)
 }
 
 Datum
+ora_stats_anova_transfn2(PG_FUNCTION_ARGS)
+{
+	return anova_float8_transfn_common(fcinfo, ANOVA_RET_SIG);
+}
+
+Datum
 ora_stats_anova_transfn3(PG_FUNCTION_ARGS)
 {
-	MemoryContext aggcontext;
-	AnovaState *state = get_or_init_anova_state(fcinfo, false, &aggcontext);
 	AnovaReturnKind kind = anova_get_arg3_kind(fcinfo);
 
-	check_anova_return_kind(state, kind);
-
-	if (!PG_ARGISNULL(1) && !PG_ARGISNULL(2))
-	{
-		double		val = PG_GETARG_FLOAT8(2);
-
-		if (!isfinite(val))
-		{
-			state->has_nonfinite = true;
-		}
-		else if (!state->has_nonfinite)
-		{
-			AnovaGroup *grp = anova_find_or_insert_group(state,
-														 PG_GETARG_DATUM(1),
-														 aggcontext);
-
-			anova_moments_add_float8(&grp->m, val);
-		}
-	}
-
-	PG_RETURN_POINTER(state);
+	return anova_float8_transfn_common(fcinfo, kind);
 }
 
 static Datum
@@ -1408,7 +2166,13 @@ anova_num_transfn_common(FunctionCallInfo fcinfo, AnovaReturnKind kind)
 
 	check_anova_return_kind(state, kind);
 
-	if (!PG_ARGISNULL(1) && !PG_ARGISNULL(2))
+	/*
+	 * Check every non-NULL observation for finiteness before testing the
+	 * grouping key.  For DF_BETWEEN and DF_WITHIN, track group membership and
+	 * counts only so extreme finite Numeric inputs whose difference exceeds
+	 * Numeric range cannot fail degree-of-freedom selectors.
+	 */
+	if (!PG_ARGISNULL(2))
 	{
 		Numeric		val = PG_GETARG_NUMERIC(2);
 
@@ -1416,13 +2180,17 @@ anova_num_transfn_common(FunctionCallInfo fcinfo, AnovaReturnKind kind)
 		{
 			state->has_nonfinite = true;
 		}
-		else if (!state->has_nonfinite)
+		else if (!PG_ARGISNULL(1) && !state->has_nonfinite)
 		{
 			AnovaGroup *grp = anova_find_or_insert_group(state,
 														 PG_GETARG_DATUM(1),
 														 aggcontext);
 
-			anova_moments_add_numeric(&grp->m, val, aggcontext);
+			if (state->ret_kind == ANOVA_RET_DFB ||
+				state->ret_kind == ANOVA_RET_DFW)
+				grp->m.n++;
+			else
+				anova_moments_add_numeric(&grp->m, val, aggcontext);
 		}
 		PG_FREE_IF_COPY(val, 2);
 	}
@@ -1454,13 +2222,22 @@ anova_int8_transfn_common(FunctionCallInfo fcinfo, AnovaReturnKind kind)
 
 	if (!PG_ARGISNULL(1) && !PG_ARGISNULL(2) && !state->has_nonfinite)
 	{
-		Numeric		val = int64_to_numeric(PG_GETARG_INT64(2));
 		AnovaGroup *grp = anova_find_or_insert_group(state,
 													 PG_GETARG_DATUM(1),
 													 aggcontext);
 
-		anova_moments_add_numeric(&grp->m, val, aggcontext);
-		pfree(val);
+		if (state->ret_kind == ANOVA_RET_DFB ||
+			state->ret_kind == ANOVA_RET_DFW)
+		{
+			grp->m.n++;
+		}
+		else
+		{
+			Numeric		val = int64_to_numeric(PG_GETARG_INT64(2));
+
+			anova_moments_add_numeric(&grp->m, val, aggcontext);
+			pfree(val);
+		}
 	}
 
 	PG_RETURN_POINTER(state);
@@ -1522,6 +2299,9 @@ ora_stats_anova_combine(PG_FUNCTION_ARGS)
 
 	if (!state1->has_nonfinite)
 	{
+		bool		df_only = (state1->ret_kind == ANOVA_RET_DFB ||
+							   state1->ret_kind == ANOVA_RET_DFW);
+
 		for (i = 0; i < state2->ngroups; i++)
 		{
 			AnovaGroup *dst;
@@ -1529,8 +2309,11 @@ ora_stats_anova_combine(PG_FUNCTION_ARGS)
 			CHECK_FOR_INTERRUPTS();
 			dst = anova_find_or_insert_group(state1, state2->groups[i].key,
 											 aggcontext);
-			anova_moments_combine(&dst->m, &state2->groups[i].m,
-								  state1->is_numeric_mode, aggcontext);
+			if (df_only)
+				dst->m.n += state2->groups[i].m.n;
+			else
+				anova_moments_combine(&dst->m, &state2->groups[i].m,
+									  state1->is_numeric_mode, aggcontext);
 		}
 	}
 
@@ -1585,6 +2368,8 @@ ora_stats_anova_serialize(PG_FUNCTION_ARGS)
 		else
 		{
 			pq_sendfloat8(&buf, g->m.origin);
+			anova_send_expansion(&buf, &g->m.sum_hi);
+			anova_send_expansion(&buf, &g->m.sum_lo);
 		}
 		pq_sendint32(&buf, (uint32) g->m.scale_exp);
 		pq_sendbyte(&buf, (uint8) (g->m.has_nonzero ? 1 : 0));
@@ -1666,6 +2451,8 @@ ora_stats_anova_deserialize(PG_FUNCTION_ARGS)
 		else
 		{
 			state->groups[i].m.origin = pq_getmsgfloat8(&buf);
+			anova_recv_expansion(&buf, &state->groups[i].m.sum_hi, "high sum");
+			anova_recv_expansion(&buf, &state->groups[i].m.sum_lo, "low sum");
 		}
 		state->groups[i].m.scale_exp = (int32) pq_getmsgint(&buf, 4);
 		state->groups[i].m.has_nonzero = (pq_getmsgbyte(&buf) != 0);
@@ -1679,8 +2466,8 @@ ora_stats_anova_deserialize(PG_FUNCTION_ARGS)
 	PG_RETURN_POINTER(state);
 }
 
-Datum
-ora_stats_anova_finalfn(PG_FUNCTION_ARGS)
+static Datum
+anova_finalfn_common(FunctionCallInfo fcinfo, bool validate_empty)
 {
 	AnovaState *state;
 	int64		total_n = 0;
@@ -1701,7 +2488,8 @@ ora_stats_anova_finalfn(PG_FUNCTION_ARGS)
 
 	if (PG_ARGISNULL(0))
 	{
-		anova_validate_empty_selector(fcinfo);
+		if (validate_empty)
+			anova_validate_empty_selector(fcinfo);
 		PG_RETURN_NULL();
 	}
 
@@ -1758,12 +2546,32 @@ ora_stats_anova_finalfn(PG_FUNCTION_ARGS)
 	}
 
 	/*
-	 * Compute between-group sum of squares by centering every group mean
-	 * relative to group 0's mean BEFORE computing the weighted grand mean,
-	 * and choosing ssb_exp strictly from nonzero centered mean residuals.
-	 * This preserves half-ULP midpoints (e.g. [1-u, 1+u] vs [1, 1+2u]) and
-	 * prevents a zero-mean huge-spread group (e.g. [-2^500, 2^500]) from
-	 * underflowing small nonzero group means (e.g. [2^-100]).
+	 * Return within-group selectors directly before computing between-group
+	 * residuals so extreme inter-group separation (e.g. 9e131071 vs
+	 * -9e131071) never interferes with SUM_SQUARES_WITHIN or
+	 * MEAN_SQUARES_WITHIN.
+	 */
+	if (state->ret_kind == ANOVA_RET_SSW)
+	{
+		res = has_ssw ? anova_ldexp_signed(ssw_s, 2 * (int64) ssw_exp) : 0.0;
+		return anova_float8_to_number(res);
+	}
+	if (state->ret_kind == ANOVA_RET_MSW)
+	{
+		if (df_w <= 0)
+			PG_RETURN_NULL();
+		res = has_ssw ?
+			anova_ldexp_signed(ssw_s / (double) df_w, 2 * (int64) ssw_exp) : 0.0;
+		return anova_float8_to_number(res);
+	}
+
+	/*
+	 * Compute between-group sum of squares by forming exact centered mean
+	 * differences (mu_i - mu_0) in scaled form BEFORE computing the weighted
+	 * grand mean, and choosing ssb_exp strictly from nonzero centered mean
+	 * residuals.  This preserves exact equality across arbitrary observation
+	 * orderings, large cancelling float8 terms, subnormal midpoints, half-ULP
+	 * midpoints, and zero-mean huge-spread groups.
 	 */
 	if (state->ngroups > 1)
 	{
@@ -1771,114 +2579,23 @@ ora_stats_anova_finalfn(PG_FUNCTION_ARGS)
 		int32	   *r_exp = (int32 *) palloc0(sizeof(int32) * state->ngroups);
 		bool	   *r_nz = (bool *) palloc0(sizeof(bool) * state->ngroups);
 
-		if (state->is_numeric_mode)
+		for (i = 1; i < state->ngroups; i++)
 		{
-			Numeric		mu0;
-			bool		free_mu0 = false;
-
-			if (state->groups[0].m.sum_off_num != NULL)
-			{
-				Numeric		n0 = int64_to_numeric(state->groups[0].m.n);
-				Numeric		off0 = numeric_div_safe(state->groups[0].m.sum_off_num,
-													n0, NULL);
-
-				pfree(n0);
-				mu0 = numeric_add_safe(state->groups[0].m.origin_num, off0, NULL);
-				pfree(off0);
-				free_mu0 = true;
-			}
+			if (state->is_numeric_mode)
+				r_nz[i] = anova_numeric_mean_diff_to_scaled(&state->groups[i].m,
+															&state->groups[0].m,
+															&r_mant[i],
+															&r_exp[i]);
 			else
+				r_nz[i] = anova_float8_mean_diff_to_scaled(&state->groups[i].m,
+														   &state->groups[0].m,
+														   &r_mant[i],
+														   &r_exp[i]);
+
+			if (r_nz[i] && (!has_ssb || r_exp[i] > ssb_exp))
 			{
-				mu0 = state->groups[0].m.origin_num;
-			}
-
-			for (i = 1; i < state->ngroups; i++)
-			{
-				const		AnovaGroupMoments *m = &state->groups[i].m;
-				Numeric		mui;
-				bool		free_mui = false;
-				Numeric		diff_mu;
-
-				if (m->sum_off_num != NULL)
-				{
-					Numeric		ni = int64_to_numeric(m->n);
-					Numeric		offi = numeric_div_safe(m->sum_off_num, ni, NULL);
-
-					pfree(ni);
-					mui = numeric_add_safe(m->origin_num, offi, NULL);
-					pfree(offi);
-					free_mui = true;
-				}
-				else
-				{
-					mui = m->origin_num;
-				}
-
-				diff_mu = numeric_sub_safe(mui, mu0, NULL);
-				if (free_mui)
-					pfree(mui);
-
-				r_nz[i] = anova_numeric_to_scaled(diff_mu,
-												  &r_mant[i], &r_exp[i]);
-				pfree(diff_mu);
-
-				if (r_nz[i] && (!has_ssb || r_exp[i] > ssb_exp))
-				{
-					ssb_exp = r_exp[i];
-					has_ssb = true;
-				}
-			}
-
-			if (free_mu0)
-				pfree(mu0);
-		}
-		else
-		{
-			double		hi0;
-			double		lo0;
-
-			anova_float8_group_mean_dd(&state->groups[0].m, &hi0, &lo0);
-
-			for (i = 1; i < state->ngroups; i++)
-			{
-				double		hii;
-				double		loi;
-				double		dh;
-
-				anova_float8_group_mean_dd(&state->groups[i].m, &hii, &loi);
-				dh = hii - hi0;
-
-				if (isfinite(dh))
-				{
-					double		v = dh - hii;
-					double		err = (hii - (dh - v)) - (hi0 + v);
-					double		sum = dh + (err + (loi - lo0));
-
-					if (sum != 0.0)
-					{
-						int			e;
-
-						r_mant[i] = frexp(sum, &e);
-						r_exp[i] = (int32) e;
-						r_nz[i] = true;
-					}
-				}
-				else
-				{
-					double		half_dh = ldexp(hii, -1) - ldexp(hi0, -1);
-					double		half_lo = ldexp(loi, -1) - ldexp(lo0, -1);
-					int			e;
-
-					r_mant[i] = frexp(half_dh + half_lo, &e);
-					r_exp[i] = (int32) (e + 1);
-					r_nz[i] = true;
-				}
-
-				if (r_nz[i] && (!has_ssb || r_exp[i] > ssb_exp))
-				{
-					ssb_exp = r_exp[i];
-					has_ssb = true;
-				}
+				ssb_exp = r_exp[i];
+				has_ssb = true;
 			}
 		}
 
@@ -1922,22 +2639,11 @@ ora_stats_anova_finalfn(PG_FUNCTION_ARGS)
 			res = has_ssb ? anova_ldexp_signed(ssb_s, 2 * (int64) ssb_exp) : 0.0;
 			return anova_float8_to_number(res);
 
-		case ANOVA_RET_SSW:
-			res = has_ssw ? anova_ldexp_signed(ssw_s, 2 * (int64) ssw_exp) : 0.0;
-			return anova_float8_to_number(res);
-
 		case ANOVA_RET_MSB:
 			if (df_b <= 0)
 				PG_RETURN_NULL();
 			res = has_ssb ?
 				anova_ldexp_signed(ssb_s / (double) df_b, 2 * (int64) ssb_exp) : 0.0;
-			return anova_float8_to_number(res);
-
-		case ANOVA_RET_MSW:
-			if (df_w <= 0)
-				PG_RETURN_NULL();
-			res = has_ssw ?
-				anova_ldexp_signed(ssw_s / (double) df_w, 2 * (int64) ssw_exp) : 0.0;
 			return anova_float8_to_number(res);
 
 		case ANOVA_RET_F_RATIO:
@@ -1981,4 +2687,16 @@ ora_stats_anova_finalfn(PG_FUNCTION_ARGS)
 		default:
 			PG_RETURN_NULL();
 	}
+}
+
+Datum
+ora_stats_anova_finalfn2(PG_FUNCTION_ARGS)
+{
+	return anova_finalfn_common(fcinfo, false);
+}
+
+Datum
+ora_stats_anova_finalfn(PG_FUNCTION_ARGS)
+{
+	return anova_finalfn_common(fcinfo, true);
 }
