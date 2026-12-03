@@ -38,6 +38,12 @@ PG_FUNCTION_INFO_V1(gbt_dsintv_same);
  * For INTERVAL DAY TO SECOND type the field of "MONTH" is invalid.
  * Normalize (day, time) into canonical (day, time in [0, USECS_PER_DAY))
  * using int64 day arithmetic so large DAY(9) values never overflow int64.
+ *
+ * Upgrade note: existing ora_btree_gist indexes over INTERVAL DAY TO SECOND
+ * columns containing large day counts (|day| > 106,751,991, where the
+ * previous day * 24 * USECS_PER_HOUR computation overflowed int64) may hold
+ * inverted subtree bounds on disk; run REINDEX on affected indexes after
+ * upgrading so index scans do not miss rows.
  */
 static inline void
 dsinterval_normalize(const Interval *interval, int64 *day_out, TimeOffset *time_out)
