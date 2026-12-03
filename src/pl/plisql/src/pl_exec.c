@@ -211,7 +211,7 @@ static HTAB *shared_cast_hash = NULL;
  *		{
  *			...
  *			rc = exec_stmts(estate, stmt->body);
- *			LOOP_RC_PROCESSING(stmt->label, break);
+ *			LOOP_RC_PROCESSING(stmt->label, stmt->label_ns, break);
  *			...
  *		}
  *		return rc;
@@ -224,7 +224,7 @@ static HTAB *shared_cast_hash = NULL;
  * estate and rc are implicit arguments to the macro.
  * estate->exitlabel is examined and possibly updated.
  */
-#define LOOP_RC_PROCESSING(looplabel, exit_action) \
+#define LOOP_RC_PROCESSING(looplabel, loop_ns, exit_action) \
 	if (rc == PLISQL_RC_RETURN || rc == PLISQL_RC_GOTO) \
 	{ \
 		/* RETURN or outward GOTO, so propagate rc out */ \
@@ -238,11 +238,14 @@ static HTAB *shared_cast_hash = NULL;
 			rc = PLISQL_RC_OK; \
 			exit_action; \
 		} \
-		else if ((looplabel) != NULL && \
-				 strcmp(looplabel, estate->exitlabel) == 0) \
+		else if ((estate->exit_ns != NULL) ? \
+				 ((loop_ns) == estate->exit_ns) : \
+				 ((looplabel) != NULL && \
+				  strcmp(looplabel, estate->exitlabel) == 0)) \
 		{ \
 			/* labeled EXIT matching this loop, so terminate loop */ \
 			estate->exitlabel = NULL; \
+			estate->exit_ns = NULL; \
 			rc = PLISQL_RC_OK; \
 			exit_action; \
 		} \
@@ -259,11 +262,14 @@ static HTAB *shared_cast_hash = NULL;
 			/* unlabeled CONTINUE matches this loop, so continue in loop */ \
 			rc = PLISQL_RC_OK; \
 		} \
-		else if ((looplabel) != NULL && \
-				 strcmp(looplabel, estate->exitlabel) == 0) \
+		else if ((estate->exit_ns != NULL) ? \
+				 ((loop_ns) == estate->exit_ns) : \
+				 ((looplabel) != NULL && \
+				  strcmp(looplabel, estate->exitlabel) == 0)) \
 		{ \
 			/* labeled CONTINUE matching this loop, so continue in loop */ \
 			estate->exitlabel = NULL; \
+			estate->exit_ns = NULL; \
 			rc = PLISQL_RC_OK; \
 		} \
 		else \
@@ -2310,11 +2316,16 @@ exec_stmt_block(PLiSQL_execstate * estate, PLiSQL_stmt_block * block)
 		case PLISQL_RC_EXIT:
 			if (estate->exitlabel == NULL)
 				return PLISQL_RC_EXIT;
-			if (block->label == NULL)
-				return PLISQL_RC_EXIT;
-			if (strcmp(block->label, estate->exitlabel) != 0)
+			if (estate->exit_ns != NULL)
+			{
+				if (block->label_ns != estate->exit_ns)
+					return PLISQL_RC_EXIT;
+			}
+			else if (block->label == NULL ||
+					 strcmp(block->label, estate->exitlabel) != 0)
 				return PLISQL_RC_EXIT;
 			estate->exitlabel = NULL;
+			estate->exit_ns = NULL;
 			return PLISQL_RC_OK;
 
 		default:
@@ -3062,7 +3073,7 @@ exec_stmt_loop(PLiSQL_execstate * estate, PLiSQL_stmt_loop * stmt)
 	{
 		rc = exec_stmts(estate, stmt->body);
 
-		LOOP_RC_PROCESSING(stmt->label, break);
+		LOOP_RC_PROCESSING(stmt->label, stmt->label_ns, break);
 	}
 
 	return rc;
@@ -3093,7 +3104,7 @@ exec_stmt_while(PLiSQL_execstate * estate, PLiSQL_stmt_while * stmt)
 
 		rc = exec_stmts(estate, stmt->body);
 
-		LOOP_RC_PROCESSING(stmt->label, break);
+		LOOP_RC_PROCESSING(stmt->label, stmt->label_ns, break);
 	}
 
 	return rc;
@@ -3210,7 +3221,7 @@ exec_stmt_fori(PLiSQL_execstate * estate, PLiSQL_stmt_fori * stmt)
 		 */
 		rc = exec_stmts(estate, stmt->body);
 
-		LOOP_RC_PROCESSING(stmt->label, break);
+		LOOP_RC_PROCESSING(stmt->label, stmt->label_ns, break);
 
 		/*
 		 * Increase/decrease loop value, unless it would overflow, in which
@@ -3548,7 +3559,7 @@ exec_stmt_foreach_a(PLiSQL_execstate * estate, PLiSQL_stmt_foreach_a * stmt)
 		 */
 		rc = exec_stmts(estate, stmt->body);
 
-		LOOP_RC_PROCESSING(stmt->label, break);
+		LOOP_RC_PROCESSING(stmt->label, stmt->label_ns, break);
 
 		MemoryContextSwitchTo(stmt_mcontext);
 	}
@@ -3596,6 +3607,7 @@ exec_stmt_exit(PLiSQL_execstate * estate, PLiSQL_stmt_exit * stmt)
 	}
 
 	estate->exitlabel = stmt->label;
+	estate->exit_ns = stmt->label_ns;
 	if (stmt->is_exit)
 		return PLISQL_RC_EXIT;
 	else
@@ -4536,6 +4548,7 @@ plisql_estate_setup(PLiSQL_execstate * estate,
 	estate->atomic = true;
 
 	estate->exitlabel = NULL;
+	estate->exit_ns = NULL;
 	estate->gotolabel = NULL;
 	estate->cur_error = NULL;
 
@@ -6846,7 +6859,7 @@ exec_for_query(PLiSQL_execstate * estate, PLiSQL_stmt_forq * stmt,
 			 */
 			rc = exec_stmts(estate, stmt->body);
 
-			LOOP_RC_PROCESSING(stmt->label, goto loop_exit);
+			LOOP_RC_PROCESSING(stmt->label, stmt->label_ns, goto loop_exit);
 		}
 
 		SPI_freetuptable(tuptab);

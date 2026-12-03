@@ -124,6 +124,7 @@ static	void			 check_sql_expr(const char *stmt,
 										RawParseMode parseMode, int location, yyscan_t yyscanner);
 static	void			 plisql_sql_error_callback(void *arg);
 static	PLiSQL_type	*parse_datatype(const char *string, int location, yyscan_t yyscanner);
+static PLiSQL_nsitem *current_label_ns(void);
 static void push_stacked_namespace(const char *label, PLiSQL_label_type type, List *aliases);
 static	void			 check_labels(const char *start_label,
 									  const char *end_label,
@@ -544,6 +545,7 @@ ora_outermost_pl_block		: ora_decl_sect K_BEGIN proc_sect exception_sect K_END o
 			 */
 			if ($1.popname)
 				plisql_ns_pop();
+			new->label_ns	= ($1.label != NULL) ? current_label_ns() : NULL;
 
 			plisql_check_goto_labels(new);
 
@@ -598,6 +600,7 @@ ora_pl_package: ora_decl_sect K_END opt_label
 				 */
 				if ($1.popname)
 					plisql_ns_pop();
+				new->label_ns = ($1.label != NULL) ? current_label_ns() : NULL;
 
 				$$ = (PLiSQL_stmt *)new;
 			}
@@ -703,6 +706,7 @@ pl_block		: decl_sect K_BEGIN proc_sect exception_sect K_END opt_label
 						new->lineno		= plisql_location_to_lineno(@2, yyscanner);
 						new->stmtid		= ++plisql_curr_compile->nstatements;
 						new->label		= $1.label;
+						new->label_ns	= current_label_ns();
 						new->n_initvars = $1.n_initvars;
 						new->initvarnos = $1.initvarnos;
 						new->body		= $3;
@@ -750,6 +754,7 @@ explicit_pl_block : explicit_decl_sect K_BEGIN proc_sect exception_sect K_END op
 						new->lineno		= plisql_location_to_lineno(@2, yyscanner);
 						new->stmtid		= ++plisql_curr_compile->nstatements;
 						new->label		= $1.label;
+						new->label_ns	= current_label_ns();
 						new->n_initvars = $1.n_initvars;
 						new->initvarnos = $1.initvarnos;
 						new->body		= $3;
@@ -2333,6 +2338,7 @@ stmt_loop		: opt_loop_label K_LOOP loop_body
 						new->lineno   = plisql_location_to_lineno(@2, yyscanner);
 						new->stmtid   = ++plisql_curr_compile->nstatements;
 						new->label	  = $1;
+						new->label_ns = current_label_ns();
 						new->body	  = $3.stmts;
 
 						check_labels($1, $3.end_label, $3.end_label_location, yyscanner);
@@ -2351,6 +2357,7 @@ stmt_while		: opt_loop_label K_WHILE expr_until_loop loop_body
 						new->lineno   = plisql_location_to_lineno(@2, yyscanner);
 						new->stmtid	  = ++plisql_curr_compile->nstatements;
 						new->label	  = $1;
+						new->label_ns = current_label_ns();
 						new->cond	  = $3;
 						new->body	  = $4.stmts;
 
@@ -2371,6 +2378,7 @@ stmt_for		: opt_loop_label K_FOR for_control loop_body
 							new = (PLiSQL_stmt_fori *) $3;
 							new->lineno   = plisql_location_to_lineno(@2, yyscanner);
 							new->label	  = $1;
+							new->label_ns = current_label_ns();
 							new->body	  = $4.stmts;
 							$$ = (PLiSQL_stmt *) new;
 						}
@@ -2385,6 +2393,7 @@ stmt_for		: opt_loop_label K_FOR for_control loop_body
 							new = (PLiSQL_stmt_forq *) $3;
 							new->lineno   = plisql_location_to_lineno(@2, yyscanner);
 							new->label	  = $1;
+							new->label_ns = current_label_ns();
 							new->body	  = $4.stmts;
 							$$ = (PLiSQL_stmt *) new;
 						}
@@ -2721,6 +2730,7 @@ stmt_foreach_a	: opt_loop_label K_FOREACH for_variable foreach_slice K_IN K_ARRA
 						new->lineno = plisql_location_to_lineno(@2, yyscanner);
 						new->stmtid = ++plisql_curr_compile->nstatements;
 						new->label = $1;
+						new->label_ns = current_label_ns();
 						new->slice = $4;
 						new->expr = $7;
 						new->body = $8.stmts;
@@ -2759,6 +2769,7 @@ explicit_stmt_loop : explicit_loop_label K_LOOP loop_body
 						new->lineno   = plisql_location_to_lineno(@2, yyscanner);
 						new->stmtid   = ++plisql_curr_compile->nstatements;
 						new->label	  = $1;
+						new->label_ns = current_label_ns();
 						new->body	  = $3.stmts;
 
 						check_labels($1, $3.end_label, $3.end_label_location, yyscanner);
@@ -2777,6 +2788,7 @@ explicit_stmt_while : explicit_loop_label K_WHILE expr_until_loop loop_body
 						new->lineno   = plisql_location_to_lineno(@2, yyscanner);
 						new->stmtid	  = ++plisql_curr_compile->nstatements;
 						new->label	  = $1;
+						new->label_ns = current_label_ns();
 						new->cond	  = $3;
 						new->body	  = $4.stmts;
 
@@ -2795,6 +2807,7 @@ explicit_stmt_for : explicit_loop_label K_FOR for_control loop_body
 
 							new->lineno = plisql_location_to_lineno(@2, yyscanner);
 							new->label  = $1;
+							new->label_ns = current_label_ns();
 							new->body   = $4.stmts;
 							$$ = (PLiSQL_stmt *) new;
 						}
@@ -2807,6 +2820,7 @@ explicit_stmt_for : explicit_loop_label K_FOR for_control loop_body
 								   $3->cmd_type == PLISQL_STMT_DYNFORS);
 							new->lineno = plisql_location_to_lineno(@2, yyscanner);
 							new->label  = $1;
+							new->label_ns = current_label_ns();
 							new->body   = $4.stmts;
 							$$ = (PLiSQL_stmt *) new;
 						}
@@ -2825,6 +2839,7 @@ explicit_stmt_foreach_a : explicit_loop_label K_FOREACH for_variable foreach_sli
 						new->lineno = plisql_location_to_lineno(@2, yyscanner);
 						new->stmtid = ++plisql_curr_compile->nstatements;
 						new->label = $1;
+						new->label_ns = current_label_ns();
 						new->slice = $4;
 						new->expr = $7;
 						new->body = $8.stmts;
@@ -2889,7 +2904,7 @@ stmt_exit		: exit_type opt_label opt_exitcond
 												"attached to any block or loop enclosing this statement",
 												$2),
 										 parser_errposition(@2)));
-							new->label = label->name;
+							new->label_ns = label;
 							/* CONTINUE only allows loop labels */
 							if (label->itemno != PLISQL_LABEL_LOOP && !new->is_exit)
 								ereport(ERROR,
@@ -5546,6 +5561,19 @@ parse_datatype(const char *string, int location, yyscan_t yyscanner)
 	return plisql_build_datatype(type_id, typmod,
 								  plisql_curr_compile->fn_input_collation,
 								  typeName);
+}
+
+/*
+ * Return the innermost enclosing label namespace item.
+ */
+static PLiSQL_nsitem *
+current_label_ns(void)
+{
+	PLiSQL_nsitem *level = plisql_ns_top();
+
+	while (level != NULL && level->itemtype != PLISQL_NSTYPE_LABEL)
+		level = level->prev;
+	return level;
 }
 
 /*

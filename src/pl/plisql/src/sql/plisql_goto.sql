@@ -500,3 +500,147 @@ BEGIN
     NULL;
 END;
 $$;
+
+-- 10. Stacked label aliases with shadowed primary labels in nested blocks and loops
+-- EXIT a must leave the outer <<a>><<b>> block rather than being consumed by inner <<b>>;
+-- EXIT b must still leave only the inner <<b>> block.
+DO $$
+BEGIN
+    <<a>> <<b>>
+    BEGIN
+        <<b>>
+        BEGIN
+            EXIT a;
+        END;
+        RAISE NOTICE 'unexpected after EXIT a';
+    END;
+    RAISE NOTICE 'after outer EXIT a';
+END;
+$$;
+
+DO $$
+BEGIN
+    <<a>> <<b>>
+    BEGIN
+        <<b>>
+        BEGIN
+            EXIT b;
+        END;
+        RAISE NOTICE 'reached outer after inner EXIT b';
+    END;
+END;
+$$;
+
+-- Labeled EXIT and CONTINUE on nested loops with shadowed primary label
+DO $$
+DECLARE
+    v_log text := '';
+    v_i integer := 0;
+    v_j integer := 0;
+BEGIN
+    <<a1>> <<b1>>
+    LOOP
+        BEGIN
+            <<b1>>
+            LOOP
+                v_log := v_log || 'loop_exit_a;';
+                EXIT a1;
+            END LOOP;
+            v_log := v_log || 'unexpected_loop_a_inner;';
+        END;
+        v_log := v_log || 'unexpected_loop_a;';
+    END LOOP;
+
+    <<a2>> <<b2>>
+    LOOP
+        BEGIN
+            <<b2>>
+            LOOP
+                EXIT b2;
+            END LOOP;
+            v_log := v_log || 'loop_exit_b_sub;';
+        END;
+        v_log := v_log || 'loop_exit_b_outer;';
+        EXIT a2;
+    END LOOP;
+
+    <<a3>> <<b3>>
+    FOR i IN 1..2 LOOP
+        v_log := v_log || 'for_outer_' || i || ';';
+        BEGIN
+            <<b3>>
+            FOR j IN 1..2 LOOP
+                IF j = 1 THEN
+                    CONTINUE a3;
+                END IF;
+                v_log := v_log || 'unexpected_for_j;';
+            END LOOP;
+            v_log := v_log || 'unexpected_for_sub;';
+        END;
+        v_log := v_log || 'unexpected_for_after_inner;';
+    END LOOP;
+
+    <<a4>> <<b4>>
+    FOR i IN 1..1 LOOP
+        BEGIN
+            <<b4>>
+            FOR j IN 1..2 LOOP
+                IF j = 1 THEN
+                    CONTINUE b4;
+                END IF;
+                v_log := v_log || 'for_inner_cont_b_' || j || ';';
+            END LOOP;
+        END;
+        v_log := v_log || 'for_after_cont_b;';
+    END LOOP;
+
+    <<a5>> <<b5>>
+    WHILE v_i < 2 LOOP
+        v_i := v_i + 1;
+        v_j := 0;
+        BEGIN
+            <<b5>>
+            WHILE v_j < 2 LOOP
+                v_j := v_j + 1;
+                IF v_j = 1 THEN
+                    CONTINUE a5;
+                END IF;
+                v_log := v_log || 'unexpected_while;';
+            END LOOP;
+        END;
+        v_log := v_log || 'unexpected_while_outer;';
+    END LOOP;
+    v_log := v_log || 'while_i=' || v_i || ';';
+
+    <<a6>> <<b6>>
+    FOR r1 IN (SELECT 1 AS x UNION ALL SELECT 2 AS x) LOOP
+        BEGIN
+            <<b6>>
+            FOR r2 IN (SELECT 10 AS y UNION ALL SELECT 20 AS y) LOOP
+                IF r2.y = 10 THEN
+                    CONTINUE a6;
+                END IF;
+                v_log := v_log || 'unexpected_forq;';
+            END LOOP;
+        END;
+        v_log := v_log || 'unexpected_forq_outer;';
+    END LOOP;
+    v_log := v_log || 'forq_done';
+
+    RAISE NOTICE 'stacked_exit_continue: %', v_log;
+END;
+$$;
+
+-- Outermost procedure block with DECLARE exiting via the procedure name label
+CREATE OR REPLACE PROCEDURE plisql_goto_exit_proc_decl() AS $$
+DECLARE
+    v_x integer := 1;
+BEGIN
+    EXIT plisql_goto_exit_proc_decl;
+    RAISE NOTICE 'unexpected after EXIT proc: %', v_x;
+END;
+$$ LANGUAGE plisql;
+
+CALL plisql_goto_exit_proc_decl();
+CALL plisql_goto_exit_proc_decl();
+DROP PROCEDURE plisql_goto_exit_proc_decl();

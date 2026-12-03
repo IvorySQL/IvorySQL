@@ -552,6 +552,7 @@ typedef struct PLiSQL_stmt_block
 	int			lineno;
 	unsigned int stmtid;
 	char	   *label;
+	PLiSQL_nsitem *label_ns;	/* namespace item identifying this block */
 	List	   *body;			/* List of statements */
 	int			n_initvars;		/* Length of initvarnos[] */
 	int		   *initvarnos;		/* dnos of variables declared in this block */
@@ -697,6 +698,7 @@ typedef struct PLiSQL_stmt_loop
 	int			lineno;
 	unsigned int stmtid;
 	char	   *label;
+	PLiSQL_nsitem *label_ns;
 	List	   *body;			/* List of statements */
 }			PLiSQL_stmt_loop;
 
@@ -709,6 +711,7 @@ typedef struct PLiSQL_stmt_while
 	int			lineno;
 	unsigned int stmtid;
 	char	   *label;
+	PLiSQL_nsitem *label_ns;
 	PLiSQL_expr *cond;
 	List	   *body;			/* List of statements */
 }			PLiSQL_stmt_while;
@@ -722,6 +725,7 @@ typedef struct PLiSQL_stmt_fori
 	int			lineno;
 	unsigned int stmtid;
 	char	   *label;
+	PLiSQL_nsitem *label_ns;
 	PLiSQL_var *var;
 	PLiSQL_expr *lower;
 	PLiSQL_expr *upper;
@@ -741,6 +745,7 @@ typedef struct PLiSQL_stmt_forq
 	int			lineno;
 	unsigned int stmtid;
 	char	   *label;
+	PLiSQL_nsitem *label_ns;
 	PLiSQL_variable *var;		/* Loop variable (record or row) */
 	List	   *body;			/* List of statements */
 }			PLiSQL_stmt_forq;
@@ -754,6 +759,7 @@ typedef struct PLiSQL_stmt_fors
 	int			lineno;
 	unsigned int stmtid;
 	char	   *label;
+	PLiSQL_nsitem *label_ns;
 	PLiSQL_variable *var;		/* Loop variable (record or row) */
 	List	   *body;			/* List of statements */
 	/* end of fields that must match PLiSQL_stmt_forq */
@@ -769,6 +775,7 @@ typedef struct PLiSQL_stmt_forc
 	int			lineno;
 	unsigned int stmtid;
 	char	   *label;
+	PLiSQL_nsitem *label_ns;
 	PLiSQL_variable *var;		/* Loop variable (record or row) */
 	List	   *body;			/* List of statements */
 	/* end of fields that must match PLiSQL_stmt_forq */
@@ -785,6 +792,7 @@ typedef struct PLiSQL_stmt_dynfors
 	int			lineno;
 	unsigned int stmtid;
 	char	   *label;
+	PLiSQL_nsitem *label_ns;
 	PLiSQL_variable *var;		/* Loop variable (record or row) */
 	List	   *body;			/* List of statements */
 	/* end of fields that must match PLiSQL_stmt_forq */
@@ -801,6 +809,7 @@ typedef struct PLiSQL_stmt_foreach_a
 	int			lineno;
 	unsigned int stmtid;
 	char	   *label;
+	PLiSQL_nsitem *label_ns;
 	int			varno;			/* loop target variable */
 	int			slice;			/* slice dimension, or 0 */
 	PLiSQL_expr *expr;			/* array expression */
@@ -861,6 +870,7 @@ typedef struct PLiSQL_stmt_exit
 	unsigned int stmtid;
 	bool		is_exit;		/* Is this an exit or a continue? */
 	char	   *label;			/* NULL if it's an unlabeled EXIT/CONTINUE */
+	PLiSQL_nsitem *label_ns;	/* Resolved target namespace level, if labeled */
 	PLiSQL_expr *cond;
 }			PLiSQL_stmt_exit;
 
@@ -1147,6 +1157,8 @@ typedef struct PLiSQL_execstate
 
 	char	   *exitlabel;		/* the "target" label of the current EXIT or
 								 * CONTINUE stmt, if any */
+	PLiSQL_nsitem *exit_ns;		/* the resolved target namespace of the
+								 * current EXIT or CONTINUE stmt, if any */
 	char	   *gotolabel;		/* the "target" label of the current GOTO
 								 * stmt, if any */
 	ErrorData  *cur_error;		/* current exception handler's error */
