@@ -170,16 +170,26 @@ FROM (VALUES (1::binary_double), (2::binary_double), ('NaN'::binary_double), (4:
 SELECT skewness_pop(x), skewness_samp(x), kurtosis_pop(x), kurtosis_samp(x)
 FROM (VALUES (1::binary_double), (2::binary_double), ('Infinity'::binary_double), (4::binary_double)) t(x);
 
+-- Qualified sys schema invocation (PG-mode compatibility)
+SELECT round(sys.skewness_pop(x), 6) AS sys_sp,
+       round(sys.skewness_samp(x), 6) AS sys_ss,
+       round(sys.kurtosis_pop(x), 6) AS sys_kp,
+       round(sys.kurtosis_samp(x), 6) AS sys_ks
+FROM (VALUES (1), (2), (3), (4), (10)) t(x);
+
 -- Parallel aggregation combine/serialize/deserialize equivalence (global + HashAggregate GROUP BY)
 CREATE TABLE ora_stats_par AS
-SELECT (i % 4) AS grp,
-       CASE (i % 4)
+SELECT (i % 6) AS grp,
+       CASE (i % 6)
            WHEN 0 THEN ((i % 97) * (i % 97) + (i % 13))::binary_double
            WHEN 1 THEN ((i % 97) * (i % 97) + (i % 13))::binary_double * 1e100::binary_double
            WHEN 2 THEN ((i % 97) * (i % 97) + (i % 13))::binary_double * 1e-85::binary_double
-           ELSE CASE WHEN i <= 2500 THEN ((i % 17) + 1)::binary_double ELSE ((i % 17) + 1)::binary_double * 1e50::binary_double END
-       END AS val
-FROM generate_series(1, 5000) i;
+           WHEN 3 THEN CASE WHEN i <= 6000 THEN ((i % 17) + 1)::binary_double ELSE ((i % 17) + 1)::binary_double * 1e50::binary_double END
+           WHEN 4 THEN CASE WHEN i <= 11930 THEN 0::binary_double ELSE ((i % 19) + 1)::binary_double * 1e50::binary_double END
+           ELSE CASE WHEN i = 11999 THEN 'NaN'::binary_double ELSE ((i % 23) + 1)::binary_double END
+       END AS val,
+       repeat('x', 200) AS pad
+FROM generate_series(1, 12000) i;
 
 ANALYZE ora_stats_par;
 
@@ -205,6 +215,25 @@ SET max_parallel_workers_per_gather = 2;
 SET parallel_setup_cost = 0;
 SET parallel_tuple_cost = 0;
 SET min_parallel_table_scan_size = 0;
+SET parallel_leader_participation = off;
+
+-- Verify both global and GROUP BY queries actually use parallel aggregation plans
+EXPLAIN (COSTS OFF)
+SELECT round(skewness_pop(val), 6) AS sp,
+       round(skewness_samp(val), 6) AS ss,
+       round(kurtosis_pop(val), 6) AS kp,
+       round(kurtosis_samp(val), 6) AS ks
+FROM ora_stats_par
+WHERE grp = 0;
+
+EXPLAIN (COSTS OFF)
+SELECT grp,
+       round(skewness_pop(val), 6) AS sp,
+       round(skewness_samp(val), 6) AS ss,
+       round(kurtosis_pop(val), 6) AS kp,
+       round(kurtosis_samp(val), 6) AS ks
+FROM ora_stats_par
+GROUP BY grp;
 
 CREATE TEMP TABLE ora_stats_par_res AS
 SELECT round(skewness_pop(val), 6) AS sp,
@@ -230,14 +259,16 @@ SELECT s.sp = p.sp AS sp_eq,
 FROM ora_stats_seq_res s, ora_stats_par_res p;
 
 SELECT s.grp,
-       s.sp = p.sp AS sp_eq,
-       s.ss = p.ss AS ss_eq,
-       s.kp = p.kp AS kp_eq,
-       s.ks = p.ks AS ks_eq
+       s.sp IS NOT DISTINCT FROM p.sp AS sp_eq,
+       s.ss IS NOT DISTINCT FROM p.ss AS ss_eq,
+       s.kp IS NOT DISTINCT FROM p.kp AS kp_eq,
+       s.ks IS NOT DISTINCT FROM p.ks AS ks_eq,
+       (s.grp = 5 AND p.sp = 'NaN'::number AND p.ks = 'NaN'::number) AS nan_grp_ok
 FROM ora_stats_seq_grp s
 JOIN ora_stats_par_grp p ON s.grp = p.grp
 ORDER BY s.grp;
 
+RESET parallel_leader_participation;
 RESET max_parallel_workers_per_gather;
 RESET parallel_setup_cost;
 RESET parallel_tuple_cost;
