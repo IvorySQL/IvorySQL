@@ -2752,6 +2752,33 @@ find_expr_references_walker(Node *node,
 							   context->addrs);
 		}
 
+		/*
+		 * Add dependencies on the datatypes used in WITH-clause subprogram
+		 * signatures.  These definitions are deparsed as part of the stored
+		 * query, so a type mentioned only in a parameter or return type (for
+		 * example a domain that no expression coerces to) is just as much a
+		 * part of the view or rule definition as one used in its body.
+		 * Parse analysis resolved each TypeName and stored the type OID in
+		 * it, so no catalog name lookup is needed here.
+		 */
+		foreach(lc, query->withFuncDefs)
+		{
+			InlineFunctionDef *ifd = lfirst_node(InlineFunctionDef, lc);
+			ListCell   *arg;
+
+			foreach(arg, ifd->args)
+			{
+				FunctionParameter *fp = lfirst_node(FunctionParameter, arg);
+
+				if (OidIsValid(fp->argType->typeOid))
+					add_object_address(TypeRelationId, fp->argType->typeOid, 0,
+									   context->addrs);
+			}
+			if (ifd->rettype != NULL && OidIsValid(ifd->rettype->typeOid))
+				add_object_address(TypeRelationId, ifd->rettype->typeOid, 0,
+								   context->addrs);
+		}
+
 		/* Examine substructure of query */
 		context->rtables = lcons(query->rtable, context->rtables);
 		result = query_tree_walker(query,

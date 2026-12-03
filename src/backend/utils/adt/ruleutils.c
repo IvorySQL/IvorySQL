@@ -431,7 +431,8 @@ static void make_viewdef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
 						 int prettyFlags, int wrapColumn);
 static void get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 						  TupleDesc resultDesc, bool colNamesVisible,
-						  int prettyFlags, int wrapColumn, int startIndent);
+						  int prettyFlags, int wrapColumn, int startIndent,
+						  bool allow_wrap_with_func_defs);
 static void get_values_def(List *values_lists, deparse_context *context);
 static void get_with_clause(Query *query, deparse_context *context);
 static void get_with_func_defs(Query *query, deparse_context *context);
@@ -1631,7 +1632,7 @@ pg_get_querydef(Query *query, bool pretty)
 	initStringInfo(&buf);
 
 	get_query_def(query, &buf, NIL, NULL, true,
-				  prettyFlags, WRAP_COLUMN_DEFAULT, 0);
+				  prettyFlags, WRAP_COLUMN_DEFAULT, 0, true);
 
 	return buf.data;
 }
@@ -4419,7 +4420,7 @@ print_function_sqlbody(StringInfo buf, HeapTuple proctup)
 			/* It seems advisable to get at least AccessShareLock on rels */
 			AcquireRewriteLocks(query, false, false);
 			get_query_def(query, buf, list_make1(&dpns), NULL, false,
-						  PRETTYFLAG_INDENT, WRAP_COLUMN_DEFAULT, 1);
+						  PRETTYFLAG_INDENT, WRAP_COLUMN_DEFAULT, 1, false);
 			appendStringInfoChar(buf, ';');
 			appendStringInfoChar(buf, '\n');
 		}
@@ -4433,7 +4434,7 @@ print_function_sqlbody(StringInfo buf, HeapTuple proctup)
 		/* It seems advisable to get at least AccessShareLock on rels */
 		AcquireRewriteLocks(query, false, false);
 		get_query_def(query, buf, list_make1(&dpns), NULL, false,
-					  0, WRAP_COLUMN_DEFAULT, 0);
+					  0, WRAP_COLUMN_DEFAULT, 0, false);
 	}
 }
 
@@ -6339,7 +6340,7 @@ make_ruledef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
 		{
 			query = (Query *) lfirst(action);
 			get_query_def(query, buf, NIL, viewResultDesc, true,
-						  prettyFlags, WRAP_COLUMN_DEFAULT, 0);
+						  prettyFlags, WRAP_COLUMN_DEFAULT, 0, false);
 			if (prettyFlags)
 				appendStringInfoString(buf, ";\n");
 			else
@@ -6353,7 +6354,7 @@ make_ruledef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
 
 		query = (Query *) linitial(actions);
 		get_query_def(query, buf, NIL, viewResultDesc, true,
-					  prettyFlags, WRAP_COLUMN_DEFAULT, 0);
+					  prettyFlags, WRAP_COLUMN_DEFAULT, 0, true);
 		appendStringInfoChar(buf, ';');
 	}
 
@@ -6427,7 +6428,7 @@ make_viewdef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
 	ev_relation = table_open(ev_class, AccessShareLock);
 
 	get_query_def(query, buf, NIL, RelationGetDescr(ev_relation), true,
-				  prettyFlags, wrapColumn, 0);
+				  prettyFlags, wrapColumn, 0, true);
 	appendStringInfoChar(buf, ';');
 
 	table_close(ev_relation, AccessShareLock);
@@ -6449,12 +6450,16 @@ make_viewdef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
  * prettyFlags: bitmask of PRETTYFLAG_XXX options
  * wrapColumn: maximum line length, or -1 to disable wrapping
  * startIndent: initial indentation amount
+ * allow_wrap_with_func_defs: true if this call site deparses a complete
+ *		statement, where parenthesizing WITH FUNCTION bodies helps client-side
+ *		statement splitters
  * ----------
  */
 static void
 get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 			  TupleDesc resultDesc, bool colNamesVisible,
-			  int prettyFlags, int wrapColumn, int startIndent)
+			  int prettyFlags, int wrapColumn, int startIndent,
+			  bool allow_wrap_with_func_defs)
 {
 	deparse_context context;
 	deparse_namespace dpns;
@@ -6517,9 +6522,12 @@ get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 	 * with their bodies, which contain semicolons.  Parenthesizing the whole
 	 * definition keeps client-side statement splitters (psql) from cutting a
 	 * dumped view or rule definition apart, and a parenthesized statement is
-	 * accepted wherever a single statement is expected.
+	 * accepted wherever a single statement is expected.  A multi-action rule
+	 * already has one outer pair of parentheses around its whole action list,
+	 * so its individual actions must not add another level.
 	 */
-	wrap_with_func_defs = (query->withFuncDefs != NIL &&
+	wrap_with_func_defs = (allow_wrap_with_func_defs &&
+						   query->withFuncDefs != NIL &&
 						   parentnamespace == NIL &&
 						   query->commandType != CMD_NOTHING);
 
@@ -6687,7 +6695,7 @@ get_with_clause(Query *query, deparse_context *context)
 		get_query_def((Query *) cte->ctequery, buf, context->namespaces, NULL,
 					  true,
 					  context->prettyFlags, context->wrapColumn,
-					  context->indentLevel);
+					  context->indentLevel, false);
 		if (PRETTY_INDENT(context))
 			appendContextKeyword(context, "", 0, 0, 0);
 		appendStringInfoChar(buf, ')');
@@ -7494,7 +7502,7 @@ get_setop_query(Node *setOp, Query *query, deparse_context *context)
 		get_query_def(subquery, buf, context->namespaces,
 					  context->resultDesc, context->colNamesVisible,
 					  context->prettyFlags, context->wrapColumn,
-					  context->indentLevel);
+					  context->indentLevel, false);
 		if (need_paren)
 			appendStringInfoChar(buf, ')');
 	}
@@ -8099,7 +8107,7 @@ get_insert_query_def(Query *query, deparse_context *context)
 		get_query_def(select_rte->subquery, buf, context->namespaces, NULL,
 					  false,
 					  context->prettyFlags, context->wrapColumn,
-					  context->indentLevel);
+					  context->indentLevel, false);
 	}
 	else if (values_rte)
 	{
@@ -13014,7 +13022,7 @@ get_json_constructor(JsonConstructorExpr *ctor, deparse_context *context,
 
 		get_query_def(query, buf, context->namespaces, NULL, false,
 					  context->prettyFlags, context->wrapColumn,
-					  context->indentLevel);
+					  context->indentLevel, false);
 
 		get_json_constructor_options(ctor, buf);
 		appendStringInfoChar(buf, ')');
@@ -13259,7 +13267,7 @@ get_sublink_expr(SubLink *sublink, deparse_context *context)
 
 	get_query_def(query, buf, context->namespaces, NULL, false,
 				  context->prettyFlags, context->wrapColumn,
-				  context->indentLevel);
+				  context->indentLevel, false);
 
 	if (need_paren)
 		appendStringInfoString(buf, "))");
@@ -13723,7 +13731,7 @@ get_from_clause_item(Node *jtnode, Query *query, deparse_context *context)
 				get_query_def(rte->subquery, buf, context->namespaces, NULL,
 							  true,
 							  context->prettyFlags, context->wrapColumn,
-							  context->indentLevel);
+							  context->indentLevel, false);
 				appendStringInfoChar(buf, ')');
 				break;
 			case RTE_FUNCTION:

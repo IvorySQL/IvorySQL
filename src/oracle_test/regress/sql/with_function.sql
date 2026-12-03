@@ -402,6 +402,59 @@ END;
 /
 SELECT * FROM wf_dep_ns.wf_dep_defaults;
 
+-- X11: a domain used only in a WITH FUNCTION signature is a dependency of the
+-- stored view.  In PostgreSQL-compatible mode DROP DOMAIN must be blocked.
+SET search_path = wf_dep_ns, public;
+CREATE DOMAIN wf_dep_ns.sig_in AS INT;
+CREATE DOMAIN wf_dep_ns.sig_out AS INT;
+CREATE VIEW wf_dep_ns.wf_dep_sigonly AS
+(WITH FUNCTION dep_sig(n wf_dep_ns.sig_in) RETURN wf_dep_ns.sig_out IS
+ BEGIN RETURN n + 1; END;
+ SELECT 1 AS v FROM dual);
+SET ivorysql.compatible_mode = 'pg';
+DROP DOMAIN wf_dep_ns.sig_in;
+DROP DOMAIN wf_dep_ns.sig_out;
+SET ivorysql.compatible_mode = 'oracle';
+DROP VIEW wf_dep_ns.wf_dep_sigonly;
+DROP DOMAIN wf_dep_ns.sig_in;
+DROP DOMAIN wf_dep_ns.sig_out;
+
+-- X12: a multi-action rule already has one pair of parentheses around its
+-- whole action list, so actions carrying WITH FUNCTION must not add another.
+-- The deparsed rule must restore and both actions must keep working.
+CREATE TABLE wf_dep_ns.rule_src(a NUMBER, b VARCHAR2(20));
+CREATE TABLE wf_dep_ns.rule_dst1(a NUMBER, b VARCHAR2(20));
+CREATE TABLE wf_dep_ns.rule_dst2(a NUMBER, b VARCHAR2(20));
+CREATE RULE wf_rule_multi AS ON INSERT TO wf_dep_ns.rule_src DO ALSO (
+  WITH FUNCTION rule_inc1(x NUMBER) RETURN NUMBER IS
+  BEGIN RETURN x + 1; END;
+  INSERT INTO wf_dep_ns.rule_dst1 VALUES (rule_inc1(NEW.a), NEW.b);
+  WITH FUNCTION rule_inc2(x NUMBER) RETURN NUMBER IS
+  BEGIN RETURN x + 2; END;
+  INSERT INTO wf_dep_ns.rule_dst2 VALUES (rule_inc2(NEW.a), NEW.b)
+);
+SELECT pg_get_ruledef(oid, true) AS ruledef
+  FROM pg_rewrite
+ WHERE rulename = 'wf_rule_multi'
+   AND ev_class = 'wf_dep_ns.rule_src'::regclass;
+DECLARE
+  rd VARCHAR2(8000);
+BEGIN
+  SELECT pg_get_ruledef(oid, true) INTO rd FROM pg_rewrite
+   WHERE rulename = 'wf_rule_multi'
+     AND ev_class = 'wf_dep_ns.rule_src'::regclass;
+  EXECUTE 'DROP RULE wf_rule_multi ON wf_dep_ns.rule_src';
+  EXECUTE rd;
+END;
+/
+INSERT INTO wf_dep_ns.rule_src VALUES (10, 'x');
+SELECT 'dst1' AS t, a, b FROM wf_dep_ns.rule_dst1
+UNION ALL
+SELECT 'dst2', a, b FROM wf_dep_ns.rule_dst2
+ORDER BY 1;
+DROP TABLE wf_dep_ns.rule_src, wf_dep_ns.rule_dst1, wf_dep_ns.rule_dst2;
+SET search_path = pg_catalog;
+
 DROP SCHEMA wf_dep_ns CASCADE;
 RESET search_path;
 
