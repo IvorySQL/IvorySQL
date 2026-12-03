@@ -368,26 +368,15 @@ SELECT count(*) FROM number_pair WHERE a = 100 AND b = 200;
      1
 (1 row)
 
--- Verify large half-bounded expansion ([-Infinity, 0] -> 1e8 / 1e30, delta >= 2^25 - 1)
--- stays strictly below the cross-class penalty (1.0f).  Interleaved (-Infinity, 0)
--- and (Infinity, 1000) rows split cleanly into pure [-Infinity, -Infinity] (b=0)
--- and [Infinity, Infinity] (b=1000) leaves.  Inserting (0, 0) turns one left leaf
--- into [-Infinity, 0] (b=0); inserting (1e8, 1000) must strictly prefer that leaf
--- on column 1 rather than tying at 1.0f and letting column 2 (b=1000) pollute
--- [Infinity, Infinity] to [1e8, Infinity].
+-- Verify large half-bounded expansions ([-Infinity, 0] -> 1e8 / 1e30 / 1e500)
+-- stay strictly below the cross-class penalty (1.0f), preserve monotonic
+-- ordering across huge deltas (2e7 < 1e8 and 1e500 < 2e1000), and keep finite
+-- point expansions ([0, 0] -> 1) strictly below 1.0f.  Fixture row counts
+-- scale with block_size so every GiST index forces a leaf split even on
+-- 32 kB builds.
 RESET enable_seqscan;
 RESET enable_bitmapscan;
-CREATE TABLE number_halfbound (a number, b number);
-INSERT INTO number_halfbound
-SELECT CASE WHEN g % 2 = 0 THEN '-Infinity'::number ELSE 'Infinity'::number END,
-       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
-FROM generate_series(1, 300) g;
-CREATE INDEX number_halfbound_idx ON number_halfbound USING gist (a, b);
-INSERT INTO number_halfbound VALUES (0::number, 0::number);
-INSERT INTO number_halfbound VALUES (1e8::number, 1000::number);
-SET enable_seqscan = off;
-SET enable_bitmapscan = off;
-CREATE FUNCTION pg_temp.gist_halfbound_buffers(target number)
+CREATE FUNCTION pg_temp.gist_probe_buffers(relname text, target number)
 RETURNS int
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -397,7 +386,8 @@ DECLARE
     reads int;
 BEGIN
     EXECUTE format(
-        'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT count(*) FROM number_halfbound WHERE a = %L::number',
+        'EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) SELECT count(*) FROM %I WHERE a = %L::number',
+        relname,
         target::text
     ) INTO j;
     plan_node := j->0->'Plan';
@@ -409,19 +399,240 @@ BEGIN
 END;
 $$;
 /
-SELECT pg_temp.gist_halfbound_buffers(5e7::number) >= 2 AS in_1e8_ok,
-       pg_temp.gist_halfbound_buffers(5e8::number) = 1 AS posinf_clean_1e8_ok;
+CREATE TABLE number_halfbound (a number, b number);
+INSERT INTO number_halfbound
+SELECT CASE WHEN g % 2 = 0 THEN '-Infinity'::number ELSE 'Infinity'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 2 * GREATEST(16, current_setting('block_size')::int / 40)) g;
+CREATE INDEX number_halfbound_idx ON number_halfbound USING gist (a, b);
+SELECT pg_relation_size('number_halfbound_idx') / current_setting('block_size')::int >= 3 AS split_ok;
+ split_ok 
+----------
+ t
+(1 row)
+
+INSERT INTO number_halfbound VALUES (0::number, 0::number);
+INSERT INTO number_halfbound VALUES (1e8::number, 1000::number);
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+SELECT pg_temp.gist_probe_buffers('number_halfbound', 5e7::number) >= 2 AS in_1e8_ok,
+       pg_temp.gist_probe_buffers('number_halfbound', 5e8::number) = 1 AS posinf_clean_1e8_ok;
  in_1e8_ok | posinf_clean_1e8_ok 
 -----------+---------------------
  t         | t
 (1 row)
 
 INSERT INTO number_halfbound VALUES (1e30::number, 1000::number);
-SELECT pg_temp.gist_halfbound_buffers(5e29::number) >= 2 AS in_1e30_ok,
-       pg_temp.gist_halfbound_buffers(5e30::number) = 1 AS posinf_clean_1e30_ok;
+SELECT pg_temp.gist_probe_buffers('number_halfbound', 5e29::number) >= 2 AS in_1e30_ok,
+       pg_temp.gist_probe_buffers('number_halfbound', 5e30::number) = 1 AS posinf_clean_1e30_ok;
  in_1e30_ok | posinf_clean_1e30_ok 
 ------------+----------------------
  t          | t
+(1 row)
+
+INSERT INTO number_halfbound VALUES ('1e500'::number, 1000::number);
+SELECT pg_temp.gist_probe_buffers('number_halfbound', '5e499'::number) >= 2 AS in_1e500_ok,
+       pg_temp.gist_probe_buffers('number_halfbound', '5e500'::number) = 1 AS posinf_clean_1e500_ok;
+ in_1e500_ok | posinf_clean_1e500_ok 
+-------------+-----------------------
+ t           | t
+(1 row)
+
+-- Verify logarithmic half-bounded penalty preserves ordering across large
+-- deltas rather than tying at nextafterf(1.0f, 0.0f):
+--   [-Infinity, 0] (b=0) vs [1.2e8, Infinity] (b=1000) inserting (2e7, 1000)
+--   must choose delta = 2e7 over delta = 1e8 on column 1.
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+CREATE TABLE number_halfbound_order (a number, b number);
+INSERT INTO number_halfbound_order VALUES (0::number, 0::number), (1.2e8::number, 1000::number);
+INSERT INTO number_halfbound_order
+SELECT CASE WHEN g % 2 = 0 THEN '-Infinity'::number ELSE 'Infinity'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 2 * GREATEST(16, current_setting('block_size')::int / 40)) g;
+CREATE INDEX number_halfbound_order_idx ON number_halfbound_order USING gist (a, b);
+SELECT pg_relation_size('number_halfbound_order_idx') / current_setting('block_size')::int >= 3 AS order_split_ok;
+ order_split_ok 
+----------------
+ t
+(1 row)
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+SELECT pg_temp.gist_probe_buffers('number_halfbound_order', 1e7::number) = 1 AS pre_left_clean,
+       pg_temp.gist_probe_buffers('number_halfbound_order', 5e7::number) = 1 AS pre_right_clean;
+ pre_left_clean | pre_right_clean 
+----------------+-----------------
+ t              | t
+(1 row)
+
+INSERT INTO number_halfbound_order VALUES (2e7::number, 1000::number);
+SELECT pg_temp.gist_probe_buffers('number_halfbound_order', 1e7::number) >= 2 AS prefer_2e7_ok,
+       pg_temp.gist_probe_buffers('number_halfbound_order', 5e7::number) = 1 AS right_clean_2e7_ok;
+ prefer_2e7_ok | right_clean_2e7_ok 
+---------------+--------------------
+ t             | t
+(1 row)
+
+-- Same ordering check above float8 range (delta = 1e500 vs ~2e1000 via numeric_ln)
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+CREATE TABLE number_halfbound_huge (a number, b number);
+INSERT INTO number_halfbound_huge VALUES (0::number, 0::number), ('2e1000'::number, 1000::number);
+INSERT INTO number_halfbound_huge
+SELECT CASE WHEN g % 2 = 0 THEN '-Infinity'::number ELSE 'Infinity'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 2 * GREATEST(16, current_setting('block_size')::int / 40)) g;
+CREATE INDEX number_halfbound_huge_idx ON number_halfbound_huge USING gist (a, b);
+SELECT pg_relation_size('number_halfbound_huge_idx') / current_setting('block_size')::int >= 3 AS huge_split_ok;
+ huge_split_ok 
+---------------
+ t
+(1 row)
+
+INSERT INTO number_halfbound_huge VALUES ('1e500'::number, 1000::number);
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+SELECT pg_temp.gist_probe_buffers('number_halfbound_huge', '5e499'::number) >= 2 AS prefer_1e500_ok,
+       pg_temp.gist_probe_buffers('number_halfbound_huge', '5e500'::number) = 1 AS right_clean_1e500_ok;
+ prefer_1e500_ok | right_clean_1e500_ok 
+-----------------+----------------------
+ t               | t
+(1 row)
+
+-- Verify finite point expansion ([0, 0] -> 1, ds/us == 1.0) stays strictly
+-- below the cross-category penalty (1.0f) so GiST routes (1, 1000) into
+-- [0, 0] (b=0) instead of polluting [Infinity, Infinity] (b=1000).
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+CREATE TABLE number_point (a number, b number);
+INSERT INTO number_point
+SELECT CASE WHEN g % 2 = 0 THEN 0::number ELSE 'Infinity'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 2 * GREATEST(16, current_setting('block_size')::int / 40)) g;
+CREATE INDEX number_point_idx ON number_point USING gist (a, b);
+SELECT pg_relation_size('number_point_idx') / current_setting('block_size')::int >= 3 AS point_split_ok;
+ point_split_ok 
+----------------
+ t
+(1 row)
+
+INSERT INTO number_point VALUES (1::number, 1000::number);
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+SELECT pg_temp.gist_probe_buffers('number_point', 0.5::number) >= 2 AS finite_point_ok,
+       pg_temp.gist_probe_buffers('number_point', 2::number) = 1 AS posinf_clean_point_ok;
+ finite_point_ok | posinf_clean_point_ok 
+-----------------+-----------------------
+ t               | t
+(1 row)
+
+-- Verify opposing extreme finite values (-9e131071 and 9e131071, whose
+-- difference 1.8e131072 overflows numeric) do not raise an overflow error in
+-- gbt_number_penalty() on either the all-finite or half-bounded branch, keep
+-- routing strictly below cross-category 1.0f, and preserve seqscan vs GiST
+-- parity.
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+CREATE TABLE number_extreme_fin (a number, b number);
+INSERT INTO number_extreme_fin
+SELECT CASE WHEN g % 2 = 0 THEN '-9e131071'::number ELSE 'Infinity'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 2 * GREATEST(16, current_setting('block_size')::int / 40)) g;
+CREATE INDEX number_extreme_fin_idx ON number_extreme_fin USING gist (a, b);
+SELECT pg_relation_size('number_extreme_fin_idx') / current_setting('block_size')::int >= 3 AS ext_fin_split_ok;
+ ext_fin_split_ok 
+------------------
+ t
+(1 row)
+
+INSERT INTO number_extreme_fin VALUES ('9e131071'::number, 1000::number);
+INSERT INTO number_extreme_fin VALUES ('9.5e131071'::number, 1000::number);
+INSERT INTO number_extreme_fin VALUES (0::number, 0::number);
+CREATE TABLE number_extreme_hb (a number, b number);
+INSERT INTO number_extreme_hb
+SELECT CASE WHEN g % 2 = 0 THEN '-Infinity'::number ELSE 'Infinity'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 2 * GREATEST(16, current_setting('block_size')::int / 40)) g;
+CREATE INDEX number_extreme_hb_idx ON number_extreme_hb USING gist (a, b);
+SELECT pg_relation_size('number_extreme_hb_idx') / current_setting('block_size')::int >= 3 AS ext_hb_split_ok;
+ ext_hb_split_ok 
+-----------------
+ t
+(1 row)
+
+INSERT INTO number_extreme_hb VALUES ('-9e131071'::number, 0::number);
+INSERT INTO number_extreme_hb VALUES ('9e131071'::number, 1000::number);
+SET enable_indexscan = off;
+SET enable_indexonlyscan = off;
+SET enable_bitmapscan = off;
+CREATE TEMP TABLE number_extreme_seq AS
+SELECT probe,
+       (SELECT count(*) FROM number_extreme_fin WHERE a = probe) AS fin_c,
+       (SELECT count(*) FROM number_extreme_hb WHERE a = probe) AS hb_c
+FROM (VALUES
+    (1, '-Infinity'::number),
+    (2, '-9e131071'::number),
+    (3, 0::number),
+    (4, '9e131071'::number),
+    (5, '9.5e131071'::number),
+    (6, 'Infinity'::number)
+) AS v(ord, probe);
+RESET enable_indexscan;
+RESET enable_indexonlyscan;
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+SELECT pg_temp.gist_probe_buffers('number_extreme_fin', 1::number) >= 2 AS ext_fin_route_ok,
+       pg_temp.gist_probe_buffers('number_extreme_fin', '9.6e131071'::number) = 1 AS ext_fin_posinf_clean_ok,
+       pg_temp.gist_probe_buffers('number_extreme_hb', 1::number) >= 2 AS ext_hb_route_ok,
+       pg_temp.gist_probe_buffers('number_extreme_hb', '9.5e131071'::number) = 1 AS ext_hb_posinf_clean_ok;
+ ext_fin_route_ok | ext_fin_posinf_clean_ok | ext_hb_route_ok | ext_hb_posinf_clean_ok 
+------------------+-------------------------+-----------------+------------------------
+ t                | t                       | t               | t
+(1 row)
+
+SELECT bool_and(s.fin_c = (SELECT count(*) FROM number_extreme_fin WHERE a = s.probe)) AS ext_fin_parity_ok,
+       bool_and(s.hb_c = (SELECT count(*) FROM number_extreme_hb WHERE a = s.probe)) AS ext_hb_parity_ok
+FROM number_extreme_seq s;
+ ext_fin_parity_ok | ext_hb_parity_ok 
+-------------------+------------------
+ t                 | t
+(1 row)
+
+-- Verify scale-invariant all-finite overflow fallback preserves small relative
+-- expansions instead of saturating at nextafterf(1.0f, 0.0f):
+--   [-9e131071, 9e131071] (b=0) expanded upward by 1e131061 (ratio ~5.56e-12)
+--   must beat [9.1e131071, 9.2e131071] (b=1000) expanded downward (ratio ~0.5).
+RESET enable_seqscan;
+RESET enable_bitmapscan;
+CREATE TABLE number_extreme_scale (a number, b number);
+INSERT INTO number_extreme_scale VALUES ('9e131071'::number, 0::number), ('9.1e131071'::number, 1000::number);
+INSERT INTO number_extreme_scale
+SELECT CASE WHEN g % 2 = 0 THEN '-9e131071'::number ELSE '9.2e131071'::number END,
+       CASE WHEN g % 2 = 0 THEN 0::number ELSE 1000::number END
+FROM generate_series(1, 2 * GREATEST(16, current_setting('block_size')::int / 40)) g;
+CREATE INDEX number_extreme_scale_idx ON number_extreme_scale USING gist (a, b);
+SELECT pg_relation_size('number_extreme_scale_idx') / current_setting('block_size')::int >= 3 AS ext_scale_split_ok;
+ ext_scale_split_ok 
+--------------------
+ t
+(1 row)
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+SELECT pg_temp.gist_probe_buffers('number_extreme_scale', '9.00000000005e131071'::number) = 1 AS ext_scale_pre_left_clean,
+       pg_temp.gist_probe_buffers('number_extreme_scale', '9.05e131071'::number) = 1 AS ext_scale_pre_right_clean;
+ ext_scale_pre_left_clean | ext_scale_pre_right_clean 
+--------------------------+---------------------------
+ t                        | t
+(1 row)
+
+INSERT INTO number_extreme_scale VALUES ('9.0000000001e131071'::number, 1000::number);
+SELECT pg_temp.gist_probe_buffers('number_extreme_scale', '9.00000000005e131071'::number) >= 2 AS ext_scale_prefer_small_ok,
+       pg_temp.gist_probe_buffers('number_extreme_scale', '9.05e131071'::number) = 1 AS ext_scale_right_clean_ok;
+ ext_scale_prefer_small_ok | ext_scale_right_clean_ok 
+---------------------------+--------------------------
+ t                         | t
 (1 row)
 
 -- EXCLUDE USING gist with special values
@@ -439,6 +650,12 @@ INSERT INTO number_excl VALUES ('NaN');
 ERROR:  conflicting key value violates exclusion constraint "number_excl_a_excl"
 DETAIL:  Key (a)=(NaN) conflicts with existing key (a)=(NaN).
 DROP TABLE number_excl;
+DROP TABLE number_extreme_scale;
+DROP TABLE number_extreme_hb;
+DROP TABLE number_extreme_fin;
+DROP TABLE number_point;
+DROP TABLE number_halfbound_huge;
+DROP TABLE number_halfbound_order;
 DROP TABLE number_halfbound;
 DROP TABLE number_pair;
 DROP TABLE number_special;

@@ -8,6 +8,7 @@
 
 #include "btree_gist.h"
 #include "btree_utils_var.h"
+#include "nodes/miscnodes.h"
 #include "utils/builtins.h"
 #include "utils/numeric.h"
 #include "utils/rel.h"
@@ -177,6 +178,25 @@ gbt_number_kind(Numeric num, Numeric zero)
 	return GBT_NUM_FINITE;
 }
 
+/*
+ * Truncate fractional digits and scale a finite Numeric by 0.0001 (10^-4),
+ * shifting its base-10000 weight down by one digit so subtracting opposing
+ * extremes near +/-1e131072 cannot overflow NUMERIC_WEIGHT_MAX.
+ */
+static Numeric
+gbt_number_scale_down(Numeric num, Numeric scale, Node *escontext)
+{
+	Numeric		trunc_num;
+	Numeric		scaled;
+
+	trunc_num = DatumGetNumeric(DirectFunctionCall2(numeric_trunc,
+													NumericGetDatum(num),
+													Int32GetDatum(0)));
+	scaled = numeric_mul_safe(trunc_num, scale, escontext);
+	pfree(trunc_num);
+	return scaled;
+}
+
 Datum
 gbt_number_penalty(PG_FUNCTION_ARGS)
 {
@@ -229,44 +249,128 @@ gbt_number_penalty(PG_FUNCTION_ARGS)
 		if (ok_lo_kind == GBT_NUM_FINITE && ok_hi_kind == GBT_NUM_FINITE &&
 			uk_lo_kind == GBT_NUM_FINITE && uk_hi_kind == GBT_NUM_FINITE)
 		{
-			Numeric		us;
-			Numeric		os;
-			Numeric		ds;
+			ErrorSaveContext escontext = {T_ErrorSaveContext};
+			Numeric		us = NULL;
+			Numeric		os = NULL;
+			Numeric		ds = NULL;
 
-			us = DatumGetNumeric(DirectFunctionCall2(numeric_sub,
-													 NumericGetDatum(uk_hi),
-													 NumericGetDatum(uk_lo)));
-			os = DatumGetNumeric(DirectFunctionCall2(numeric_sub,
-													 NumericGetDatum(ok_hi),
-													 NumericGetDatum(ok_lo)));
-			ds = DatumGetNumeric(DirectFunctionCall2(numeric_sub,
-													 NumericGetDatum(us),
-													 NumericGetDatum(os)));
+			us = numeric_sub_safe(uk_hi, uk_lo, (Node *) &escontext);
+			if (!escontext.error_occurred)
+				os = numeric_sub_safe(ok_hi, ok_lo, (Node *) &escontext);
+			if (!escontext.error_occurred)
+				ds = numeric_sub_safe(us, os, (Node *) &escontext);
 
-			if (DatumGetBool(DirectFunctionCall2(numeric_gt,
-												 NumericGetDatum(ds),
-												 NumericGetDatum(zero))))
+			if (escontext.error_occurred)
 			{
-				Numeric		ratio;
-				float8		rval;
+				/*
+				 * Span subtraction overflowed NUMERIC_WEIGHT_MAX (e.g.,
+				 * opposing extremes near +/-1e131072).  Because ds / us is
+				 * scale-invariant, retry with all four endpoints truncated
+				 * and scaled down by 1e-4 so small relative expansions keep
+				 * their true float4 penalty instead of saturating near 1.0f.
+				 */
+				Numeric		scale = int64_div_fast_to_numeric(1, 4);
+				Numeric		uk_hi_s = NULL;
+				Numeric		uk_lo_s = NULL;
+				Numeric		ok_hi_s = NULL;
+				Numeric		ok_lo_s = NULL;
 
-				ratio = DatumGetNumeric(DirectFunctionCall2(numeric_div,
-															NumericGetDatum(ds),
-															NumericGetDatum(us)));
-				rval = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
-														  NumericGetDatum(ratio)));
-				if (isnan(rval) || rval < 0.0)
-					rval = 0.0;
-				else if (rval > 1.0)
-					rval = 1.0;
+				if (us != NULL)
+				{
+					pfree(us);
+					us = NULL;
+				}
+				if (os != NULL)
+				{
+					pfree(os);
+					os = NULL;
+				}
+				if (ds != NULL)
+				{
+					pfree(ds);
+					ds = NULL;
+				}
 
-				*result = FLT_MIN + (float4) rval;
-				pfree(ratio);
+				escontext.error_occurred = false;
+				uk_hi_s = gbt_number_scale_down(uk_hi, scale, (Node *) &escontext);
+				if (!escontext.error_occurred)
+					uk_lo_s = gbt_number_scale_down(uk_lo, scale, (Node *) &escontext);
+				if (!escontext.error_occurred)
+					ok_hi_s = gbt_number_scale_down(ok_hi, scale, (Node *) &escontext);
+				if (!escontext.error_occurred)
+					ok_lo_s = gbt_number_scale_down(ok_lo, scale, (Node *) &escontext);
+				if (!escontext.error_occurred)
+					us = numeric_sub_safe(uk_hi_s, uk_lo_s, (Node *) &escontext);
+				if (!escontext.error_occurred)
+					os = numeric_sub_safe(ok_hi_s, ok_lo_s, (Node *) &escontext);
+				if (!escontext.error_occurred)
+					ds = numeric_sub_safe(us, os, (Node *) &escontext);
+
+				if (uk_hi_s != NULL)
+					pfree(uk_hi_s);
+				if (uk_lo_s != NULL)
+					pfree(uk_lo_s);
+				if (ok_hi_s != NULL)
+					pfree(ok_hi_s);
+				if (ok_lo_s != NULL)
+					pfree(ok_lo_s);
+				pfree(scale);
 			}
 
-			pfree(us);
-			pfree(os);
-			pfree(ds);
+			if (escontext.error_occurred)
+			{
+				*result = nextafterf(1.0f, 0.0f);
+			}
+			else if (DatumGetBool(DirectFunctionCall2(numeric_gt,
+													  NumericGetDatum(ds),
+													  NumericGetDatum(zero))))
+			{
+				Numeric		ratio;
+
+				ratio = numeric_div_safe(ds, us, (Node *) &escontext);
+				if (escontext.error_occurred)
+					*result = nextafterf(1.0f, 0.0f);
+				else
+				{
+					float8		rval;
+
+					rval = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
+															  NumericGetDatum(ratio)));
+					if (isnan(rval) || rval < 0.0)
+						rval = 0.0;
+					else if (rval > 1.0)
+						rval = 1.0;
+
+					/*
+					 * Keep finite expansion scores strictly below the
+					 * cross-category penalty of 1.0f, including degenerate
+					 * point expansions (os == 0, ds/us == 1.0) and extreme
+					 * finite expansions whose ratio rounds up to 1.0f in
+					 * float4.
+					 */
+					*result = FLT_MIN + (float4) rval;
+					if (*result >= 1.0f)
+						*result = nextafterf(1.0f, 0.0f);
+					pfree(ratio);
+				}
+			}
+			else
+			{
+				/*
+				 * A bound strictly expanded (lo_changed || hi_changed), but
+				 * truncation in the overflow fallback rounded ds to 0 (e.g.,
+				 * a fractional expansion on a ~1e131072 span); keep the score
+				 * strictly positive so it never ties containment.
+				 */
+				*result = FLT_MIN;
+			}
+
+			if (us != NULL)
+				pfree(us);
+			if (os != NULL)
+				pfree(os);
+			if (ds != NULL)
+				pfree(ds);
 		}
 		else if (uk_lo_kind != ok_lo_kind || uk_hi_kind != ok_hi_kind)
 		{
@@ -282,51 +386,118 @@ gbt_number_penalty(PG_FUNCTION_ARGS)
 			/*
 			 * One bound is fixed at a non-finite boundary (-Infinity,
 			 * +Infinity, or NaN) while the opposite finite bound expanded.
-			 * Use a bounded monotonic penalty delta / (1 + delta) in (0, 1)
-			 * so GiST prefers tighter half-bounded subtrees without NaN/Inf.
+			 * Compress the positive delta via log1p(delta) / (log1p(delta) +
+			 * 1) so scores stay strictly below the cross-category penalty
+			 * (1.0f) while retaining float4-distinguishable monotonic
+			 * ordering across wide delta magnitudes through the full numeric
+			 * range (falling back to numeric_ln when delta overflows float8,
+			 * and scaling down by 1e-4 if delta overflows
+			 * NUMERIC_WEIGHT_MAX). The final nextafterf guard is only a
+			 * defensive safety cap if an extreme value ever rounds up to 1.0f
+			 * in float4.
 			 */
+			ErrorSaveContext escontext = {T_ErrorSaveContext};
+			Numeric		hi_end = NULL;
+			Numeric		lo_end = NULL;
 			Numeric		delta = NULL;
+			float8		log_offset = 0.0;
 
 			if (hi_changed && uk_hi_kind == GBT_NUM_FINITE &&
 				ok_hi_kind == GBT_NUM_FINITE)
-				delta = DatumGetNumeric(DirectFunctionCall2(numeric_sub,
-															NumericGetDatum(uk_hi),
-															NumericGetDatum(ok_hi)));
+			{
+				hi_end = uk_hi;
+				lo_end = ok_hi;
+			}
 			else if (lo_changed && uk_lo_kind == GBT_NUM_FINITE &&
 					 ok_lo_kind == GBT_NUM_FINITE)
-				delta = DatumGetNumeric(DirectFunctionCall2(numeric_sub,
-															NumericGetDatum(ok_lo),
-															NumericGetDatum(uk_lo)));
-
-			if (delta != NULL &&
-				DatumGetBool(DirectFunctionCall2(numeric_gt,
-												 NumericGetDatum(delta),
-												 NumericGetDatum(zero))))
 			{
-				Numeric		one = int64_to_numeric(1);
-				Numeric		denom;
-				Numeric		ratio;
+				hi_end = ok_lo;
+				lo_end = uk_lo;
+			}
+
+			if (hi_end != NULL)
+			{
+				delta = numeric_sub_safe(hi_end, lo_end, (Node *) &escontext);
+				if (escontext.error_occurred)
+				{
+					/*
+					 * delta >= 1e131072 overflows NUMERIC_WEIGHT_MAX; scale
+					 * both endpoints by 1e-4 and add ln(10000) to preserve
+					 * exact logarithmic continuity across 1e131072.
+					 */
+					Numeric		scale = int64_div_fast_to_numeric(1, 4);
+					Numeric		hi_s = NULL;
+					Numeric		lo_s = NULL;
+
+					escontext.error_occurred = false;
+					hi_s = gbt_number_scale_down(hi_end, scale, (Node *) &escontext);
+					if (!escontext.error_occurred)
+						lo_s = gbt_number_scale_down(lo_end, scale, (Node *) &escontext);
+					if (!escontext.error_occurred)
+						delta = numeric_sub_safe(hi_s, lo_s, (Node *) &escontext);
+					if (!escontext.error_occurred)
+						log_offset = log(10000.0);
+
+					if (hi_s != NULL)
+						pfree(hi_s);
+					if (lo_s != NULL)
+						pfree(lo_s);
+					pfree(scale);
+				}
+			}
+
+			if (escontext.error_occurred)
+			{
+				*result = nextafterf(1.0f, 0.0f);
+			}
+			else if (delta != NULL &&
+					 DatumGetBool(DirectFunctionCall2(numeric_gt,
+													  NumericGetDatum(delta),
+													  NumericGetDatum(zero))))
+			{
+				float8		dval;
+				float8		log_d;
 				float8		rval;
 
-				denom = DatumGetNumeric(DirectFunctionCall2(numeric_add,
-															NumericGetDatum(delta),
-															NumericGetDatum(one)));
-				ratio = DatumGetNumeric(DirectFunctionCall2(numeric_div,
-															NumericGetDatum(delta),
-															NumericGetDatum(denom)));
-				rval = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
-														  NumericGetDatum(ratio)));
-				if (isnan(rval) || rval < 0.0)
+				dval = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
+														  NumericGetDatum(delta)));
+				if (isinf(dval) && dval > 0.0)
+				{
+					/*
+					 * delta > DBL_MAX (~1.8e308), so ln(1 + delta) agrees
+					 * with ln(trunc(delta, 0)) to full float8 precision while
+					 * avoiding unnecessary fractional-digit work in
+					 * numeric_ln().
+					 */
+					Numeric		delta_int;
+					Numeric		ln_num;
+
+					delta_int = DatumGetNumeric(DirectFunctionCall2(numeric_trunc,
+																	NumericGetDatum(delta),
+																	Int32GetDatum(0)));
+					ln_num = DatumGetNumeric(DirectFunctionCall1(numeric_ln,
+																 NumericGetDatum(delta_int)));
+					log_d = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
+															   NumericGetDatum(ln_num))) +
+						log_offset;
+					pfree(delta_int);
+					pfree(ln_num);
+				}
+				else if (isnan(dval) || dval < 0.0)
+					log_d = 0.0;
+				else
+					log_d = log1p(dval) + log_offset;
+
+				if (isnan(log_d) || log_d <= 0.0)
 					rval = 0.0;
-				else if (rval > 1.0)
+				else if (isinf(log_d))
 					rval = 1.0;
+				else
+					rval = log_d / (log_d + 1.0);
 
 				*result = FLT_MIN + (float4) rval;
 				if (*result >= 1.0f)
 					*result = nextafterf(1.0f, 0.0f);
-				pfree(one);
-				pfree(denom);
-				pfree(ratio);
 			}
 			else
 				*result = 1.0;
