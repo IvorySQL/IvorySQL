@@ -26,12 +26,13 @@
  *
  * Per-group moments are accumulated relative to each group's first finite
  * observation using power-of-2 scaled Welford/Chan updates.  Exact NUMBER,
- * numeric, and int8 inputs keep exact Numeric group origins and offset sums
- * so 53+ bit differences are never lost to early float8 coercion and mean
- * differences are formed over a common denominator before scaling, while
- * BINARY_DOUBLE/float8 inputs maintain exact two-band scaled Shewchuk
- * expansions for group sums so catastrophic cancellation and subnormal mean
- * midpoints are preserved in both serial and parallel execution.
+ * numeric, and int8 inputs keep exact Numeric group origins and two-limb
+ * radix-10^65536 exact group sums so 53+ bit differences, extreme-range
+ * cancellation, and wide sums/differences beyond 10^131072 never overflow or
+ * lose precision before scaling, while BINARY_DOUBLE/float8 inputs maintain
+ * exact two-band scaled Shewchuk expansions for group sums so catastrophic
+ * cancellation and subnormal mean midpoints are preserved in both serial and
+ * parallel execution.
  *
  * Portions Copyright (c) 2023-2026, IvorySQL Global Development Team
  *
@@ -105,6 +106,14 @@ typedef struct AnovaStackExp
 }			AnovaStackExp;
 
 /*
+ * Split radix 10^65536 (= 10000^16384, an exact single base-10000 digit) used
+ * for exact two-limb Numeric sums and differences.  Any finite Numeric has
+ * |x| < 10^131072, so splitting at 10^65536 leaves >65,000 decimal digits of
+ * headroom in both limbs for int64 counts and common-denominator numerators.
+ */
+#define ANOVA_WIDE_EXP10 65536
+
+/*
  * Per-group origin-relative power-of-2 scaled Welford moments plus exact
  * group-sum accumulators.
  *
@@ -113,7 +122,8 @@ typedef struct AnovaStackExp
  *   actual_M2   = m2 * 2^(2 * scale_exp)
  *
  * In numeric mode (is_numeric_mode == true):
- *   actual_mean = origin_num + (sum_off_num / n)
+ *   exact_sum   = sum_num_hi * 10^65536 + sum_num_lo
+ *   actual_mean = exact_sum / n
  *   actual_M2   = m2 * 2^(2 * scale_exp)
  */
 typedef struct AnovaGroupMoments
@@ -121,7 +131,8 @@ typedef struct AnovaGroupMoments
 	int64		n;
 	double		origin;
 	Numeric		origin_num;
-	Numeric		sum_off_num;
+	Numeric		sum_num_hi;
+	Numeric		sum_num_lo;
 	AnovaExpansion sum_hi;
 	AnovaExpansion sum_lo;
 	int32		scale_exp;
@@ -254,12 +265,14 @@ anova_float8_diff_to_scaled(double a, double b,
 }
 
 /*
- * Convert a finite Numeric to power-of-2 normalized form:
- *   num ~= (*mant_out) * 2^(*exp2_out), with |*mant_out| in [0.5, 1.0).
+ * Convert a finite Numeric scaled by 10^extra_e10 to power-of-2 normalized
+ * form:
+ *   num * 10^extra_e10 ~= (*mant_out) * 2^(*exp2_out), |*mant_out| in [0.5, 1.0).
  * Returns false iff num is exact zero.
  */
 static bool
-anova_numeric_to_scaled(Numeric num, double *mant_out, int32 *exp2_out)
+anova_numeric_to_scaled_pow10(Numeric num, int64 extra_e10,
+							  double *mant_out, int32 *exp2_out)
 {
 	double		d;
 	char	   *sci;
@@ -276,20 +289,24 @@ anova_numeric_to_scaled(Numeric num, double *mant_out, int32 *exp2_out)
 	int			adj;
 
 	/* Fast path for normal-range finite doubles */
-	d = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
-										   NumericGetDatum(num)));
-	if (d != 0.0 && isfinite(d) && fabs(d) >= DBL_MIN)
+	if (extra_e10 == 0)
 	{
-		int			e;
+		d = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
+											   NumericGetDatum(num)));
+		if (d != 0.0 && isfinite(d) && fabs(d) >= DBL_MIN)
+		{
+			int			e;
 
-		*mant_out = frexp(d, &e);
-		*exp2_out = (int32) e;
-		return true;
+			*mant_out = frexp(d, &e);
+			*exp2_out = (int32) e;
+			return true;
+		}
 	}
 
 	/*
-	 * Slow path: exact zero, subnormal, underflow (< DBL_MIN), or overflow (>
-	 * DBL_MAX).  Format in scientific notation with 20 fractional digits.
+	 * Slow path: exact zero, subnormal, underflow (< DBL_MIN), overflow (>
+	 * DBL_MAX), or non-zero extra_e10.  Format in scientific notation with 20
+	 * fractional digits.
 	 */
 	sci = numeric_out_sci(num, 20);
 	ep = strchr(sci, 'e');
@@ -303,7 +320,7 @@ anova_numeric_to_scaled(Numeric num, double *mant_out, int32 *exp2_out)
 
 	*ep = '\0';
 	m10 = strtod(sci, NULL);
-	e10 = (int64) strtoll(ep + 1, NULL, 10);
+	e10 = (int64) strtoll(ep + 1, NULL, 10) + extra_e10;
 	pfree(sci);
 
 	if (m10 == 0.0)
@@ -331,6 +348,12 @@ anova_numeric_to_scaled(Numeric num, double *mant_out, int32 *exp2_out)
 	*mant_out = frexp(val2, &adj);
 	*exp2_out = (int32) (k2 + (int64) adj);
 	return true;
+}
+
+static inline bool
+anova_numeric_to_scaled(Numeric num, double *mant_out, int32 *exp2_out)
+{
+	return anova_numeric_to_scaled_pow10(num, 0, mant_out, exp2_out);
 }
 
 /*
@@ -743,66 +766,564 @@ anova_float8_mean_diff_to_scaled(const AnovaGroupMoments * mi,
 	return true;
 }
 
-/*
- * Combine up to 4 power-of-2 scaled terms into a single normalized (mant,
- * exp2) value.  Returns false iff the combined sum is zero.
+/* -------------------------------------------------------------------------
+ * Range-safe exact two-limb Numeric arithmetic (radix 10^65536)
+ * -------------------------------------------------------------------------
  */
-static bool
-anova_combine_scaled_terms(int nterms,
-						   const double *mants,
-						   const int32 *exps,
-						   const bool *nz,
-						   double *mant_out,
-						   int32 *exp2_out)
-{
-	int32		max_exp = 0;
-	bool		have_nz = false;
-	double		acc = 0.0;
-	int			i;
-	int			e_acc;
 
-	for (i = 0; i < nterms; i++)
+static Numeric
+anova_numeric_zero(void)
+{
+	static Numeric zero_num = NULL;
+
+	if (zero_num == NULL)
 	{
-		if (nz[i] && (!have_nz || exps[i] > max_exp))
+		Numeric		tmp = int64_to_numeric(0);
+		MemoryContext oldcxt = MemoryContextSwitchTo(TopMemoryContext);
+
+		zero_num = DatumGetNumericCopy(NumericGetDatum(tmp));
+		MemoryContextSwitchTo(oldcxt);
+		pfree(tmp);
+	}
+	return zero_num;
+}
+
+static Numeric
+anova_widenum_base(void)
+{
+	static Numeric base_num = NULL;
+
+	if (base_num == NULL)
+	{
+		Numeric		tmp = DatumGetNumeric(DirectFunctionCall3(numeric_in,
+															  CStringGetDatum("1e65536"),
+															  ObjectIdGetDatum(InvalidOid),
+															  Int32GetDatum(-1)));
+		MemoryContext oldcxt = MemoryContextSwitchTo(TopMemoryContext);
+
+		base_num = DatumGetNumericCopy(NumericGetDatum(tmp));
+		MemoryContextSwitchTo(oldcxt);
+		pfree(tmp);
+	}
+	return base_num;
+}
+
+static inline bool
+anova_numeric_is_zero(Numeric num)
+{
+	if (num == NULL)
+		return true;
+	return DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+											 NumericGetDatum(num),
+											 NumericGetDatum(anova_numeric_zero()))) == 0;
+}
+
+static int64
+anova_gcd_int64(int64 a, int64 b)
+{
+	Assert(a > 0 && b > 0);
+	while (b != 0)
+	{
+		int64		r = a % b;
+
+		a = b;
+		b = r;
+	}
+	return a;
+}
+
+/*
+ * Split any finite Numeric x into exact (*hi_out) * 10^65536 + (*lo_out)
+ * with |*lo_out| < 10^65536, representing zero limbs as NULL.  Allocates
+ * non-NULL outputs in CurrentMemoryContext.
+ */
+static void
+anova_widenum_split(Numeric x, Numeric *hi_out, Numeric *lo_out)
+{
+	double		d;
+	Numeric		q;
+	Numeric		hi_part;
+	Numeric		r;
+
+	if (anova_numeric_is_zero(x))
+	{
+		*hi_out = NULL;
+		*lo_out = NULL;
+		return;
+	}
+
+	/* Fast path: values within binary64 range are strictly below 10^65536 */
+	d = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
+										   NumericGetDatum(x)));
+	if (isfinite(d))
+	{
+		*hi_out = NULL;
+		*lo_out = DatumGetNumericCopy(NumericGetDatum(x));
+		return;
+	}
+
+	q = DatumGetNumeric(DirectFunctionCall2(numeric_div_trunc,
+											NumericGetDatum(x),
+											NumericGetDatum(anova_widenum_base())));
+	if (anova_numeric_is_zero(q))
+	{
+		pfree(q);
+		*hi_out = NULL;
+		*lo_out = DatumGetNumericCopy(NumericGetDatum(x));
+		return;
+	}
+
+	/*
+	 * numeric_trunc(x, -65536) equals q * 10^65536 exactly with the same sign
+	 * as x and magnitude <= |x|, so x - hi_part never overflows and retains
+	 * all lower integer and fractional digits up to dscale = 16383.
+	 */
+	hi_part = DatumGetNumeric(DirectFunctionCall2(numeric_trunc,
+												  NumericGetDatum(x),
+												  Int32GetDatum(-ANOVA_WIDE_EXP10)));
+	r = numeric_sub_safe(x, hi_part, NULL);
+	pfree(hi_part);
+
+	*hi_out = q;
+	if (anova_numeric_is_zero(r))
+	{
+		pfree(r);
+		*lo_out = NULL;
+	}
+	else
+	{
+		*lo_out = r;
+	}
+}
+
+/*
+ * Add a bounded non-overflowing Numeric term into *acc_p (allocated in cxt),
+ * collapsing exact zero sums to NULL.
+ */
+static void
+anova_widenum_add_limb(Numeric *acc_p, Numeric term, MemoryContext cxt)
+{
+	MemoryContext oldcxt;
+	Numeric		new_val;
+
+	if (anova_numeric_is_zero(term))
+		return;
+
+	oldcxt = MemoryContextSwitchTo(cxt);
+	if (*acc_p == NULL)
+	{
+		*acc_p = DatumGetNumericCopy(NumericGetDatum(term));
+	}
+	else
+	{
+		new_val = numeric_add_safe(*acc_p, term, NULL);
+		pfree(*acc_p);
+		if (anova_numeric_is_zero(new_val))
 		{
-			max_exp = exps[i];
-			have_nz = true;
+			pfree(new_val);
+			*acc_p = NULL;
+		}
+		else
+		{
+			*acc_p = new_val;
 		}
 	}
-	if (!have_nz)
+	MemoryContextSwitchTo(oldcxt);
+}
+
+/*
+ * Ensure |*lo_p| < 10^65536 by carrying any quotient into *hi_p.
+ */
+static void
+anova_widenum_normalize(Numeric *hi_p, Numeric *lo_p, MemoryContext cxt)
+{
+	double		d;
+	Numeric		carry = NULL;
+	Numeric		rem = NULL;
+	MemoryContext oldcxt;
+
+	if (*lo_p == NULL)
+		return;
+
+	d = DatumGetFloat8(DirectFunctionCall1(numeric_float8_no_overflow,
+										   NumericGetDatum(*lo_p)));
+	if (isfinite(d))
+		return;
+
+	anova_widenum_split(*lo_p, &carry, &rem);
+	if (carry == NULL)
 	{
-		*mant_out = 0.0;
-		*exp2_out = 0;
-		return false;
+		if (rem != NULL)
+			pfree(rem);
+		return;
 	}
 
-	for (i = 0; i < nterms; i++)
+	oldcxt = MemoryContextSwitchTo(cxt);
+	pfree(*lo_p);
+	*lo_p = (rem != NULL) ? DatumGetNumericCopy(NumericGetDatum(rem)) : NULL;
+	MemoryContextSwitchTo(oldcxt);
+
+	anova_widenum_add_limb(hi_p, carry, cxt);
+
+	pfree(carry);
+	if (rem != NULL)
+		pfree(rem);
+}
+
+/*
+ * Add a finite Numeric observation x into exact two-limb accumulator
+ * (*hi_p * 10^65536 + *lo_p) owned by cxt.  Normal-range sums remain on the
+ * single-limb fast path with zero splitting overhead.
+ */
+static void
+anova_widenum_add_numeric(Numeric *hi_p, Numeric *lo_p, Numeric x,
+						  MemoryContext cxt)
+{
+	Numeric		x_hi = NULL;
+	Numeric		x_lo = NULL;
+
+	if (anova_numeric_is_zero(x))
+		return;
+
+	if (*hi_p == NULL)
 	{
-		if (nz[i])
-			acc += anova_ldexp_down(mants[i], (int64) max_exp - (int64) exps[i]);
-	}
-	if (acc == 0.0)
-	{
-		*mant_out = 0.0;
-		*exp2_out = 0;
-		return false;
+		if (*lo_p == NULL)
+		{
+			MemoryContext oldcxt = MemoryContextSwitchTo(cxt);
+
+			*lo_p = DatumGetNumericCopy(NumericGetDatum(x));
+			MemoryContextSwitchTo(oldcxt);
+			return;
+		}
+		else
+		{
+			ErrorSaveContext escontext = {T_ErrorSaveContext};
+			Numeric		tmp = numeric_add_safe(*lo_p, x, (Node *) &escontext);
+
+			if (!escontext.error_occurred)
+			{
+				MemoryContext oldcxt = MemoryContextSwitchTo(cxt);
+
+				pfree(*lo_p);
+				if (anova_numeric_is_zero(tmp))
+					*lo_p = NULL;
+				else
+					*lo_p = DatumGetNumericCopy(NumericGetDatum(tmp));
+				MemoryContextSwitchTo(oldcxt);
+				pfree(tmp);
+				return;
+			}
+		}
+
+		/*
+		 * Single-limb sum overflowed 10^131072: promote *lo_p into normalized
+		 * two-limb form (|*lo_p| < 10^65536) before adding the split x.
+		 */
+		anova_widenum_normalize(hi_p, lo_p, cxt);
 	}
 
-	*mant_out = frexp(acc, &e_acc);
-	*exp2_out = max_exp + (int32) e_acc;
-	return true;
+	anova_widenum_split(x, &x_hi, &x_lo);
+	if (x_hi != NULL)
+	{
+		anova_widenum_add_limb(hi_p, x_hi, cxt);
+		pfree(x_hi);
+	}
+	if (x_lo != NULL)
+	{
+		anova_widenum_add_limb(lo_p, x_lo, cxt);
+		pfree(x_lo);
+	}
+}
+
+/*
+ * Copy (hi, lo) into newly allocated normalized limbs in CurrentMemoryContext
+ * with |*lo_out| < 10^65536 and zero limbs represented as NULL.
+ */
+static void
+anova_widenum_copy_normalized(Numeric hi, Numeric lo,
+							  Numeric *hi_out, Numeric *lo_out)
+{
+	Numeric		carry = NULL;
+	Numeric		l_norm = NULL;
+	Numeric		h_norm = NULL;
+
+	if (lo != NULL)
+		anova_widenum_split(lo, &carry, &l_norm);
+
+	if (hi != NULL && carry != NULL)
+	{
+		h_norm = numeric_add_safe(hi, carry, NULL);
+		if (anova_numeric_is_zero(h_norm))
+		{
+			pfree(h_norm);
+			h_norm = NULL;
+		}
+	}
+	else if (hi != NULL && !anova_numeric_is_zero(hi))
+	{
+		h_norm = DatumGetNumericCopy(NumericGetDatum(hi));
+	}
+	else if (carry != NULL)
+	{
+		h_norm = DatumGetNumericCopy(NumericGetDatum(carry));
+	}
+
+	if (carry != NULL)
+		pfree(carry);
+
+	*hi_out = h_norm;
+	*lo_out = l_norm;
+}
+
+/*
+ * Merge two-limb accumulator (src_hi, src_lo) into (*dst_hi, *dst_lo) owned
+ * by cxt without overflowing Numeric.
+ */
+static void
+anova_widenum_add_widenum(Numeric *dst_hi, Numeric *dst_lo,
+						  Numeric src_hi, Numeric src_lo,
+						  MemoryContext cxt)
+{
+	Numeric		s_hi = NULL;
+	Numeric		s_lo = NULL;
+
+	if (src_hi == NULL && src_lo == NULL)
+		return;
+
+	if (*dst_hi == NULL && src_hi == NULL)
+	{
+		anova_widenum_add_numeric(dst_hi, dst_lo, src_lo, cxt);
+		return;
+	}
+
+	anova_widenum_normalize(dst_hi, dst_lo, cxt);
+	anova_widenum_copy_normalized(src_hi, src_lo, &s_hi, &s_lo);
+
+	if (s_hi != NULL)
+	{
+		anova_widenum_add_limb(dst_hi, s_hi, cxt);
+		pfree(s_hi);
+	}
+	if (s_lo != NULL)
+	{
+		anova_widenum_add_limb(dst_lo, s_lo, cxt);
+		pfree(s_lo);
+	}
+
+	anova_widenum_normalize(dst_hi, dst_lo, cxt);
+}
+
+/*
+ * Convert an exact two-limb value (hi * 10^65536 + lo) to normalized power-of-2
+ * form (mant, exp2) while preserving exact cross-boundary cancellation when
+ * the combined value fits in Numeric.  Returns false iff the value is zero.
+ */
+static bool
+anova_widenum_to_scaled(Numeric hi, Numeric lo,
+						double *mant_out, int32 *exp2_out)
+{
+	Numeric		carry = NULL;
+	Numeric		l_norm = NULL;
+	Numeric		h_norm = NULL;
+	ErrorSaveContext escontext = {T_ErrorSaveContext};
+	Numeric		scaled_h = NULL;
+	Numeric		combined = NULL;
+	bool		nz;
+
+	if (hi == NULL)
+	{
+		if (lo == NULL)
+		{
+			*mant_out = 0.0;
+			*exp2_out = 0;
+			return false;
+		}
+		return anova_numeric_to_scaled(lo, mant_out, exp2_out);
+	}
+
+	/* Normalize so |l_norm| < 10^65536 and h_norm is an exact integer */
+	if (lo != NULL)
+		anova_widenum_split(lo, &carry, &l_norm);
+
+	if (carry != NULL)
+	{
+		h_norm = numeric_add_safe(hi, carry, NULL);
+		pfree(carry);
+	}
+	else
+	{
+		h_norm = DatumGetNumericCopy(NumericGetDatum(hi));
+	}
+
+	if (anova_numeric_is_zero(h_norm))
+	{
+		pfree(h_norm);
+		if (l_norm == NULL)
+		{
+			*mant_out = 0.0;
+			*exp2_out = 0;
+			return false;
+		}
+		nz = anova_numeric_to_scaled(l_norm, mant_out, exp2_out);
+		pfree(l_norm);
+		return nz;
+	}
+
+	/*
+	 * Try forming the exact single Numeric h_norm * 10^65536 + l_norm so any
+	 * cross-boundary cancellation (e.g. +1 * 10^65536 - (10^65536 - 1) = 1)
+	 * is preserved to full precision.
+	 */
+	scaled_h = numeric_mul_safe(h_norm, anova_widenum_base(),
+								(Node *) &escontext);
+	if (!escontext.error_occurred)
+	{
+		if (l_norm != NULL)
+		{
+			combined = numeric_add_safe(scaled_h, l_norm, (Node *) &escontext);
+			pfree(scaled_h);
+		}
+		else
+		{
+			combined = scaled_h;
+		}
+
+		if (!escontext.error_occurred)
+		{
+			nz = anova_numeric_to_scaled(combined, mant_out, exp2_out);
+			pfree(combined);
+			pfree(h_norm);
+			if (l_norm != NULL)
+				pfree(l_norm);
+			return nz;
+		}
+	}
+
+	/*
+	 * The product or the sum overflowed.  The low limb is smaller than
+	 * 10^65536, so it cannot affect the leading 53 bits at this magnitude.
+	 * Scale the high limb directly.
+	 */
+	nz = anova_numeric_to_scaled_pow10(h_norm, ANOVA_WIDE_EXP10,
+									   mant_out, exp2_out);
+	pfree(h_norm);
+	if (l_norm != NULL)
+		pfree(l_norm);
+	return nz;
+}
+
+/*
+ * Compute the difference (a - b) of two finite Numeric values in normalized
+ * (mant, exp2) form without overflowing Numeric when a and b have opposite
+ * signs and magnitudes near 10^131071.  Returns false iff a == b.
+ */
+static bool
+anova_numeric_diff_to_scaled(Numeric a, Numeric b,
+							 double *mant_out, int32 *exp2_out)
+{
+	ErrorSaveContext escontext = {T_ErrorSaveContext};
+	Numeric		diff;
+	Numeric		a_hi = NULL;
+	Numeric		a_lo = NULL;
+	Numeric		b_hi = NULL;
+	Numeric		b_lo = NULL;
+	Numeric		d_hi = NULL;
+	Numeric		d_lo = NULL;
+	bool		nz;
+
+	diff = numeric_sub_safe(a, b, (Node *) &escontext);
+	if (!escontext.error_occurred)
+	{
+		nz = anova_numeric_to_scaled(diff, mant_out, exp2_out);
+		pfree(diff);
+		return nz;
+	}
+
+	anova_widenum_split(a, &a_hi, &a_lo);
+	anova_widenum_split(b, &b_hi, &b_lo);
+
+	if (a_hi != NULL && b_hi != NULL)
+		d_hi = numeric_sub_safe(a_hi, b_hi, NULL);
+	else if (a_hi != NULL)
+		d_hi = DatumGetNumericCopy(NumericGetDatum(a_hi));
+	else if (b_hi != NULL)
+		d_hi = numeric_sub_safe(anova_numeric_zero(), b_hi, NULL);
+
+	if (a_lo != NULL && b_lo != NULL)
+		d_lo = numeric_sub_safe(a_lo, b_lo, NULL);
+	else if (a_lo != NULL)
+		d_lo = DatumGetNumericCopy(NumericGetDatum(a_lo));
+	else if (b_lo != NULL)
+		d_lo = numeric_sub_safe(anova_numeric_zero(), b_lo, NULL);
+
+	nz = anova_widenum_to_scaled(d_hi, d_lo, mant_out, exp2_out);
+
+	if (d_hi != NULL)
+		pfree(d_hi);
+	if (d_lo != NULL)
+		pfree(d_lo);
+	if (a_hi != NULL)
+		pfree(a_hi);
+	if (a_lo != NULL)
+		pfree(a_lo);
+	if (b_hi != NULL)
+		pfree(b_hi);
+	if (b_lo != NULL)
+		pfree(b_lo);
+
+	return nz;
+}
+
+/*
+ * Helper for exact bounded limb linear combination: fa * a - fb * b.
+ * Returns NULL when exact zero.
+ */
+static Numeric
+anova_widenum_lincomb(Numeric fa, Numeric a, Numeric fb, Numeric b)
+{
+	Numeric		pa = NULL;
+	Numeric		pb = NULL;
+	Numeric		res = NULL;
+
+	if (a != NULL)
+		pa = numeric_mul_safe(fa, a, NULL);
+	if (b != NULL)
+		pb = numeric_mul_safe(fb, b, NULL);
+
+	if (pa != NULL && pb != NULL)
+	{
+		res = numeric_sub_safe(pa, pb, NULL);
+		pfree(pa);
+		pfree(pb);
+	}
+	else if (pa != NULL)
+	{
+		res = pa;
+	}
+	else if (pb != NULL)
+	{
+		res = numeric_sub_safe(anova_numeric_zero(), pb, NULL);
+		pfree(pb);
+	}
+
+	if (res != NULL && anova_numeric_is_zero(res))
+	{
+		pfree(res);
+		return NULL;
+	}
+	return res;
 }
 
 /*
  * Compute the exact centered mean difference (mu_i - mu_0) in Numeric mode:
- *   mu_i - mu_0 = [n0 * (ni * (origin_i - origin_0) + sum_off_i)
- *                  - ni * sum_off_0] / (ni * n0)
+ *   mu_i - mu_0 = (n0' * S_i - ni' * S_0) / (ni' * n0)
+ * where g = gcd(ni, n0), ni' = ni / g, n0' = n0 / g, and each group's exact
+ * sum S = sum_num_hi * 10^65536 + sum_num_lo.
  *
- * Forming the exact Numeric numerator over a common denominator avoids
- * per-group numeric_div_safe scale rounding (e.g. when sum_off_num has >16
- * integer digits).  If an extreme Numeric near 10^131071 overflows exact
- * intermediate multiplication/subtraction, falls back to scaled power-of-2
- * combination of the individual components.
+ * Uses single-limb exact Numeric arithmetic on the common fast path and
+ * overflow-free two-limb radix-10^65536 exact arithmetic when group sums or
+ * common-denominator products exceed 10^131072, so extreme-magnitude equal
+ * and unequal-count group differences are never lost to early float8 scaling.
  */
 static bool
 anova_numeric_mean_diff_to_scaled(const AnovaGroupMoments * mi,
@@ -810,163 +1331,147 @@ anova_numeric_mean_diff_to_scaled(const AnovaGroupMoments * mi,
 								  double *mant_out,
 								  int32 *exp2_out)
 {
-	ErrorSaveContext escontext = {T_ErrorSaveContext};
-	Numeric		d_orig = NULL;
-	Numeric		num = NULL;
-	bool		have_d_orig = false;
-	double		m_num;
-	int32		e_num;
+	int64		g = anova_gcd_int64(mi->n, m0->n);
+	int64		ni_r = mi->n / g;
+	int64		n0_r = m0->n / g;
+	double		m_num = 0.0;
+	int32		e_num = 0;
+	bool		nz = false;
+	bool		have_num = false;
 
-	d_orig = numeric_sub_safe(mi->origin_num, m0->origin_num,
-							  (Node *) &escontext);
-	if (!escontext.error_occurred)
-		have_d_orig = true;
-
-	/* Fast path: zero offset sums on both groups -> mu_i - mu_0 = d_orig */
-	if (have_d_orig && mi->sum_off_num == NULL && m0->sum_off_num == NULL)
+	/* Fast path when both group sums fit in single limbs */
+	if (mi->sum_num_hi == NULL && m0->sum_num_hi == NULL)
 	{
-		bool		nz = anova_numeric_to_scaled(d_orig, mant_out, exp2_out);
+		ErrorSaveContext escontext = {T_ErrorSaveContext};
+		Numeric		num = NULL;
 
-		pfree(d_orig);
-		return nz;
-	}
-
-	if (have_d_orig)
-	{
-		Numeric		ni_num = int64_to_numeric(mi->n);
-		Numeric		n0_num = int64_to_numeric(m0->n);
-		Numeric		term_i = NULL;
-		Numeric		lhs = NULL;
-		Numeric		rhs = NULL;
-
-		term_i = numeric_mul_safe(ni_num, d_orig, (Node *) &escontext);
-		if (!escontext.error_occurred && mi->sum_off_num != NULL)
-		{
-			Numeric		tmp = numeric_add_safe(term_i, mi->sum_off_num,
-											   (Node *) &escontext);
-
-			pfree(term_i);
-			term_i = tmp;
-		}
-		if (!escontext.error_occurred)
-			lhs = numeric_mul_safe(n0_num, term_i, (Node *) &escontext);
-		if (!escontext.error_occurred)
-		{
-			if (m0->sum_off_num != NULL)
-			{
-				rhs = numeric_mul_safe(ni_num, m0->sum_off_num,
-									   (Node *) &escontext);
-				if (!escontext.error_occurred)
-					num = numeric_sub_safe(lhs, rhs, (Node *) &escontext);
-			}
-			else
-			{
-				num = lhs;
-				lhs = NULL;
-			}
-		}
-
-		if (rhs != NULL)
-			pfree(rhs);
-		if (lhs != NULL)
-			pfree(lhs);
-		if (term_i != NULL)
-			pfree(term_i);
-		pfree(ni_num);
-		pfree(n0_num);
-	}
-
-	if (!escontext.error_occurred && num != NULL)
-	{
-		bool		nz = anova_numeric_to_scaled(num, &m_num, &e_num);
-
-		pfree(num);
-		if (d_orig != NULL)
-			pfree(d_orig);
-
-		if (!nz)
+		if (mi->sum_num_lo == NULL && m0->sum_num_lo == NULL)
 		{
 			*mant_out = 0.0;
 			*exp2_out = 0;
 			return false;
 		}
+
+		if (ni_r == 1 && n0_r == 1)
+		{
+			if (mi->sum_num_lo != NULL && m0->sum_num_lo != NULL)
+				num = numeric_sub_safe(mi->sum_num_lo, m0->sum_num_lo,
+									   (Node *) &escontext);
+			else if (mi->sum_num_lo != NULL)
+				num = DatumGetNumericCopy(NumericGetDatum(mi->sum_num_lo));
+			else
+				num = numeric_sub_safe(anova_numeric_zero(), m0->sum_num_lo,
+									   (Node *) &escontext);
+		}
 		else
 		{
-			int			e_ni;
-			int			e_n0;
-			int			e_q;
-			double		m_ni = frexp((double) mi->n, &e_ni);
-			double		m_n0 = frexp((double) m0->n, &e_n0);
-			double		q_val = m_num / (m_ni * m_n0);
+			Numeric		ni_r_num = int64_to_numeric(ni_r);
+			Numeric		n0_r_num = int64_to_numeric(n0_r);
+			Numeric		lhs = NULL;
+			Numeric		rhs = NULL;
 
-			*mant_out = frexp(q_val, &e_q);
-			*exp2_out = e_num - (int32) e_ni - (int32) e_n0 + (int32) e_q;
-			return true;
+			if (mi->sum_num_lo != NULL)
+				lhs = numeric_mul_safe(n0_r_num, mi->sum_num_lo,
+									   (Node *) &escontext);
+			if (!escontext.error_occurred && m0->sum_num_lo != NULL)
+				rhs = numeric_mul_safe(ni_r_num, m0->sum_num_lo,
+									   (Node *) &escontext);
+			if (!escontext.error_occurred)
+			{
+				if (lhs != NULL && rhs != NULL)
+					num = numeric_sub_safe(lhs, rhs, (Node *) &escontext);
+				else if (lhs != NULL)
+				{
+					num = lhs;
+					lhs = NULL;
+				}
+				else if (rhs != NULL)
+					num = numeric_sub_safe(anova_numeric_zero(), rhs,
+										   (Node *) &escontext);
+			}
+
+			if (lhs != NULL)
+				pfree(lhs);
+			if (rhs != NULL)
+				pfree(rhs);
+			pfree(ni_r_num);
+			pfree(n0_r_num);
+		}
+
+		if (!escontext.error_occurred)
+		{
+			if (num != NULL)
+			{
+				nz = anova_numeric_to_scaled(num, &m_num, &e_num);
+				pfree(num);
+			}
+			have_num = true;
+		}
+		else if (num != NULL)
+		{
+			pfree(num);
 		}
 	}
 
-	/* Extreme-range overflow fallback (> 10^131072) */
+	/*
+	 * Overflow-free two-limb exact path: normalize each group sum into |lo| <
+	 * 10^65536 so n0' * hi, ni' * hi, n0' * lo, and ni' * lo are all strictly
+	 * bounded below 10^65600 << 10^131072.
+	 */
+	if (!have_num)
 	{
-		double		tm[4] = {0.0, 0.0, 0.0, 0.0};
-		int32		te[4] = {0, 0, 0, 0};
-		bool		tnz[4] = {false, false, false, false};
-		int			nt = 0;
+		Numeric		ni_r_num = int64_to_numeric(ni_r);
+		Numeric		n0_r_num = int64_to_numeric(n0_r);
+		Numeric		si_hi = NULL;
+		Numeric		si_lo = NULL;
+		Numeric		s0_hi = NULL;
+		Numeric		s0_lo = NULL;
+		Numeric		num_hi;
+		Numeric		num_lo;
 
-		if (have_d_orig)
-		{
-			tnz[nt] = anova_numeric_to_scaled(d_orig, &tm[nt], &te[nt]);
-			nt++;
-		}
-		else
-		{
-			tnz[nt] = anova_numeric_to_scaled(mi->origin_num, &tm[nt], &te[nt]);
-			nt++;
-			tnz[nt] = anova_numeric_to_scaled(m0->origin_num, &tm[nt], &te[nt]);
-			if (tnz[nt])
-				tm[nt] = -tm[nt];
-			nt++;
-		}
+		anova_widenum_copy_normalized(mi->sum_num_hi, mi->sum_num_lo,
+									  &si_hi, &si_lo);
+		anova_widenum_copy_normalized(m0->sum_num_hi, m0->sum_num_lo,
+									  &s0_hi, &s0_lo);
 
-		if (mi->sum_off_num != NULL)
-		{
-			double		ms;
-			int32		es;
+		num_hi = anova_widenum_lincomb(n0_r_num, si_hi, ni_r_num, s0_hi);
+		num_lo = anova_widenum_lincomb(n0_r_num, si_lo, ni_r_num, s0_lo);
+		nz = anova_widenum_to_scaled(num_hi, num_lo, &m_num, &e_num);
 
-			if (anova_numeric_to_scaled(mi->sum_off_num, &ms, &es))
-			{
-				int			e_ni;
-				int			e_q;
-				double		m_ni = frexp((double) mi->n, &e_ni);
+		if (num_hi != NULL)
+			pfree(num_hi);
+		if (num_lo != NULL)
+			pfree(num_lo);
+		if (si_hi != NULL)
+			pfree(si_hi);
+		if (si_lo != NULL)
+			pfree(si_lo);
+		if (s0_hi != NULL)
+			pfree(s0_hi);
+		if (s0_lo != NULL)
+			pfree(s0_lo);
+		pfree(ni_r_num);
+		pfree(n0_r_num);
+	}
 
-				tm[nt] = frexp(ms / m_ni, &e_q);
-				te[nt] = es - (int32) e_ni + (int32) e_q;
-				tnz[nt] = true;
-			}
-			nt++;
-		}
+	if (!nz)
+	{
+		*mant_out = 0.0;
+		*exp2_out = 0;
+		return false;
+	}
+	else
+	{
+		int			e_nir;
+		int			e_n0;
+		int			e_q;
+		double		m_nir = frexp((double) ni_r, &e_nir);
+		double		m_n0 = frexp((double) m0->n, &e_n0);
+		double		q_val = m_num / (m_nir * m_n0);
 
-		if (m0->sum_off_num != NULL)
-		{
-			double		ms;
-			int32		es;
-
-			if (anova_numeric_to_scaled(m0->sum_off_num, &ms, &es))
-			{
-				int			e_n0;
-				int			e_q;
-				double		m_n0 = frexp((double) m0->n, &e_n0);
-
-				tm[nt] = -frexp(ms / m_n0, &e_q);
-				te[nt] = es - (int32) e_n0 + (int32) e_q;
-				tnz[nt] = true;
-			}
-			nt++;
-		}
-
-		if (d_orig != NULL)
-			pfree(d_orig);
-
-		return anova_combine_scaled_terms(nt, tm, te, tnz, mant_out, exp2_out);
+		*mant_out = frexp(q_val, &e_q);
+		*exp2_out = e_num - (int32) e_nir - (int32) e_n0 + (int32) e_q;
+		return true;
 	}
 }
 
@@ -1229,16 +1734,155 @@ anova_wfunc_matches_fnoid(WindowFunc *wfunc, Oid fnoid, bool match_final)
 }
 
 /*
- * Reject non-constant return_value expressions (including GROUP BY columns
- * and correlated subplans) while permitting literals, bind parameters, and
- * constant expressions.
+ * Per-WindowAggState binding mapping each distinct 3-argument
+ * STATS_ONE_WAY_ANOVA finalfn FmgrInfo in winstate->peragg to its exact
+ * WindowFunc node in O(1) amortized time.
+ *
+ * eval_windowaggregates() invokes non-strict finalfns for every plain
+ * aggregate in winstate->peragg in strict first-occurrence wfuncno order,
+ * regardless of whether a call's frame is empty or nonempty.  Binding each
+ * FmgrInfo on its first finalfn call via fcinfo->flinfo->fn_extra ensures
+ * that empty frames validate only the active call's selector (O(k) instead of
+ * O(k^2) across k sibling calls).  A MemoryContextCallback on es_query_cxt
+ * automatically unlinks the binding on query end or error abort.
+ */
+typedef struct AnovaWinBinding
+{
+	WindowAggState *winstate;
+	bool		final_initialized;
+	WindowFunc **wfuncs;
+	int			nwfuncs;
+	int			next_idx;
+	Oid			checked_trans_oids[4];
+	int			nchecked_trans;
+	struct AnovaWinBinding *prev;
+	struct AnovaWinBinding *next;
+	MemoryContextCallback cb;
+}			AnovaWinBinding;
+
+static AnovaWinBinding * anova_win_bindings = NULL;
+
+static void
+anova_win_binding_reset_cb(void *arg)
+{
+	AnovaWinBinding *b = (AnovaWinBinding *) arg;
+
+	if (b->prev != NULL)
+		b->prev->next = b->next;
+	else if (anova_win_bindings == b)
+		anova_win_bindings = b->next;
+
+	if (b->next != NULL)
+		b->next->prev = b->prev;
+
+	b->prev = NULL;
+	b->next = NULL;
+}
+
+static AnovaWinBinding *
+anova_window_get_binding(WindowAggState *winstate, MemoryContext fallback_mcxt)
+{
+	AnovaWinBinding *b;
+	MemoryContext mcxt;
+
+	for (b = anova_win_bindings; b != NULL; b = b->next)
+	{
+		if (b->winstate == winstate)
+			return b;
+	}
+
+	mcxt = (winstate->ss.ps.state != NULL &&
+			winstate->ss.ps.state->es_query_cxt != NULL) ?
+		winstate->ss.ps.state->es_query_cxt : fallback_mcxt;
+	if (mcxt == NULL)
+		return NULL;
+
+	b = (AnovaWinBinding *) MemoryContextAllocZero(mcxt,
+												   sizeof(AnovaWinBinding));
+	b->winstate = winstate;
+	b->cb.func = anova_win_binding_reset_cb;
+	b->cb.arg = b;
+	MemoryContextRegisterResetCallback(mcxt, &b->cb);
+
+	b->next = anova_win_bindings;
+	if (anova_win_bindings != NULL)
+		anova_win_bindings->prev = b;
+	anova_win_bindings = b;
+	return b;
+}
+
+/*
+ * Return the exact active WindowFunc for the current 3-argument
+ * ora_stats_anova_finalfn invocation in a WindowAggState.
+ */
+static WindowFunc *
+anova_window_bind_finalfn(FunctionCallInfo fcinfo)
+{
+	WindowAggState *winstate;
+	AnovaWinBinding *b;
+	WindowFunc *wfunc;
+
+	if (fcinfo->flinfo == NULL || fcinfo->context == NULL ||
+		!IsA(fcinfo->context, WindowAggState))
+		return NULL;
+
+	if (fcinfo->flinfo->fn_extra != NULL)
+		return (WindowFunc *) fcinfo->flinfo->fn_extra;
+
+	winstate = (WindowAggState *) fcinfo->context;
+	b = anova_window_get_binding(winstate, fcinfo->flinfo->fn_mcxt);
+	if (b == NULL)
+		return NULL;
+
+	if (!b->final_initialized)
+	{
+		MemoryContext mcxt = (winstate->ss.ps.state != NULL &&
+							  winstate->ss.ps.state->es_query_cxt != NULL) ?
+			winstate->ss.ps.state->es_query_cxt : fcinfo->flinfo->fn_mcxt;
+		int			max_len = list_length(winstate->funcs);
+		int			max_wfuncno = -1;
+		ListCell   *lc;
+
+		if (max_len > 0)
+			b->wfuncs = (WindowFunc **)
+				MemoryContextAlloc(mcxt, sizeof(WindowFunc *) * max_len);
+
+		foreach(lc, winstate->funcs)
+		{
+			WindowFuncExprState *wfes = (WindowFuncExprState *) lfirst(lc);
+
+			if (wfes == NULL || wfes->wfuncno <= max_wfuncno)
+				continue;
+			max_wfuncno = wfes->wfuncno;
+
+			if (anova_wfunc_matches_fnoid(wfes->wfunc,
+										  fcinfo->flinfo->fn_oid,
+										  true))
+				b->wfuncs[b->nwfuncs++] = wfes->wfunc;
+		}
+		b->final_initialized = true;
+	}
+
+	if (b->next_idx >= b->nwfuncs)
+		return NULL;
+
+	wfunc = b->wfuncs[b->next_idx++];
+	fcinfo->flinfo->fn_extra = (void *) wfunc;
+	return wfunc;
+}
+
+/*
+ * Reject non-constant return_value expressions (including GROUP BY columns,
+ * correlated subplans, and volatile expressions) while permitting literals,
+ * bind parameters, and nonvolatile constant expressions.
  */
 static void
 anova_check_selector_expr_constant(Expr *sel_expr)
 {
 	if (sel_expr != NULL &&
 		(contain_var_clause((Node *) sel_expr) ||
-		 contain_subplans((Node *) sel_expr)))
+		 contain_subplans((Node *) sel_expr) ||
+		 contain_volatile_functions((Node *) sel_expr)))
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("return_value argument in STATS_ONE_WAY_ANOVA must be a constant expression")));
@@ -1267,22 +1911,36 @@ anova_check_selector_is_constant(FunctionCallInfo fcinfo)
 	if (fcinfo->context != NULL && IsA(fcinfo->context, WindowAggState))
 	{
 		WindowAggState *winstate = (WindowAggState *) fcinfo->context;
+		AnovaWinBinding *b = anova_window_get_binding(winstate,
+													  fcinfo->flinfo->fn_mcxt);
+		Oid			fnoid = fcinfo->flinfo->fn_oid;
+		int			j;
 		ListCell   *lc;
+
+		if (b != NULL)
+		{
+			for (j = 0; j < b->nchecked_trans; j++)
+			{
+				if (b->checked_trans_oids[j] == fnoid)
+					return;
+			}
+		}
 
 		foreach(lc, winstate->funcs)
 		{
 			WindowFuncExprState *wfes = (WindowFuncExprState *) lfirst(lc);
 
 			if (wfes != NULL &&
-				anova_wfunc_matches_fnoid(wfes->wfunc,
-										  fcinfo->flinfo->fn_oid,
-										  false))
+				anova_wfunc_matches_fnoid(wfes->wfunc, fnoid, false))
 			{
 				Expr	   *sel_expr = (Expr *) list_nth(wfes->wfunc->args, 2);
 
 				anova_check_selector_expr_constant(sel_expr);
 			}
 		}
+
+		if (b != NULL && b->nchecked_trans < 4)
+			b->checked_trans_oids[b->nchecked_trans++] = fnoid;
 	}
 }
 
@@ -1384,10 +2042,11 @@ anova_eval_and_validate_selector_expr(Expr *sel_expr, PlanState *ps)
 /*
  * When zero rows reach the transition function (e.g. ungrouped WHERE false,
  * FILTER (WHERE false), or an empty window frame), validate the 3rd
- * return_value argument.
+ * return_value argument of the active call.
  */
 static void
-anova_validate_empty_selector(FunctionCallInfo fcinfo)
+anova_validate_empty_selector(FunctionCallInfo fcinfo,
+							  WindowFunc *active_wfunc)
 {
 	if (fcinfo->context == NULL)
 		return;
@@ -1413,22 +2072,12 @@ anova_validate_empty_selector(FunctionCallInfo fcinfo)
 	if (IsA(fcinfo->context, WindowAggState))
 	{
 		WindowAggState *winstate = (WindowAggState *) fcinfo->context;
-		ListCell   *lc;
 
-		foreach(lc, winstate->funcs)
+		if (active_wfunc != NULL && list_length(active_wfunc->args) >= 3)
 		{
-			WindowFuncExprState *wfes = (WindowFuncExprState *) lfirst(lc);
+			Expr	   *sel_expr = (Expr *) list_nth(active_wfunc->args, 2);
 
-			if (wfes != NULL &&
-				anova_wfunc_matches_fnoid(wfes->wfunc,
-										  fcinfo->flinfo->fn_oid,
-										  true))
-			{
-				Expr	   *sel_expr = (Expr *) list_nth(wfes->wfunc->args, 2);
-
-				anova_eval_and_validate_selector_expr(sel_expr,
-													  &winstate->ss.ps);
-			}
+			anova_eval_and_validate_selector_expr(sel_expr, &winstate->ss.ps);
 		}
 	}
 }
@@ -1511,7 +2160,8 @@ anova_moments_add_float8(AnovaGroupMoments * m, double x,
 		m->n = 1;
 		m->origin = x;
 		m->origin_num = NULL;
-		m->sum_off_num = NULL;
+		m->sum_num_hi = NULL;
+		m->sum_num_lo = NULL;
 		m->sum_hi.comps = NULL;
 		m->sum_hi.len = 0;
 		m->sum_hi.cap = 0;
@@ -1536,7 +2186,6 @@ static void
 anova_moments_add_numeric(AnovaGroupMoments * m, Numeric x_num,
 						  MemoryContext aggcontext)
 {
-	Numeric		diff_num;
 	double		diff_val;
 	int32		diff_exp;
 	bool		is_nonzero;
@@ -1546,9 +2195,11 @@ anova_moments_add_numeric(AnovaGroupMoments * m, Numeric x_num,
 		MemoryContext oldcxt = MemoryContextSwitchTo(aggcontext);
 
 		m->origin_num = DatumGetNumericCopy(NumericGetDatum(x_num));
+		m->sum_num_hi = NULL;
+		m->sum_num_lo = anova_numeric_is_zero(x_num) ? NULL :
+			DatumGetNumericCopy(NumericGetDatum(x_num));
 		MemoryContextSwitchTo(oldcxt);
 		m->origin = 0.0;
-		m->sum_off_num = NULL;
 		m->n = 1;
 		m->scale_exp = 0;
 		m->has_nonzero = false;
@@ -1557,26 +2208,10 @@ anova_moments_add_numeric(AnovaGroupMoments * m, Numeric x_num,
 		return;
 	}
 
-	diff_num = numeric_sub_safe(x_num, m->origin_num, NULL);
-	is_nonzero = anova_numeric_to_scaled(diff_num, &diff_val, &diff_exp);
-
-	if (is_nonzero)
-	{
-		MemoryContext oldcxt = MemoryContextSwitchTo(aggcontext);
-		Numeric		new_sum;
-
-		if (m->sum_off_num == NULL)
-			new_sum = DatumGetNumericCopy(NumericGetDatum(diff_num));
-		else
-		{
-			new_sum = numeric_add_safe(m->sum_off_num, diff_num, NULL);
-			pfree(m->sum_off_num);
-		}
-		m->sum_off_num = new_sum;
-		MemoryContextSwitchTo(oldcxt);
-	}
-
-	pfree(diff_num);
+	is_nonzero = anova_numeric_diff_to_scaled(x_num, m->origin_num,
+											  &diff_val, &diff_exp);
+	anova_widenum_add_numeric(&m->sum_num_hi, &m->sum_num_lo, x_num,
+							  aggcontext);
 	anova_moments_add_shifted(m, is_nonzero, diff_val, diff_exp);
 }
 
@@ -1587,7 +2222,6 @@ anova_moments_combine(AnovaGroupMoments * dst, const AnovaGroupMoments * src,
 	double		d_val = 0.0;
 	int32		d_exp = 0;
 	bool		d_nonzero = false;
-	Numeric		d_orig_num = NULL;
 	int32		common_exp = 0;
 	bool		have_exp = false;
 	double		mean1;
@@ -1610,8 +2244,10 @@ anova_moments_combine(AnovaGroupMoments * dst, const AnovaGroupMoments * src,
 
 			if (src->origin_num != NULL)
 				dst->origin_num = DatumGetNumericCopy(NumericGetDatum(src->origin_num));
-			if (src->sum_off_num != NULL)
-				dst->sum_off_num = DatumGetNumericCopy(NumericGetDatum(src->sum_off_num));
+			if (src->sum_num_hi != NULL)
+				dst->sum_num_hi = DatumGetNumericCopy(NumericGetDatum(src->sum_num_hi));
+			if (src->sum_num_lo != NULL)
+				dst->sum_num_lo = DatumGetNumericCopy(NumericGetDatum(src->sum_num_lo));
 			MemoryContextSwitchTo(oldcxt);
 		}
 		else
@@ -1625,55 +2261,12 @@ anova_moments_combine(AnovaGroupMoments * dst, const AnovaGroupMoments * src,
 	/* Compute shift from src's origin into dst's origin frame */
 	if (is_numeric_mode)
 	{
-		d_orig_num = numeric_sub_safe(src->origin_num, dst->origin_num, NULL);
-		d_nonzero = anova_numeric_to_scaled(d_orig_num, &d_val, &d_exp);
-
-		if (src->sum_off_num != NULL || d_nonzero)
-		{
-			MemoryContext oldcxt = MemoryContextSwitchTo(aggcontext);
-			Numeric		acc = NULL;
-
-			if (dst->sum_off_num != NULL)
-				acc = DatumGetNumericCopy(NumericGetDatum(dst->sum_off_num));
-
-			if (src->sum_off_num != NULL)
-			{
-				if (acc == NULL)
-					acc = DatumGetNumericCopy(NumericGetDatum(src->sum_off_num));
-				else
-				{
-					Numeric		tmp = numeric_add_safe(acc, src->sum_off_num, NULL);
-
-					pfree(acc);
-					acc = tmp;
-				}
-			}
-
-			if (d_nonzero)
-			{
-				Numeric		n_src_num = int64_to_numeric(src->n);
-				Numeric		shift_sum = numeric_mul_safe(d_orig_num, n_src_num, NULL);
-
-				pfree(n_src_num);
-				if (acc == NULL)
-					acc = shift_sum;
-				else
-				{
-					Numeric		tmp = numeric_add_safe(acc, shift_sum, NULL);
-
-					pfree(acc);
-					pfree(shift_sum);
-					acc = tmp;
-				}
-			}
-
-			if (dst->sum_off_num != NULL)
-				pfree(dst->sum_off_num);
-			dst->sum_off_num = acc;
-			MemoryContextSwitchTo(oldcxt);
-		}
-
-		pfree(d_orig_num);
+		d_nonzero = anova_numeric_diff_to_scaled(src->origin_num,
+												 dst->origin_num,
+												 &d_val, &d_exp);
+		anova_widenum_add_widenum(&dst->sum_num_hi, &dst->sum_num_lo,
+								  src->sum_num_hi, src->sum_num_lo,
+								  aggcontext);
 	}
 	else
 	{
@@ -2353,17 +2946,23 @@ ora_stats_anova_serialize(PG_FUNCTION_ARGS)
 		if (state->is_numeric_mode)
 		{
 			bool		has_origin = (g->m.origin_num != NULL);
-			bool		has_sum_off = (g->m.sum_off_num != NULL);
+			bool		has_sum_hi = (g->m.sum_num_hi != NULL);
+			bool		has_sum_lo = (g->m.sum_num_lo != NULL);
 
 			pq_sendbyte(&buf, (uint8) (has_origin ? 1 : 0));
 			if (has_origin)
 				anova_send_datum(&buf, NumericGetDatum(g->m.origin_num),
 								 false, -1, "origin");
 
-			pq_sendbyte(&buf, (uint8) (has_sum_off ? 1 : 0));
-			if (has_sum_off)
-				anova_send_datum(&buf, NumericGetDatum(g->m.sum_off_num),
-								 false, -1, "offset sum");
+			pq_sendbyte(&buf, (uint8) (has_sum_hi ? 1 : 0));
+			if (has_sum_hi)
+				anova_send_datum(&buf, NumericGetDatum(g->m.sum_num_hi),
+								 false, -1, "high sum");
+
+			pq_sendbyte(&buf, (uint8) (has_sum_lo ? 1 : 0));
+			if (has_sum_lo)
+				anova_send_datum(&buf, NumericGetDatum(g->m.sum_num_lo),
+								 false, -1, "low sum");
 		}
 		else
 		{
@@ -2437,16 +3036,22 @@ ora_stats_anova_deserialize(PG_FUNCTION_ARGS)
 		if (is_numeric_mode)
 		{
 			bool		has_origin = (pq_getmsgbyte(&buf) != 0);
-			bool		has_sum_off;
+			bool		has_sum_hi;
+			bool		has_sum_lo;
 
 			if (has_origin)
 				state->groups[i].m.origin_num =
 					DatumGetNumeric(anova_recv_datum(&buf, false, "origin"));
 
-			has_sum_off = (pq_getmsgbyte(&buf) != 0);
-			if (has_sum_off)
-				state->groups[i].m.sum_off_num =
-					DatumGetNumeric(anova_recv_datum(&buf, false, "offset sum"));
+			has_sum_hi = (pq_getmsgbyte(&buf) != 0);
+			if (has_sum_hi)
+				state->groups[i].m.sum_num_hi =
+					DatumGetNumeric(anova_recv_datum(&buf, false, "high sum"));
+
+			has_sum_lo = (pq_getmsgbyte(&buf) != 0);
+			if (has_sum_lo)
+				state->groups[i].m.sum_num_lo =
+					DatumGetNumeric(anova_recv_datum(&buf, false, "low sum"));
 		}
 		else
 		{
@@ -2470,6 +3075,7 @@ static Datum
 anova_finalfn_common(FunctionCallInfo fcinfo, bool validate_empty)
 {
 	AnovaState *state;
+	WindowFunc *active_wfunc = NULL;
 	int64		total_n = 0;
 	int64		k;
 	int64		df_b;
@@ -2486,10 +3092,19 @@ anova_finalfn_common(FunctionCallInfo fcinfo, bool validate_empty)
 	if (!AggCheckCallContext(fcinfo, NULL))
 		elog(ERROR, "aggregate function called in non-aggregate context");
 
+	/*
+	 * Bind this FmgrInfo to its exact WindowFunc before branching on NULL
+	 * state so mixed empty and nonempty 3-argument window calls stay in
+	 * strict 1-to-1 order with winstate->peragg.
+	 */
+	if (validate_empty && fcinfo->context != NULL &&
+		IsA(fcinfo->context, WindowAggState))
+		active_wfunc = anova_window_bind_finalfn(fcinfo);
+
 	if (PG_ARGISNULL(0))
 	{
 		if (validate_empty)
-			anova_validate_empty_selector(fcinfo);
+			anova_validate_empty_selector(fcinfo, active_wfunc);
 		PG_RETURN_NULL();
 	}
 

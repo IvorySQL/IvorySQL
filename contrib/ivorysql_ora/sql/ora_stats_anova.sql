@@ -232,7 +232,7 @@ BEGIN
          || 'stats_one_way_anova(k, v, ''DF_BETWEEN''::text COLLATE "C") OVER (), '
          || 'stats_one_way_anova(k COLLATE "C", v, ''DF_BETWEEN'') OVER (), '
          || 'count(k COLLATE "C") OVER () FROM ora_anova_ci_t'
-      INTO dfb_mix, dfb_mix_c, dfb_k_c, n_mix;
+      INTO STRICT dfb_mix, dfb_mix_c, dfb_k_c, n_mix;
     IF dfb_mix IS DISTINCT FROM 1 OR dfb_mix_c IS DISTINCT FROM 1 OR
        dfb_k_c IS DISTINCT FROM 3 OR n_mix IS DISTINCT FROM 4 THEN
         RAISE EXCEPTION 'expected DF_BETWEEN = 1/1/3 with sibling C window, got %/%/% (rows %)',
@@ -473,6 +473,34 @@ FROM (VALUES ('A', ('9' || repeat('0', 131071))::pg_catalog.numeric),
              ('B', ('-9' || repeat('0', 131071))::pg_catalog.numeric),
              ('B', ('-9' || repeat('0', 131071))::pg_catalog.numeric)) t(g, x);
 
+-- Finite observations may have an unrepresentable difference while the
+-- requested statistics are exact and small. Force the observation order.
+WITH h(v) AS (VALUES ('9e131071'::pg_catalog.numeric)),
+s(g, x, i) AS (
+  SELECT 'A', -v, 1 FROM h UNION ALL SELECT 'A', v, 2 FROM h
+  UNION ALL SELECT 'B', 0::pg_catalog.numeric, 3)
+SELECT stats_one_way_anova(g, x, 'F_RATIO' ORDER BY i) AS f,
+       stats_one_way_anova(g, x, 'SIG' ORDER BY i) AS sig FROM s;
+
+-- The two group means differ by one half, despite their large common offset.
+WITH h(v) AS (VALUES ('9e131071'::pg_catalog.numeric)),
+s(g, x, i) AS (
+  SELECT 'A', 0::pg_catalog.numeric, 1 UNION ALL SELECT 'A', v, 2 FROM h
+  UNION ALL SELECT 'B', 0::pg_catalog.numeric, 3
+  UNION ALL SELECT 'B', v + 1, 4 FROM h)
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN' ORDER BY i) AS ssb,
+       stats_one_way_anova(g, x, 'MEAN_SQUARES_BETWEEN' ORDER BY i) AS msb FROM s;
+
+-- Unequal counts and group sums beyond the Numeric range. Group A's mean
+-- is H and group B's mean is H + 1/3, giving a between-group SS of 2/15.
+WITH h(v) AS (VALUES ('9e131071'::pg_catalog.numeric)),
+s(g, x, i) AS (
+  SELECT g, h.v + d, i FROM h CROSS JOIN
+    (VALUES ('A', 0, 1), ('A', 0, 2), ('B', 0, 3), ('B', 0, 4),
+            ('B', 1, 5)) t(g, d, i))
+SELECT abs(stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN' ORDER BY i)
+           * 15 - 2) < 1e-13 AS unequal_counts FROM s;
+
 -- =========================================================================
 -- 5. Many distinct groups (rehash) + Parallel aggregation (datumSerialize/Restore)
 -- =========================================================================
@@ -634,6 +662,25 @@ FROM ora_anova_r2_par;
 
 DROP TABLE ora_anova_r2_par;
 
+-- Keep the opposite signs in separate partitions so partial aggregation
+-- can combine A's two origins without first packing their difference.
+CREATE TABLE ora_anova_r3_parts (p integer, g text, x pg_catalog.numeric)
+    PARTITION BY LIST (p);
+CREATE TABLE ora_anova_r3_left PARTITION OF ora_anova_r3_parts FOR VALUES IN (0)
+    WITH (parallel_workers = 1);
+CREATE TABLE ora_anova_r3_right PARTITION OF ora_anova_r3_parts FOR VALUES IN (1)
+    WITH (parallel_workers = 1);
+INSERT INTO ora_anova_r3_parts VALUES
+    (0, 'A', '-9e131071'), (0, 'B', 0), (1, 'A', '9e131071');
+INSERT INTO ora_anova_r3_parts
+    SELECT i % 2, NULL, NULL FROM generate_series(1, 8000) i;
+ANALYZE ora_anova_r3_parts;
+SET enable_partitionwise_aggregate = on;
+SELECT stats_one_way_anova(g, x, 'F_RATIO') AS f,
+       stats_one_way_anova(g, x, 'SIG') AS sig FROM ora_anova_r3_parts;
+RESET enable_partitionwise_aggregate;
+DROP TABLE ora_anova_r3_parts;
+
 -- Parallel empty scan validates invalid/NULL selectors and returns NULL for valid
 SELECT stats_one_way_anova(grp_str, val, 'F_RATIO') AS par_empty_valid
 FROM ora_anova_par
@@ -696,6 +743,41 @@ FROM (VALUES ('F_RATIO', 'A', 0), ('F_RATIO', 'A', 2), ('F_RATIO', 'B', 4)) t(rv
 SELECT stats_one_way_anova(deptno, sal, dname)
 FROM ora_anova_emp
 WHERE false;
+
+-- A volatile selector is invalid even when the aggregate sees a single row.
+DO $$
+BEGIN
+    BEGIN
+        PERFORM stats_one_way_anova(g, x,
+            CASE WHEN random() < 2 THEN 'SIG' ELSE 'F_RATIO' END)
+        FROM (VALUES ('A', 1)) t(g, x);
+        RAISE EXCEPTION 'expected a volatile ANOVA selector to be rejected';
+    EXCEPTION WHEN invalid_parameter_value THEN NULL;
+    END;
+END $$;
+
+-- Count calls to a test-only STABLE selector. A non-inlined PL function and
+-- an uncached sequence make repeated evaluations visible.
+CREATE SEQUENCE ora_anova_selector_evals NOCACHE;
+CREATE FUNCTION ora_anova_counted_selector(i integer) RETURNS text
+    LANGUAGE plisql STABLE AS $$
+BEGIN
+    PERFORM nextval('ora_anova_selector_evals');
+    RETURN 'DF_BETWEEN';
+END $$;
+/
+SELECT stats_one_way_anova(g, x, ora_anova_counted_selector(1))
+           FILTER (WHERE false) OVER () IS NULL AS empty1,
+       stats_one_way_anova(g, x, 'DF_BETWEEN') OVER () AS nonempty,
+       stats_one_way_anova(g, x, ora_anova_counted_selector(2))
+           FILTER (WHERE false) OVER () IS NULL AS empty2,
+       stats_one_way_anova(g, x) OVER () IS NULL AS default_one_group,
+       stats_one_way_anova(g, x, ora_anova_counted_selector(3))
+           FILTER (WHERE false) OVER () IS NULL AS empty3
+FROM (VALUES ('A', 1)) t(g, x);
+SELECT last_value AS selector_evaluations FROM ora_anova_selector_evals;
+DROP FUNCTION ora_anova_counted_selector(integer);
+DROP SEQUENCE ora_anova_selector_evals;
 
 DROP TABLE ora_anova_par;
 DROP TABLE ora_anova_emp;
