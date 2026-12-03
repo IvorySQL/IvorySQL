@@ -758,6 +758,31 @@ ExplainPrintSettings(ExplainState *es)
 }
 
 /*
+ * append_with_func_type -
+ *	  Append a WITH-clause parameter/return type to an EXPLAIN signature.
+ *
+ * Parse analysis stores the resolved type identity in the TypeName; format it
+ * with format_type_with_typemod() so typmods such as VARCHAR2(100) are shown
+ * and the display does not depend on the session's search_path.
+ */
+static void
+append_with_func_type(StringInfo buf, TypeName *tname)
+{
+	Oid			typoid;
+	int32		typmod;
+
+	if (tname->names == NIL)
+	{
+		typoid = tname->typeOid;
+		typmod = tname->typemod;
+	}
+	else
+		typenameTypeIdAndMod(NULL, tname, &typoid, &typmod);
+
+	appendStringInfoString(buf, format_type_with_typemod(typoid, typmod));
+}
+
+/*
  * ExplainPrintWithFunctions -
  *	  Append WITH FUNCTION / WITH PROCEDURE definitions to the EXPLAIN output.
  *
@@ -816,12 +841,14 @@ ExplainPrintWithFunctions(ExplainState *es, PlannedStmt *pstmt)
 
 				if (fp->name)
 					appendStringInfo(&sig, "%s ", fp->name);
-				appendStringInfoString(&sig, TypeNameToString(fp->argType));
+				append_with_func_type(&sig, fp->argType);
 			}
 			appendStringInfoChar(&sig, ')');
 			if (!ifd->is_proc && ifd->rettype != NULL)
-				appendStringInfo(&sig, " RETURN %s",
-								 TypeNameToString(ifd->rettype));
+				{
+					appendStringInfoString(&sig, " RETURN ");
+					append_with_func_type(&sig, ifd->rettype);
+				}
 
 			ExplainPropertyText("Signature", sig.data, es);
 
@@ -872,12 +899,14 @@ ExplainPrintWithFunctions(ExplainState *es, PlannedStmt *pstmt)
 
 				if (fp->name)
 					appendStringInfo(&sig, "%s ", fp->name);
-				appendStringInfoString(&sig, TypeNameToString(fp->argType));
+				append_with_func_type(&sig, fp->argType);
 			}
 			appendStringInfoChar(&sig, ')');
 			if (!ifd->is_proc && ifd->rettype != NULL)
-				appendStringInfo(&sig, " RETURN %s",
-								 TypeNameToString(ifd->rettype));
+				{
+					appendStringInfoString(&sig, " RETURN ");
+					append_with_func_type(&sig, ifd->rettype);
+				}
 
 			ExplainIndentText(es);
 			appendStringInfo(es->str, "%s\n", sig.data);

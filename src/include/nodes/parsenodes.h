@@ -1741,6 +1741,9 @@ typedef struct InlineFunctionDef
 	char	   *funcname;		/* function/procedure name (unqualified) */
 	List	   *args;			/* list of FunctionParameter nodes */
 	TypeName   *rettype;		/* return type, or NULL for procedures */
+	List	   *analyzeddefaults;	/* analyzed DEFAULT expressions, one per
+									 * arg (NULL where no default); kept so
+									 * stored queries can deparse DEFAULT */
 	bool		is_proc;		/* true = procedure, false = function */
 	char	   *src;			/* body source text (IS/AS ... END) */
 	ParseLoc	location pg_node_attr(query_jumble_ignore);

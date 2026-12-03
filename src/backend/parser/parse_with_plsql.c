@@ -108,11 +108,40 @@ is_oracle_builtin_name(const char *fname)
 }
 
 /*
+ * resolveWithFuncTypeName — replace a WITH-clause parameter/return TypeName
+ * with the type identity resolved at parse-analysis time.
+ *
+ * InlineFunctionDef nodes are serialized into stored view and rule
+ * definitions, and both deparsing and execution-time recompilation may run
+ * in a session whose search_path does not contain the type's schema (pg_dump
+ * uses an empty search_path).  Clearing "names" makes LookupTypeNameExtended
+ * take its internally-generated-TypeName path and use typeOid/typemod
+ * directly, so no name lookup can fail or resolve to a different type later.
+ */
+static void
+resolveWithFuncTypeName(TypeName *tname, Oid typoid, int32 typmod)
+{
+	tname->names = NIL;
+	tname->typeOid = typoid;
+	tname->typemod = typmod;
+	tname->typmods = NIL;
+	tname->arrayBounds = NIL;
+	tname->pct_type = false;
+	tname->row_type = false;
+	tname->refTypeName = NULL;
+	tname->setof = false;
+}
+
+/*
  * resolveWithFuncArgTypes — resolve FunctionParameter list to an Oid list.
  *
  * Every parameter (IN, OUT, IN OUT) contributes to the argument type vector.
  * WITH FUNCTION only accepts IN parameters (enforced by
  * rejectNonInParamsInWithFunc); WITH PROCEDURE may also have OUT/IN OUT.
+ *
+ * The resolved OID/typmod is written back into each TypeName so that stored
+ * definitions remain valid when the dump/restore session has a different
+ * search_path.
  */
 static List *
 resolveWithFuncArgTypes(ParseState *pstate, List *args)
@@ -123,9 +152,12 @@ resolveWithFuncArgTypes(ParseState *pstate, List *args)
 	foreach(lc, args)
 	{
 		FunctionParameter *fp = (FunctionParameter *) lfirst(lc);
+		Oid			typoid;
+		int32		typmod;
 
-		result = lappend_oid(result,
-							 typenameTypeId(pstate, fp->argType));
+		typenameTypeIdAndMod(pstate, fp->argType, &typoid, &typmod);
+		resolveWithFuncTypeName(fp->argType, typoid, typmod);
+		result = lappend_oid(result, typoid);
 	}
 
 	return result;
@@ -296,10 +328,26 @@ transformWithFuncDefs(ParseState *pstate, List *plsql_defs)
 			}
 			entry->ndefaults = ndefaults;
 			entry->analyzeddefaults = analyzed;
+
+			/*
+			 * Keep the analyzed defaults on the serialized node as well: the
+			 * deparser needs them to print DEFAULT clauses for stored view
+			 * and rule definitions.  Runtime compilation continues to use the
+			 * raw fp->defexpr, so WITH-function call indexes inside a default
+			 * remain tied to the defining query's own scope.
+			 */
+			ifd->analyzeddefaults = analyzed;
 		}
 
 		if (ifd->rettype != NULL)
-			entry->rettype = typenameTypeId(pstate, ifd->rettype);
+		{
+			Oid			rettype;
+			int32		rettypmod;
+
+			typenameTypeIdAndMod(pstate, ifd->rettype, &rettype, &rettypmod);
+			resolveWithFuncTypeName(ifd->rettype, rettype, rettypmod);
+			entry->rettype = rettype;
+		}
 		else
 			entry->rettype = InvalidOid;
 

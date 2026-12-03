@@ -280,6 +280,118 @@ END;
 SELECT * FROM wf_dep_v;
 DROP VIEW wf_dep_v;
 
+-- X05: nested sibling WITH FUNCTION definitions with the same signature cannot
+-- be represented in a single deparsed WITH clause.  Creating and querying the
+-- view is fine; pg_get_viewdef() must fail clearly instead of emitting SQL
+-- that cannot be restored.
+CREATE VIEW wf_dep_dup AS
+SELECT (WITH FUNCTION f(n NUMBER) RETURN NUMBER IS BEGIN RETURN n + 1; END;
+        SELECT f(1) FROM dual) AS a,
+       (WITH FUNCTION f(n NUMBER) RETURN NUMBER IS BEGIN RETURN n + 2; END;
+        SELECT f(1) FROM dual) AS b
+FROM dual;
+SELECT * FROM wf_dep_dup;
+SELECT pg_get_viewdef('wf_dep_dup'::regclass, true);
+DROP VIEW wf_dep_dup;
+
+-- X06: an unqualified domain parameter/return type keeps its creation-time
+-- identity when the deparse session only has pg_catalog in search_path.  The
+-- deparsed definition must schema-qualify the domain and be executable.
+CREATE SCHEMA wf_dep_ns;
+CREATE DOMAIN wf_dep_ns.ptype AS INT;
+SET search_path = wf_dep_ns, public;
+CREATE VIEW wf_dep_ns.wf_dep_domain AS
+(WITH FUNCTION dep_dom(n ptype) RETURN ptype IS
+ BEGIN RETURN n + 1; END;
+ SELECT dep_dom(1) AS v FROM dual);
+SELECT * FROM wf_dep_ns.wf_dep_domain;
+SET search_path = pg_catalog;
+SELECT pg_get_viewdef('wf_dep_ns.wf_dep_domain'::regclass, true) AS viewdef;
+SELECT * FROM wf_dep_ns.wf_dep_domain;
+DECLARE
+  vd VARCHAR2(8000);
+BEGIN
+  SELECT pg_get_viewdef('wf_dep_ns.wf_dep_domain'::regclass, true) INTO vd;
+  EXECUTE 'DROP VIEW wf_dep_ns.wf_dep_domain';
+  EXECUTE 'CREATE VIEW wf_dep_ns.wf_dep_domain AS ' || vd;
+END;
+/
+SELECT * FROM wf_dep_ns.wf_dep_domain;
+
+-- X07: unqualified %TYPE parameter/return types are resolved at creation.
+CREATE TABLE wf_dep_ns.pct_t (a NUMBER);
+SET search_path = wf_dep_ns, public;
+CREATE VIEW wf_dep_ns.wf_dep_pct AS
+(WITH FUNCTION dep_pct(n pct_t.a%TYPE) RETURN pct_t.a%TYPE IS
+ BEGIN RETURN n + 5; END;
+ SELECT dep_pct(1) AS v FROM dual);
+SELECT * FROM wf_dep_ns.wf_dep_pct;
+SET search_path = pg_catalog;
+SELECT pg_get_viewdef('wf_dep_ns.wf_dep_pct'::regclass, true) AS viewdef;
+SELECT * FROM wf_dep_ns.wf_dep_pct;
+
+-- X08: typmod survives deparse and runtime.
+SET search_path = wf_dep_ns, public;
+CREATE VIEW wf_dep_ns.wf_dep_typmod AS
+(WITH FUNCTION dep_vlen(s VARCHAR2(10)) RETURN VARCHAR2(10) IS
+ BEGIN RETURN s || '!'; END;
+ SELECT dep_vlen('abc') AS v FROM dual);
+SELECT * FROM wf_dep_ns.wf_dep_typmod;
+SET search_path = pg_catalog;
+SELECT pg_get_viewdef('wf_dep_ns.wf_dep_typmod'::regclass, true) AS viewdef;
+
+-- X09: a DEFAULT parameter used by an omitted-argument recursive call must
+-- survive deparse and recreation.
+SET search_path = wf_dep_ns, public;
+CREATE VIEW wf_dep_ns.wf_dep_default AS
+(WITH FUNCTION dep_rec(n NUMBER, step NUMBER DEFAULT 1) RETURN NUMBER IS
+ BEGIN
+   IF n <= 0 THEN RETURN 0; END IF;
+   RETURN n + dep_rec(n - step);
+ END;
+ SELECT dep_rec(3) AS v FROM dual);
+SELECT * FROM wf_dep_ns.wf_dep_default;
+SET search_path = pg_catalog;
+SELECT pg_get_viewdef('wf_dep_ns.wf_dep_default'::regclass, true) AS viewdef;
+DECLARE
+  vd VARCHAR2(8000);
+BEGIN
+  SELECT pg_get_viewdef('wf_dep_ns.wf_dep_default'::regclass, true) INTO vd;
+  EXECUTE 'DROP VIEW wf_dep_ns.wf_dep_default';
+  EXECUTE 'CREATE VIEW wf_dep_ns.wf_dep_default AS ' || vd;
+END;
+/
+SELECT * FROM wf_dep_ns.wf_dep_default;
+
+-- X10: constant, expression, and preceding-WITH-function defaults survive
+-- deparse and recreation.
+SET search_path = wf_dep_ns, public;
+CREATE VIEW wf_dep_ns.wf_dep_defaults AS
+(WITH
+  FUNCTION dep_base RETURN NUMBER IS BEGIN RETURN 2; END;
+  FUNCTION dep_add(n NUMBER, step NUMBER DEFAULT dep_base()) RETURN NUMBER IS
+  BEGIN RETURN n + step; END;
+  FUNCTION dep_lit(s VARCHAR2 DEFAULT 'Hello') RETURN VARCHAR2 IS
+  BEGIN RETURN s; END;
+  FUNCTION dep_expr(n NUMBER DEFAULT 1 + 2) RETURN NUMBER IS
+  BEGIN RETURN n; END;
+ SELECT dep_add(10) AS a, dep_lit() AS l, dep_expr() AS e FROM dual);
+SELECT * FROM wf_dep_ns.wf_dep_defaults;
+SET search_path = pg_catalog;
+SELECT pg_get_viewdef('wf_dep_ns.wf_dep_defaults'::regclass, true) AS viewdef;
+DECLARE
+  vd VARCHAR2(8000);
+BEGIN
+  SELECT pg_get_viewdef('wf_dep_ns.wf_dep_defaults'::regclass, true) INTO vd;
+  EXECUTE 'DROP VIEW wf_dep_ns.wf_dep_defaults';
+  EXECUTE 'CREATE VIEW wf_dep_ns.wf_dep_defaults AS ' || vd;
+END;
+/
+SELECT * FROM wf_dep_ns.wf_dep_defaults;
+
+DROP SCHEMA wf_dep_ns CASCADE;
+RESET search_path;
+
 -- T21: Nested WITH FUNCTION via EXECUTE (different signatures must not collide or crash)
 WITH
   FUNCTION outer_fn(x INT) RETURN INT IS
@@ -597,3 +709,23 @@ UPDATE wf_upd_sub SET val = (
 );
 SELECT id, val FROM wf_upd_sub ORDER BY id;
 DROP TABLE wf_upd_sub;
+
+-- T40: an inner WITH FUNCTION definition must shadow an identically named
+-- outer definition when the static SQL is compiled from a PL/iSQL body.
+-- Current-state lookup must run before the ancestor walk.
+CREATE OR REPLACE FUNCTION wf_order_test() RETURN NUMBER IS
+  v NUMBER;
+BEGIN
+  SELECT t.v INTO v FROM (
+    WITH FUNCTION f() RETURN NUMBER IS
+    BEGIN RETURN 10; END;
+    SELECT (WITH FUNCTION f() RETURN NUMBER IS
+            BEGIN RETURN 20; END;
+            SELECT f() FROM dual) AS v
+    FROM dual
+  ) t;
+  RETURN v;
+END;
+/
+SELECT wf_order_test() AS result;
+DROP FUNCTION wf_order_test();
