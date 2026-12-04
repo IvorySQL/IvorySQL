@@ -66,6 +66,7 @@
 #include "common/relpath.h"
 #include "common/shortest_dec.h"
 #include "compress_io.h"
+#include "connectdb.h"
 #include "dumputils.h"
 #include "fe_utils/option_utils.h"
 #include "fe_utils/string_utils.h"
@@ -649,12 +650,7 @@ main(int argc, char **argv)
 				break;
 
 			case 'm':			/* default connection port for this mode */
-				if (pg_strcasecmp(optarg, "oracle") == 0)
-					use_oracle_port = true;
-				else if (pg_strcasecmp(optarg, "pg") == 0)
-					use_oracle_port = false;
-				else
-					pg_fatal("unrecognized database mode: %s", optarg);
+				use_oracle_port = parseConnectionPortMode(optarg);
 				break;
 
 			case 'n':			/* include schema(s) */
@@ -1018,15 +1014,7 @@ main(int argc, char **argv)
 
 	fout->numWorkers = numWorkers;
 
-	if (use_oracle_port && dopt.cparams.pgport == NULL)
-	{
-		const char *port = getenv("PGPORT");
-
-		/* Use libpq's environment fallback so service and conninfo ports win. */
-		if ((port == NULL || port[0] == '\0') &&
-			setenv("PGPORT", DEF_ORAPORT_STR, 1) != 0)
-			pg_fatal("could not set environment variable \"%s\": %m", "PGPORT");
-	}
+	applyConnectionPortMode(use_oracle_port, dopt.cparams.pgport);
 
 	/*
 	 * Open the database using the Archiver, so it knows about it. Errors mean

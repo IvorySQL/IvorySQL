@@ -129,6 +129,7 @@ static char *restrict_key;
 int
 main(int argc, char *argv[])
 {
+	bool		use_oracle_port = false;
 	static struct option long_options[] = {
 		{"data-only", no_argument, NULL, 'a'},
 		{"clean", no_argument, NULL, 'c'},
@@ -138,6 +139,7 @@ main(int argc, char *argv[])
 		{"host", required_argument, NULL, 'h'},
 		{"dbname", required_argument, NULL, 'd'},
 		{"database", required_argument, NULL, 'l'},
+		{"mode", required_argument, NULL, 'm'},
 		{"no-owner", no_argument, NULL, 'O'},
 		{"port", required_argument, NULL, 'p'},
 		{"roles-only", no_argument, NULL, 'r'},
@@ -247,7 +249,7 @@ main(int argc, char *argv[])
 
 	pgdumpopts = createPQExpBuffer();
 
-	while ((c = getopt_long(argc, argv, "acd:E:f:gh:l:Op:rsS:tU:vwWx", long_options, &optindex)) != -1)
+	while ((c = getopt_long(argc, argv, "acd:E:f:gh:l:m:Op:rsS:tU:vwWx", long_options, &optindex)) != -1)
 	{
 		switch (c)
 		{
@@ -290,6 +292,10 @@ main(int argc, char *argv[])
 
 			case 'O':
 				appendPQExpBufferStr(pgdumpopts, " -O");
+				break;
+
+			case 'm':
+				use_oracle_port = parseConnectionPortMode(optarg);
 				break;
 
 			case 'p':
@@ -504,6 +510,8 @@ main(int argc, char *argv[])
 	/*
 	 * If you don't provide a restrict key, one will be appointed for you.
 	 */
+	applyConnectionPortMode(use_oracle_port, pgport);
+
 	if (!restrict_key)
 		restrict_key = generate_restrict_key();
 	if (!restrict_key)
@@ -767,6 +775,7 @@ help(void)
 	printf(_("  -d, --dbname=CONNSTR     connect using connection string\n"));
 	printf(_("  -h, --host=HOSTNAME      database server host or socket directory\n"));
 	printf(_("  -l, --database=DBNAME    alternative default database\n"));
+	printf(_("  -m, --mode=MODE          use the default port for pg or oracle\n"));
 	printf(_("  -p, --port=PORT          database server port number\n"));
 	printf(_("  -U, --username=NAME      connect as specified database user\n"));
 	printf(_("  -w, --no-password        never prompt for password\n"));
