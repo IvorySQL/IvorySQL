@@ -13,6 +13,7 @@
 #include "utils/float.h"
 #include "utils/inet.h"
 #include "utils/numeric.h"
+#include "utils/pg_locale.h"
 #include "utils/timestamp.h"
 #include "utils/uuid.h"
 #include "utils/varbit.h"
@@ -292,6 +293,73 @@ leftmostvalue_varchar2(void)
 }
 
 GIN_SUPPORT(varchar2, true, leftmostvalue_varchar2, bt_oravarchar_cmp)
+
+
+/*
+ * Oracle CHAR (oracharchar / oracharbyte) uses blank-padded bpcharcmp
+ * semantics.  Like gin_number_cmp below, use PointerGetDatum(NULL) as a
+ * strict leftmost sentinel so < / <= scans always start before every stored
+ * key regardless of collation.
+ */
+#define ORACHAR_IS_LEFTMOST(x)	((x) == NULL)
+
+PG_FUNCTION_INFO_V1(gin_orachar_cmp);
+
+Datum
+gin_orachar_cmp(PG_FUNCTION_ARGS)
+{
+	BpChar	   *a = (BpChar *) PG_GETARG_POINTER(0);
+	BpChar	   *b = (BpChar *) PG_GETARG_POINTER(1);
+	int32		res;
+
+	if (ORACHAR_IS_LEFTMOST(a))
+		res = ORACHAR_IS_LEFTMOST(b) ? 0 : -1;
+	else if (ORACHAR_IS_LEFTMOST(b))
+		res = 1;
+	else
+		res = DatumGetInt32(DirectFunctionCall2Coll(bpcharcmp,
+													PG_GET_COLLATION(),
+													PointerGetDatum(a),
+													PointerGetDatum(b)));
+
+	PG_RETURN_INT32(res);
+}
+
+PG_FUNCTION_INFO_V1(gin_orachar_consistent);
+
+Datum
+gin_orachar_consistent(PG_FUNCTION_ARGS)
+{
+	StrategyNumber strategy = PG_GETARG_UINT16(1);
+	bool	   *recheck = (bool *) PG_GETARG_POINTER(5);
+	Oid			collid = PG_GET_COLLATION();
+
+	/*
+	 * oracharchareq/oracharbyteeq compare trimmed bytes via memcmp(), whereas
+	 * gin_orachar_cmp orders entries by collation via bpcharcmp().  Under a
+	 * nondeterministic collation, distinct byte sequences (such as 'a' and
+	 * 'A') can share a single GIN entry, so equality scans must recheck heap
+	 * tuples to match sequential-scan semantics.
+	 */
+	if (strategy == BTEqualStrategyNumber && OidIsValid(collid))
+	{
+		pg_locale_t mylocale = pg_newlocale_from_collation(collid);
+
+		*recheck = !mylocale->deterministic;
+	}
+	else
+		*recheck = false;
+
+	PG_RETURN_BOOL(true);
+}
+
+static Datum
+leftmostvalue_orachar(void)
+{
+	return PointerGetDatum(NULL);
+}
+
+GIN_SUPPORT(orachar, true, leftmostvalue_orachar, gin_orachar_cmp)
 
 
 /*
