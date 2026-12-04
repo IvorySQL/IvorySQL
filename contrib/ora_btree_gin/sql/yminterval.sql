@@ -72,14 +72,48 @@ SELECT a, b FROM yminterval_multi WHERE a >= interval '0-0' year to month AND b 
 SELECT a, b FROM yminterval_multi WHERE a >= interval '0-0' year to month AND b = 3;
 
 -- Extreme YEAR(9) TO MONTH boundary scans including PG_INT32_MIN (-178956970-08)
+-- and values above the old int64 microsecond overflow boundary (400000-0).
 CREATE TABLE yminterval_extreme (a interval year(9) to month);
 INSERT INTO yminterval_extreme VALUES
     (interval '-178956970-08' year(9) to month),
     (interval '-100000000-0' year(9) to month),
+    (interval '-400000-0' year(9) to month),
     (interval '0-0' year(9) to month),
+    (interval '400000-0' year(9) to month),
     (interval '100000000-0' year(9) to month),
     (interval '178956970-07' year(9) to month);
 CREATE INDEX yminterval_extreme_idx ON yminterval_extreme USING gin (a);
+
+-- Verify sequential scan and GIN index scan return identical rows above overflow
+SET enable_seqscan = on;
+SET enable_bitmapscan = off;
+CREATE TEMP TABLE ym_extreme_seq AS
+SELECT 'lt0' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a <  interval '0-0' year(9) to month
+UNION ALL
+SELECT 'le0' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a <= interval '0-0' year(9) to month
+UNION ALL
+SELECT 'eq400k' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a =  interval '400000-0' year(9) to month
+UNION ALL
+SELECT 'ge0' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a >= interval '0-0' year(9) to month
+UNION ALL
+SELECT 'gt0' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a >  interval '0-0' year(9) to month;
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = on;
+CREATE TEMP TABLE ym_extreme_gin AS
+SELECT 'lt0' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a <  interval '0-0' year(9) to month
+UNION ALL
+SELECT 'le0' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a <= interval '0-0' year(9) to month
+UNION ALL
+SELECT 'eq400k' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a =  interval '400000-0' year(9) to month
+UNION ALL
+SELECT 'ge0' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a >= interval '0-0' year(9) to month
+UNION ALL
+SELECT 'gt0' AS op, array_agg(a ORDER BY a) AS rows FROM yminterval_extreme WHERE a >  interval '0-0' year(9) to month;
+
+SELECT s.op, s.rows = g.rows AS seq_gin_eq, array_length(g.rows, 1) AS nrows
+FROM ym_extreme_seq s JOIN ym_extreme_gin g ON s.op = g.op
+ORDER BY s.op;
 
 SELECT count(*) FROM yminterval_extreme WHERE a <  interval '-178956970-08' year(9) to month;
 SELECT count(*) FROM yminterval_extreme WHERE a <= interval '-178956970-08' year(9) to month;
@@ -93,6 +127,7 @@ SELECT sys.gin_yminterval_cmp(interval '178956970-07' year(9) to month, interval
        sys.gin_yminterval_cmp(interval '100000000-0' year(9) to month, interval '100000000-0' year(9) to month) AS large_eq;
 
 RESET enable_seqscan;
+RESET enable_bitmapscan;
 DROP TABLE yminterval_extreme;
 DROP TABLE yminterval_multi;
 DROP TABLE ymintervaltmp;

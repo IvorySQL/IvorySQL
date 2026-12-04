@@ -1248,23 +1248,18 @@ interval2tm(Interval span, struct pg_tm *tm, fsec_t *fsec)
 /*
  * Compatible oracle
  * For INTERVAL YEAR TO MONTH type the field of "day" and "time" is invalid.
- * Only calculate the value of "interval->month".
+ * Only calculate the value of "interval->month", using 128-bit arithmetic to
+ * avoid int64 microsecond overflow on large YEAR(9) TO MONTH values.
  */
-static inline TimeOffset
+static inline INT128
 yminterval_cmp_value(const Interval *interval)
 {
-	TimeOffset	span;
+	INT128		span;
+	int64		total_days;
 
-/* 	span = interval->time; */
-	span = 0;
-
-#ifdef HAVE_INT64_TIMESTAMP
-	span += interval->month * INT64CONST(30) * USECS_PER_DAY;
-/* 	span += interval->day * INT64CONST(24) * USECS_PER_HOUR; */
-#else
-	span += interval->month * ((double) DAYS_PER_MONTH * SECS_PER_DAY);
-/* 	span += interval->day * ((double) HOURS_PER_DAY * SECS_PER_HOUR); */
-#endif
+	total_days = interval->month * INT64CONST(30);
+	span = int64_to_int128(0);
+	int128_add_int64_mul_int64(&span, total_days, USECS_PER_DAY);
 
 	return span;
 }
@@ -1272,10 +1267,11 @@ yminterval_cmp_value(const Interval *interval)
 static int
 yminterval_cmp_internal(Interval *interval1, Interval *interval2)
 {
-	TimeOffset	span1 = yminterval_cmp_value(interval1);
-	TimeOffset	span2 = yminterval_cmp_value(interval2);
-
-	return ((span1 < span2) ? -1 : (span1 > span2) ? 1 : 0);
+	if (interval1->month < interval2->month)
+		return -1;
+	if (interval1->month > interval2->month)
+		return 1;
+	return 0;
 }
 
 /* yminterval_in()
@@ -1972,7 +1968,7 @@ in_range_yminterval_yminterval(PG_FUNCTION_ARGS)
 	bool		less = PG_GETARG_BOOL(4);
 	Interval   *sum;
 
-	if (int128_compare(int64_to_int128(yminterval_cmp_value(offset)), int64_to_int128(0)) < 0)
+	if (offset->month < 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PRECEDING_OR_FOLLOWING_SIZE),
 				 errmsg("invalid preceding or following size in window function")));
@@ -2008,16 +2004,23 @@ Datum
 yminterval_hash(PG_FUNCTION_ARGS)
 {
 	Interval   *interval = PG_GETARG_INTERVAL_P(0);
-	TimeOffset	span = yminterval_cmp_value(interval);
+	INT128		span = yminterval_cmp_value(interval);
+	int64		span64;
 
-	return DirectFunctionCall1(hashint8, Int64GetDatumFast(span));
+	/*
+	 * Use only the least significant 64 bits for hashing, matching
+	 * interval_hash() for backward compatibility.
+	 */
+	span64 = int128_to_int64(span);
+
+	return DirectFunctionCall1(hashint8, Int64GetDatumFast(span64));
 }
 
 Datum
 yminterval_hash_extended(PG_FUNCTION_ARGS)
 {
 	Interval   *interval = PG_GETARG_INTERVAL_P(0);
-	INT128		span = int64_to_int128(yminterval_cmp_value(interval));
+	INT128		span = yminterval_cmp_value(interval);
 	int64		span64;
 
 	/* Same approach as interval_hash */

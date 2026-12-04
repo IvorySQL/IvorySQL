@@ -72,14 +72,48 @@ SELECT a, b FROM dsinterval_multi WHERE a >= interval '0 00:00:00' day to second
 SELECT a, b FROM dsinterval_multi WHERE a >= interval '0 00:00:00' day to second AND b = 3;
 
 -- Extreme full DAY(9) TO SECOND(6) boundary GIN scans (+-999999999 23:59:59.999999)
+-- and values above the old int64 microsecond overflow boundary (+-200000000 days).
 CREATE TABLE dsinterval_extreme (a interval day(9) to second(6));
 INSERT INTO dsinterval_extreme VALUES
     (interval '-999999999 23:59:59.999999' day(9) to second(6)),
     (interval '-500000000 00:00:00.000000' day(9) to second(6)),
+    (interval '-200000000 00:00:00.000000' day(9) to second(6)),
     (interval '0 00:00:00.000000' day(9) to second(6)),
+    (interval '200000000 00:00:00.000000' day(9) to second(6)),
     (interval '500000000 00:00:00.000000' day(9) to second(6)),
     (interval '999999999 23:59:59.999999' day(9) to second(6));
 CREATE INDEX dsinterval_extreme_idx ON dsinterval_extreme USING gin (a);
+
+-- Verify sequential scan and GIN index scan return identical rows above overflow
+SET enable_seqscan = on;
+SET enable_bitmapscan = off;
+CREATE TEMP TABLE ds_extreme_seq AS
+SELECT 'lt0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a <  interval '0 00:00:00.000000' day(9) to second(6)
+UNION ALL
+SELECT 'le0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a <= interval '0 00:00:00.000000' day(9) to second(6)
+UNION ALL
+SELECT 'eq200m' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a =  interval '200000000 00:00:00.000000' day(9) to second(6)
+UNION ALL
+SELECT 'ge0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a >= interval '0 00:00:00.000000' day(9) to second(6)
+UNION ALL
+SELECT 'gt0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a >  interval '0 00:00:00.000000' day(9) to second(6);
+
+SET enable_seqscan = off;
+SET enable_bitmapscan = on;
+CREATE TEMP TABLE ds_extreme_gin AS
+SELECT 'lt0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a <  interval '0 00:00:00.000000' day(9) to second(6)
+UNION ALL
+SELECT 'le0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a <= interval '0 00:00:00.000000' day(9) to second(6)
+UNION ALL
+SELECT 'eq200m' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a =  interval '200000000 00:00:00.000000' day(9) to second(6)
+UNION ALL
+SELECT 'ge0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a >= interval '0 00:00:00.000000' day(9) to second(6)
+UNION ALL
+SELECT 'gt0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_extreme WHERE a >  interval '0 00:00:00.000000' day(9) to second(6);
+
+SELECT s.op, s.rows = g.rows AS seq_gin_eq, array_length(g.rows, 1) AS nrows
+FROM ds_extreme_seq s JOIN ds_extreme_gin g ON s.op = g.op
+ORDER BY s.op;
 
 SELECT count(*) FROM dsinterval_extreme WHERE a <  interval '-999999999 23:59:59.999999' day(9) to second(6);
 SELECT count(*) FROM dsinterval_extreme WHERE a <= interval '-999999999 23:59:59.999999' day(9) to second(6);
@@ -93,6 +127,7 @@ SELECT sys.gin_dsinterval_cmp(interval '999999999 23:59:59.999999' day(9) to sec
        sys.gin_dsinterval_cmp(interval '999999999 23:59:59.999999' day(9) to second(6), interval '999999999 23:59:59.999998' day(9) to second(6)) AS max_subsec_gt;
 
 RESET enable_seqscan;
+RESET enable_bitmapscan;
 DROP TABLE dsinterval_extreme;
 DROP TABLE dsinterval_multi;
 DROP TABLE dsintervaltmp;
