@@ -95,9 +95,12 @@ SELECT a FROM dsinterval_large WHERE a <= interval'-119999999 23:59:59.750000' d
 SELECT a, a <-> interval'60000000 00:00:00.250000' day(9) to second(6) FROM dsinterval_large
     ORDER BY a <-> interval'60000000 00:00:00.250000' day(9) to second(6);
 
--- Verify GiST vs sequential-scan parity for fractional-time borrowing within core int64 range
+-- Verify GiST vs sequential-scan exact-row parity across both fractional-time
+-- borrowing and extreme >106,751,991-day values (including 120000000 00:00:00.250000 > 0)
 CREATE TEMP TABLE dsinterval_borrow(a interval day(9) to second(6));
 INSERT INTO dsinterval_borrow VALUES
+    ('-120000000 00:00:00.250000'),
+    ('-119999999 23:59:59.750000'),
     ('-60000000 00:00:00.250000'),
     ('-59999999 23:59:59.750000'),
     ('-1 00:00:00.250000'),
@@ -106,29 +109,53 @@ INSERT INTO dsinterval_borrow VALUES
     ('0 23:59:59.750000'),
     ('1 00:00:00.250000'),
     ('59999999 23:59:59.750000'),
-    ('60000000 00:00:00.250000');
+    ('60000000 00:00:00.250000'),
+    ('119999999 23:59:59.750000'),
+    ('120000000 00:00:00.250000');
 CREATE INDEX dsinterval_borrow_idx ON dsinterval_borrow USING gist(a);
 SET enable_seqscan = on;
 SET enable_indexscan = off;
 SET enable_bitmapscan = off;
 CREATE TEMP TABLE dsinterval_borrow_seq AS
-SELECT (SELECT count(*) FROM dsinterval_borrow WHERE a <  interval'0 23:59:59.750000' day(9) to second(6)) AS c_lt,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a <= interval'0 23:59:59.750000' day(9) to second(6)) AS c_le,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a =  interval'0 23:59:59.750000' day(9) to second(6)) AS c_eq,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a >= interval'0 23:59:59.750000' day(9) to second(6)) AS c_ge,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a >  interval'0 23:59:59.750000' day(9) to second(6)) AS c_gt,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a <> interval'0 23:59:59.750000' day(9) to second(6)) AS c_ne;
+SELECT 'gt0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a >  interval'0 00:00:00' day(9) to second(6)
+UNION ALL
+SELECT 'lt0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a <  interval'0 00:00:00' day(9) to second(6)
+UNION ALL
+SELECT 'lt'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a <  interval'0 23:59:59.750000' day(9) to second(6)
+UNION ALL
+SELECT 'le'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a <= interval'0 23:59:59.750000' day(9) to second(6)
+UNION ALL
+SELECT 'eq'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a =  interval'120000000 00:00:00.250000' day(9) to second(6)
+UNION ALL
+SELECT 'ge'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a >= interval'0 23:59:59.750000' day(9) to second(6)
+UNION ALL
+SELECT 'gt'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a >  interval'0 23:59:59.750000' day(9) to second(6)
+UNION ALL
+SELECT 'ne'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a <> interval'0 23:59:59.750000' day(9) to second(6);
 RESET enable_indexscan;
 SET enable_seqscan = off;
-SELECT (SELECT count(*) FROM dsinterval_borrow WHERE a <  interval'0 23:59:59.750000' day(9) to second(6)) = s.c_lt AS lt_ok,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a <= interval'0 23:59:59.750000' day(9) to second(6)) = s.c_le AS le_ok,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a =  interval'0 23:59:59.750000' day(9) to second(6)) = s.c_eq AS eq_ok,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a >= interval'0 23:59:59.750000' day(9) to second(6)) = s.c_ge AS ge_ok,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a >  interval'0 23:59:59.750000' day(9) to second(6)) = s.c_gt AS gt_ok,
-       (SELECT count(*) FROM dsinterval_borrow WHERE a <> interval'0 23:59:59.750000' day(9) to second(6)) = s.c_ne AS ne_ok
-FROM dsinterval_borrow_seq s;
+CREATE TEMP TABLE dsinterval_borrow_gist AS
+SELECT 'gt0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a >  interval'0 00:00:00' day(9) to second(6)
+UNION ALL
+SELECT 'lt0' AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a <  interval'0 00:00:00' day(9) to second(6)
+UNION ALL
+SELECT 'lt'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a <  interval'0 23:59:59.750000' day(9) to second(6)
+UNION ALL
+SELECT 'le'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a <= interval'0 23:59:59.750000' day(9) to second(6)
+UNION ALL
+SELECT 'eq'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a =  interval'120000000 00:00:00.250000' day(9) to second(6)
+UNION ALL
+SELECT 'ge'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a >= interval'0 23:59:59.750000' day(9) to second(6)
+UNION ALL
+SELECT 'gt'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a >  interval'0 23:59:59.750000' day(9) to second(6)
+UNION ALL
+SELECT 'ne'  AS op, array_agg(a ORDER BY a) AS rows FROM dsinterval_borrow WHERE a <> interval'0 23:59:59.750000' day(9) to second(6);
+SELECT s.op, s.rows = g.rows AS seq_gist_eq, array_length(g.rows, 1) AS nrows
+FROM dsinterval_borrow_seq s JOIN dsinterval_borrow_gist g ON s.op = g.op
+ORDER BY s.op;
 RESET enable_seqscan;
 RESET enable_bitmapscan;
+DROP TABLE dsinterval_borrow_gist;
 DROP TABLE dsinterval_borrow_seq;
 DROP TABLE dsinterval_borrow;
 DROP TABLE dsinterval_large;
