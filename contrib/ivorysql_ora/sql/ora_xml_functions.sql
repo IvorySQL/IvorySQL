@@ -155,6 +155,17 @@ select * from xmltest;
 
 SELECT updatexml(data, 'soapenv:Envelope/soapenv:Body/web:BBB/typ:EEE/text()',123, 'xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:typ="http://www.def.com" xmlns:web="http://www.abc.com"') from xmlnstest where id = 1;
 
+-- Empty/NULL replacement on single-child, multi-child, mixed-content, and nested targets
+SELECT updatexml(XMLType('<a><b>666</b></a>'), '/a/b', '') FROM dual;
+SELECT updatexml(XMLType('<a><b/><c/></a>'), '/a', '') FROM dual;
+SELECT updatexml(XMLType('<a><b/><c/></a>'), '/a', NULL) FROM dual;
+SELECT updatexml(XMLType('<a><b>x</b></a>'), '/a/b/text()', '') FROM dual;
+SELECT updatexml(XMLType('<a><b>x</b></a>'), '/a/b/child::node()', '') FROM dual;
+SELECT updatexml(XMLType('<a><b>1<u/>2</b></a>'), '//*[text()]', '') FROM dual;
+SELECT updatexml(XMLType('<a><b><c>1</c></b></a>'), '//*', '') FROM dual;
+SELECT updatexml(XMLType('<a>x<b>1<u/>2</b></a>'), '//*[text()]', '') FROM dual;
+SELECT updatexml(XMLType('<a xmlns:x="u"/>'), '//namespace::*', '') FROM dual;
+
 --
 -- insertxmlbefore
 --

@@ -749,6 +749,24 @@ ivy_xml_xpathobjtoxmltype(xmlXPathObjectPtr xpathobj)
 }
 
 static void
+ivy_xml_free_children(xmlNodePtr cur)
+{
+	xmlNodePtr	child;
+	xmlNodePtr	next;
+
+	if (cur == NULL ||
+		(cur->type != XML_ELEMENT_NODE && cur->type != XML_ATTRIBUTE_NODE))
+		return;
+
+	for (child = cur->children; child != NULL; child = next)
+	{
+		next = child->next;
+		xmlUnlinkNode(child);
+		xmlFreeNode(child);
+	}
+}
+
+static void
 ivy_xml_setnodecontent(xmlXPathObjectPtr xpathobj, xmlChar *var)
 {
 	xmlNodePtr	cur = NULL;
@@ -760,23 +778,34 @@ ivy_xml_setnodecontent(xmlXPathObjectPtr xpathobj, xmlChar *var)
 		if (xpathobj->nodesetval != NULL)
 		{
 			num = xpathobj->nodesetval->nodeNr;
-			for (i = 0; i < num; i++)
+			if (strcmp((char *) var, "") == 0)
 			{
-				cur = xpathobj->nodesetval->nodeTab[i];
-				if (strcmp((char *)var, "") == 0 && cur->type == XML_ELEMENT_NODE)
+				/*
+				 * Sort in document order and process in reverse so nested
+				 * descendant targets are cleared before any ancestor frees
+				 * them.
+				 */
+				xmlXPathNodeSetSort(xpathobj->nodesetval);
+				for (i = num - 1; i >= 0; i--)
 				{
-					xmlUnlinkNode(cur->children);
-					xmlFreeNode(cur->children);
+					cur = xpathobj->nodesetval->nodeTab[i];
+					if (cur->type == XML_ELEMENT_NODE)
+						ivy_xml_free_children(cur);
+					else if (cur->type == XML_TEXT_NODE)
+						xmlNodeSetContent(cur, var);
 				}
-				else
+			}
+			else
+			{
+				for (i = 0; i < num; i++)
 				{
+					cur = xpathobj->nodesetval->nodeTab[i];
 					if (cur->type == XML_TEXT_NODE)
 						xmlNodeSetContent(cur, var);
 				}
 			}
 		}
 	}
-
 }
 
 static void
@@ -885,7 +914,7 @@ ivy_xml_addnextsiblingnode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 }
 
 static void
-ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
+ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar *new_node)
 {
 	int			num = 0;
 	int			i;
@@ -897,27 +926,38 @@ ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 		if (xpathobj->nodesetval != NULL)
 		{
 			num = xpathobj->nodesetval->nodeNr;
-			for (i = 0; i < num; i++)
+			if (strcmp((char *) new_node, "") == 0)
 			{
-				cur = xpathobj->nodesetval->nodeTab[i];
-				if (strcmp((char *)new_node, "") == 0)
+				/*
+				 * Sort in document order and process in reverse so nested
+				 * descendant targets are cleared before any ancestor frees
+				 * them.
+				 */
+				xmlXPathNodeSetSort(xpathobj->nodesetval);
+				for (i = num - 1; i >= 0; i--)
 				{
-						xmlUnlinkNode(cur->children);
-						xmlFreeNode(cur->children);
+					cur = xpathobj->nodesetval->nodeTab[i];
+					if (cur->type == XML_TEXT_NODE)
+						xmlNodeSetContent(cur, new_node);
+					else
+						ivy_xml_free_children(cur);
 				}
-				else
+			}
+			else
+			{
+				for (i = 0; i < num; i++)
 				{
+					cur = xpathobj->nodesetval->nodeTab[i];
 					n_node = xmlParseDoc(new_node);
 					if (n_node == NULL)
 						ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
-								errmsg("could not parse XML new node")));
-					xmlReplaceNode(cur, (xmlNodePtr)n_node->children);
+										errmsg("could not parse XML new node")));
+					xmlReplaceNode(cur, (xmlNodePtr) n_node->children);
 					xmlFreeDoc(n_node);
 				}
 			}
 		}
 	}
-
 }
 
 static xmlChar *
