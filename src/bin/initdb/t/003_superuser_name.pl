@@ -33,14 +33,15 @@ for my $settings (
 		auth_extra => [ '--create-role', $user ]);
 	$node->start;
 
-	is( $node->safe_psql(
-			'postgres',
-			"SELECT string_agg(lanname || '=' || lanowner::regrole::text, ',' ORDER BY lanname)"
-			  . " FROM pg_language WHERE lanname IN ('plisql', 'plpgsql')",
-			extra_params => [ '--username', $user ]),
-		qq{plisql="$user",plpgsql="$user"},
-		"superuser $user, case mode $casemode: languages owned by the superuser"
-	);
+	my $owners = $node->safe_psql(
+		'postgres',
+		"SELECT string_agg(lanname || '=' || lanowner::regrole::text, ',' ORDER BY lanname)"
+		  . " FROM pg_language WHERE lanname IN ('plisql', 'plpgsql')",
+		extra_params => [ '--username', $user ]);
+	# psql output may keep a trailing carriage return on Windows
+	$owners =~ s/\r\z//;
+	is($owners, qq{plisql="$user",plpgsql="$user"},
+		"superuser $user, case mode $casemode: languages owned by the superuser");
 
 	$node->stop;
 }
