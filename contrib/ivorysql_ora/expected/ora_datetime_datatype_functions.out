@@ -581,6 +581,66 @@ SELECT FROM_TZ(TIMESTAMP '2000-03-28 08:00:00', '3:00') FROM DUAL;
 
   
 --sessiontimezone
+ALTER SESSION SET TIME_ZONE = '-05:00';
+SELECT SESSIONTIMEZONE AS session_tz FROM dual \gset
+\echo :session_tz
+-05:00
+SELECT PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds \gset
+\echo :offset_seconds
+-18000
+ALTER SESSION SET TIME_ZONE = '-5:0';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+-05:00 -18000
+ALTER SESSION SET TIME_ZONE = '12:3';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
++12:03 43380
+ALTER SESSION SET TIME_ZONE = '+05:30';
+SELECT sessiontimezone() AS session_tz FROM dual \gset
+\echo :session_tz
++05:30
+SELECT PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds \gset
+\echo :offset_seconds
+19800
+ALTER SESSION SET TIME_ZONE = '09:45';
+SELECT sessiontimezone() AS session_tz FROM dual \gset
+\echo :session_tz
++09:45
+ALTER SESSION SET TIME_ZONE = '-12:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+-12:00 -43200
+ALTER SESSION SET TIME_ZONE = '+14:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
++14:00 50400
+ALTER SESSION SET TIME_ZONE = '-00:30';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+-00:30 -1800
+ALTER SESSION SET TIME_ZONE = '+00:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
++00:00 0
+\set VERBOSITY terse
+ALTER SESSION SET TIME_ZONE = '+14:01';
+ERROR:  invalid time zone offset: "+14:01" at character 31
+ALTER SESSION SET TIME_ZONE = '-12:01';
+ERROR:  invalid time zone offset: "-12:01" at character 31
+ALTER SESSION SET TIME_ZONE = '+1:';
+ERROR:  invalid time zone offset: "+1:" at character 31
+ALTER SESSION SET TIME_ZONE = '-1:2x';
+ERROR:  invalid time zone offset: "-1:2x" at character 31
+ALTER SESSION SET TIME_ZONE = '+1:003';
+ERROR:  invalid time zone offset: "+1:003" at character 31
+ALTER SESSION SET TIME_ZONE = '+01:60';
+ERROR:  invalid time zone offset: "+01:60" at character 31
+\set VERBOSITY default
+ALTER SESSION SET TIME_ZONE = 'Asia/Shanghai';
+SELECT sessiontimezone() AS session_tz FROM dual \gset
+\echo :session_tz
+Asia/Shanghai
 set timezone = 'Asia/Hong_Kong';
 select sessiontimezone() from dual; /* BUG:0000427 */
  sessiontimezone 
