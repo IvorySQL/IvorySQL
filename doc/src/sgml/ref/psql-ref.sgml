@@ -1324,6 +1324,18 @@ SELECT $1 \parse stmt1
         </para>
 
         <para>
+        On <productname>IvorySQL</productname>, <literal>\d</literal> hides
+        invisible columns by default. In Oracle compatibility mode, enter
+        <command>SET COLINVISIBLE ON</command> in <application>psql</application>
+        to include them and mark them as invisible. Enter
+        <command>SET COLINVISIBLE OFF</command> to hide them again.
+        An equals sign before <literal>ON</literal> or <literal>OFF</literal>
+        is optional. The verbose form <literal>\d+</literal> includes invisible
+        columns regardless of this setting. This client setting does not change
+        which columns <command>SELECT *</command> returns.
+        </para>
+
+        <para>
         By default, only user-created objects are shown;  supply a
         pattern or the <literal>S</literal> modifier to include system
         objects.
