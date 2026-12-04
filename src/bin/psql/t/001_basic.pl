@@ -75,6 +75,12 @@ $node->start;
 psql_like($node, '\copyright',   qr/Copyright/, '\copyright');
 psql_like($node, '\help',        qr/ALTER/,     '\help without arguments');
 psql_like($node, '\help SELECT', qr/SELECT/,    '\help with argument');
+psql_like($node, '\help CREATE PACKAGE',
+	qr{^URL: https://docs\.ivorysql\.org/\S+/package#create-the-specification-of-a-package$}m,
+	'help links to the package specification section');
+psql_like($node, '\help CREATE PACKAGE BODY',
+	qr{^URL: https://docs\.ivorysql\.org/\S+/package#create-package-body$}m,
+	'help links to the package body section');
 
 # Test clean handling of unsupported replication command responses
 psql_fails_like(
