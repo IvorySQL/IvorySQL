@@ -42,7 +42,8 @@ OBJS = \
 	src/builtin_packages/dbms_scheduler/dbms_scheduler.o \
 	src/builtin_packages/dbms_scheduler/scheduler_calendar.o \
 	src/builtin_packages/dbms_scheduler/scheduler_launcher.o \
-	src/builtin_packages/dbms_scheduler/scheduler_worker.o
+	src/builtin_packages/dbms_scheduler/scheduler_worker.o \
+	src/builtin_packages/dbms_obfuscation_toolkit/dbms_obfuscation_toolkit.o
 
 EXTENSION = ivorysql_ora
 
@@ -115,7 +116,8 @@ ORA_REGRESS = \
 	dbms_transaction \
 	dbms_random \
 	utl_match \
-	dbms_scheduler
+	dbms_scheduler \
+	dbms_obfuscation_toolkit
 
 TAP_TESTS = 1
 
@@ -137,3 +139,6 @@ ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
 endif
 
+# Track merge list and fragment SQL sources for VPATH and in-tree rebuilds
+# while keeping gensql.pl as the first prerequisite ($<).
+$(DATA_built): ivorysql_ora_merge_sqls $(wildcard $(srcdir)/src/*/*--*.sql $(srcdir)/src/*/*/*--*.sql)
