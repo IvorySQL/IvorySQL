@@ -4553,6 +4553,17 @@ create_nestloop_plan(PlannerInfo *root,
 	if (plan_contains_rownum(inner_plan))
 		join_plan->reset_inner_rownum = true;
 
+	/*
+	 * ROWNUM can appear in the join target list, a filter qual, or a join
+	 * qual.  The executor must expose the candidate row number before those
+	 * expressions are evaluated, even when the target list itself does not
+	 * contain ROWNUM.
+	 */
+	join_plan->count_outer_rownum =
+		contain_rownum_expr((Node *) join_plan->join.plan.targetlist) ||
+		contain_rownum_expr((Node *) join_plan->join.plan.qual) ||
+		contain_rownum_expr((Node *) join_plan->join.joinqual);
+
 	return join_plan;
 }
 
@@ -7531,6 +7542,8 @@ contain_rownum_expr(Node *node)
 static bool
 plan_contains_rownum(Plan *plan)
 {
+	ListCell   *lc;
+
 	if (plan == NULL)
 		return false;
 
@@ -7553,6 +7566,28 @@ plan_contains_rownum(Plan *plan)
 	 */
 	if (IsA(plan, SubqueryScan))
 		return plan_contains_rownum(((SubqueryScan *) plan)->subplan);
+
+	/*
+	 * Append and MergeAppend keep their children in dedicated lists rather
+	 * than lefttree/righttree.  A LATERAL UNION ALL can therefore hide the
+	 * only ROWNUM expression from the generic traversal below.
+	 */
+	if (IsA(plan, Append))
+	{
+		foreach(lc, ((Append *) plan)->appendplans)
+		{
+			if (plan_contains_rownum((Plan *) lfirst(lc)))
+				return true;
+		}
+	}
+	else if (IsA(plan, MergeAppend))
+	{
+		foreach(lc, ((MergeAppend *) plan)->mergeplans)
+		{
+			if (plan_contains_rownum((Plan *) lfirst(lc)))
+				return true;
+		}
+	}
 
 	if (plan_contains_rownum(plan->lefttree))
 		return true;

@@ -626,6 +626,24 @@ FROM lat_test t,
 LATERAL (SELECT ROWNUM as rn FROM lat_test lt WHERE lt.id <= t.id) sub
 ORDER BY t.id, sub.rn;
 
+-- ROWNUM used in a join qual must see the candidate row number
+SELECT t.id as outer_id, sub.rn
+FROM lat_test t,
+LATERAL (SELECT ROWNUM as rn FROM lat_test lt WHERE lt.id <= t.id) sub
+WHERE ROWNUM + 0 <= 2
+ORDER BY t.id, sub.rn;
+
+-- The reset flag must also descend through Append children in a LATERAL
+-- UNION ALL plan.
+SELECT t.id as outer_id, sub.rn
+FROM lat_test t,
+LATERAL (
+    SELECT ROWNUM as rn FROM lat_test lt WHERE lt.id <= t.id
+    UNION ALL
+    SELECT 99
+) sub
+ORDER BY t.id, sub.rn;
+
 DROP TABLE lat_test;
 
 --

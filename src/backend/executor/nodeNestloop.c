@@ -70,6 +70,7 @@ ExecNestLoop(PlanState *pstate)
 	ExprState  *otherqual;
 	ExprContext *econtext;
 	ListCell   *lc;
+	bool		count_rownum;
 
 	CHECK_FOR_INTERRUPTS();
 
@@ -84,6 +85,7 @@ ExecNestLoop(PlanState *pstate)
 	outerPlan = outerPlanState(node);
 	innerPlan = innerPlanState(node);
 	econtext = node->js.ps.ps_ExprContext;
+	count_rownum = node->nl_ResetInnerRownum && node->nl_CountOuterRownum;
 
 	/*
 	 * Reset per-tuple memory context to free any expression evaluation
@@ -204,6 +206,13 @@ ExecNestLoop(PlanState *pstate)
 
 				ENL1_printf("testing qualification for outer-join tuple");
 
+				/*
+				 * ROWNUM in the qual must see the candidate output row number.
+				 * Count the row only if it passes the qual.
+				 */
+				if (count_rownum)
+					node->js.ps.state->es_rownum++;
+
 				if (otherqual == NULL || ExecQual(otherqual, econtext))
 				{
 					/*
@@ -213,18 +222,14 @@ ExecNestLoop(PlanState *pstate)
 					 */
 					ENL1_printf("qualification succeeded, projecting tuple");
 
-					/*
-					 * Assign the ROWNUM of this join output row, since the
-					 * inner side no longer advances the shared counter.
-					 */
-					if (node->nl_ResetInnerRownum &&
-						node->nl_CountOuterRownum)
-						node->js.ps.state->es_rownum++;
-
 					return ExecProject(node->js.ps.ps_ProjInfo);
 				}
 				else
+				{
+					if (count_rownum)
+						node->js.ps.state->es_rownum--;
 					InstrCountFiltered2(node, 1);
+				}
 			}
 
 			/*
@@ -243,6 +248,14 @@ ExecNestLoop(PlanState *pstate)
 		 */
 		ENL1_printf("testing qualification");
 
+		/*
+		 * Expose the candidate join row number before evaluating either
+		 * qual.  If the row is rejected, restore the counter so only accepted
+		 * join rows consume ROWNUM values.
+		 */
+		if (count_rownum)
+			node->js.ps.state->es_rownum++;
+
 		if (ExecQual(joinqual, econtext))
 		{
 			node->nl_MatchedOuter = true;
@@ -251,6 +264,8 @@ ExecNestLoop(PlanState *pstate)
 			if (node->js.jointype == JOIN_ANTI)
 			{
 				node->nl_NeedNewOuter = true;
+				if (count_rownum)
+					node->js.ps.state->es_rownum--;
 				continue;		/* return to top of loop */
 			}
 
@@ -270,20 +285,21 @@ ExecNestLoop(PlanState *pstate)
 				 */
 				ENL1_printf("qualification succeeded, projecting tuple");
 
-				/*
-				 * Assign the ROWNUM of this join output row, since the inner
-				 * side no longer advances the shared counter.
-				 */
-				if (node->nl_ResetInnerRownum && node->nl_CountOuterRownum)
-					node->js.ps.state->es_rownum++;
-
 				return ExecProject(node->js.ps.ps_ProjInfo);
 			}
 			else
+			{
+				if (count_rownum)
+					node->js.ps.state->es_rownum--;
 				InstrCountFiltered2(node, 1);
+			}
 		}
 		else
+		{
+			if (count_rownum)
+				node->js.ps.state->es_rownum--;
 			InstrCountFiltered1(node, 1);
+		}
 
 		/*
 		 * Tuple fails qual, so free per-tuple memory and try again.
@@ -396,8 +412,9 @@ ExecInitNestLoop(NestLoop *node, EState *estate, int eflags)
 	 */
 	nlstate->nl_ResetInnerRownum = node->reset_inner_rownum;
 	nlstate->nl_CountOuterRownum =
-		nlstate->js.ps.ps_ProjInfo != NULL &&
-		nlstate->js.ps.ps_ProjInfo->pi_needsMaterialization;
+		node->count_outer_rownum ||
+		(nlstate->js.ps.ps_ProjInfo != NULL &&
+		 nlstate->js.ps.ps_ProjInfo->pi_needsMaterialization);
 	nlstate->nl_InnerRownum = 0;
 
 	NL1_printf("ExecInitNestLoop: %s\n",

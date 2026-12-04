@@ -1030,6 +1030,8 @@ typedef struct NestLoop
 	 * block, so its ROWNUM counter must restart at 1 for each outer row.
 	 */
 	bool		reset_inner_rownum;
+	/* true when this join node evaluates ROWNUM in its output or quals */
+	bool		count_outer_rownum;
 } NestLoop;
 
 typedef struct NestLoopParam
