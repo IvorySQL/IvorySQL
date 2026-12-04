@@ -597,6 +597,64 @@ EXCEPT
 SELECT ROWNUM as rn, id FROM (SELECT 1 as id FROM dual)
 ORDER BY rn;
 
+-- Exercise both sorted and hashed SetOp execution strategies.  INTERSECT ALL
+-- and EXCEPT ALL take the output-multiplicity paths rather than the distinct
+-- SetOp paths used above.
+CREATE TABLE setop_test (id int);
+INSERT INTO setop_test VALUES (1), (2), (3);
+
+SET enable_hashagg = off;
+EXPLAIN (COSTS OFF)
+SELECT ROWNUM as rn, id FROM setop_test
+INTERSECT ALL
+SELECT ROWNUM as rn, id FROM setop_test;
+SELECT ROWNUM as rn, id FROM setop_test
+INTERSECT ALL
+SELECT ROWNUM as rn, id FROM setop_test
+ORDER BY rn;
+
+EXPLAIN (COSTS OFF)
+SELECT ROWNUM as rn, id FROM setop_test
+EXCEPT ALL
+SELECT ROWNUM as rn, id FROM setop_test WHERE id = 1;
+SELECT ROWNUM as rn, id FROM setop_test
+EXCEPT ALL
+SELECT ROWNUM as rn, id FROM setop_test WHERE id = 1
+ORDER BY rn;
+RESET enable_hashagg;
+
+SET enable_sort = off;
+EXPLAIN (COSTS OFF)
+SELECT ROWNUM as rn, id FROM setop_test
+INTERSECT ALL
+SELECT ROWNUM as rn, id FROM setop_test;
+SELECT ROWNUM as rn, id FROM setop_test
+INTERSECT ALL
+SELECT ROWNUM as rn, id FROM setop_test
+ORDER BY rn;
+
+EXPLAIN (COSTS OFF)
+SELECT ROWNUM as rn, id FROM setop_test
+EXCEPT ALL
+SELECT ROWNUM as rn, id FROM setop_test WHERE id = 1;
+SELECT ROWNUM as rn, id FROM setop_test
+EXCEPT ALL
+SELECT ROWNUM as rn, id FROM setop_test WHERE id = 1
+ORDER BY rn;
+RESET enable_sort;
+
+-- Rescanning a SetOp for each outer row must reset both branch counters.
+SELECT o.id as outer_id, s.rn
+FROM setop_test o,
+LATERAL (
+    SELECT ROWNUM as rn, id FROM setop_test i WHERE i.id <= o.id
+    INTERSECT ALL
+    SELECT ROWNUM as rn, id FROM setop_test i WHERE i.id <= o.id
+) s
+ORDER BY o.id, s.rn;
+
+DROP TABLE setop_test;
+
 --
 -- LATERAL join with ROWNUM
 -- NOTE: Oracle resets ROWNUM for each outer row in LATERAL/CROSS APPLY.
