@@ -91,6 +91,9 @@ extern Datum parse_datetime(text *date_txt, text *fmt, Oid collid, bool strict,
 							struct Node *escontext);
 extern bool datetime_format_has_tz(const char *fmt_str);
 
+/* A datetime format model contains a time zone element. */
+#define DCH_ZONED 0x04
+
 /* An Oracle format model contains an FF or FFn format element. */
 #define ORA_DCH_FF 0x08
 

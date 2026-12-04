@@ -1056,7 +1056,6 @@ typedef struct NUMProc
 /* Return flags for DCH_from_char() */
 #define DCH_DATED	0x01
 #define DCH_TIMED	0x02
-#define DCH_ZONED	0x04
 
 /*
  * These macros are used in NUM_processor() and its subsidiary routines.

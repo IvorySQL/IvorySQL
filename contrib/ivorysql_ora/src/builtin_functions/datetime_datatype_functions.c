@@ -851,7 +851,7 @@ to_oradate2(PG_FUNCTION_ARGS)
 	uint32		flags;
 
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, &flags, NULL, true);
-	if (flags & ORA_DCH_FF)
+	if (flags & (ORA_DCH_FF | DCH_ZONED))
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 				 errmsg("date format not recognized")));
@@ -879,7 +879,7 @@ to_oradate3(PG_FUNCTION_ARGS)
 
 	/* nlsparam is not interpreted yet, but must not affect parsing. */
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, &flags, NULL, true);
-	if (flags & ORA_DCH_FF)
+	if (flags & (ORA_DCH_FF | DCH_ZONED))
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 				 errmsg("date format not recognized")));
