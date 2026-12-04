@@ -391,22 +391,64 @@ format_numeric_locale(const char *my_str)
 }
 
 /*
- * Use scientific notation for small Oracle NUMBER values whose fixed-point
+ * Use scientific notation for Oracle NUMBER values whose fixed-point
  * representation exceeds the SQL*Plus TM9 limit of 64 characters.  Display at
  * least four significant digits and retain any additional digits verbatim.
  * Return NULL when the original representation should be used.
  */
 static char *
-format_small_oracle_number(const char *value)
+format_oracle_number(const char *value)
 {
 	bool		negative = value[0] == '-';
 	const char *number = value + negative;
 	const char *fraction;
 	const char *digits;
+	size_t		integer_count;
 	size_t		digit_count;
 	int			padding;
 
-	if (number[0] != '0' || number[1] != '.' || strlen(value) <= 64)
+	if (strlen(value) <= 64)
+		return NULL;
+
+	if (number[0] >= '1' && number[0] <= '9')
+	{
+		const char *point;
+		size_t		integer_significant;
+		size_t		fraction_count = 0;
+
+		integer_count = strspn(number, "0123456789");
+		point = number + integer_count;
+		fraction = "";
+		if (*point == '.')
+		{
+			fraction = point + 1;
+			fraction_count = strspn(fraction, "0123456789");
+			if (fraction[fraction_count] != '\0')
+				return NULL;
+		}
+		else if (*point != '\0')
+			return NULL;
+
+		while (fraction_count > 0 && fraction[fraction_count - 1] == '0')
+			fraction_count--;
+
+		integer_significant = integer_count;
+		if (fraction_count == 0)
+		{
+			while (integer_significant > 1 &&
+				   number[integer_significant - 1] == '0')
+				integer_significant--;
+		}
+
+		digit_count = integer_significant + fraction_count;
+		padding = digit_count < 4 ? 4 - (int) digit_count : 0;
+		return psprintf("%s%c.%.*s%.*s%.*sE+%02zu", negative ? "-" : "",
+						number[0], (int) integer_significant - 1, number + 1,
+						(int) fraction_count, fraction, padding, "000",
+						integer_count - 1);
+	}
+
+	if (number[0] != '0' || number[1] != '.')
 		return NULL;
 
 	fraction = number + 2;
@@ -3834,7 +3876,7 @@ printQueryWithNumberDisplay(const PGresult *result, const printQueryOpt *opt,
 				}
 				else if (oracle_number_display && PQftype(result, c) == NUMBEROID)
 				{
-					char	   *formatted = format_small_oracle_number(cell);
+					char	   *formatted = format_oracle_number(cell);
 
 					if (formatted != NULL)
 					{
