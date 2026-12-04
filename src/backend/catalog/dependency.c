@@ -2753,18 +2753,41 @@ find_expr_references_walker(Node *node,
 		}
 
 		/*
-		 * Add dependencies on the datatypes used in WITH-clause subprogram
-		 * signatures.  These definitions are deparsed as part of the stored
-		 * query, so a type mentioned only in a parameter or return type (for
-		 * example a domain that no expression coerces to) is just as much a
-		 * part of the view or rule definition as one used in its body.
-		 * Parse analysis resolved each TypeName and stored the type OID in
-		 * it, so no catalog name lookup is needed here.
+		 * Add dependencies on everything WITH-clause subprogram definitions
+		 * put into the stored query.  These definitions are deparsed as part
+		 * of the view or rule definition, so an object mentioned only there is
+		 * just as much a part of that definition as one used in its body.
+		 *
+		 * The signature types are recorded from the TypeNames that parse
+		 * analysis already resolved, so no catalog name lookup (and hence no
+		 * search_path dependency) is involved.
+		 *
+		 * The parameter DEFAULT expressions are walked like any other stored
+		 * expression: a function or a datatype that appears only in a DEFAULT
+		 * must still block its own removal, or dropping it would leave a
+		 * definition that cannot be deparsed ("cache lookup failed for ...")
+		 * and therefore cannot be dumped.  This matters even when no call site
+		 * omits the argument, because the DEFAULT clause is deparsed either
+		 * way.  analyzeddefaults is positional and holds NULL for parameters
+		 * without a default.
+		 *
+		 * A call to a sibling WITH-clause subprogram is represented by a
+		 * FuncExpr whose funcid is a definition index rather than a pg_proc
+		 * OID; find_expr_references_walker() ignores it (there is no catalog
+		 * entry to depend on, and the definition travels with the same stored
+		 * query), so nothing spurious is recorded here.
+		 *
+		 * The query's own range table is pushed first: a DEFAULT expression is
+		 * analyzed in the statement's ParseState, so inside a rule action it
+		 * can contain a Var referencing the rule's OLD/NEW entries, and those
+		 * Vars must resolve exactly as they do in the action's body.
 		 */
+		context->rtables = lcons(query->rtable, context->rtables);
 		foreach(lc, query->withFuncDefs)
 		{
 			InlineFunctionDef *ifd = lfirst_node(InlineFunctionDef, lc);
 			ListCell   *arg;
+			ListCell   *dlc;
 
 			foreach(arg, ifd->args)
 			{
@@ -2777,10 +2800,17 @@ find_expr_references_walker(Node *node,
 			if (ifd->rettype != NULL && OidIsValid(ifd->rettype->typeOid))
 				add_object_address(TypeRelationId, ifd->rettype->typeOid, 0,
 								   context->addrs);
+
+			foreach(dlc, ifd->analyzeddefaults)
+			{
+				Node	   *defexpr = (Node *) lfirst(dlc);
+
+				if (defexpr != NULL)
+					find_expr_references_walker(defexpr, context);
+			}
 		}
 
 		/* Examine substructure of query */
-		context->rtables = lcons(query->rtable, context->rtables);
 		result = query_tree_walker(query,
 								   find_expr_references_walker,
 								   context,

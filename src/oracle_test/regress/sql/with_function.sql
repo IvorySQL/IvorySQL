@@ -453,6 +453,57 @@ UNION ALL
 SELECT 'dst2', a, b FROM wf_dep_ns.rule_dst2
 ORDER BY 1;
 DROP TABLE wf_dep_ns.rule_src, wf_dep_ns.rule_dst1, wf_dep_ns.rule_dst2;
+
+-- X13: a function and a datatype referenced only by a WITH FUNCTION parameter
+-- DEFAULT are dependencies of the stored view.  No call site omits the
+-- argument, so the DEFAULT expression is never inlined into the view body and
+-- the deparsed DEFAULT clause is the only place that names them.  Without the
+-- dependency the objects can be dropped, after which the definition no longer
+-- deparses ("cache lookup failed for ...") and the schema cannot be dumped.
+SET search_path = wf_dep_ns, public;
+CREATE OR REPLACE FUNCTION wf_dep_ns.def_only_fn(x INT) RETURN INT IS
+BEGIN
+  RETURN x + 1;
+END;
+/
+CREATE DOMAIN wf_dep_ns.def_only_dom AS INT;
+CREATE VIEW wf_dep_ns.wf_dep_unused_def AS
+(WITH FUNCTION dep_unused(n INT DEFAULT wf_dep_ns.def_only_fn(41::wf_dep_ns.def_only_dom))
+  RETURN INT IS
+ BEGIN RETURN n; END;
+ SELECT 1 AS v FROM dual);
+SELECT * FROM wf_dep_ns.wf_dep_unused_def;
+SET ivorysql.compatible_mode = 'pg';
+DROP FUNCTION wf_dep_ns.def_only_fn(INT);
+DROP DOMAIN wf_dep_ns.def_only_dom;
+SET ivorysql.compatible_mode = 'oracle';
+SET search_path = pg_catalog;
+SELECT pg_get_viewdef('wf_dep_ns.wf_dep_unused_def'::regclass, true) AS viewdef;
+DROP VIEW wf_dep_ns.wf_dep_unused_def;
+DROP FUNCTION wf_dep_ns.def_only_fn(INT);
+DROP DOMAIN wf_dep_ns.def_only_dom;
+
+-- X14: a DEFAULT that names a rule's NEW column is a dependency of the rule as
+-- well, even though the subprogram is never called.  The DEFAULT expression is
+-- analyzed in the statement's own ParseState, so it can hold a Var; the column
+-- must not be droppable out from under the stored rule definition, and walking
+-- that Var must not fail.
+SET search_path = wf_dep_ns, public;
+CREATE TABLE wf_dep_ns.newdef_src(a NUMBER, b NUMBER);
+CREATE TABLE wf_dep_ns.newdef_dst(a NUMBER, b NUMBER);
+CREATE RULE wf_rule_newdef AS ON INSERT TO wf_dep_ns.newdef_src DO ALSO (
+  WITH FUNCTION rule_unused(x NUMBER DEFAULT NEW.a) RETURN NUMBER IS
+  BEGIN RETURN x; END;
+  INSERT INTO wf_dep_ns.newdef_dst VALUES (NEW.b, NEW.b)
+);
+INSERT INTO wf_dep_ns.newdef_src VALUES (7, 8);
+SELECT * FROM wf_dep_ns.newdef_dst;
+SET ivorysql.compatible_mode = 'pg';
+ALTER TABLE wf_dep_ns.newdef_src DROP COLUMN a;
+SET ivorysql.compatible_mode = 'oracle';
+DROP RULE wf_rule_newdef ON wf_dep_ns.newdef_src;
+ALTER TABLE wf_dep_ns.newdef_src DROP COLUMN a;
+DROP TABLE wf_dep_ns.newdef_src, wf_dep_ns.newdef_dst;
 SET search_path = pg_catalog;
 
 DROP SCHEMA wf_dep_ns CASCADE;
