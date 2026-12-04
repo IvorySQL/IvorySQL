@@ -10782,8 +10782,14 @@ package_type:	PACKAGE	{ $$ = OBJECT_PACKAGE; }
 				|PACKAGE_BODY BODY { $$ = OBJECT_PACKAGE_BODY; }
 				;
 package_is_or_as:
-				IS	{ set_oracle_plsql_body(yyscanner, OraBody_PACKAGE); }
-				|AS	{ set_oracle_plsql_body(yyscanner, OraBody_PACKAGE); }
+				IS	{
+					set_oracle_plsql_body(yyscanner, OraBody_PACKAGE);
+					set_oracle_plsql_bodystart(yyscanner, @1 + 2, 0);
+				}
+				|AS	{
+					set_oracle_plsql_body(yyscanner, OraBody_PACKAGE);
+					set_oracle_plsql_bodystart(yyscanner, @1 + 2, 0);
+				}
 				;
 package_src:	Sconst	{ $$ = $1; }
 		;
@@ -10804,8 +10810,14 @@ opt_package_body_edition:
 			| /* EMPTY */		{ $$ = PACKAGE_BODY_EDITION_INHERIT; }
 			;
 package_body_is_or_as:
-				IS	{ set_oracle_plsql_body(yyscanner, OraBody_PACKAGEBODY); }
-				|AS	{ set_oracle_plsql_body(yyscanner, OraBody_PACKAGEBODY); }
+				IS	{
+					set_oracle_plsql_body(yyscanner, OraBody_PACKAGEBODY);
+					set_oracle_plsql_bodystart(yyscanner, @1 + 2, 0);
+				}
+				|AS	{
+					set_oracle_plsql_body(yyscanner, OraBody_PACKAGEBODY);
+					set_oracle_plsql_bodystart(yyscanner, @1 + 2, 0);
+				}
 				;
 
 CreateTypeBodyStmt:
