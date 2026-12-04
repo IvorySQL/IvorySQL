@@ -32,6 +32,7 @@
 #include "nodes/parsenodes.h"
 #include "catalog/objectaddress.h"
 #include "access/htup.h"
+#include "utils/relcache.h"
 
 
 extern ObjectAddress CreatePackage(CreatePackageStmt *stmt);
@@ -43,6 +44,8 @@ extern ObjectAddress CreateObjectTypeBody(CreateTypeBodyStmt *stmt);
 extern Oid GetObjectTypePackageOid(Oid typeOid, bool missing_ok);
 extern char *GetObjectTypeComparisonMethod(Oid typeOid, bool *isOrder);
 extern ObjectAddress AlterPackage(AlterPackageStmt *stmt);
+extern HeapTuple RenamePackageTuple(Relation rel, HeapTuple oldtup,
+									const char *new_name);
 extern Oid LookupPackageByNames(List *pkgname, bool missing_ok);
 extern Oid LookupPackageBodyByNames(List *pkgname, bool missing_ok);
 extern Oid get_package_pkgid(const char *pkgname, Oid pkgnamespace);
