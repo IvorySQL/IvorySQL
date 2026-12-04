@@ -1167,12 +1167,16 @@ decl_cursor_arglist : decl_cursor_arg
 					}
 				;
 
-decl_cursor_arg : decl_varname decl_datatype
+decl_cursor_arg : decl_varname opt_cursor_in decl_datatype
 					{
 						$$ = (PLiSQL_datum *)
 							plisql_build_variable($1.name, $1.lineno,
-												   $2, true);
+											   $3, true);
 					}
+				;
+
+opt_cursor_in	: K_IN
+				| /* empty */
 				;
 
 decl_is_for		:	K_IS |		/* Oracle */
