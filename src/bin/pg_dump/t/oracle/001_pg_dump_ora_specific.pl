@@ -542,6 +542,89 @@ is(
 	'restored MAP method drives comparison');
 
 #########################################
+# Preserve visibility overrides without making inherited columns local.
+
+$node->safe_psql(
+	'testdb',
+	q{
+	  CREATE TABLE visibility_parent (id int, payload int, control int INVISIBLE);
+	  CREATE TABLE visibility_child () INHERITS (visibility_parent);
+	  ALTER TABLE visibility_child MODIFY (payload INVISIBLE, control VISIBLE);
+	  CREATE TABLE visibility_other_parent (id int, payload int INVISIBLE);
+	  CREATE TABLE visibility_multi ()
+	    INHERITS (visibility_parent, visibility_other_parent);
+	  ALTER TABLE visibility_multi MODIFY (payload VISIBLE, control VISIBLE);
+	  CREATE TABLE visibility_grandchild () INHERITS (visibility_multi);
+	  CREATE TABLE visibility_all_hidden_left (a int, b int);
+	  CREATE TABLE visibility_all_hidden_right (a int, b int);
+	  CREATE TABLE visibility_all_hidden_child ()
+	    INHERITS (visibility_all_hidden_left, visibility_all_hidden_right);
+	  ALTER TABLE ONLY visibility_all_hidden_left MODIFY a INVISIBLE;
+	  ALTER TABLE ONLY visibility_all_hidden_right MODIFY b INVISIBLE;
+	},
+	connect_to_oraport => 1);
+
+foreach my $format ('p', 'c')
+{
+	my $file = "$tempdir/visibility_$format";
+	my $database = "visibility_restore_$format";
+	$node->safe_psql('postgres', "CREATE DATABASE $database");
+	$node->command_ok(
+		['pg_dump', '-p', $node->oraport, '-d', 'testdb', '--schema-only',
+		 '-t', 'public.visibility_parent', '-t', 'public.visibility_child',
+		 '-t', 'public.visibility_other_parent', '-t', 'public.visibility_multi',
+		 '-t', 'public.visibility_grandchild',
+		 '-t', 'public.visibility_all_hidden_*',
+		 "-F$format", '-f', $file],
+		"$format dump of inherited column visibility");
+	my @restore =
+	  $format eq 'p'
+	  ? ('psql', '-X', '-v', 'ON_ERROR_STOP=1', '-d', $database, '-f', $file)
+	  : ('pg_restore', '--exit-on-error', '-d', $database, $file);
+	$node->command_ok(
+		[splice(@restore, 0, 1), '-p', $node->oraport, @restore],
+		"$format restore of inherited column visibility");
+	is($node->safe_psql($database, q{
+	  SELECT attname, attisinvisible, attislocal
+	    FROM pg_catalog.pg_attribute
+	   WHERE attrelid = 'visibility_child'::regclass AND attnum > 0
+	   ORDER BY attnum
+	}), "id|f|f\npayload|t|f\ncontrol|f|f",
+		"$format restore preserves both visibility overrides");
+	is($node->safe_psql($database, q{
+	  SELECT attrelid::regclass, attname, attisinvisible, attislocal
+	    FROM pg_catalog.pg_attribute
+	   WHERE attrelid IN ('visibility_multi'::regclass,
+	                     'visibility_grandchild'::regclass)
+	     AND attnum > 0
+	   ORDER BY attrelid::regclass::text, attnum
+	}), join("\n",
+		'visibility_grandchild|id|f|f',
+		'visibility_grandchild|payload|f|f',
+		'visibility_grandchild|control|f|f',
+		'visibility_multi|id|f|f',
+		'visibility_multi|payload|f|f',
+		'visibility_multi|control|f|f'),
+		"$format restore applies multi-parent overrides before restoring descendants");
+	is($node->safe_psql($database, q{
+	  SELECT attrelid::regclass, attname, attisinvisible, attislocal
+	    FROM pg_catalog.pg_attribute
+	   WHERE attrelid IN ('visibility_all_hidden_left'::regclass,
+	                     'visibility_all_hidden_right'::regclass,
+	                     'visibility_all_hidden_child'::regclass)
+	     AND attnum > 0
+	   ORDER BY attrelid::regclass::text, attnum
+	}), join("\n",
+		'visibility_all_hidden_child|a|f|f',
+		'visibility_all_hidden_child|b|f|f',
+		'visibility_all_hidden_left|a|t|t',
+		'visibility_all_hidden_left|b|f|t',
+		'visibility_all_hidden_right|a|f|t',
+		'visibility_all_hidden_right|b|t|t'),
+		"$format restore preserves a child of parents with disjoint visible columns");
+}
+
+#########################################
 # Stop the database instance, which will be removed at the end of the tests.
 
 $node->stop('fast');

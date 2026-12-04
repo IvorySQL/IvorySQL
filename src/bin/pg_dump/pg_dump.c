@@ -18010,6 +18010,64 @@ createDummyViewAsClause(Archive *fout, const TableInfo *tbinfo)
 }
 
 /*
+ * Make one inherited column visible while CREATE TABLE merges the parents.
+ * The source child already has that column visible, but the parent's current
+ * settings can otherwise leave the new table with no visible columns.
+ * Keep the parent changes and the child DDL in one atomic operation.
+ */
+static void
+wrapInheritedVisibility(Archive *fout, PQExpBuffer q, const TableInfo *tbinfo)
+{
+	PQExpBuffer before = createPQExpBuffer();
+	PQExpBuffer after = createPQExpBuffer();
+	PQExpBuffer ddl = createPQExpBuffer();
+	const char *name = tbinfo->attnames[tbinfo->attvisibilityseed];
+	char	   *quoted_name = pg_strdup(fmtId(name));
+
+	appendPQExpBufferStr(before, "BEGIN\n");
+	for (int k = 0; k < tbinfo->numParents; k++)
+	{
+		const TableInfo *parent = tbinfo->parents[k];
+
+		for (int j = 0; j < parent->numatts; j++)
+		{
+			if (parent->attisdropped[j] || !parent->attisinvisible[j] ||
+				strcmp(parent->attnames[j], name) != 0)
+				continue;
+
+			printfPQExpBuffer(ddl, "ALTER TABLE ONLY %s ALTER COLUMN %s DROP INVISIBLE",
+							  fmtQualifiedDumpable(parent), quoted_name);
+			appendPQExpBufferStr(before, "    EXECUTE ");
+			appendStringLiteralAH(before, ddl->data, fout);
+			appendPQExpBufferStr(before, ";\n");
+
+			printfPQExpBuffer(ddl, "ALTER TABLE ONLY %s ALTER COLUMN %s SET INVISIBLE",
+							  fmtQualifiedDumpable(parent), quoted_name);
+			appendPQExpBufferStr(after, "    EXECUTE ");
+			appendStringLiteralAH(after, ddl->data, fout);
+			appendPQExpBufferStr(after, ";\n");
+			break;
+		}
+	}
+
+	appendPQExpBufferStr(before, "    EXECUTE ");
+	appendStringLiteralAH(before, q->data, fout);
+	appendPQExpBufferStr(before, ";\n");
+	appendPQExpBufferStr(before, after->data);
+	appendPQExpBufferStr(before, "END;\n");
+
+	resetPQExpBuffer(q);
+	appendPQExpBufferStr(q, "DO ");
+	appendStringLiteralAH(q, before->data, fout);
+	appendPQExpBufferStr(q, ";\n");
+
+	destroyPQExpBuffer(before);
+	destroyPQExpBuffer(after);
+	destroyPQExpBuffer(ddl);
+	free(quoted_name);
+}
+
+/*
  * dumpTableSchema
  *	  write the declaration (not data) of one user-defined table or view
  */
@@ -18499,6 +18557,37 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 		}
 		else
 			appendPQExpBufferStr(q, ";\n");
+
+		/*
+		 * CREATE TABLE INHERITS merges visibility from the parents. Apply
+		 * any child overrides before restoring data, without declaring the
+		 * inherited columns as local. The ALTER TABLE passes make columns
+		 * visible before hiding others.
+		 */
+		if (numParents > 0 && !tbinfo->ispartition && !dopt->binary_upgrade &&
+			tbinfo->relkind == RELKIND_RELATION)
+		{
+			bool		first_override = true;
+
+			for (j = 0; j < tbinfo->numatts; j++)
+			{
+				if (!tbinfo->attvisibilityoverride[j])
+					continue;
+
+				if (first_override)
+					appendPQExpBuffer(q, "ALTER TABLE ONLY %s\n    ", qualrelname);
+				else
+					appendPQExpBufferStr(q, ",\n    ");
+				appendPQExpBuffer(q, "ALTER COLUMN %s %s INVISIBLE",
+								  fmtId(tbinfo->attnames[j]),
+								  tbinfo->attisinvisible[j] ? "SET" : "DROP");
+				first_override = false;
+			}
+			if (!first_override)
+				appendPQExpBufferStr(q, ";\n");
+			if (tbinfo->attvisibilityseed >= 0)
+				wrapInheritedVisibility(fout, q, tbinfo);
+		}
 
 		/* Materialized views can depend on extensions */
 		if (tbinfo->relkind == RELKIND_MATVIEW)
