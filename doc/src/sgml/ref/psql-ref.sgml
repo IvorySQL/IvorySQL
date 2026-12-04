@@ -3840,6 +3840,11 @@ SELECT 1 \bind \sendpipeline
          1 second are also shown in minutes:seconds format, with hours and
          days fields added if needed.
         </para>
+        <para>
+         In Oracle mode, the SQL*Plus commands <literal>SET TIMING ON</literal>
+         and <literal>SET TIMING OFF</literal> control the same setting when
+         entered on their own line in a script or interactive session.
+        </para>
        </listitem>
       </varlistentry>
 

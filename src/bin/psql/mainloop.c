@@ -546,14 +546,20 @@ MainLoop(FILE *source)
 		                }
 		                break;
 					case PSQLPLUS_CMD_COLINVISIBLE:
+					case PSQLPLUS_CMD_TIMING:
 						{
-							psqlplus_cmd_colinvisible *cmd = (psqlplus_cmd_colinvisible *) psqlpluscmd;
+							psqlplus_cmd_set_bool *cmd = (psqlplus_cmd_set_bool *) psqlpluscmd;
 
 							if (conditional_active(cond_stack))
 							{
-								pset.show_invisible_columns = cmd->enabled;
-								if (!pset.quiet)
-									printf("colinvisible %s\n", cmd->enabled ? "ON" : "OFF");
+								if (cmd->cmd_type == PSQLPLUS_CMD_TIMING)
+									pset.timing = cmd->enabled;
+								else
+								{
+									pset.show_invisible_columns = cmd->enabled;
+									if (!pset.quiet)
+										printf("colinvisible %s\n", cmd->enabled ? "ON" : "OFF");
+								}
 							}
 							pg_free(cmd);
 							pstate->psqlpluscmd = NULL;
@@ -646,11 +652,14 @@ psqlplus_next:
 		        const char	*whitespace = " \t\n\r";
 
 				if (pstate->psqlpluscmd &&
-					pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE)
+					(pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE ||
+					 pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_TIMING))
 				{
 					if (conditional_active(cond_stack))
 					{
-						pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
+						pg_log_error("Usage: SET %s [=] {ON | OFF}",
+									 pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_TIMING ?
+									 "TIMING" : "COLINVISIBLE");
 						if (pset.on_error_stop && !pset.cur_cmd_interactive)
 							successResult = EXIT_USER;
 					}
