@@ -534,6 +534,52 @@ ORDER BY constraint_name, table_name, column_name;
 
 DROP TABLE t_dba_cons_cols;
 -- ALL_TAB_COLUMNS
+-- DATA_TYPE_OWNER identifies the type's schema, not its creating role.
+CREATE SCHEMA type_owner_schema;
+CREATE SCHEMA "MixedTypeSchema";
+CREATE TYPE type_owner_schema.owner_probe AS OBJECT (n INTEGER);
+CREATE TYPE "MixedTypeSchema"."MixedType" AS OBJECT (n INTEGER);
+CREATE TABLE type_owner_probe (
+    plain_type type_owner_schema.owner_probe,
+    quoted_type "MixedTypeSchema"."MixedType",
+    pg_builtin INTEGER,
+    ora_builtin NUMBER
+);
+SELECT column_name, data_type, data_type_owner
+FROM sys.all_tab_columns
+WHERE table_name = 'TYPE_OWNER_PROBE'
+ORDER BY column_name;
+ column_name |  data_type  |  data_type_owner  
+-------------+-------------+-------------------
+ ORA_BUILTIN | NUMBER      | 
+ PG_BUILTIN  | NUMBER      | 
+ PLAIN_TYPE  | OWNER_PROBE | TYPE_OWNER_SCHEMA
+ QUOTED_TYPE | MixedType   | MixedTypeSchema
+(4 rows)
+
+SELECT pg_catalog.to_regtype(data_type_owner::text || '.' || data_type::text) =
+       'type_owner_schema.owner_probe'::pg_catalog.regtype AS resolves_type
+FROM sys.all_tab_columns
+WHERE table_name = 'TYPE_OWNER_PROBE' AND column_name = 'PLAIN_TYPE';
+ resolves_type 
+---------------
+ t
+(1 row)
+
+SELECT pg_catalog.to_regtype(pg_catalog.format('%I.%I', data_type_owner, data_type)) =
+       '"MixedTypeSchema"."MixedType"'::pg_catalog.regtype AS resolves_quoted_type
+FROM sys.all_tab_columns
+WHERE table_name = 'TYPE_OWNER_PROBE' AND column_name = 'QUOTED_TYPE';
+ resolves_quoted_type 
+----------------------
+ t
+(1 row)
+
+DROP TABLE type_owner_probe;
+DROP TYPE type_owner_schema.owner_probe;
+DROP TYPE "MixedTypeSchema"."MixedType";
+DROP SCHEMA type_owner_schema;
+DROP SCHEMA "MixedTypeSchema";
 DROP TABLE IF EXISTS TEST_ALL_TAB_COLUMNS;
 NOTICE:  table "test_all_tab_columns" does not exist, skipping
 CREATE TABLE TEST_ALL_TAB_COLUMNS (
