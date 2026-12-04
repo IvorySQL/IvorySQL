@@ -41,7 +41,8 @@ ivorysql_ora_sources = files(
   'src/builtin_packages/dbms_scheduler/dbms_scheduler.c',
   'src/builtin_packages/dbms_scheduler/scheduler_calendar.c',
   'src/builtin_packages/dbms_scheduler/scheduler_launcher.c',
-  'src/builtin_packages/dbms_scheduler/scheduler_worker.c'
+  'src/builtin_packages/dbms_scheduler/scheduler_worker.c',
+  'src/builtin_functions/ora_stats_agg.c'
 )
 
 if host_system == 'windows'
@@ -58,6 +59,7 @@ foreach version : ['1.0', '1.0--1.1']
       'src/builtin_functions/builtin_functions--1.0--1.1.sql',
       'src/sysview/sysview--1.0--1.1.sql',
       'src/sysview/dual--1.0--1.1.sql',
+      'src/builtin_functions/ora_stats_agg--1.0--1.1.sql',
     ) : [],
     capture: true,
     install: true,
