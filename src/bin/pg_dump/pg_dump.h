@@ -243,12 +243,8 @@ typedef struct _shellTypeInfo
 typedef struct _pkgInfo
 {
 	DumpableObject dobj;
-	const char *rolname;		/* name of owner */
-	char		*pkgacl;
-	char		*rpkgacl;
-	char		*initpkgacl;
-	char		*initrpkgacl;
-	DumpableAcl	dacl;
+	DumpableAcl dacl;
+	const char *rolname;
 } PkgInfo;
 
 typedef struct _funcInfo
