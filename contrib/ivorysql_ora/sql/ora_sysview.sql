@@ -268,6 +268,27 @@ ORDER BY constraint_name, table_name, column_name;
 DROP TABLE t_dba_cons_cols;
 
 -- ALL_TAB_COLUMNS
+-- Invisible columns have no COLUMN_ID and do not consume visible positions.
+CREATE TABLE column_id_probe (a INTEGER, b INTEGER INVISIBLE, c INTEGER,
+                              d INTEGER INVISIBLE, e INTEGER);
+INSERT INTO column_id_probe (a, b, c, d, e) VALUES (1, 2, 3, 4, 5);
+SELECT * FROM column_id_probe;
+SELECT column_name, column_id, pg_typeof(column_id) AS id_type
+FROM sys.all_tab_columns
+WHERE table_name = 'COLUMN_ID_PROBE'
+ORDER BY column_name;
+ALTER TABLE column_id_probe MODIFY a INVISIBLE;
+SELECT column_name, column_id
+FROM sys.all_tab_columns
+WHERE table_name = 'COLUMN_ID_PROBE'
+ORDER BY column_name;
+ALTER TABLE column_id_probe DROP COLUMN c;
+SELECT column_name, column_id
+FROM sys.all_tab_columns
+WHERE table_name = 'COLUMN_ID_PROBE'
+ORDER BY column_name;
+DROP TABLE column_id_probe;
+
 DROP TABLE IF EXISTS TEST_ALL_TAB_COLUMNS;
 
 CREATE TABLE TEST_ALL_TAB_COLUMNS (
