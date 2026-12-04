@@ -889,6 +889,10 @@ BEGIN
   FETCH regress_cursor_prefix.c INTO n;
   CLOSE regress_cursor_prefix.c;
   RAISE NOTICE 'public cursor = %', n;
+  OPEN regress_cursor_prefix.c();
+  FETCH regress_cursor_prefix.c INTO n;
+  CLOSE regress_cursor_prefix.c;
+  RAISE NOTICE 'public cursor reopened without arguments = %', n;
   OPEN regress_cursor_prefix.c_arg(25);
   FETCH regress_cursor_prefix.c_arg INTO n;
   CLOSE regress_cursor_prefix.c_arg;
@@ -901,6 +905,7 @@ BEGIN
 END;
 /
 NOTICE:  public cursor = 18
+NOTICE:  public cursor reopened without arguments = 18
 NOTICE:  public cursor with argument = 25
 NOTICE:  public cursor reopened = 26
 NOTICE:  private cursor = 10
