@@ -16,7 +16,7 @@ SELECT to_date('2026-01-15-000', 'YYYY-MM-DD-DDD');
 ERROR:  The value of day of year must be between 1 and 365 (366 for leap year).
 -- ISO day of year 000 is rejected as well
 SELECT to_date('2026-000', 'IYYY-IDDD');
-ERROR:  The value of day of year must be between 1 and 365 (366 for leap year).
+ERROR:  The value of ISO day of year must be between 1 and 371.
 -- valid boundaries still work
 SELECT to_char(to_date('2026-001', 'YYYY-DDD'), 'YYYY-MM-DD');
   to_char   
@@ -46,6 +46,12 @@ SELECT to_char(to_date('2026-001', 'IYYY-IDDD'), 'YYYY-MM-DD');
   to_char   
 ------------
  2025-12-29
+(1 row)
+
+SELECT to_char(to_date('2026-371', 'IYYY-IDDD'), 'YYYY-MM-DD');
+  to_char   
+------------
+ 2027-01-03
 (1 row)
 
 -- out-of-range values are still rejected by the date validation

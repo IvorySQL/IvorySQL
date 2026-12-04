@@ -20,6 +20,7 @@ SELECT to_char(to_date('2026-365', 'YYYY-DDD'), 'YYYY-MM-DD');
 SELECT to_char(to_date('2024-366', 'YYYY-DDD'), 'YYYY-MM-DD');
 SELECT to_char(to_date('2026-059', 'YYYY-DDD'), 'YYYY-MM-DD');
 SELECT to_char(to_date('2026-001', 'IYYY-IDDD'), 'YYYY-MM-DD');
+SELECT to_char(to_date('2026-371', 'IYYY-IDDD'), 'YYYY-MM-DD');
 
 -- out-of-range values are still rejected by the date validation
 SELECT to_date('2026-366', 'YYYY-DDD');

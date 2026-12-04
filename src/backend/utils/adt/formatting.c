@@ -3913,7 +3913,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				if (ORA_PARSER == compatible_db && out->ddd < 1)
 					ereport(ERROR,
 							(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
-							 errmsg("The value of day of year must be between 1 and 365 (366 for leap year).")));
+							 errmsg("The value of ISO day of year must be between 1 and 371.")));
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_DD:
