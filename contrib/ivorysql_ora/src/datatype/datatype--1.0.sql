@@ -407,7 +407,7 @@ AS IMPLICIT;
 -- Convert 'oracharchar' to 'oravarcharchar' 
 CREATE FUNCTION sys.orachar_oravarchar(sys.oracharchar)
 RETURNS sys.oravarcharchar
-AS 'MODULE_PATHNAME','rtrim'
+AS 'MODULE_PATHNAME','orachar_oravarchar'
 LANGUAGE C
 STRICT
 IMMUTABLE;
@@ -419,7 +419,7 @@ AS IMPLICIT;
 -- Convert 'oracharchar' to 'oravarcharbyte' 
 CREATE FUNCTION sys.orachar_oravarcharbyte(sys.oracharchar)
 RETURNS sys.oravarcharbyte
-AS 'MODULE_PATHNAME','rtrim'
+AS 'MODULE_PATHNAME','orachar_oravarchar'
 LANGUAGE C
 STRICT
 IMMUTABLE;
@@ -831,7 +831,7 @@ AS IMPLICIT;
 -- Convert 'oracharbyte' to 'oravarcharchar' 
 CREATE FUNCTION sys.orachar_oravarchar(sys.oracharbyte)
 RETURNS sys.oravarcharchar
-AS 'MODULE_PATHNAME','rtrim'
+AS 'MODULE_PATHNAME','orachar_oravarchar'
 LANGUAGE C
 STRICT
 IMMUTABLE;
@@ -843,7 +843,7 @@ AS IMPLICIT;
 -- Convert 'oracharbyte' to 'oravarcharbyte' 
 CREATE FUNCTION sys.orachar_oravarcharbyte(sys.oracharbyte)
 RETURNS sys.oravarcharbyte
-AS 'MODULE_PATHNAME','rtrim'
+AS 'MODULE_PATHNAME','orachar_oravarchar'
 LANGUAGE C
 STRICT
 IMMUTABLE;

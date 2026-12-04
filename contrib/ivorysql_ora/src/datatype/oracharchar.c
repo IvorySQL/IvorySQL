@@ -1,12 +1,12 @@
 /*-------------------------------------------------------------------------
  * Copyright 2025 IvorySQL Global Development Team
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *     http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -54,12 +54,13 @@ PG_FUNCTION_INFO_V1(oracharchartypmodin);
 PG_FUNCTION_INFO_V1(oracharchartypmodout);
 PG_FUNCTION_INFO_V1(oracharcharcmp);
 PG_FUNCTION_INFO_V1(oracharchar_sortsupport);
-PG_FUNCTION_INFO_V1(oracharchareq);	
+PG_FUNCTION_INFO_V1(oracharchareq);
 PG_FUNCTION_INFO_V1(oracharcharne);
 PG_FUNCTION_INFO_V1(oracharchargt);
 PG_FUNCTION_INFO_V1(oracharcharge);
 PG_FUNCTION_INFO_V1(oracharcharlt);
 PG_FUNCTION_INFO_V1(oracharcharle);
+PG_FUNCTION_INFO_V1(orachar_oravarchar);
 PG_FUNCTION_INFO_V1(rtrim);
 PG_FUNCTION_INFO_V1(char_orachar);
 PG_FUNCTION_INFO_V1(orachar_char);
@@ -79,7 +80,7 @@ PG_FUNCTION_INFO_V1(btoracharbyte_pattern_sortsupport);
 
 
 /****************************************************************
- * 
+ *
  * common code for oracharchartypmodin
  *
  ****************************************************************/
@@ -126,7 +127,7 @@ anychar_typmodin(ArrayType *ta, const char *typename)
  *
  * Note that atttypmod is measured in characters, which
  * is not necessarily the same as the number of bytes.
- * 
+ *
  ******************************************************************/
 static BpChar *
 bpchar_input(const char *s, size_t len, int32 atttypmod)
@@ -264,7 +265,7 @@ oracharcharin(PG_FUNCTION_ARGS)
 }
 
 /*********************************************************************
- * 
+ *
  * Convert a CHARACTER value to a C string.
  * Uses the text conversion functions, which is only appropriate
  * if oracharchar and text are equivalent types.
@@ -310,7 +311,7 @@ oracharcharrecv(PG_FUNCTION_ARGS)
  *
  *********************************************************************/
 /*
- *		bpcharsend			- 
+ *		bpcharsend			-
  */
 Datum
 oracharcharsend(PG_FUNCTION_ARGS)
@@ -363,7 +364,7 @@ oracharchar(PG_FUNCTION_ARGS)
 	int32		len;
 	char	   *r;
 	char	   *s;
-	int			charlen;	
+	int			charlen;
 
 	/* No work if typmod is invalid */
 	if (maxlen < (int32) VARHDRSZ)
@@ -381,15 +382,14 @@ oracharchar(PG_FUNCTION_ARGS)
 		PG_RETURN_BPCHAR_P(source);
 
 	/*
-	 * Report error for implicit conversion
-	 * Truncate string for exlicit conversion
+	 * Reject implicit truncation, but allow it for explicit conversions.
 	 */
 	if (charlen > maxlen)
 	{
 		size_t		maxmblen;
 
 		maxmblen = pg_mbcharcliplen(s, len, maxlen);
-		
+
 		if (!isExplicit)
 		{
 			ereport(ERROR,
@@ -430,6 +430,13 @@ oracharchar(PG_FUNCTION_ARGS)
 	PG_RETURN_BPCHAR_P(result);
 }
 
+/* CHAR and VARCHAR2 share the same representation, including trailing blanks. */
+Datum
+orachar_oravarchar(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_DATUM(PG_GETARG_DATUM(0));
+}
+
 /* Convert orachar(byte/char) to text */
 Datum
 rtrim(PG_FUNCTION_ARGS)
@@ -438,8 +445,8 @@ rtrim(PG_FUNCTION_ARGS)
 	text	   *ret;
 
 	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					" ", 1,
-					false, true);
+					 " ", 1,
+					 false, true);
 
 	PG_RETURN_TEXT_P(ret);
 }
@@ -682,7 +689,7 @@ oracharcharge(PG_FUNCTION_ARGS)
 }
 
 /*
- * character-by-character comparison, 
+ * character-by-character comparison,
  * to allow building indexes suitable for LIKE clauses.
  * common code for orachar
  */
@@ -789,7 +796,7 @@ oracharchar_smaller(PG_FUNCTION_ARGS)
 
 /**********************************************************************
  *
- * Index support procedure 
+ * Index support procedure
  *
  **********************************************************************/
 /* The support routine for B-tree */
@@ -905,4 +912,3 @@ oracharcharhash(PG_FUNCTION_ARGS)
 
 	return result;
 }
-
