@@ -8114,6 +8114,13 @@ do { \
 									\
 	NUM_processor(format, &Num, VARDATA(result), numstr, 0, out_pre_spaces, sign, true, PG_GET_COLLATION()); \
 									\
+	/* In Oracle mode, a numeric overflow fills the whole output \
+	 * field with '#', including the sign and the decimal point, \
+	 * matching Oracle's TO_CHAR().  In PostgreSQL mode only the \
+	 * digit positions are filled, as before. */ \
+	if (num_overflow) \
+		memset(VARDATA(result), '#', strlen(VARDATA(result))); \
+									\
 	if (shouldFree)					\
 		pfree(format);				\
 									\
@@ -8198,6 +8205,7 @@ numeric_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		num_overflow = false;
 	char	   *numstr,
 			   *orgnum,
 			   *p;
@@ -8301,6 +8309,11 @@ numeric_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			/* In Oracle mode, NUM_TOCHAR_finish fills the whole
+			 * output field with '#', including the sign and the
+			 * decimal point, as in Oracle's TO_CHAR(). */
+			if (database_mode == DB_ORACLE)
+				num_overflow = true;
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';
@@ -8325,6 +8338,7 @@ int4_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		num_overflow = false;
 	char	   *numstr,
 			   *orgnum;
 
@@ -8394,6 +8408,11 @@ int4_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			/* In Oracle mode, NUM_TOCHAR_finish fills the whole
+			 * output field with '#', including the sign and the
+			 * decimal point, as in Oracle's TO_CHAR(). */
+			if (database_mode == DB_ORACLE)
+				num_overflow = true;
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';
@@ -8418,6 +8437,7 @@ int8_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		num_overflow = false;
 	char	   *numstr,
 			   *orgnum;
 
@@ -8505,6 +8525,11 @@ int8_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			/* In Oracle mode, NUM_TOCHAR_finish fills the whole
+			 * output field with '#', including the sign and the
+			 * decimal point, as in Oracle's TO_CHAR(). */
+			if (database_mode == DB_ORACLE)
+				num_overflow = true;
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';
@@ -8529,6 +8554,7 @@ float4_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		num_overflow = false;
 	char	   *numstr,
 			   *p;
 
@@ -8576,6 +8602,7 @@ float4_to_char(PG_FUNCTION_ARGS)
 		float4		val = value;
 		char	   *orgnum;
 		size_t		numstr_pre_len;
+		int			orig_post;
 
 		if (IS_MULTI(&Num))
 		{
@@ -8587,6 +8614,10 @@ float4_to_char(PG_FUNCTION_ARGS)
 
 		orgnum = psprintf("%.0f", fabs(val));
 		numstr_pre_len = strlen(orgnum);
+
+		/* Remember the requested fractional width before the
+		 * precision adjustment below shrinks it. */
+		orig_post = Num.post;
 
 		/* adjust post digits to fit max float digits */
 		if (numstr_pre_len >= FLT_DIG)
@@ -8617,6 +8648,17 @@ float4_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			/* In Oracle mode, NUM_TOCHAR_finish fills the whole
+			 * output field with '#', including the sign and the
+			 * decimal point, as in Oracle's TO_CHAR(). */
+			if (database_mode == DB_ORACLE)
+			{
+				num_overflow = true;
+				/* Restore the requested fractional width, which the
+				 * precision adjustment above may have shrunk, so the
+				 * overflow output spans the whole field. */
+				Num.post = orig_post;
+			}
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';
@@ -8641,6 +8683,7 @@ float8_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		num_overflow = false;
 	char	   *numstr,
 			   *p;
 
@@ -8688,6 +8731,7 @@ float8_to_char(PG_FUNCTION_ARGS)
 		float8		val = value;
 		char	   *orgnum;
 		size_t		numstr_pre_len;
+		int			orig_post;
 
 		if (IS_MULTI(&Num))
 		{
@@ -8699,6 +8743,10 @@ float8_to_char(PG_FUNCTION_ARGS)
 
 		orgnum = psprintf("%.0f", fabs(val));
 		numstr_pre_len = strlen(orgnum);
+
+		/* Remember the requested fractional width before the
+		 * precision adjustment below shrinks it. */
+		orig_post = Num.post;
 
 		/* adjust post digits to fit max double digits */
 		if (numstr_pre_len >= DBL_DIG)
@@ -8729,6 +8777,17 @@ float8_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			/* In Oracle mode, NUM_TOCHAR_finish fills the whole
+			 * output field with '#', including the sign and the
+			 * decimal point, as in Oracle's TO_CHAR(). */
+			if (database_mode == DB_ORACLE)
+			{
+				num_overflow = true;
+				/* Restore the requested fractional width, which the
+				 * precision adjustment above may have shrunk, so the
+				 * overflow output spans the whole field. */
+				Num.post = orig_post;
+			}
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';
