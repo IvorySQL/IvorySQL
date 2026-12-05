@@ -159,3 +159,19 @@ DROP TABLE dsinterval_borrow_gist;
 DROP TABLE dsinterval_borrow_seq;
 DROP TABLE dsinterval_borrow;
 DROP TABLE dsinterval_large;
+
+-- Verify dsinterval_mi and RANGE window frame boundaries above 106,751,991 days
+SELECT interval'0 00:00:00' day(9) to second - interval'120000000 00:00:00' day(9) to second AS mi_120m,
+       interval'1 00:00:00' day(9) to second - interval'0 01:00:00' day(9) to second AS mi_borrow;
+SELECT (interval'999999999 00:00:00' day(9) to second + interval'999999999 00:00:00' day(9) to second)
+       - interval'-999999999 00:00:00' day(9) to second AS mi_overflow;
+
+SELECT k,
+       count(*) OVER (ORDER BY k RANGE BETWEEN interval'120000000 00:00:00' day(9) to second PRECEDING AND CURRENT ROW) AS cnt_120m,
+       count(*) OVER (ORDER BY k RANGE BETWEEN interval'1 00:00:00' day(9) to second PRECEDING AND CURRENT ROW) AS cnt_1d
+FROM (VALUES (interval'-200000000 00:00:00' day(9) to second),
+             (interval'-120000001 00:00:00' day(9) to second),
+             (interval'-10 00:00:00' day(9) to second),
+             (interval'0 00:00:00' day(9) to second),
+             (interval'1 00:00:00' day(9) to second)) t(k)
+ORDER BY k;
