@@ -97,6 +97,7 @@ ORA_REGRESS = \
 	datatype_and_func_bugs \
 	ora_sysview \
 	ora_arguments \
+	ora_sys_context \
 	ora_like_operator \
 	ora_like_char \
 	ora_like_bigint \
