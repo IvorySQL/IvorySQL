@@ -110,3 +110,16 @@ SELECT TO_CHAR('1e20'::float8, '.99') AS no_int_position,
  ####            | ###         | ####                | ####               | ###
 (1 row)
 
+-- The overflow decision follows the session mode, not the mode the cluster was
+-- initialised with: an Oracle cluster whose session switched to PostgreSQL mode
+-- keeps the PostgreSQL output.  Without this the check could silently regress to
+-- an initdb-time test.
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR(12345, '999') AS pg_session,
+       TO_CHAR(12345, 'FM9999') AS pg_session_fm;
+ pg_session | pg_session_fm 
+------------+---------------
+  ###       | ####
+(1 row)
+
+RESET ivorysql.compatible_mode;
