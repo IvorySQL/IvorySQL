@@ -79,6 +79,7 @@ typedef struct PackageCacheItem
 	bool			intable;			/* cachitem is inserted in package hash table or not */
 	PackageCacheStatus	cachestatus;	/* pg_package or pg_package_body has bee updated */
 	void			*source;		/* see pl_package.h for PLiSQL_package struct */
+	uint64		compile_id;		/* unique monotonic ID per package compile */
 } PackageCacheItem;
 
 typedef struct PackageCacheEntry
