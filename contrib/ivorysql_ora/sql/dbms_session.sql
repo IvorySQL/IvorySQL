@@ -156,3 +156,102 @@ call dbms_session.reset_package();
 select sys_context('rp_ns', 'key') as ctx_after_reset;
 
 DROP PACKAGE rp_pkg;
+
+-- Constant-only packages re-evaluate dynamic defaults lazily after RESET_PACKAGE.
+CREATE SEQUENCE rp_const_seq NOCACHE;
+CREATE PACKAGE rp_const_only IS
+    n CONSTANT NUMBER := rp_const_seq.nextval;
+END rp_const_only;
+/
+CALL dbms_session.reset_package();
+SELECT NOT is_called AS uninitialized_not_evaluated FROM rp_const_seq;
+DO $$ BEGIN RAISE INFO 'constant first: %, repeated: %', rp_const_only.n, rp_const_only.n; END; $$ LANGUAGE plisql;
+CALL dbms_session.reset_package();
+CALL dbms_session.reset_package();
+SELECT last_value = 1 AS repeated_resets_are_lazy FROM rp_const_seq;
+DO $$ BEGIN RAISE INFO 'constant after resets: %', rp_const_only.n; END; $$ LANGUAGE plisql;
+CALL dbms_session.reset_package();
+SELECT last_value = 2 AS reset_waits_for_next_read FROM rp_const_seq;
+DO $$ BEGIN RAISE INFO 'constant after next reset: %', rp_const_only.n; END; $$ LANGUAGE plisql;
+DROP PACKAGE rp_const_only;
+DROP SEQUENCE rp_const_seq;
+
+-- By-reference constant values are replaced safely on each lazy initialization.
+CREATE SEQUENCE rp_const_text_seq NOCACHE;
+CREATE PACKAGE rp_const_text IS
+    value CONSTANT VARCHAR2(16000) := lpad(to_char(rp_const_text_seq.nextval), 12000, 'x');
+END rp_const_text;
+/
+DO $$ BEGIN RAISE INFO 'text constant: length %, suffix %', length(rp_const_text.value), substr(rp_const_text.value, -1); END; $$ LANGUAGE plisql;
+CALL dbms_session.reset_package();
+DO $$ BEGIN RAISE INFO 'text constant: length %, suffix %', length(rp_const_text.value), substr(rp_const_text.value, -1); END; $$ LANGUAGE plisql;
+CALL dbms_session.reset_package();
+DO $$ BEGIN RAISE INFO 'text constant: length %, suffix %', length(rp_const_text.value), substr(rp_const_text.value, -1); END; $$ LANGUAGE plisql;
+DROP PACKAGE rp_const_text;
+DROP SEQUENCE rp_const_text_seq;
+
+-- Literal constants, package types, and stateless replacement retain their behavior.
+CREATE PACKAGE rp_reset_literals IS
+    n CONSTANT NUMBER := 42;
+    s CONSTANT VARCHAR2(10) := 'literal';
+    TYPE rec_t IS RECORD(n NUMBER);
+END rp_reset_literals;
+/
+DO $$
+DECLARE r rp_reset_literals.rec_t;
+BEGIN
+    r.n := rp_reset_literals.n;
+    RAISE INFO 'literal record: %, text: %', r.n, rp_reset_literals.s;
+END;
+$$ LANGUAGE plisql;
+CALL dbms_session.reset_package();
+DO $$
+DECLARE r rp_reset_literals.rec_t;
+BEGIN
+    r.n := rp_reset_literals.n;
+    RAISE INFO 'literal record: %, text: %', r.n, rp_reset_literals.s;
+END;
+$$ LANGUAGE plisql;
+CREATE OR REPLACE PACKAGE rp_reset_literals IS
+    n CONSTANT NUMBER := 43;
+    s CONSTANT VARCHAR2(10) := 'replaced';
+    TYPE rec_t IS RECORD(n NUMBER);
+END rp_reset_literals;
+/
+DO $$
+DECLARE r rp_reset_literals.rec_t;
+BEGIN
+    r.n := rp_reset_literals.n;
+    RAISE INFO 'replaced record: %, text: %', r.n, rp_reset_literals.s;
+    BEGIN
+        EXECUTE 'DO $assign$ BEGIN rp_reset_literals.n := 99; END; $assign$ LANGUAGE plisql';
+        RAISE EXCEPTION 'constant assignment unexpectedly succeeded';
+    EXCEPTION WHEN error_in_assignment THEN
+        RAISE INFO 'constant assignment rejected';
+    END;
+    RAISE INFO 'constant unchanged: %', rp_reset_literals.n;
+END;
+$$ LANGUAGE plisql;
+DROP PACKAGE rp_reset_literals;
+
+CREATE PACKAGE rp_reset_types IS
+    TYPE rec_t IS RECORD(n NUMBER);
+END rp_reset_types;
+/
+DO $$ DECLARE r rp_reset_types.rec_t; BEGIN r.n := 7; RAISE INFO 'type-only record: %', r.n; END; $$ LANGUAGE plisql;
+CALL dbms_session.reset_package();
+DO $$ DECLARE r rp_reset_types.rec_t; BEGIN r.n := 8; RAISE INFO 'type-only record: %', r.n; END; $$ LANGUAGE plisql;
+DROP PACKAGE rp_reset_types;
+
+-- A constant in a package with mutable state keeps the existing reset path.
+CREATE SEQUENCE rp_state_const_seq NOCACHE;
+CREATE PACKAGE rp_state_const IS
+    n CONSTANT NUMBER := rp_state_const_seq.nextval;
+    mutable_n NUMBER := 9;
+END rp_state_const;
+/
+DO $$ BEGIN rp_state_const.mutable_n := 99; RAISE INFO 'stateful constant: %, mutable: %', rp_state_const.n, rp_state_const.mutable_n; END; $$ LANGUAGE plisql;
+CALL dbms_session.reset_package();
+DO $$ BEGIN RAISE INFO 'stateful reset: %, mutable: %', rp_state_const.n, rp_state_const.mutable_n; END; $$ LANGUAGE plisql;
+DROP PACKAGE rp_state_const;
+DROP SEQUENCE rp_state_const_seq;

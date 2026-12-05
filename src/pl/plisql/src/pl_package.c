@@ -3912,10 +3912,10 @@ is_row_record_datum(PLiSQL_datum * datum)
  * plisql_package_reset_context — soft-reset a PackageCacheItem.
  *
  * Called by ResetPackageContext (in packagecache.c).
- * Closes refcursors, frees variable memory, and marks the package
- * uninitialized (NO_INIT) so that the full init sequence — default
- * expressions re-evaluated and init block re-executed — runs lazily
- * on next access, per Oracle RESET_PACKAGE semantics.
+ * Stateful packages have refcursors closed and variable memory released
+ * before returning to NO_INIT.  Initialized packages classified as having
+ * no state return to NO_STATUS.  Both transitions make defaults and the
+ * initialization block run lazily again on next access.
  *
  * Returns true if package was actually reset, false if nothing to do.
  */
@@ -3944,8 +3944,15 @@ plisql_package_reset_context(Oid pkg_oid)
 		psource->status == PLISQL_PACKAGE_REBUILD_INIT)
 		elog(ERROR, "existing state of packages has been discarded");
 
-	/* nothing to reset if package has no status */
-	if (psource->status <= PLISQL_PACKAGE_NO_STATUS_INIT)
+	/* Constant-only packages also need their initialization repeated. */
+	if (psource->status == PLISQL_PACKAGE_NO_STATUS_INIT)
+	{
+		psource->status = PLISQL_PACKAGE_NO_STATUS;
+		return true;
+	}
+
+	/* An uninitialized package without state has nothing to reset. */
+	if (psource->status == PLISQL_PACKAGE_NO_STATUS)
 		return false;
 
 	/*
