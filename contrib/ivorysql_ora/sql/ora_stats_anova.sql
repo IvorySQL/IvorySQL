@@ -681,6 +681,43 @@ SELECT stats_one_way_anova(g, x, 'F_RATIO') AS f,
 RESET enable_partitionwise_aggregate;
 DROP TABLE ora_anova_r3_parts;
 
+-- NUMBER-mode between-group outputs beyond float8 range (~1.8e308) return
+-- exact sys.number without premature IEEE-754 overflow, while results truly
+-- exceeding sys.number range (~10^131072) still raise numeric overflow.
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN')::pg_catalog.numeric = '2.5e399'::pg_catalog.numeric AS num_ssb_2_5e399,
+       stats_one_way_anova(g, x, 'MEAN_SQUARES_BETWEEN')::pg_catalog.numeric = '2.5e399'::pg_catalog.numeric AS num_msb_2_5e399
+FROM (VALUES ('A', 0::pg_catalog.numeric), ('A', '9e131071'::pg_catalog.numeric),
+             ('B', 0::pg_catalog.numeric), ('B', ('9e131071'::pg_catalog.numeric + '1e200'::pg_catalog.numeric))) t(g, x);
+
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN') AS num_ssb_overflow
+FROM (VALUES ('A', 0::pg_catalog.numeric), ('A', '9e131071'::pg_catalog.numeric),
+             ('B', 0::pg_catalog.numeric), ('B', 0::pg_catalog.numeric)) t(g, x);
+
+-- Partitionwise partial aggregation combining an extreme-origin group across
+-- partitions (A=[H, H+1] in p0 + A=[H], B=[H, H] in p1 -> SSB = 2/15).
+CREATE TABLE ora_anova_r3_pw_parts (p integer, g text, x pg_catalog.numeric)
+    PARTITION BY LIST (p);
+CREATE TABLE ora_anova_r3_pw_left PARTITION OF ora_anova_r3_pw_parts FOR VALUES IN (0)
+    WITH (parallel_workers = 1);
+CREATE TABLE ora_anova_r3_pw_right PARTITION OF ora_anova_r3_pw_parts FOR VALUES IN (1)
+    WITH (parallel_workers = 1);
+INSERT INTO ora_anova_r3_pw_parts VALUES
+    (0, 'A', '9e131071'), (0, 'A', '9e131071'::pg_catalog.numeric + 1),
+    (1, 'A', '9e131071'), (1, 'B', '9e131071'), (1, 'B', '9e131071');
+INSERT INTO ora_anova_r3_pw_parts
+    SELECT i % 2, NULL, NULL FROM generate_series(1, 8000) i;
+ANALYZE ora_anova_r3_pw_parts;
+SET enable_partitionwise_aggregate = on;
+SET enable_parallel_append = off;
+EXPLAIN (COSTS OFF)
+SELECT round(stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN')::pg_catalog.numeric, 10)
+FROM ora_anova_r3_pw_parts;
+SELECT round(stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN')::pg_catalog.numeric, 10) AS pw_extreme_ssb
+FROM ora_anova_r3_pw_parts;
+RESET enable_parallel_append;
+RESET enable_partitionwise_aggregate;
+DROP TABLE ora_anova_r3_pw_parts;
+
 -- Parallel empty scan validates invalid/NULL selectors and returns NULL for valid
 SELECT stats_one_way_anova(grp_str, val, 'F_RATIO') AS par_empty_valid
 FROM ora_anova_par
@@ -744,7 +781,8 @@ SELECT stats_one_way_anova(deptno, sal, dname)
 FROM ora_anova_emp
 WHERE false;
 
--- A volatile selector is invalid even when the aggregate sees a single row.
+-- A volatile selector is invalid even when the aggregate sees a single row
+-- or when wrapped inside a scalar subquery (InitPlan).
 DO $$
 BEGIN
     BEGIN
@@ -755,6 +793,16 @@ BEGIN
     EXCEPTION WHEN invalid_parameter_value THEN NULL;
     END;
 END $$;
+SELECT stats_one_way_anova(g, x, (SELECT CASE WHEN random() < 2 THEN 'SIG' ELSE 'F_RATIO' END))
+FROM (VALUES ('A', 1)) t(g, x);
+SELECT stats_one_way_anova(g, x, (SELECT CASE WHEN random() < 2 THEN 'SIG' ELSE 'F_RATIO' END))
+FROM (VALUES ('A', 1)) t(g, x) WHERE false;
+SELECT stats_one_way_anova(g, x, (SELECT CASE WHEN random() < 2 THEN 'SIG' ELSE 'F_RATIO' END)) OVER ()
+FROM (VALUES ('A', 1), ('B', 2)) t(g, x);
+SELECT stats_one_way_anova(g, x, (SELECT c FROM (VALUES (CASE WHEN random() < 2 THEN 'SIG' ELSE 'F_RATIO' END)) v(c)))
+FROM (VALUES ('A', 1), ('B', 2)) t(g, x);
+SELECT stats_one_way_anova(g, x, (SELECT 'SUM_SQUARES_BETWEEN' FROM (VALUES (1)) v))::pg_catalog.numeric AS nonvol_initplan_ssb
+FROM (VALUES ('A', 1), ('A', 3), ('B', 5)) t(g, x);
 
 -- Count calls to a test-only STABLE selector. A non-inlined PL function and
 -- an uncached sequence make repeated evaluations visible.

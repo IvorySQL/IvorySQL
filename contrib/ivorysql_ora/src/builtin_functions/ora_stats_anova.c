@@ -1510,6 +1510,120 @@ anova_float8_to_number(double val)
 	return DirectFunctionCall1(float8_numeric, Float8GetDatum(val));
 }
 
+/*
+ * Convert mant * 2^exp2 into sys.number without overflowing at the IEEE-754
+ * float8 range limit (~1.8e308), so NUMBER mode can return results across the
+ * full sys.number magnitude range (~10^-16383 .. ~10^131072).
+ */
+static Datum
+anova_scaled_to_number(double mant, int64 exp2)
+{
+	/* Exact 25-bit HI + residual LO split of log10(2) (error < 2e-17 at 2^20). */
+	static const double log10_2_hi = 80807124.0 / 268435456.0;
+	static const double log10_2_lo = 5.801722962879576e-10;
+	bool		neg;
+	double		abs_m;
+	int			mexp = 0;
+	double		mnorm;
+	int64		total_exp2;
+	double		p_hi;
+	int64		k10;
+	double		frac;
+	double		mant10;
+	char		mant_buf[64];
+	char		sci_buf[96];
+	size_t		len;
+	char	   *dot;
+	ErrorSaveContext escontext = {T_ErrorSaveContext};
+	Datum		res;
+
+	if (!isfinite(mant))
+		ereport(ERROR,
+				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+				 errmsg("value out of range: overflow")));
+	if (mant == 0.0)
+		PG_RETURN_NUMERIC(int64_to_numeric(0));
+
+	neg = (mant < 0.0);
+	abs_m = neg ? -mant : mant;
+	mnorm = frexp(abs_m, &mexp);
+	total_exp2 = exp2 + (int64) mexp;
+
+	/* Normal IEEE-754 range matches float8_numeric output directly. */
+	if (total_exp2 >= -1020 && total_exp2 <= 1023)
+	{
+		double		d = ldexp(mnorm, (int) total_exp2);
+
+		return anova_float8_to_number(neg ? -d : d);
+	}
+
+	if (total_exp2 > 440000)
+		ereport(ERROR,
+				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+				 errmsg("value out of range: overflow")));
+	if (total_exp2 < -55000)
+		PG_RETURN_NUMERIC(int64_to_numeric(0));
+
+	p_hi = (double) total_exp2 * log10_2_hi;
+	k10 = (int64) floor(p_hi);
+	frac = (p_hi - (double) k10) + (double) total_exp2 * log10_2_lo;
+	mant10 = mnorm * pow(10.0, frac);
+
+	while (mant10 >= 10.0)
+	{
+		mant10 *= 0.1;
+		k10++;
+	}
+	while (mant10 < 1.0 && mant10 > 0.0)
+	{
+		mant10 *= 10.0;
+		k10--;
+	}
+
+	snprintf(mant_buf, sizeof(mant_buf), "%.*f", DBL_DIG - 1, mant10);
+	if (strncmp(mant_buf, "10.", 3) == 0)
+	{
+		strlcpy(mant_buf, "1.0", sizeof(mant_buf));
+		k10++;
+	}
+
+	dot = strchr(mant_buf, '.');
+	if (dot != NULL)
+	{
+		len = strlen(mant_buf);
+		while (len > 0 && mant_buf[len - 1] == '0')
+			len--;
+		if (len > 0 && mant_buf[len - 1] == '.')
+			len--;
+		mant_buf[len] = '\0';
+	}
+
+	snprintf(sci_buf, sizeof(sci_buf), "%s%se%c" INT64_FORMAT,
+			 neg ? "-" : "", mant_buf,
+			 (k10 < 0) ? '-' : '+',
+			 (k10 < 0) ? -k10 : k10);
+
+	if (!DirectInputFunctionCallSafe(numeric_in, sci_buf, InvalidOid, -1,
+									 (Node *) &escontext, &res))
+	{
+		if (k10 < 0)
+			PG_RETURN_NUMERIC(int64_to_numeric(0));
+		ereport(ERROR,
+				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+				 errmsg("value out of range: overflow")));
+	}
+
+	return res;
+}
+
+static Datum
+anova_return_scaled_number(bool is_numeric_mode, double mant, int64 exp2)
+{
+	if (is_numeric_mode)
+		return anova_scaled_to_number(mant, exp2);
+	return anova_float8_to_number(anova_ldexp_signed(mant, exp2));
+}
+
 /* -------------------------------------------------------------------------
  * Regularized incomplete beta function I_x(a, b) for F-distribution p-value
  * -------------------------------------------------------------------------
@@ -1871,18 +1985,277 @@ anova_window_bind_finalfn(FunctionCallInfo fcinfo)
 	return wfunc;
 }
 
+typedef struct AnovaInitPlanWalkCtx
+{
+	const PlannedStmt *pstmt;
+	Bitmapset  *visited_subplans;
+} AnovaInitPlanWalkCtx;
+
+typedef struct AnovaFindInitPlanCtx
+{
+	int			paramid;
+	SubPlan	   *found;
+} AnovaFindInitPlanCtx;
+
+static bool anova_plan_has_volatile(const Plan *plan, AnovaInitPlanWalkCtx *ctx);
+
+static bool
+anova_walk_plan_tree(const Plan *plan,
+					 bool (*visit)(const Plan *, void *),
+					 void *arg)
+{
+	const List *sublist = NIL;
+	const Plan *single_child = NULL;
+	ListCell   *lc;
+
+	if (plan == NULL)
+		return false;
+
+	check_stack_depth();
+
+	if (visit(plan, arg))
+		return true;
+
+	if (anova_walk_plan_tree(plan->lefttree, visit, arg) ||
+		anova_walk_plan_tree(plan->righttree, visit, arg))
+		return true;
+
+	switch (nodeTag(plan))
+	{
+		case T_Append:
+			sublist = ((const Append *) plan)->appendplans;
+			break;
+		case T_MergeAppend:
+			sublist = ((const MergeAppend *) plan)->mergeplans;
+			break;
+		case T_BitmapAnd:
+			sublist = ((const BitmapAnd *) plan)->bitmapplans;
+			break;
+		case T_BitmapOr:
+			sublist = ((const BitmapOr *) plan)->bitmapplans;
+			break;
+		case T_CustomScan:
+			sublist = ((const CustomScan *) plan)->custom_plans;
+			break;
+		case T_SubqueryScan:
+			single_child = ((const SubqueryScan *) plan)->subplan;
+			break;
+		default:
+			break;
+	}
+
+	if (single_child != NULL &&
+		anova_walk_plan_tree(single_child, visit, arg))
+		return true;
+
+	foreach(lc, sublist)
+	{
+		if (anova_walk_plan_tree((const Plan *) lfirst(lc), visit, arg))
+			return true;
+	}
+
+	return false;
+}
+
+static bool
+anova_find_initplan_visit(const Plan *plan, void *arg)
+{
+	AnovaFindInitPlanCtx *ctx = (AnovaFindInitPlanCtx *) arg;
+	ListCell   *lc;
+
+	foreach(lc, plan->initPlan)
+	{
+		SubPlan	   *sp = lfirst_node(SubPlan, lc);
+
+		if (sp->isInitPlan && list_member_int(sp->setParam, ctx->paramid))
+		{
+			ctx->found = sp;
+			return true;
+		}
+	}
+
+	return false;
+}
+
+static SubPlan *
+anova_find_initplan_by_paramid(const PlannedStmt *pstmt, int paramid)
+{
+	AnovaFindInitPlanCtx fctx;
+	ListCell   *lc;
+
+	if (pstmt == NULL)
+		return NULL;
+
+	fctx.paramid = paramid;
+	fctx.found = NULL;
+
+	if (anova_walk_plan_tree(pstmt->planTree, anova_find_initplan_visit, &fctx))
+		return fctx.found;
+
+	foreach(lc, pstmt->subplans)
+	{
+		const Plan *subp = (const Plan *) lfirst(lc);
+
+		if (anova_walk_plan_tree(subp, anova_find_initplan_visit, &fctx))
+			return fctx.found;
+	}
+
+	return NULL;
+}
+
+static bool
+anova_param_exec_volatile_walker(Node *node, AnovaInitPlanWalkCtx *ctx)
+{
+	if (node == NULL)
+		return false;
+
+	if (IsA(node, Param))
+	{
+		const Param *prm = (const Param *) node;
+
+		if (prm->paramkind == PARAM_EXEC && ctx->pstmt != NULL)
+		{
+			SubPlan	   *sp = anova_find_initplan_by_paramid(ctx->pstmt, prm->paramid);
+
+			if (sp != NULL && !bms_is_member(sp->plan_id, ctx->visited_subplans))
+			{
+				ctx->visited_subplans = bms_add_member(ctx->visited_subplans, sp->plan_id);
+				if (sp->plan_id >= 1 &&
+					sp->plan_id <= list_length(ctx->pstmt->subplans))
+				{
+					const Plan *subp = (const Plan *) list_nth(ctx->pstmt->subplans,
+															   sp->plan_id - 1);
+
+					if (anova_plan_has_volatile(subp, ctx))
+						return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	return expression_tree_walker(node, anova_param_exec_volatile_walker, ctx);
+}
+
+static bool
+anova_expr_has_volatile(Node *node, AnovaInitPlanWalkCtx *ctx)
+{
+	if (node == NULL)
+		return false;
+	if (contain_volatile_functions(node))
+		return true;
+	if (ctx == NULL || ctx->pstmt == NULL)
+		return false;
+	return anova_param_exec_volatile_walker(node, ctx);
+}
+
+static bool
+anova_plan_node_has_volatile_visit(const Plan *plan, void *arg)
+{
+	AnovaInitPlanWalkCtx *ctx = (AnovaInitPlanWalkCtx *) arg;
+	ListCell   *lc;
+
+	if (anova_expr_has_volatile((Node *) plan->targetlist, ctx) ||
+		anova_expr_has_volatile((Node *) plan->qual, ctx) ||
+		anova_expr_has_volatile((Node *) plan->initPlan, ctx))
+		return true;
+
+	foreach(lc, plan->initPlan)
+	{
+		SubPlan	   *sp = lfirst_node(SubPlan, lc);
+
+		if (!bms_is_member(sp->plan_id, ctx->visited_subplans))
+		{
+			ctx->visited_subplans = bms_add_member(ctx->visited_subplans, sp->plan_id);
+			if (sp->plan_id >= 1 &&
+				sp->plan_id <= list_length(ctx->pstmt->subplans))
+			{
+				const Plan *subp = (const Plan *) list_nth(ctx->pstmt->subplans,
+														   sp->plan_id - 1);
+
+				if (anova_plan_has_volatile(subp, ctx))
+					return true;
+			}
+		}
+	}
+
+	switch (nodeTag(plan))
+	{
+		case T_Result:
+			return anova_expr_has_volatile(((const Result *) plan)->resconstantqual, ctx);
+		case T_FunctionScan:
+			foreach(lc, ((const FunctionScan *) plan)->functions)
+			{
+				RangeTblFunction *rtfunc = lfirst_node(RangeTblFunction, lc);
+
+				if (anova_expr_has_volatile(rtfunc->funcexpr, ctx))
+					return true;
+			}
+			return false;
+		case T_ValuesScan:
+			return anova_expr_has_volatile((Node *) ((const ValuesScan *) plan)->values_lists,
+										   ctx);
+		case T_Limit:
+			{
+				const Limit *lim = (const Limit *) plan;
+
+				return anova_expr_has_volatile(lim->limitOffset, ctx) ||
+					anova_expr_has_volatile(lim->limitCount, ctx);
+			}
+		case T_CteScan:
+			{
+				int			cte_id = ((const CteScan *) plan)->ctePlanId;
+
+				if (cte_id >= 1 &&
+					cte_id <= list_length(ctx->pstmt->subplans) &&
+					!bms_is_member(cte_id, ctx->visited_subplans))
+				{
+					const Plan *subp = (const Plan *) list_nth(ctx->pstmt->subplans,
+															   cte_id - 1);
+
+					ctx->visited_subplans = bms_add_member(ctx->visited_subplans, cte_id);
+					return anova_plan_has_volatile(subp, ctx);
+				}
+			}
+			return false;
+		default:
+			return false;
+	}
+}
+
+static bool
+anova_plan_has_volatile(const Plan *plan, AnovaInitPlanWalkCtx *ctx)
+{
+	return anova_walk_plan_tree(plan, anova_plan_node_has_volatile_visit, ctx);
+}
+
 /*
  * Reject non-constant return_value expressions (including GROUP BY columns,
- * correlated subplans, and volatile expressions) while permitting literals,
- * bind parameters, and nonvolatile constant expressions.
+ * correlated subplans, and volatile expressions — including scalar InitPlan
+ * subqueries referencing volatile functions) while permitting literals, bind
+ * parameters, and nonvolatile constant expressions.
  */
 static void
-anova_check_selector_expr_constant(Expr *sel_expr)
+anova_check_selector_expr_constant(Expr *sel_expr, EState *estate)
 {
-	if (sel_expr != NULL &&
-		(contain_var_clause((Node *) sel_expr) ||
-		 contain_subplans((Node *) sel_expr) ||
-		 contain_volatile_functions((Node *) sel_expr)))
+	AnovaInitPlanWalkCtx ctx;
+	bool		is_nonconst = false;
+
+	if (sel_expr == NULL)
+		return;
+
+	ctx.pstmt = estate != NULL ? estate->es_plannedstmt : NULL;
+	ctx.visited_subplans = NULL;
+
+	if (contain_var_clause((Node *) sel_expr) ||
+		contain_subplans((Node *) sel_expr) ||
+		anova_expr_has_volatile((Node *) sel_expr, &ctx))
+		is_nonconst = true;
+
+	if (ctx.visited_subplans != NULL)
+		bms_free(ctx.visited_subplans);
+
+	if (is_nonconst)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("return_value argument in STATS_ONE_WAY_ANOVA must be a constant expression")));
@@ -1899,11 +2272,14 @@ anova_check_selector_is_constant(FunctionCallInfo fcinfo)
 	aggref = AggGetAggref(fcinfo);
 	if (aggref != NULL)
 	{
+		EState	   *estate = (fcinfo->context != NULL && IsA(fcinfo->context, AggState)) ?
+			((AggState *) fcinfo->context)->ss.ps.state : NULL;
+
 		if (list_length(aggref->args) >= 3)
 		{
 			TargetEntry *sel_tle = (TargetEntry *) list_nth(aggref->args, 2);
 
-			anova_check_selector_expr_constant(sel_tle->expr);
+			anova_check_selector_expr_constant(sel_tle->expr, estate);
 		}
 		return;
 	}
@@ -1935,7 +2311,8 @@ anova_check_selector_is_constant(FunctionCallInfo fcinfo)
 			{
 				Expr	   *sel_expr = (Expr *) list_nth(wfes->wfunc->args, 2);
 
-				anova_check_selector_expr_constant(sel_expr);
+				anova_check_selector_expr_constant(sel_expr,
+												   winstate->ss.ps.state);
 			}
 		}
 
@@ -2019,7 +2396,7 @@ anova_eval_and_validate_selector_expr(Expr *sel_expr, PlanState *ps)
 	if (sel_expr == NULL)
 		return;
 
-	anova_check_selector_expr_constant(sel_expr);
+	anova_check_selector_expr_constant(sel_expr, ps != NULL ? ps->state : NULL);
 
 	/*
 	 * Use ExecInitExprWithParams so state->parent stays NULL and LLVM JIT
@@ -3168,16 +3545,20 @@ anova_finalfn_common(FunctionCallInfo fcinfo, bool validate_empty)
 	 */
 	if (state->ret_kind == ANOVA_RET_SSW)
 	{
-		res = has_ssw ? anova_ldexp_signed(ssw_s, 2 * (int64) ssw_exp) : 0.0;
-		return anova_float8_to_number(res);
+		if (!has_ssw)
+			PG_RETURN_NUMERIC(int64_to_numeric(0));
+		return anova_return_scaled_number(state->is_numeric_mode,
+										  ssw_s, 2 * (int64) ssw_exp);
 	}
 	if (state->ret_kind == ANOVA_RET_MSW)
 	{
 		if (df_w <= 0)
 			PG_RETURN_NULL();
-		res = has_ssw ?
-			anova_ldexp_signed(ssw_s / (double) df_w, 2 * (int64) ssw_exp) : 0.0;
-		return anova_float8_to_number(res);
+		if (!has_ssw)
+			PG_RETURN_NUMERIC(int64_to_numeric(0));
+		return anova_return_scaled_number(state->is_numeric_mode,
+										  ssw_s / (double) df_w,
+										  2 * (int64) ssw_exp);
 	}
 
 	/*
@@ -3251,15 +3632,19 @@ anova_finalfn_common(FunctionCallInfo fcinfo, bool validate_empty)
 	switch ((AnovaReturnKind) state->ret_kind)
 	{
 		case ANOVA_RET_SSB:
-			res = has_ssb ? anova_ldexp_signed(ssb_s, 2 * (int64) ssb_exp) : 0.0;
-			return anova_float8_to_number(res);
+			if (!has_ssb)
+				PG_RETURN_NUMERIC(int64_to_numeric(0));
+			return anova_return_scaled_number(state->is_numeric_mode,
+											  ssb_s, 2 * (int64) ssb_exp);
 
 		case ANOVA_RET_MSB:
 			if (df_b <= 0)
 				PG_RETURN_NULL();
-			res = has_ssb ?
-				anova_ldexp_signed(ssb_s / (double) df_b, 2 * (int64) ssb_exp) : 0.0;
-			return anova_float8_to_number(res);
+			if (!has_ssb)
+				PG_RETURN_NUMERIC(int64_to_numeric(0));
+			return anova_return_scaled_number(state->is_numeric_mode,
+											  ssb_s / (double) df_b,
+											  2 * (int64) ssb_exp);
 
 		case ANOVA_RET_F_RATIO:
 			if (df_b <= 0 || df_w <= 0 || !has_ssw || ssw_s <= 0.0)
@@ -3274,9 +3659,9 @@ anova_finalfn_common(FunctionCallInfo fcinfo, bool validate_empty)
 				int64		f_exp = ((int64) eb - (int64) ew) +
 					2 * ((int64) ssb_exp - (int64) ssw_exp);
 
-				res = anova_ldexp_signed(mb / mw, f_exp);
+				return anova_return_scaled_number(state->is_numeric_mode,
+												  mb / mw, f_exp);
 			}
-			return anova_float8_to_number(res);
 
 		case ANOVA_RET_SIG:
 		case ANOVA_RET_UNSET:
