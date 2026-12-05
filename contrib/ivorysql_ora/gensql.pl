@@ -34,13 +34,44 @@ use warnings FATAL => 'all';
 use Carp;
 
 use File::Spec;
+use File::Basename qw(dirname);
 use FindBin;
 
 my @sql_set;
 
 my $first_arg = $ARGV[0];
 
+# The optional depfile is used by Ninja; direct and Make invocations are unchanged.
+my $depfile;
+if ($first_arg eq 'meson' && ($ARGV[1] // '') eq '--depfile') {
+	(undef, $depfile) = splice(@ARGV, 1, 2);
+}
 sql_merge();
+
+sub depfile_escape
+{
+	my ($path) = @_;
+	$path =~ s/([ #])/\\$1/g;
+	$path =~ s/\$/\$\$/g;
+	return $path;
+}
+
+sub write_depfile
+{
+	my ($version) = @_;
+	my %inputs;
+	foreach my $set (@sql_set)
+	{
+		my $input = "$set--$version.sql";
+		# Watch the closest existing directory until the fragment appears.
+		$input = dirname($input) while !-e $input;
+		$inputs{$input} = 1;
+	}
+	open(my $out, '>', $depfile) or croak "Could not write $depfile: $!";
+	print $out "contrib/ivorysql_ora/ivorysql_ora--$version.sql: ",
+		join(' ', map { depfile_escape($_) } sort keys %inputs), "\n";
+	close($out) or croak "Could not close $depfile: $!";
+}
 
 # The subroutine which does sql merge.
 #
@@ -139,5 +170,6 @@ sub sql_merge
 
 		# Close OUTFILE for Make mode (meson mode doesn't open it)
 		close OUTFILE if ($first_arg ne 'meson');
+		write_depfile($v) if defined $depfile;
 	}
 }
