@@ -809,6 +809,10 @@ ExecGetUpdateNewTuple(ResultRelInfo *relinfo,
  *		*insert_destrel is the relation where it was inserted.
  *		These are only set on success.
  *
+ *		If processReturning is false, skip RETURNING projection.  This is
+ *		used by cross-partition UPDATE when the caller must wait for an
+ *		attached DELETE action before projecting the final result.
+ *
  *		This may change the currently active tuple conversion map in
  *		mtstate->mt_transition_capture, so the callers must take care to
  *		save the previous value to avoid losing track of it.
@@ -819,6 +823,7 @@ ExecInsert(IvyModifyTableContext *context,
 		   ResultRelInfo *resultRelInfo,
 		   TupleTableSlot *slot,
 		   bool canSetTag,
+		   bool processReturning,
 		   TupleTableSlot **inserted_tuple,
 		   ResultRelInfo **insert_destrel)
 {
@@ -1280,7 +1285,7 @@ ExecInsert(IvyModifyTableContext *context,
 		ExecWithCheckOptions(WCO_VIEW_CHECK, resultRelInfo, slot, estate);
 
 	/* Process RETURNING if present */
-	if (resultRelInfo->ri_projectReturning)
+	if (resultRelInfo->ri_projectReturning && processReturning)
 	{
 		TupleTableSlot *oldSlot = NULL;
 
@@ -1550,7 +1555,7 @@ ExecForPortionOfLeftovers(IvyModifyTableContext *context,
 		AfterTriggerBeginQuery();
 		ExecSetupTransitionCaptureState(mtstate, estate);
 		fireBSTriggers(mtstate);
-		ExecInsert(context, resultRelInfo, leftoverSlot, false, NULL, NULL);
+		ExecInsert(context, resultRelInfo, leftoverSlot, false, true, NULL, NULL);
 		fireASTriggers(mtstate);
 		AfterTriggerEndQuery(estate);
 	}
@@ -2290,7 +2295,7 @@ ExecCrossPartitionUpdate(IvyModifyTableContext *context,
 	/* Tuple routing starts from the root table. */
 	context->cpUpdateReturningSlot =
 		ExecInsert(context, mtstate->rootResultRelInfo, slot, canSetTag,
-				   inserted_tuple, insert_destrel);
+				   !updateCxt->deferReturning, inserted_tuple, insert_destrel);
 
 	/*
 	 * Reset the transition state that may possibly have been written by
@@ -2442,8 +2447,8 @@ lreplace:
 	 */
 	if (partition_constraint_failed)
 	{
-		TupleTableSlot *inserted_tuple,
-				   *retry_slot;
+		TupleTableSlot *inserted_tuple = NULL,
+				   *retry_slot = NULL;
 		ResultRelInfo *insert_destrel = NULL;
 
 		/*
@@ -2462,6 +2467,8 @@ lreplace:
 		{
 			/* success! */
 			updateCxt->crossPartUpdate = true;
+			updateCxt->crossPartDestRel = insert_destrel;
+			updateCxt->crossPartInsertedSlot = inserted_tuple;
 
 			/*
 			 * If the partitioned table being updated is referenced in foreign
@@ -4052,7 +4059,7 @@ ExecMergeNotMatched(IvyModifyTableContext *context, ResultRelInfo *resultRelInfo
 				mtstate->mt_merge_action = action;
 
 				rslot = ExecInsert(context, mtstate->rootResultRelInfo,
-								   newslot, canSetTag, NULL, NULL);
+								   newslot, canSetTag, true, NULL, NULL);
 				mtstate->mt_merge_inserted += 1;
 				break;
 			case CMD_NOTHING:
@@ -4908,7 +4915,7 @@ ExecModifyTable(PlanState *pstate)
 					ExecInitInsertProjection(node, resultRelInfo);
 				slot = ExecGetInsertNewTuple(resultRelInfo, context.planSlot);
 				slot = ExecInsert(&context, resultRelInfo, slot,
-								  node->canSetTag, NULL, NULL);
+								  node->canSetTag, true, NULL, NULL);
 				break;
 
 			case CMD_UPDATE:
