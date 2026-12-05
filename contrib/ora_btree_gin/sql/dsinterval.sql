@@ -131,3 +131,14 @@ RESET enable_bitmapscan;
 DROP TABLE dsinterval_extreme;
 DROP TABLE dsinterval_multi;
 DROP TABLE dsintervaltmp;
+
+-- Verify overflow-free 128-bit RANGE boundary arithmetic (e.g. offset=200000000 days)
+SELECT k,
+       count(*) OVER (ORDER BY k RANGE BETWEEN interval '200000000 00:00:00' day(9) to second PRECEDING AND CURRENT ROW) AS cnt_200m,
+       count(*) OVER (ORDER BY k RANGE BETWEEN interval '1 00:00:00' day(9) to second PRECEDING AND CURRENT ROW) AS cnt_1d
+FROM (VALUES (interval '-300000000 00:00:00' day(9) to second),
+             (interval '-200000001 00:00:00' day(9) to second),
+             (interval '-200000000 00:00:00' day(9) to second),
+             (interval '0 00:00:00' day(9) to second),
+             (interval '1 00:00:00' day(9) to second)) t(k)
+ORDER BY k;

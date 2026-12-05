@@ -1250,6 +1250,11 @@ interval2tm(Interval span, struct pg_tm *tm, fsec_t *fsec)
  * For INTERVAL YEAR TO MONTH type the field of "day" and "time" is invalid.
  * Only calculate the value of "interval->month", using 128-bit arithmetic to
  * avoid int64 microsecond overflow on large YEAR(9) TO MONTH values.
+ *
+ * Upgrade note: existing B-tree indexes using sys.yminterval_ops (which calls
+ * yminterval_cmp) on columns containing |month| > 3,558,399 may hold the old
+ * wrapped int64 ordering on disk; rebuild affected indexes via REINDEX after
+ * upgrading.
  */
 static inline INT128
 yminterval_cmp_value(const Interval *interval)
@@ -1966,27 +1971,21 @@ in_range_yminterval_yminterval(PG_FUNCTION_ARGS)
 	Interval   *offset = PG_GETARG_INTERVAL_P(2);
 	bool		sub = PG_GETARG_BOOL(3);
 	bool		less = PG_GETARG_BOOL(4);
-	Interval   *sum;
+	int64		bound_months;
 
 	if (offset->month < 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PRECEDING_OR_FOLLOWING_SIZE),
 				 errmsg("invalid preceding or following size in window function")));
 
-	/* We don't currently bother to avoid overflow hazards here */
-	if (sub)
-		sum = DatumGetIntervalP(DirectFunctionCall2(yminterval_mi,
-													IntervalPGetDatum(base),
-													IntervalPGetDatum(offset)));
-	else
-		sum = DatumGetIntervalP(DirectFunctionCall2(yminterval_pl,
-													IntervalPGetDatum(base),
-													IntervalPGetDatum(offset)));
+	bound_months = sub ?
+		((int64) base->month - (int64) offset->month) :
+		((int64) base->month + (int64) offset->month);
 
 	if (less)
-		PG_RETURN_BOOL(yminterval_cmp_internal(val, sum) <= 0);
+		PG_RETURN_BOOL((int64) val->month <= bound_months);
 	else
-		PG_RETURN_BOOL(yminterval_cmp_internal(val, sum) >= 0);
+		PG_RETURN_BOOL((int64) val->month >= bound_months);
 }
 
 /*****************************************************************************
