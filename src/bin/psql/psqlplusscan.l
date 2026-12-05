@@ -20,6 +20,7 @@
 #include "common/string.h"
 #include "fe_utils/psqlscan_int.h"
 #include "libpq-fe.h"
+#include "mb/pg_wchar.h"
 #include "psqlplus.h"
 #include "psqlplusparse.h"
 
@@ -60,7 +61,7 @@ static const int	NumKeywords = lengthof(psqlplus_keywords);
 
 static const PsqlScanKeyword *PsqlplusKeywordLookup(const char *text);
 static int process_integer_literal(const char *token, YYSTYPE *lval);
-static char *psqlplus_downcase_identifier(const char *str, int len);
+static char *psqlplus_downcase_identifier(PsqlScanState state, const char *str, int len);
 static void startlit(yyscan_t yyscanner);
 static void addlitchar(unsigned char ychar, yyscan_t yyscanner);
 static void addlit(char *ytext, int yleng, yyscan_t yyscanner);
@@ -262,7 +263,11 @@ xlinside		[^ ]+
 					addlitchar('"', yyscanner);
 				}
 <xd>{xdinside}	{
-					addlit(yytext, yyleng, yyscanner);
+					char	   *str = ora_psqlscan_extract_substring(cur_state,
+																	 yytext, yyleng);
+
+					addlit(str, yyleng, yyscanner);
+					free(str);
 				}
 
 <xd>{dquote}	{
@@ -362,7 +367,7 @@ xlinside		[^ ]+
 						return keyword->value;
 					}
 
-					ident = psqlplus_downcase_identifier(yytext, yyleng);
+					ident = psqlplus_downcase_identifier(cur_state, yytext, yyleng);
 					yylval->str = ident;
 					cur_state->token_count++;
 					return IDENT;
@@ -455,21 +460,27 @@ psqlplus_scanner_finish(yyscan_t yyscanner)
 }
 
 /*
- * Do downcasing and returns a palloc'd string.
+ * Restore masked multibyte bytes and return a downcased malloc'd copy.
  */
 static char *
-psqlplus_downcase_identifier(const char *str, int len)
+psqlplus_downcase_identifier(PsqlScanState state, const char *str, int len)
 {
-	char	   *result;
-	int			i;
+	char	   *result = ora_psqlscan_extract_substring(state, str, len);
+	bool		enc_is_single_byte = (pg_encoding_max_length(state->encoding) == 1);
+	char	   *p;
 
-	result = (char *) pg_malloc(len + 1);
-	for (i = 0; i < len; i++)
+	for (p = result; *p;)
 	{
-		result[i] = (char) pg_tolower((unsigned char) str[i]);
-	}
+		int			charlen = PQmblenBounded(p, state->encoding);
 
-	result[i] = '\0';
+		if (charlen > 1 &&
+			pg_encoding_verifymbchar(state->encoding, p, charlen) != charlen)
+			charlen = 1;
+
+		if (enc_is_single_byte || !IS_HIGHBIT_SET(*p))
+			*p = pg_tolower((unsigned char) *p);
+		p += charlen;
+	}
 
 	return result;
 }
