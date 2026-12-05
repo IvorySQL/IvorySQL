@@ -232,6 +232,10 @@ print_bind_variable_value(char *name, char *value)
 	{
 		int			charlen = PQmblenBounded(p, pset.encoding);
 
+		if (charlen > 1 &&
+			pg_encoding_verifymbchar(pset.encoding, p, charlen) != charlen)
+			charlen = 1;
+
 		if (enc_is_single_byte || !IS_HIGHBIT_SET(*p))
 			*p = pg_toupper((unsigned char) *p);
 		p += charlen;

@@ -723,3 +723,45 @@ DROP TABLE ora_psql_sjis_capture;
 \unset ora_psql_sjis_output
 \unset ora_psql_sjis_saved_echo
 \unset ora_psql_sjis_saved_encoding
+
+-- Malformed UTF8 names remain accepted; invalid leads must not hide ASCII case.
+-- LATIN1 COPY emits C2/E4 bytes followed by ASCII, intentionally invalid in UTF8.
+\getenv ora_psql_invalid_builddir PG_ABS_BUILDDIR
+\set ora_psql_invalid_script :ora_psql_invalid_builddir '/results/ora_psql_bind_invalid_utf8.sql'
+\set ora_psql_invalid_output :ora_psql_invalid_builddir '/results/ora_psql_bind_invalid_utf8.out'
+COPY (SELECT command FROM (VALUES
+    (1, U&'variable a\00C2b number = 7'),
+    (2, U&'print a\00C2b'),
+    (3, U&'print A\00C2B'),
+    (4, U&'variable a\00E4c number = 11'),
+    (5, U&'print a\00E4c'),
+    (6, U&'print A\00E4C')) AS commands(seq, command) ORDER BY seq)
+TO :'ora_psql_invalid_script' WITH (ENCODING 'LATIN1');
+
+\set ora_psql_invalid_saved_echo :ECHO
+\set ora_psql_invalid_saved_encoding :ENCODING
+\set ECHO none
+\encoding UTF8
+\o :ora_psql_invalid_output
+\i :ora_psql_invalid_script
+\o
+\encoding :ora_psql_invalid_saved_encoding
+\set ECHO :ora_psql_invalid_saved_echo
+
+CREATE TEMP TABLE ora_psql_invalid_capture(n integer GENERATED ALWAYS AS IDENTITY, line text);
+COPY ora_psql_invalid_capture(line) FROM :'ora_psql_invalid_output'
+WITH (FORMAT csv, DELIMITER E'\x01', QUOTE E'\x02', ENCODING 'LATIN1');
+WITH captured AS (
+    SELECT n, btrim(line) AS header, btrim(lead(line, 2) OVER (ORDER BY n)) AS value
+    FROM ora_psql_invalid_capture
+)
+SELECT COALESCE((SELECT array_agg(value ORDER BY n) FROM captured WHERE header = 'AB')
+                = ARRAY['7', '7'], false) AS c2_header_lookup_ok,
+       COALESCE((SELECT array_agg(value ORDER BY n) FROM captured WHERE header = 'AC')
+                = ARRAY['11', '11'], false) AS e4_header_lookup_ok;
+DROP TABLE ora_psql_invalid_capture;
+\unset ora_psql_invalid_builddir
+\unset ora_psql_invalid_script
+\unset ora_psql_invalid_output
+\unset ora_psql_invalid_saved_echo
+\unset ora_psql_invalid_saved_encoding

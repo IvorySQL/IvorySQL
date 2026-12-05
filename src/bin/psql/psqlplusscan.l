@@ -473,6 +473,10 @@ psqlplus_downcase_identifier(PsqlScanState state, const char *str, int len)
 	{
 		int			charlen = PQmblenBounded(p, state->encoding);
 
+		if (charlen > 1 &&
+			pg_encoding_verifymbchar(state->encoding, p, charlen) != charlen)
+			charlen = 1;
+
 		if (enc_is_single_byte || !IS_HIGHBIT_SET(*p))
 			*p = pg_tolower((unsigned char) *p);
 		p += charlen;
