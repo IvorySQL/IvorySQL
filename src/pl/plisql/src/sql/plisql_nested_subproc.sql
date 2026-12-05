@@ -3988,3 +3988,230 @@ INSERT INTO test_subproc_recfield VALUES(5, 'test');
 DROP TRIGGER trig_subproc_recfield3_trig ON test_subproc_recfield;
 DROP FUNCTION trig_subproc_recfield3();
 DROP TABLE test_subproc_recfield;
+
+-- Defaults use the declaration scope regardless of which call is planned first.
+DO $$
+DECLARE
+    b integer := 7;
+    FUNCTION inner_first(x integer DEFAULT b) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+    FUNCTION outer_first(x integer DEFAULT b) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+BEGIN
+    DECLARE
+        b integer := 99;
+    BEGIN
+        RAISE INFO 'inner first, inner: %', inner_first();
+    END;
+    RAISE INFO 'inner first, outer: %', inner_first();
+    RAISE INFO 'outer first, outer: %', outer_first();
+    DECLARE
+        b integer := 99;
+    BEGIN
+        RAISE INFO 'outer first, inner: %', outer_first();
+    END;
+END;
+$$ LANGUAGE plisql;
+
+-- Reusing one call plan still reads the current value of the declaring variable.
+DO $$
+DECLARE
+    b integer := 7;
+    FUNCTION f(x integer DEFAULT b) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+BEGIN
+    FOR i IN 1..2 LOOP
+        RAISE INFO 'dynamic default: %', f();
+        b := b + 1;
+    END LOOP;
+END;
+$$ LANGUAGE plisql;
+
+-- A sibling caller cannot shadow the default, including after a forward declaration.
+DO $$
+DECLARE
+    b integer := 7;
+    FUNCTION f(x integer DEFAULT b) RETURN integer;
+    FUNCTION f(x integer DEFAULT b) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+    PROCEDURE g IS
+        b integer := 99;
+    BEGIN
+        RAISE INFO 'sibling default: %', f();
+    END;
+BEGIN
+    g();
+END;
+$$ LANGUAGE plisql;
+
+-- Named notation can omit a non-trailing default; explicit arguments keep caller scope.
+DO $$
+DECLARE
+    b integer := 7;
+    PROCEDURE p(x integer DEFAULT b, y integer) IS
+    BEGIN
+        RAISE INFO 'procedure arguments: %, %', x, y;
+    END;
+BEGIN
+    DECLARE
+        b integer := 99;
+    BEGIN
+        p(y => 1);
+        p(y => 2, x => b);
+        p(y => 3, x => NULL);
+    END;
+END;
+$$ LANGUAGE plisql;
+
+-- SQL column namespaces do not participate in a formal default expression.
+DO $$
+DECLARE
+    b integer := 7;
+    result integer;
+    FUNCTION f(x integer DEFAULT b) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+BEGIN
+    SELECT f() INTO result FROM (SELECT 99 AS b) s;
+    RAISE INFO 'SQL caller default: %', result;
+END;
+$$ LANGUAGE plisql;
+
+-- An undeclared default name cannot bind a SQL column; later calls recover normally.
+DO $$
+DECLARE
+    b integer := 7;
+    result integer;
+    FUNCTION invalid_default(x integer DEFAULT sql_only_default) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+    FUNCTION valid_default(x integer DEFAULT b) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+BEGIN
+    BEGIN
+        SELECT invalid_default() INTO result FROM (SELECT 99 AS sql_only_default) s;
+        RAISE INFO 'unexpected SQL default: %', result;
+    EXCEPTION WHEN OTHERS THEN
+        RAISE INFO 'default lookup error: %', SQLSTATE;
+    END;
+    RAISE INFO 'default after error: %', valid_default();
+END;
+$$ LANGUAGE plisql;
+
+-- Differently typed locals and record fields cannot replace declaration bindings.
+DO $$
+DECLARE
+    TYPE rec_t IS RECORD(a integer);
+    b integer := 7;
+    r rec_t;
+    FUNCTION scalar_default(x integer DEFAULT b) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+    FUNCTION record_default(x integer DEFAULT r.a) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+BEGIN
+    r.a := 8;
+    DECLARE
+        b text := 'not an integer';
+        r rec_t;
+    BEGIN
+        r.a := 99;
+        RAISE INFO 'record field default: %', record_default();
+        RAISE INFO 'typed scalar default: %', scalar_default();
+    END;
+END;
+$$ LANGUAGE plisql;
+
+-- Default helper lookup is lexical; only omitted arguments evaluate the helper.
+DO $$
+DECLARE
+    calls integer := 0;
+    result integer;
+    FUNCTION next_value() RETURN integer IS
+    BEGIN
+        calls := calls + 1;
+        RETURN calls;
+    END;
+    FUNCTION f(x integer DEFAULT next_value()) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+BEGIN
+    DECLARE
+        FUNCTION next_value() RETURN integer IS
+        BEGIN
+            RETURN 99;
+        END;
+    BEGIN
+        result := f();
+        RAISE INFO 'helper default: %, calls: %', result, calls;
+        result := f(42);
+        RAISE INFO 'explicit value: %, calls: %', result, calls;
+        result := f(NULL);
+        RAISE INFO 'explicit NULL: %, calls: %', result, calls;
+        result := f();
+        RAISE INFO 'helper default: %, calls: %', result, calls;
+    END;
+END;
+$$ LANGUAGE plisql;
+
+-- Package members retain their defaults while local subprograms use lexical scope.
+CREATE PACKAGE test_nested_default_scope AS
+    FUNCTION literal_default(x integer DEFAULT 11) RETURN integer;
+    FUNCTION call_member() RETURN integer;
+    FUNCTION call_nested() RETURN integer;
+END test_nested_default_scope;
+/
+
+CREATE PACKAGE BODY test_nested_default_scope AS
+    FUNCTION literal_default(x integer DEFAULT 11) RETURN integer IS
+    BEGIN
+        RETURN x;
+    END;
+
+    FUNCTION call_member() RETURN integer IS
+    BEGIN
+        RETURN literal_default();
+    END;
+
+    FUNCTION call_nested() RETURN integer IS
+        b integer := 7;
+        FUNCTION f(x integer DEFAULT b) RETURN integer IS
+        BEGIN
+            RETURN x;
+        END;
+    BEGIN
+        DECLARE
+            b integer := 99;
+        BEGIN
+            RETURN f();
+        END;
+    END;
+
+    -- A later package member can have the same function number as local f.
+    FUNCTION private_after_nested() RETURN integer IS
+    BEGIN
+        RETURN 33;
+    END;
+END test_nested_default_scope;
+/
+
+SELECT test_nested_default_scope.literal_default() AS qualified_default;
+SELECT test_nested_default_scope.call_member() AS unqualified_default;
+SELECT test_nested_default_scope.call_nested() AS nested_default;
+DROP PACKAGE test_nested_default_scope;
