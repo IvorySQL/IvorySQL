@@ -1478,6 +1478,37 @@ SELECT INSTR('Information for the information age requires information.', 'infor
 SELECT INSTR('Information for the information age requires information.', 'information', 2);
 SELECT INSTR('Information for the information age requires information.', 'information', 1, 4);
 
+-- Backward search boundary tests (match at position 1 with remaining occurrences)
+SELECT INSTR('ab', 'a', -1, 2) FROM DUAL;
+SELECT INSTRB('ab', 'a', -1, 2) FROM DUAL;
+SELECT INSTR('aba', 'a', -1, 2) FROM DUAL;
+SELECT INSTR('aba', 'a', -1, 3) FROM DUAL;
+SELECT INSTR('a', 'a', -1, 1) FROM DUAL;
+SELECT INSTR('a', 'a', -1, 2) FROM DUAL;
+SELECT INSTR('ab', 'a', -2, 1) FROM DUAL;
+SELECT INSTR('ab', 'a', -2, 2) FROM DUAL;
+SELECT INSTR('ab', 'a', -3, 1) FROM DUAL;
+SELECT INSTR('abc', 'a', -2, 2) FROM DUAL;
+SELECT INSTR('abc', 'ab', -1, 2) FROM DUAL;
+SELECT INSTRB('abc', 'ab', -1, 2) FROM DUAL;
+SELECT INSTR('ababa', 'ab', -1, 2) FROM DUAL;
+SELECT INSTR('ababa', 'ab', -1, 3) FROM DUAL;
+
+-- Multibyte backward search boundary tests
+SELECT INSTR('中文', '中', -1, 2) FROM DUAL;
+SELECT INSTRB('中文', '中', -1, 2) FROM DUAL;
+SELECT INSTR('中a中', '中', -1, 2) FROM DUAL;
+SELECT INSTR('中a中', '中', -1, 3) FROM DUAL;
+SELECT INSTRB('中a中', '中', -1, 2) FROM DUAL;
+SELECT INSTRB('中a中', '中', -1, 3) FROM DUAL;
+SELECT INSTR('中文字', '中文', -1, 2) FROM DUAL;
+
+-- Forward search end-of-string boundary tests
+SELECT INSTR('ab', 'b', 1, 2) FROM DUAL;
+SELECT INSTR('a', 'a', 1, 2) FROM DUAL;
+SELECT INSTRB('ab', 'b', 1, 2) FROM DUAL;
+SELECT INSTR('中文', '文', 1, 2) FROM DUAL;
+
 /*
  * asciistr
  */
