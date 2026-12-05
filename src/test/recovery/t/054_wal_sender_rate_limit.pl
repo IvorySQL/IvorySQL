@@ -53,13 +53,30 @@ cmp_ok($wal_bytes, '>', 32768 * 4,
 	'generated enough WAL to distinguish one shared budget from two');
 
 sleep 3;
-my $elapsed = time() - $start;
 my $sent_bytes = $primary->safe_psql('postgres',
 	"SELECT coalesce(sum(greatest(0, "
 		. "pg_wal_lsn_diff(sent_lsn, '$base_lsn')::bigint)), 0) "
 		. "FROM pg_stat_replication");
+my $elapsed = time() - $start;
 cmp_ok($sent_bytes, '<=', int(32768 * $elapsed + 65536),
 	'aggregate WAL payload stays within one budget plus burst margin');
+my $senders_with_progress = $primary->safe_psql('postgres',
+	"SELECT count(*) FROM pg_stat_replication "
+		. "WHERE sent_lsn > '$base_lsn'::pg_lsn");
+is($senders_with_progress, '2',
+	'both backlogged senders make progress under the limit');
+my @sender_positions = map { [split /\|/, $_] }
+	split /\n/, $primary->safe_psql('postgres',
+		'SELECT pid, sent_lsn FROM pg_stat_replication ORDER BY pid');
+sleep 2;
+for my $sender (@sender_positions)
+{
+	my ($pid, $lsn) = @$sender;
+	is($primary->safe_psql('postgres',
+			"SELECT sent_lsn > '$lsn'::pg_lsn "
+				. "FROM pg_stat_replication WHERE pid = $pid"),
+		't', "sender $pid continues making progress under the limit");
+}
 my $behind = $primary->safe_psql('postgres',
 	"SELECT count(*) FROM pg_stat_replication "
 		. "WHERE replay_lsn < '$target_lsn'::pg_lsn");

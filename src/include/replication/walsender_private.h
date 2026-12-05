@@ -117,6 +117,7 @@ typedef struct
 	slock_t		rate_limit_mutex;
 	TimestampTz next_send_time;
 	int			rate_limit_kb;
+	uint64		rate_limit_generation;
 
 	WalSnd		walsnds[FLEXIBLE_ARRAY_MEMBER];
 } WalSndCtlData;

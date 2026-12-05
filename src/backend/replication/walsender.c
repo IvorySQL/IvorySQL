@@ -190,6 +190,8 @@ static XLogRecPtr sendTimeLineValidUpto = InvalidXLogRecPtr;
  */
 static XLogRecPtr sentPtr = InvalidXLogRecPtr;
 static TimestampTz next_wal_send_time = 0;
+static Size reserved_wal_send_bytes = 0;
+static uint64 reserved_wal_send_generation = 0;
 static bool wal_send_rate_limited = false;
 
 /* Buffers for constructing outgoing messages and processing reply messages. */
@@ -291,7 +293,8 @@ static void InitWalSenderSlot(void);
 static void WalSndKill(int code, Datum arg);
 pg_noreturn static void WalSndShutdown(void);
 static void XLogSendPhysical(void);
-static bool WalSndReserveRateLimit(Size nbytes);
+static void WalSndSetRateLimit(void);
+static bool WalSndReserveRateLimit(Size *nbytes);
 static void XLogSendLogical(void);
 pg_noreturn static void WalSndDoneImmediate(void);
 static void WalSndDone(WalSndSendDataCallback send_data);
@@ -3034,7 +3037,7 @@ static void
 WalSndLoop(WalSndSendDataCallback send_data)
 {
 	TimestampTz last_flush = 0;
-	int			last_max_rate = wal_sender_max_rate_total;
+	int			last_max_rate = -1;
 
 	/*
 	 * Initialize the last reply timestamp. That enables timeout processing
@@ -3060,13 +3063,7 @@ WalSndLoop(WalSndSendDataCallback send_data)
 		WalSndHandleConfigReload();
 		if (last_max_rate != wal_sender_max_rate_total)
 		{
-			TimestampTz now = GetCurrentTimestamp();
-
-			/* Discard the old schedule, including when limiting is disabled. */
-			SpinLockAcquire(&WalSndCtl->rate_limit_mutex);
-			WalSndCtl->rate_limit_kb = wal_sender_max_rate_total;
-			WalSndCtl->next_send_time = now;
-			SpinLockRelease(&WalSndCtl->rate_limit_mutex);
+			WalSndSetRateLimit();
 			last_max_rate = wal_sender_max_rate_total;
 		}
 
@@ -3357,38 +3354,70 @@ WalSndSegmentOpen(XLogReaderState *state, XLogSegNo nextSegNo,
 						path)));
 }
 
-/*
- * Reserve one send turn from the aggregate physical WAL payload budget.
- * Never wait or perform I/O while holding the shared spinlock.
- */
-static bool
-WalSndReserveRateLimit(Size nbytes)
+/* Apply a rate change only once across all senders. */
+static void
+WalSndSetRateLimit(void)
 {
 	TimestampTz now = GetCurrentTimestamp();
-	uint64		rate_bytes_per_second;
-	uint64		interval;
-	bool		can_send;
-
-	Assert(wal_sender_max_rate_total > 0);
-	rate_bytes_per_second = (uint64) wal_sender_max_rate_total * 1024;
-	interval = ((uint64) nbytes * USECS_PER_SEC +
-				rate_bytes_per_second - 1) / rate_bytes_per_second;
 
 	SpinLockAcquire(&WalSndCtl->rate_limit_mutex);
 	if (WalSndCtl->rate_limit_kb != wal_sender_max_rate_total)
 	{
 		WalSndCtl->rate_limit_kb = wal_sender_max_rate_total;
 		WalSndCtl->next_send_time = now;
+		WalSndCtl->rate_limit_generation++;
 	}
-
-	can_send = now >= WalSndCtl->next_send_time;
-	if (can_send)
-		WalSndCtl->next_send_time = now + interval;
-	else
-		next_wal_send_time = WalSndCtl->next_send_time;
 	SpinLockRelease(&WalSndCtl->rate_limit_mutex);
 
-	return can_send;
+	/* This process's outstanding turn was reserved at the old rate. */
+	reserved_wal_send_bytes = 0;
+}
+
+/*
+ * Reserve one future send turn from the aggregate physical WAL budget.
+ * Each sender can hold only one turn, so a backlogged sender cannot lose its
+ * turn to another sender waking at the same deadline. Never wait or perform
+ * I/O while holding the shared spinlock.
+ */
+static bool
+WalSndReserveRateLimit(Size *nbytes)
+{
+	TimestampTz now = GetCurrentTimestamp();
+	uint64		rate_bytes_per_second;
+	uint64		interval;
+	int			rate;
+
+	SpinLockAcquire(&WalSndCtl->rate_limit_mutex);
+	rate = WalSndCtl->rate_limit_kb;
+	if (reserved_wal_send_bytes > 0 &&
+		reserved_wal_send_generation != WalSndCtl->rate_limit_generation)
+		reserved_wal_send_bytes = 0;
+
+	if (rate == 0)
+	{
+		reserved_wal_send_bytes = 0;
+		SpinLockRelease(&WalSndCtl->rate_limit_mutex);
+		return true;
+	}
+
+	if (reserved_wal_send_bytes == 0)
+	{
+		rate_bytes_per_second = (uint64) rate * 1024;
+		interval = ((uint64) *nbytes * USECS_PER_SEC +
+					rate_bytes_per_second - 1) / rate_bytes_per_second;
+		next_wal_send_time = Max(now, WalSndCtl->next_send_time);
+		WalSndCtl->next_send_time = next_wal_send_time + interval;
+		reserved_wal_send_bytes = *nbytes;
+		reserved_wal_send_generation = WalSndCtl->rate_limit_generation;
+	}
+	SpinLockRelease(&WalSndCtl->rate_limit_mutex);
+
+	if (now < next_wal_send_time)
+		return false;
+
+	*nbytes = Min(*nbytes, reserved_wal_send_bytes);
+	reserved_wal_send_bytes = 0;
+	return true;
 }
 
 /*
@@ -3615,11 +3644,16 @@ XLogSendPhysical(void)
 
 	nbytes = endptr - startptr;
 	Assert(nbytes <= MAX_SEND_SIZE);
-	if (wal_sender_max_rate_total > 0 && !WalSndReserveRateLimit(nbytes))
+	if (wal_sender_max_rate_total > 0 && !WalSndReserveRateLimit(&nbytes))
 	{
 		wal_send_rate_limited = true;
 		WalSndCaughtUp = false;
 		return;
+	}
+	if (endptr > sentPtr + nbytes)
+	{
+		endptr = sentPtr + nbytes;
+		WalSndCaughtUp = false;
 	}
 
 	/*
@@ -4077,6 +4111,7 @@ WalSndShmemInit(void *arg)
 	SpinLockInit(&WalSndCtl->rate_limit_mutex);
 	WalSndCtl->next_send_time = 0;
 	WalSndCtl->rate_limit_kb = 0;
+	WalSndCtl->rate_limit_generation = 0;
 
 	for (int i = 0; i < NUM_SYNC_REP_WAIT_MODE; i++)
 		dlist_init(&(WalSndCtl->SyncRepQueue[i]));

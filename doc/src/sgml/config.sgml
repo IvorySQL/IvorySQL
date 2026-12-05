@@ -4966,8 +4966,9 @@ restore_command = 'copy "C:\\server\\archivedir\\%f" "%p"'  # Windows
        <para>
         A low limit can increase replication lag, delay synchronous commits,
         and cause a standby to fall behind the WAL retained by the primary.
-        A sender may transmit up to one WAL block at once, so short intervals
-        can exceed the configured average rate.
+        One WAL block is the minimum payload size used for the rate-dependent
+        message cap; a message can contain multiple blocks. Short intervals can
+        therefore exceed the configured average rate.
        </para>
       </listitem>
      </varlistentry>
