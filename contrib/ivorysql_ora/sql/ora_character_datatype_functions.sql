@@ -1558,3 +1558,16 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+-- All printable ASCII entries, including the table's special mappings.
+SELECT bool_and(sys.to_single_byte(sys.to_multi_byte(chr(i))) = chr(i)) AS width_roundtrip
+FROM generate_series(32, 126) AS g(i);
+-- These Unicode fullwidth characters deliberately are not in the UTF8 map.
+SELECT sys.to_single_byte(U&'\FF02\FF07\FF40') = U&'\FF02\FF07\FF40' AS width_exclusions;
+-- Check the noncontiguous space, quote and backtick entries independently.
+SELECT sys.to_single_byte(U&'\3000\201D\2019\2018') = chr(32) || chr(34) || chr(39) || chr(96) AS width_special;
+SELECT sys.to_single_byte(U&'\FF01\FF3F\FF41\FF5D') = '!_a}' AS width_boundaries;
+-- Adjacent unmapped codepoints, two/four-byte UTF8, CJK and ASCII.
+SELECT sys.to_single_byte(U&'\FF00\FF5F\00E9\+01F600\4E2Dabc') = U&'\FF00\FF5F\00E9\+01F600\4E2Dabc' AS width_unchanged;
+SELECT sys.to_single_byte(U&'a\FF21\00E9\FF5A\+01F600\3000\4E2D!') = U&'aA\00E9z\+01F600 \4E2D!' AS width_mixed;
+-- Fullwidth tilde selection is verified by roundtrip, supporting either build setting.
+SELECT sys.to_single_byte(sys.to_multi_byte('~')) = '~' AS width_tilde;

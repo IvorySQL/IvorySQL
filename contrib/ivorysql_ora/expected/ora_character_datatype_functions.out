@@ -4074,3 +4074,51 @@ select to_single_byte(NULL);
  
 (1 row)
 
+-- All printable ASCII entries, including the table's special mappings.
+SELECT bool_and(sys.to_single_byte(sys.to_multi_byte(chr(i))) = chr(i)) AS width_roundtrip
+FROM generate_series(32, 126) AS g(i);
+ width_roundtrip 
+-----------------
+ t
+(1 row)
+
+-- These Unicode fullwidth characters deliberately are not in the UTF8 map.
+SELECT sys.to_single_byte(U&'\FF02\FF07\FF40') = U&'\FF02\FF07\FF40' AS width_exclusions;
+ width_exclusions 
+------------------
+ t
+(1 row)
+
+-- Check the noncontiguous space, quote and backtick entries independently.
+SELECT sys.to_single_byte(U&'\3000\201D\2019\2018') = chr(32) || chr(34) || chr(39) || chr(96) AS width_special;
+ width_special 
+---------------
+ t
+(1 row)
+
+SELECT sys.to_single_byte(U&'\FF01\FF3F\FF41\FF5D') = '!_a}' AS width_boundaries;
+ width_boundaries 
+------------------
+ t
+(1 row)
+
+-- Adjacent unmapped codepoints, two/four-byte UTF8, CJK and ASCII.
+SELECT sys.to_single_byte(U&'\FF00\FF5F\00E9\+01F600\4E2Dabc') = U&'\FF00\FF5F\00E9\+01F600\4E2Dabc' AS width_unchanged;
+ width_unchanged 
+-----------------
+ t
+(1 row)
+
+SELECT sys.to_single_byte(U&'a\FF21\00E9\FF5A\+01F600\3000\4E2D!') = U&'aA\00E9z\+01F600 \4E2D!' AS width_mixed;
+ width_mixed 
+-------------
+ t
+(1 row)
+
+-- Fullwidth tilde selection is verified by roundtrip, supporting either build setting.
+SELECT sys.to_single_byte(sys.to_multi_byte('~')) = '~' AS width_tilde;
+ width_tilde 
+-------------
+ t
+(1 row)
+
