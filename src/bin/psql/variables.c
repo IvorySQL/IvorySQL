@@ -12,6 +12,7 @@
 #include "common.h"
 #include "common/logging.h"
 #include "fe_utils/string_utils.h"
+#include "mb/pg_wchar.h"
 #include "psqlplus.h"
 #include "settings.h"
 #include "variables.h"
@@ -218,6 +219,7 @@ print_bind_variable_value(char *name, char *value)
 {
 	printTableContent cont;
 	printTableOpt myopt = pset.popt.topt;
+	bool		enc_is_single_byte = (pg_encoding_max_length(pset.encoding) == 1);
 	char	*uppername = NULL;
 	char	*p;
 
@@ -225,10 +227,14 @@ print_bind_variable_value(char *name, char *value)
 	myopt.default_footer = false;
 	uppername = pg_strdup(name);
 
-	/* Oracle bind variable names are displayed in uppercase */
-	for (p = uppername; *p; p++)
+	/* Uppercase names without altering bytes of multibyte characters. */
+	for (p = uppername; *p;)
 	{
-		*p = pg_toupper((unsigned char) *p);
+		int			charlen = PQmblenBounded(p, pset.encoding);
+
+		if (enc_is_single_byte || !IS_HIGHBIT_SET(*p))
+			*p = pg_toupper((unsigned char) *p);
+		p += charlen;
 	}
 	
 	printTableInit(&cont, &myopt, NULL, 1, 1);
@@ -1063,9 +1069,20 @@ ValidBindVariableName(const char *name)
 
 	while (*ptr)
 	{
-		if (IS_HIGHBIT_SET(*ptr) ||
-			strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZ" "abcdefghijklmnopqrstuvwxyz"
-				   "0123456789" "_#$", *ptr) != NULL)
+		if (IS_HIGHBIT_SET(*ptr))
+		{
+			int			charlen = PQmblenBounded((const char *) ptr, pset.encoding);
+
+			/* A multibyte trail byte is not standalone punctuation. */
+			if (charlen > 1 &&
+				pg_encoding_verifymbchar(pset.encoding, (const char *) ptr,
+										 charlen) == charlen)
+				ptr += charlen;
+			else
+				ptr++;
+		}
+		else if (strchr("ABCDEFGHIJKLMNOPQRSTUVWXYZ" "abcdefghijklmnopqrstuvwxyz"
+						"0123456789" "_#$", *ptr) != NULL)
 			ptr++;
 		else
 			return false;

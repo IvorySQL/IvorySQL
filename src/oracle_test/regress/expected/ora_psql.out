@@ -1389,3 +1389,103 @@ print x
 -- host variable not exist
 exec :nohostvar := '123'
 Bind variable "nohostvar" not declared.
+-- A GB18030 character can contain an ASCII lowercase trail byte (U+4E64 = 81 61).
+-- PRINT must uppercase only the surrounding ASCII letters, preserving that byte.
+\getenv ora_psql_bind_builddir PG_ABS_BUILDDIR
+\set ora_psql_bind_script :ora_psql_bind_builddir '/results/ora_psql_bind_gb18030.sql'
+\set ora_psql_bind_output :ora_psql_bind_builddir '/results/ora_psql_bind_gb18030.out'
+COPY (SELECT command FROM (VALUES
+    (1, U&'variable a\4E64b number = 7'),
+    (2, U&'print a\4E64b')) AS commands(seq, command) ORDER BY seq)
+TO :'ora_psql_bind_script' WITH (ENCODING 'GB18030');
+\set ora_psql_bind_saved_echo :ECHO
+\set ora_psql_bind_saved_encoding :ENCODING
+\set ECHO none
+CREATE TEMP TABLE ora_psql_bind_capture(line text);
+COPY ora_psql_bind_capture FROM :'ora_psql_bind_output' WITH (ENCODING 'GB18030');
+SELECT EXISTS (SELECT FROM ora_psql_bind_capture WHERE btrim(line) = U&'A\4E64B') AS header_ok,
+       EXISTS (SELECT FROM ora_psql_bind_capture WHERE btrim(line) = '7') AS value_ok;
+ header_ok | value_ok 
+-----------+----------
+ t         | t
+(1 row)
+
+DROP TABLE ora_psql_bind_capture;
+\unset ora_psql_bind_builddir
+\unset ora_psql_bind_script
+\unset ora_psql_bind_output
+\unset ora_psql_bind_saved_echo
+\unset ora_psql_bind_saved_encoding
+-- SJIS includes an ASCII-looking trail byte (U+30C2 = 83 61), and single-byte
+-- halfwidth characters (U+FF8E = CE, U+FF75 = B5) that must not be case-folded.
+\getenv ora_psql_sjis_builddir PG_ABS_BUILDDIR
+\set ora_psql_sjis_script :ora_psql_sjis_builddir '/results/ora_psql_bind_sjis.sql'
+\set ora_psql_sjis_output :ora_psql_sjis_builddir '/results/ora_psql_bind_sjis.out'
+COPY (SELECT command FROM (VALUES
+    (1, U&'variable a\30C2b number = 11'),
+    (2, U&'variable a\FF8Eb number = 12'),
+    (3, U&'variable a\FF75b number = 13'),
+    (4, U&'print a\30C2b a\FF8Eb a\FF75b'),
+    (5, U&'print "a\30C2b"'),
+    (6, U&'variable a\30C2b = 25'),
+    (7, U&'print a\30C2b'),
+    (8, U&'variable sjis_text varchar2(20) = Ab\30C2Cd'),
+    (9, 'print sjis_text'),
+    (10, U&'variable sjis_text = Ef\FF8EGh'),
+    (11, 'print sjis_text'),
+    (12, 'variable sjis_quoted varchar2(20) = ''MiXeD'''),
+    (13, 'print "sjis_quoted"'),
+    (14, U&'variable a\30BDb number = 17'),
+    (15, U&'print "a\30BDb"'),
+    (16, U&'variable a\30BDb = 21'),
+    (17, U&'print a\30BDb'),
+    (18, 'variable sjis_exec number = 7'),
+    (19, 'exec :sjis_exec := :sjis_exec + 4;'),
+    (20, 'print sjis_exec'),
+    (21, 'print')) AS commands(seq, command) ORDER BY seq)
+TO :'ora_psql_sjis_script' WITH (ENCODING 'SJIS');
+\set ora_psql_sjis_saved_echo :ECHO
+\set ora_psql_sjis_saved_encoding :ENCODING
+\set ECHO none
+-- PRINT ALL also includes older variables in other encodings.  Read the file
+-- as LATIN1 CSV with unused delimiter/quote bytes, preserving backslash trails.
+-- Match complete SJIS header bytes and adjacent values; never parse stored names.
+CREATE TEMP TABLE ora_psql_sjis_capture(n integer GENERATED ALWAYS AS IDENTITY, line text);
+COPY ora_psql_sjis_capture(line) FROM :'ora_psql_sjis_output'
+WITH (FORMAT csv, DELIMITER E'\x01', QUOTE E'\x02', ENCODING 'LATIN1');
+WITH captured AS (
+    SELECT n, encode(convert_to(btrim(line), 'LATIN1'), 'hex') AS header,
+           encode(convert_to(btrim(lead(line, 2) OVER (ORDER BY n)), 'LATIN1'), 'hex') AS value
+    FROM ora_psql_sjis_capture
+), expected(test_name, header, values_hex) AS (
+    VALUES
+    ('two_byte_quoted_reassign', '41836142', ARRAY['3131', '3131', '3235', '3235']),
+    ('backslash_trail_quoted_reassign', '41835c42', ARRAY['3137', '3231', '3231']),
+    ('halfwidth_ce', '41ce42', ARRAY['3132', '3132']),
+    ('halfwidth_b5', '41b542', ARRAY['3133', '3133']),
+    ('ascii_exec', '534a49535f45584543', ARRAY['3131', '3131']),
+    ('bare_ident_values', '534a49535f54455854',
+     ARRAY['616283616364', '6566ce6768', '6566ce6768']),
+    ('quoted_ascii_value', '534a49535f51554f544544', ARRAY['4d69586544', '4d69586544'])
+)
+SELECT test_name,
+       COALESCE((SELECT array_agg(value ORDER BY n) FROM captured c WHERE c.header = e.header)
+                = values_hex, false) AS correct
+FROM expected e ORDER BY test_name;
+            test_name            | correct 
+---------------------------------+---------
+ ascii_exec                      | t
+ backslash_trail_quoted_reassign | t
+ bare_ident_values               | t
+ halfwidth_b5                    | t
+ halfwidth_ce                    | t
+ quoted_ascii_value              | t
+ two_byte_quoted_reassign        | t
+(7 rows)
+
+DROP TABLE ora_psql_sjis_capture;
+\unset ora_psql_sjis_builddir
+\unset ora_psql_sjis_script
+\unset ora_psql_sjis_output
+\unset ora_psql_sjis_saved_echo
+\unset ora_psql_sjis_saved_encoding
