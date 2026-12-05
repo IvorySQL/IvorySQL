@@ -27,6 +27,13 @@ ORDER BY object_name, sequence;
 SELECT (SELECT count(*) FROM all_arguments WHERE object_name = 'ARGS_EMPTY') AS all_rows,
        (SELECT count(*) FROM dba_arguments WHERE object_name = 'ARGS_EMPTY') AS dba_rows;
 
+CREATE PROCEDURE args_pls(a IN DATE, b IN VARCHAR2, c IN NUMBER,
+                          d IN BINARY_FLOAT, e IN BINARY_DOUBLE) IS
+BEGIN NULL; END;
+/
+SELECT object_name, argument_name, data_type, pls_type
+FROM user_arguments WHERE object_name = 'ARGS_PLS' ORDER BY sequence;
+
 -- Public package declarations, including overloads, are visible without a body.
 CREATE PACKAGE args_pkg AS
   PROCEDURE empty_p;
@@ -37,6 +44,9 @@ CREATE PACKAGE args_pkg AS
   FUNCTION twice(a VARCHAR2) RETURN VARCHAR2;
 END;
 /
+SELECT object_name, overload, argument_name, position, data_type, pls_type
+FROM all_arguments WHERE package_name = 'ARGS_PKG' AND object_name = 'TWICE'
+ORDER BY subprogram_id, sequence;
 SELECT package_name, object_name, overload, subprogram_id, argument_name,
        position, sequence, in_out, defaulted, data_type
 FROM all_arguments WHERE package_name = 'ARGS_PKG'
@@ -201,6 +211,7 @@ DROP PACKAGE args_pkg;
 DROP PROCEDURE args_mixed;
 DROP PROCEDURE args_empty;
 DROP PROCEDURE args_out;
+DROP PROCEDURE args_pls;
 DROP FUNCTION args_empty_f;
 DROP FUNCTION args_f;
 DROP FUNCTION args_read_dict;
