@@ -42,7 +42,8 @@ OBJS = \
 	src/builtin_packages/dbms_scheduler/dbms_scheduler.o \
 	src/builtin_packages/dbms_scheduler/scheduler_calendar.o \
 	src/builtin_packages/dbms_scheduler/scheduler_launcher.o \
-	src/builtin_packages/dbms_scheduler/scheduler_worker.o
+	src/builtin_packages/dbms_scheduler/scheduler_worker.o \
+	src/builtin_packages/dbms_redact/dbms_redact.o
 
 EXTENSION = ivorysql_ora
 
@@ -115,7 +116,8 @@ ORA_REGRESS = \
 	dbms_transaction \
 	dbms_random \
 	utl_match \
-	dbms_scheduler
+	dbms_scheduler \
+	dbms_redact
 
 TAP_TESTS = 1
 
