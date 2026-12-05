@@ -839,3 +839,18 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- a picture without a month defaults the month to the current month
+-- (provided months, including one derived from DDD, must be kept)
+SELECT extract(month from to_date('15', 'DD')) = extract(month from sysdate) AS dd_month_default;
+SELECT extract(month from to_date('2026', 'YYYY')) = extract(month from sysdate) AS yyyy_month_default;
+SELECT extract(day from to_date('15', 'DD')) AS dd_day_kept;
+SELECT extract(month from to_date('01-15', 'MM-DD')) AS mm_month_kept;
+SELECT extract(month from to_date('2026 100', 'YYYY DDD')) AS ddd_month_derived;
+SELECT to_char(to_date('02-15', 'MM-DD'), 'MM-DD') AS mm_dd_roundtrip;
+
+-- day validity is checked against the defaulted month, not just supplied ones
+-- (a defaulted month can make the supplied day invalid, e.g. DD 31 in a
+-- 30-day month; DD 15 stays valid in every month)
+SELECT to_date('31', 'DD') AS defaulted_month_day_check;
+SELECT extract(day from to_date('15', 'DD')) AS dd_15_still_ok;
