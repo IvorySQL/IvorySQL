@@ -775,7 +775,8 @@ SELECT
 	s.seqincrement AS increment_by,s.seqcycle AS cycle_flag,null AS order_flag,s.seqcache AS cache_size,
 	CASE
 		WHEN has_sequence_privilege(c.oid, 'SELECT,USAGE'::text)
-			THEN pg_sequence_last_value(c.oid::regclass)
+			THEN COALESCE(pg_catalog.pg_sequence_last_value(c.oid::regclass),
+				(pg_catalog.pg_get_sequence_data(c.oid::regclass)).last_value)::pg_catalog.int8
 		ELSE NULL::bigint
 	END AS last_number,
 	decode(bitand(s.flags, 16), 16, 'Y', 'N') AS scale_flag,
@@ -790,7 +791,8 @@ SELECT
 	s.seqincrement AS increment_by,s.seqcycle AS cycle_flag,null AS order_flag,s.seqcache AS cache_size,
 	CASE
 		WHEN has_sequence_privilege(c.oid, 'SELECT,USAGE'::text)
-			THEN pg_sequence_last_value(c.oid::regclass)
+			THEN COALESCE(pg_catalog.pg_sequence_last_value(c.oid::regclass),
+				(pg_catalog.pg_get_sequence_data(c.oid::regclass)).last_value)::pg_catalog.int8
 		ELSE NULL::bigint
 	END AS last_number,
 	decode(bitand(s.flags, 16), 16, 'Y', 'N') AS scale_flag,
@@ -805,7 +807,8 @@ SELECT
 	s.seqincrement AS increment_by,s.seqcycle AS cycle_flag,null AS order_flag,s.seqcache AS cache_size,
 	CASE
 		WHEN has_sequence_privilege(c.oid, 'SELECT,USAGE'::text)
-			THEN pg_sequence_last_value(c.oid::regclass)
+			THEN COALESCE(pg_catalog.pg_sequence_last_value(c.oid::regclass),
+				(pg_catalog.pg_get_sequence_data(c.oid::regclass)).last_value)::pg_catalog.int8
 		ELSE NULL::bigint
 	END AS last_number,
 	decode(bitand(s.flags, 16), 16, 'Y', 'N') AS scale_flag,
