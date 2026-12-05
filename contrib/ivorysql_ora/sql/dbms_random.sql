@@ -19,6 +19,23 @@ call dbms_random.seed(cast(42 as number));
 select dbms_random.random() as r1_replayed,
        dbms_random.random() as r2_replayed;
 
+-- fractional numeric seeds round to the nearest integer
+call dbms_random.seed(cast(42.9 as number));
+select dbms_random.random() as r1,
+       dbms_random.random() as r2;
+
+call dbms_random.seed(cast(43 as number));
+select dbms_random.random() as r1,
+       dbms_random.random() as r2;
+
+call dbms_random.seed(cast(-42.9 as number));
+select dbms_random.random() as r1,
+       dbms_random.random() as r2;
+
+call dbms_random.seed(cast(-43 as number));
+select dbms_random.random() as r1,
+       dbms_random.random() as r2;
+
 -- text seeds are hashed
 call dbms_random.seed('hello world');
 select dbms_random.random() as from_text_seed;
