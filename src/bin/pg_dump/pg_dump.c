@@ -2601,6 +2601,7 @@ dumpTableData_insert(Archive *fout, const void *dcontext)
 	int			rows_per_statement = tbinfo->relhasrowid ? 1 : dopt->dump_inserts;
 	int			rows_this_statement = 0;
 	PQExpBuffer rowidRelname = NULL;
+	bool		include_column_names = dopt->column_inserts || tbinfo->relhasrowid;
 
 	if (tbinfo->relhasrowid)
 	{
@@ -2616,6 +2617,12 @@ dumpTableData_insert(Archive *fout, const void *dcontext)
 	if (tbinfo->relkind == RELKIND_FOREIGN_TABLE)
 		set_restrict_relation_kind(fout, "view");
 
+	for (i = 0; !include_column_names && i < tbinfo->numatts; i++)
+	{
+		if (!tbinfo->attisdropped[i] && tbinfo->attisinvisible[i])
+			include_column_names = true;
+	}
+
 	/*
 	 * If we're going to emit INSERTs with column names, the most efficient
 	 * way to deal with generated columns is to exclude them entirely.  For
@@ -2630,8 +2637,7 @@ dumpTableData_insert(Archive *fout, const void *dcontext)
 	{
 		if (tbinfo->attisdropped[i])
 			continue;
-		if (tbinfo->attgenerated[i] &&
-			(dopt->column_inserts || tbinfo->relhasrowid))
+		if (tbinfo->attgenerated[i] && include_column_names)
 			continue;
 		if (nfields > 0)
 			appendPQExpBufferStr(q, ", ");
@@ -2705,7 +2711,7 @@ dumpTableData_insert(Archive *fout, const void *dcontext)
 			else
 			{
 				/* append the list of column names if required */
-				if (nfields > 0 && (dopt->column_inserts || tbinfo->relhasrowid))
+				if (nfields > 0 && include_column_names)
 				{
 					appendPQExpBufferChar(insertStmt, '(');
 					for (int field = 0; field < nfields; field++)
