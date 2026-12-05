@@ -108,11 +108,40 @@ is_oracle_builtin_name(const char *fname)
 }
 
 /*
+ * resolveWithFuncTypeName — replace a WITH-clause parameter/return TypeName
+ * with the type identity resolved at parse-analysis time.
+ *
+ * InlineFunctionDef nodes are serialized into stored view and rule
+ * definitions, and both deparsing and execution-time recompilation may run
+ * in a session whose search_path does not contain the type's schema (pg_dump
+ * uses an empty search_path).  Clearing "names" makes LookupTypeNameExtended
+ * take its internally-generated-TypeName path and use typeOid/typemod
+ * directly, so no name lookup can fail or resolve to a different type later.
+ */
+static void
+resolveWithFuncTypeName(TypeName *tname, Oid typoid, int32 typmod)
+{
+	tname->names = NIL;
+	tname->typeOid = typoid;
+	tname->typemod = typmod;
+	tname->typmods = NIL;
+	tname->arrayBounds = NIL;
+	tname->pct_type = false;
+	tname->row_type = false;
+	tname->refTypeName = NULL;
+	tname->setof = false;
+}
+
+/*
  * resolveWithFuncArgTypes — resolve FunctionParameter list to an Oid list.
  *
  * Every parameter (IN, OUT, IN OUT) contributes to the argument type vector.
  * WITH FUNCTION only accepts IN parameters (enforced by
  * rejectNonInParamsInWithFunc); WITH PROCEDURE may also have OUT/IN OUT.
+ *
+ * The resolved OID/typmod is written back into each TypeName so that stored
+ * definitions remain valid when the dump/restore session has a different
+ * search_path.
  */
 static List *
 resolveWithFuncArgTypes(ParseState *pstate, List *args)
@@ -123,9 +152,12 @@ resolveWithFuncArgTypes(ParseState *pstate, List *args)
 	foreach(lc, args)
 	{
 		FunctionParameter *fp = (FunctionParameter *) lfirst(lc);
+		Oid			typoid;
+		int32		typmod;
 
-		result = lappend_oid(result,
-							 typenameTypeId(pstate, fp->argType));
+		typenameTypeIdAndMod(pstate, fp->argType, &typoid, &typmod);
+		resolveWithFuncTypeName(fp->argType, typoid, typmod);
+		result = lappend_oid(result, typoid);
 	}
 
 	return result;
@@ -213,10 +245,34 @@ checkDuplicateWithFunc(List *func_list, WithFuncEntry * newentry)
 void
 transformWithFuncDefs(ParseState *pstate, List *plsql_defs)
 {
-	int			funcindex = 0;
+	ParseState *root_pstate = pstate;
+	ParseState *anc;
+	int			parent_scope_id = 0;
+	int			scope_id;
 	ListCell   *lc;
 
 	Assert(ORA_PARSER == compatible_db);
+
+	while (root_pstate->parentParseState != NULL)
+		root_pstate = root_pstate->parentParseState;
+
+	/*
+	 * Locate the nearest enclosing ParseState that declared WITH functions so
+	 * runtime compilation of inner WITH subprograms can build an exact
+	 * lexical visibility chain without cross-talk between sibling subqueries.
+	 */
+	for (anc = pstate->parentParseState; anc != NULL; anc = anc->parentParseState)
+	{
+		if (anc->p_with_func_scope_id != 0)
+		{
+			parent_scope_id = anc->p_with_func_scope_id;
+			break;
+		}
+	}
+
+	scope_id = ++root_pstate->p_next_with_func_scope_id;
+	pstate->p_with_func_scope_id = scope_id;
+	pstate->p_with_func_list = NIL;
 
 	foreach(lc, plsql_defs)
 	{
@@ -232,10 +288,13 @@ transformWithFuncDefs(ParseState *pstate, List *plsql_defs)
 		 */
 		rejectNonInParamsInWithFunc(pstate, ifd);
 
+		ifd->scope_id = scope_id;
+		ifd->parent_scope_id = parent_scope_id;
+
 		entry = palloc(sizeof(WithFuncEntry));
 		entry->funcname = ifd->funcname;
 		entry->is_proc = ifd->is_proc;
-		entry->funcindex = funcindex++;
+		entry->funcindex = list_length(root_pstate->p_all_with_func_defs);
 		entry->def = ifd;
 
 		entry->argtypes = resolveWithFuncArgTypes(pstate, ifd->args);
@@ -269,16 +328,34 @@ transformWithFuncDefs(ParseState *pstate, List *plsql_defs)
 			}
 			entry->ndefaults = ndefaults;
 			entry->analyzeddefaults = analyzed;
+
+			/*
+			 * Keep the analyzed defaults on the serialized node as well: the
+			 * deparser needs them to print DEFAULT clauses for stored view
+			 * and rule definitions.  Runtime compilation continues to use the
+			 * raw fp->defexpr, so WITH-function call indexes inside a default
+			 * remain tied to the defining query's own scope.
+			 */
+			ifd->analyzeddefaults = analyzed;
 		}
 
 		if (ifd->rettype != NULL)
-			entry->rettype = typenameTypeId(pstate, ifd->rettype);
+		{
+			Oid			rettype;
+			int32		rettypmod;
+
+			typenameTypeIdAndMod(pstate, ifd->rettype, &rettype, &rettypmod);
+			resolveWithFuncTypeName(ifd->rettype, rettype, rettypmod);
+			entry->rettype = rettype;
+		}
 		else
 			entry->rettype = InvalidOid;
 
 		checkDuplicateWithFunc(pstate->p_with_func_list, entry);
 
 		pstate->p_with_func_list = lappend(pstate->p_with_func_list, entry);
+		root_pstate->p_all_with_func_defs =
+			lappend(root_pstate->p_all_with_func_defs, ifd);
 	}
 
 	if (pstate->p_subprocfunc_hook == NULL)

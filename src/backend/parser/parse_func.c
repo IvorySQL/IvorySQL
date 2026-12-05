@@ -361,38 +361,11 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 		}
 	}
 	/*
-	 * If the current pstate doesn't have a WITH-clause hook (e.g. the SELECT
-	 * inside INSERT...SELECT lives in a child pstate), walk up the parent
-	 * chain and retry the WITH-clause lookup.  Standard subproc hooks are
-	 * intentionally NOT propagated this way — only the WITH-clause hook.
-	 */
-	if (fdresult == FUNCDETAIL_NOTFOUND)
-	{
-		ParseState *ancestor = pstate->parentParseState;
-
-		while (ancestor != NULL && fdresult == FUNCDETAIL_NOTFOUND)
-		{
-			if (ancestor->p_subprocfunc_hook == withFuncLookupHook &&
-				ancestor->p_with_func_list != NIL)
-			{
-				fdresult = withFuncLookupHook(ancestor, funcname, &fargs,
-											  argnames, nargs, actual_arg_types,
-											  !func_variadic, true, proc_call,
-											  &funcid, &rettype, &retset,
-											  &nvargs, &vatype,
-											  &declared_arg_types, &argdefaults,
-											  &pfunc);
-				if (fdresult != FUNCDETAIL_NOTFOUND)
-					function_from = FUNC_FROM_WITH_CLAUSE;
-			}
-			ancestor = ancestor->parentParseState;
-		}
-	}
-
-	/*
 	 * If p_with_func_list is set but the hook is NOT withFuncLookupHook (e.g.
 	 * inside a PL/iSQL body that is part of a WITH-clause function executing
-	 * recursively), try the WITH-clause lookup directly.  This covers T10
+	 * recursively), try the current state's WITH-clause lookup directly.  An
+	 * inner definition must shadow an outer one with the same signature, so
+	 * this must run before the ancestor walk below.  It also covers T10
 	 * recursive and mutually-recursive WITH function calls.
 	 */
 	if (fdresult == FUNCDETAIL_NOTFOUND &&
@@ -407,7 +380,39 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 									  &declared_arg_types, &argdefaults,
 									  &pfunc);
 		if (fdresult != FUNCDETAIL_NOTFOUND)
-			function_from = FUNC_FROM_WITH_CLAUSE;
+			function_from = (pstate->p_with_func_scope_id != 0)
+				? FUNC_FROM_WITH_CLAUSE
+				: FUNC_FROM_OUTER_WITH_CLAUSE;
+	}
+
+	/*
+	 * If the current pstate doesn't have a WITH-clause hook (e.g. the SELECT
+	 * inside INSERT...SELECT lives in a child pstate), walk up the parent
+	 * chain and retry the WITH-clause lookup.  Standard subproc hooks are
+	 * intentionally NOT propagated this way — only the WITH-clause hook.
+	 */
+	if (fdresult == FUNCDETAIL_NOTFOUND)
+	{
+		ParseState *ancestor = pstate->parentParseState;
+
+		while (ancestor != NULL && fdresult == FUNCDETAIL_NOTFOUND)
+		{
+			if (ancestor->p_with_func_list != NIL)
+			{
+				fdresult = withFuncLookupHook(ancestor, funcname, &fargs,
+											  argnames, nargs, actual_arg_types,
+											  !func_variadic, true, proc_call,
+											  &funcid, &rettype, &retset,
+											  &nvargs, &vatype,
+											  &declared_arg_types, &argdefaults,
+											  &pfunc);
+				if (fdresult != FUNCDETAIL_NOTFOUND)
+					function_from = (ancestor->p_with_func_scope_id != 0)
+						? FUNC_FROM_WITH_CLAUSE
+						: FUNC_FROM_OUTER_WITH_CLAUSE;
+			}
+			ancestor = ancestor->parentParseState;
+		}
 	}
 
 	if (fdresult == FUNCDETAIL_NOTFOUND)
@@ -1279,6 +1284,18 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 			}
 			else
 				funcexpr->function_name = nodeToString(funcname);
+		}
+		else if (FUNC_EXPR_FROM_WITH_CLAUSE(function_from))
+		{
+			/*
+			 * WITH-clause inline functions have no pg_proc entry, and they are
+			 * not compiled into a PL/iSQL_function at deparse time, so save
+			 * the parsed (quoted-case-preserving) name here.  ruleutils uses
+			 * it to print calls from view/rule definitions and from EXPLAIN
+			 * VERBOSE output; without it the name is unavailable outside the
+			 * parsing backend and deparses as "(null)".
+			 */
+			funcexpr->function_name = nodeToString(funcname);
 		}
 		else if (function_from == FUNC_FROM_PG_PROC)
 		{
