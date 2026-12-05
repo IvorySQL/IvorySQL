@@ -1783,9 +1783,11 @@ BEGIN
 		END CASE;
 	ELSE
 	  /* Custom namespace: read DBMS_SESSION application context first,
-	   * then fall back to a GUC named <namespace>.<attribute>. */
+	   * then fall back to a GUC named <namespace>.<attribute>.  Names over
+	   * 30 bytes cannot match a context entry, so skip the GUC fallback for
+	   * them: they must read as NULL. */
 	  SELECT sys.ora_dbms_session_get_context(a, b) INTO res;
-	  IF res IS NULL THEN
+	  IF res IS NULL AND octet_length(a) <= 30 AND octet_length(b) <= 30 THEN
 	    SELECT current_setting(a||'.'||b, true) INTO res;
 	  END IF;
 	END IF;
