@@ -1,6 +1,7 @@
 const assert = require("node:assert/strict");
 const test = require("node:test");
 const {
+  stripHtmlComments,
   extractIssueReferences,
   reduceTimelineEvents,
   readConnection,
@@ -39,6 +40,55 @@ test("leaves literal comment openers in fenced and inline code examples alone", 
   assert.deepEqual(extractIssueReferences(body, repository), [
     reference(101), reference(102), reference(103),
   ]);
+});
+
+test("preserves comment text within multiline spans closed by a matching backtick run", () => {
+  const lines = ["Example: ``prefix ` <!--", "comment --> suffix``."];
+  for (const lineEnding of ["\n", "\r\n", "\r"]) {
+    const body = lines.join(lineEnding);
+    assert.equal(stripHtmlComments(body), body);
+  }
+});
+
+test("keeps the visible Issue reference after a multiline code span", () => {
+  const body = ["Example: `<!-- literal", "text`.", "", "Fixes #101", "<!-- #202 -->"].join("\n");
+  assert.deepEqual(extractIssueReferences(body, repository), [reference(101)]);
+});
+
+test("preserves four-space-indented code after a paragraph, heading, or thematic break", () => {
+  for (const introduction of ["Example:\n\n", "## Example\n", "Example\n-------\n", "* * *\n"]) {
+    const code = "    first line\n\n    <!-- sample text";
+    const body = `${introduction}${code}\n\nFixes #101`;
+    assert.equal(stripHtmlComments(body), body);
+    assert.deepEqual(extractIssueReferences(body, repository), [reference(101)]);
+  }
+});
+
+test("preserves code indented by a Tab or by spaces followed by a Tab", () => {
+  for (const indentation of ["\t", "  \t"]) {
+    const body = `Example:\r\n\r\n${indentation}<!-- sample text\r\n\r\nFixes #101`;
+    assert.equal(stripHtmlComments(body), body);
+    assert.deepEqual(extractIssueReferences(body, repository), [reference(101)]);
+  }
+});
+
+test("keeps genuine unterminated comments excluded across Markdown block boundaries", () => {
+  for (const lines of [
+    ["<!-- actual comment"],
+    ["", "Paragraph <!-- actual comment"],
+    [" \t", "Paragraph <!-- actual comment"],
+    ["~~~", "`", "~~~", "Paragraph <!-- actual comment"],
+  ]) {
+    const body = ["Example: `literal", ...lines, "` Fixes #101"].join("\n");
+    assert.deepEqual(extractIssueReferences(body, repository), []);
+  }
+});
+
+test("does not treat an indented paragraph continuation as a code block", () => {
+  for (const indentation of ["    ", "\t"]) {
+    const body = `Paragraph text\n${indentation}<!-- actual comment\n\nFixes #101`;
+    assert.deepEqual(extractIssueReferences(body, repository), []);
+  }
 });
 
 test("retains shorthand syntax and ignores standalone Issue URLs", () => {

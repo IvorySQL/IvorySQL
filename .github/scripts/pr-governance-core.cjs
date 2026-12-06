@@ -2,37 +2,66 @@ const issueRefRegex =
   /(?:^|[\s(]|\[(?=#\d+\]))(?:(?<repo>[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+))?#(?<number>\d+)\b/g;
 
 function stripHtmlComments(text) {
-  // Leave comment markers in top-level fences and single-line code spans alone.
-  const fenceStart = /^ {0,3}(?<fence>`{3,}(?!`)[^`\r\n]*|~{3,}[^\r\n]*)(?=\r?$)/;
-  const codeSpan = /(?<!`)(?<ticks>`+)(?!`)[^\r\n]*?(?<!`)\k<ticks>(?!`)/;
-  const tokens = new RegExp(`${fenceStart.source}|${codeSpan.source}|<!--`, "gm");
+  const fenceStart = /^ {0,3}(?<fence>`{3,}(?!`)[^`]*|~{3,}[^\r\n]*)$/;
+  const blankLine = /^[ \t]*$/;
+  const indentedLine = /^(?: {4}| {0,3}\t)/;
+  const blockStart = /^ {0,3}(?:<!--|#{1,6}(?=[ \t]|$)|(?:(?:\*[ \t]*){3,}|(?:-[ \t]*){3,}|(?:_[ \t]*){3,})$)/;
+  const setextUnderline = /^ {0,3}(?:=+|-+)[ \t]*$/;
+  const tokens = /(?<!`)(?<ticks>`+)(?!`)[\s\S]*?(?<!`)\k<ticks>(?!`)|<!--/g;
+  const lines = [...text.matchAll(/([^\r\n]*)(?:\r\n|[\r\n]|$)/g)];
   const parts = [];
   let fence;
   let start = 0;
 
-  for (let match; (match = tokens.exec(text));) {
-    const token = match[0];
-    const fenceLine = match.groups.fence;
-    if (fenceLine !== undefined) {
-      const marker = /^(`+|~+)/.exec(fenceLine)[0];
-      if (!fence) {
-        fence = marker;
-      } else if (
-        marker[0] === fence[0] &&
-        marker.length >= fence.length &&
-        /^[ \t]*$/.test(fenceLine.slice(marker.length))
-      ) {
-        fence = undefined;
+  for (let i = 0; i < lines.length;) {
+    const current = lines[i++];
+    const [rawLine, line] = current;
+    const lineStart = current.index;
+    if (start >= lineStart + rawLine.length) continue;
+
+    if (start <= lineStart) {
+      const fenceLine = fenceStart.exec(line)?.groups.fence;
+      if (fenceLine) {
+        const marker = /^(`+|~+)/.exec(fenceLine)[0];
+        if (!fence) {
+          fence = marker;
+        } else if (
+          marker[0] === fence[0] &&
+          marker.length >= fence.length &&
+          blankLine.test(fenceLine.slice(marker.length))
+        ) {
+          fence = undefined;
+        }
+        continue;
       }
-    } else if (!fence && token === "<!--") {
-      parts.push(text.slice(start, match.index));
-      const end = text.indexOf("-->", tokens.lastIndex);
+      if (fence || blankLine.test(line) || indentedLine.test(line)) continue;
+    }
+
+    // A code span can cross lines within a paragraph. At the top level,
+    // indentation starts a code block only outside an existing paragraph.
+    if (!blockStart.test(line)) {
+      while (i < lines.length) {
+        const next = lines[i][1];
+        if (blankLine.test(next) || fenceStart.test(next) || blockStart.test(next)) break;
+        i += 1;
+        if (setextUnderline.test(next)) break;
+      }
+    }
+
+    const offset = Math.max(start, lineStart);
+    const inline = text.slice(offset, lines[i]?.index);
+    tokens.lastIndex = 0;
+    for (let match; (match = tokens.exec(inline));) {
+      if (match[0] !== "<!--") continue;
+
+      parts.push(text.slice(start, offset + match.index));
+      const end = text.indexOf("-->", offset + tokens.lastIndex);
       if (end === -1) return parts.join("");
 
       // Keep a non-whitespace separator so surrounding text cannot form a new reference.
       parts.push(">");
       start = end + 3;
-      tokens.lastIndex = start;
+      tokens.lastIndex = start - offset;
     }
   }
 
