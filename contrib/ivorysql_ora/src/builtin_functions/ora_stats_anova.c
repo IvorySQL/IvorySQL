@@ -1521,6 +1521,7 @@ anova_scaled_to_number(double mant, int64 exp2)
 	/* Exact 25-bit HI + residual LO split of log10(2) (error < 2e-17 at 2^20). */
 	static const double log10_2_hi = 80807124.0 / 268435456.0;
 	static const double log10_2_lo = 5.801722962879576e-10;
+	static const int64 max_dscale = 16383;	/* NUMERIC_DSCALE_MAX */
 	bool		neg;
 	double		abs_m;
 	int			mexp = 0;
@@ -1580,11 +1581,39 @@ anova_scaled_to_number(double mant, int64 exp2)
 		k10--;
 	}
 
-	snprintf(mant_buf, sizeof(mant_buf), "%.*f", DBL_DIG - 1, mant10);
-	if (strncmp(mant_buf, "10.", 3) == 0)
+	if (k10 < -(max_dscale + 1))
+		PG_RETURN_NUMERIC(int64_to_numeric(0));
+
+	if (k10 == -(max_dscale + 1))
 	{
-		strlcpy(mant_buf, "1.0", sizeof(mant_buf));
-		k10++;
+		/*
+		 * Value is mant10 * 10^-(max_dscale + 1) with mant10 in [1, 10).
+		 * Rounding to NUMERIC_DSCALE_MAX yields 1e-max_dscale iff mant10 >= 5,
+		 * and 0 otherwise.
+		 */
+		if (mant10 < 5.0)
+			PG_RETURN_NUMERIC(int64_to_numeric(0));
+		strlcpy(mant_buf, "1", sizeof(mant_buf));
+		k10 = -max_dscale;
+	}
+	else
+	{
+		int			frac_digits = DBL_DIG - 1;
+
+		/*
+		 * Round small negative exponents to the decimal scale supported by
+		 * numeric_in() (NUMERIC_DSCALE_MAX = 16383) so values like
+		 * 5.0625e-16382 round to 5.1e-16382 instead of failing scale checks.
+		 */
+		if (k10 < 0 && max_dscale + k10 < frac_digits)
+			frac_digits = (int) (max_dscale + k10);
+
+		snprintf(mant_buf, sizeof(mant_buf), "%.*f", frac_digits, mant10);
+		if (strcmp(mant_buf, "10") == 0 || strncmp(mant_buf, "10.", 3) == 0)
+		{
+			strlcpy(mant_buf, "1", sizeof(mant_buf));
+			k10++;
+		}
 	}
 
 	dot = strchr(mant_buf, '.');
@@ -1699,14 +1728,16 @@ anova_betacf(double a, double b, double x)
  *   x = SSW / (SSW + SSB),     y = 1 - x = SSB / (SSW + SSB).
  *
  * Keeps log(x) and log(y) directly in log space when the exponent gap
- * exp_diff = total_ew - total_eb causes x (or y) to underflow binary64, so
- * representable tail probabilities such as I_x(0.5, 0.5) ~ 2^-600 remain
- * accurate instead of prematurely rounding to zero.
+ * exp_diff = total_ew - total_eb causes x (or y) to underflow binary64.
+ * In Numeric mode, tails below the binary64 normal range remain in log/scaled
+ * form and convert directly to sys.number via anova_scaled_to_number(),
+ * preserving positive significance values down to 10^-16383.
  */
-static double
-anova_betainc_scaled(double a, double b,
-					 double mb, int64 total_eb,
-					 double mw, int64 total_ew)
+static Datum
+anova_betainc_scaled_to_number(bool is_numeric_mode,
+							   double a, double b,
+							   double mb, int64 total_eb,
+							   double mw, int64 total_ew)
 {
 	int64		exp_diff = total_ew - total_eb;
 	double		x;
@@ -1764,6 +1795,33 @@ anova_betainc_scaled(double a, double b,
 	{
 		double		log_term = log_bt - log(a);
 
+		if (is_numeric_mode && log_term < -708.0)
+		{
+			double		cf = anova_betacf(a, b, x);
+
+			if (cf <= 0.0 || !isfinite(cf))
+				PG_RETURN_NUMERIC(int64_to_numeric(0));
+			{
+				/* Exact 28-bit HI + residual LO split of ln(2). */
+				static const double ln2_hi = 186065279.0 / 268435456.0;
+				static const double ln2_lo = 1.82063597531367805e-09;
+				double		log_val = log_term + log(cf);
+				double		exp2_d;
+				int64		exp2_int;
+				double		rem;
+
+				if (!isfinite(log_val) || log_val < -38000.0)
+					PG_RETURN_NUMERIC(int64_to_numeric(0));
+				if (log_val >= 0.0)
+					PG_RETURN_NUMERIC(int64_to_numeric(1));
+
+				exp2_d = floor(log_val / M_LN2);
+				exp2_int = (int64) exp2_d;
+				rem = (log_val - exp2_d * ln2_hi) - exp2_d * ln2_lo;
+				return anova_scaled_to_number(exp(rem), exp2_int);
+			}
+		}
+
 		if (log_term < -746.0)
 			res = 0.0;
 		else
@@ -1783,7 +1841,7 @@ anova_betainc_scaled(double a, double b,
 	else if (res > 1.0)
 		res = 1.0;
 
-	return res;
+	return anova_float8_to_number(res);
 }
 
 /* -------------------------------------------------------------------------
@@ -3463,7 +3521,6 @@ anova_finalfn_common(FunctionCallInfo fcinfo, bool validate_empty)
 	bool		has_ssw = false;
 	double		ssb_s = 0.0;
 	double		ssw_s = 0.0;
-	double		res;
 	int32		i;
 
 	if (!AggCheckCallContext(fcinfo, NULL))
@@ -3677,12 +3734,12 @@ anova_finalfn_common(FunctionCallInfo fcinfo, bool validate_empty)
 				int64		total_eb = (int64) eb + 2 * (int64) ssb_exp;
 				int64		total_ew = (int64) ew + 2 * (int64) ssw_exp;
 
-				res = anova_betainc_scaled(0.5 * (double) df_w,
-										   0.5 * (double) df_b,
-										   mb, total_eb,
-										   mw, total_ew);
+				return anova_betainc_scaled_to_number(state->is_numeric_mode,
+													  0.5 * (double) df_w,
+													  0.5 * (double) df_b,
+													  mb, total_eb,
+													  mw, total_ew);
 			}
-			return anova_float8_to_number(res);
 
 		default:
 			PG_RETURN_NULL();

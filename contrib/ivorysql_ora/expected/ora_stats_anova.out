@@ -1114,5 +1114,53 @@ SELECT last_value AS selector_evaluations FROM ora_anova_selector_evals;
 
 DROP FUNCTION ora_anova_counted_selector(integer);
 DROP SEQUENCE ora_anova_selector_evals;
+-- Small NUMBER results near NUMERIC_DSCALE_MAX (16383): round to supported
+-- decimal scale instead of failing numeric_in() and returning 0, while still
+-- returning 0 when the value genuinely rounds to 0 at scale 16383.
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN') = 5.1e-16382::number AS tiny_ssb_rounded,
+       stats_one_way_anova(g, x, 'MEAN_SQUARES_BETWEEN') = 5.1e-16382::number AS tiny_msb_rounded
+FROM (VALUES ('A', 0::number), ('A', 0::number),
+             ('B', 2.25e-8191::number), ('B', 2.25e-8191::number)) t(g, x);
+ tiny_ssb_rounded | tiny_msb_rounded 
+------------------+------------------
+ t                | t
+(1 row)
+
+SELECT stats_one_way_anova(g, x, 'SUM_SQUARES_BETWEEN') = 0::number AS underflow_ssb_zero
+FROM (VALUES ('A', 0::number), ('A', 0::number),
+             ('B', 1e-8193::number), ('B', 1e-8193::number)) t(g, x);
+ underflow_ssb_zero 
+--------------------
+ t
+(1 row)
+
+-- Numeric-mode SIG below the binary64 range (~1.102658e-400) remains positive
+-- and accurate, while binary_double keeps the binary64 underflow cutoff (0)
+-- and equal group means still return exact SIG = 1.
+SELECT stats_one_way_anova(g, x, 'SIG') > 0::number AS sub_f8_sig_pos,
+       round((stats_one_way_anova(g, x, 'SIG') * 1e400::number)::pg_catalog.numeric, 6) AS sub_f8_sig_scaled
+FROM (VALUES ('A', -1e-200::number), ('A', 1e-200::number),
+             ('B',  1e200::number)) t(g, x);
+ sub_f8_sig_pos | sub_f8_sig_scaled 
+----------------+-------------------
+ t              |          1.102658
+(1 row)
+
+SELECT stats_one_way_anova(g, x, 'SIG') = 0::number AS f8_cutoff_zero
+FROM (VALUES ('A', -1e-200::binary_double), ('A', 1e-200::binary_double),
+             ('B',  1e200::binary_double)) t(g, x);
+ f8_cutoff_zero 
+----------------
+ t
+(1 row)
+
+SELECT stats_one_way_anova(g, x, 'SIG') = 1::number AS equal_means_sig_one
+FROM (VALUES ('A', -1e-200::number), ('A', 1e-200::number),
+             ('B',  0::number)) t(g, x);
+ equal_means_sig_one 
+---------------------
+ t
+(1 row)
+
 DROP TABLE ora_anova_par;
 DROP TABLE ora_anova_emp;
