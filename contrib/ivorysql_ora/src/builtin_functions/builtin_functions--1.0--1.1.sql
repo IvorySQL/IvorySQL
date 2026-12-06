@@ -92,3 +92,85 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+/* Oracle-compatible STATS_F_TEST(expr1, expr2 [, return_value [, expr3]]) */
+CREATE FUNCTION sys.ora_stats_ftest_transfn2(internal, anycompatible, float8)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_ftest_transfn2'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_ftest_transfn3(internal, anycompatible, float8, text)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_ftest_transfn3'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_ftest_transfn4(internal, anycompatible, float8, text, anycompatible)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_ftest_transfn4'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_ftest_combine(internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_ftest_combine'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_ftest_serialize(internal)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ora_stats_ftest_serialize'
+LANGUAGE C
+STRICT
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_ftest_deserialize(bytea, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_stats_ftest_deserialize'
+LANGUAGE C
+STRICT
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE FUNCTION sys.ora_stats_ftest_finalfn(internal)
+RETURNS float8
+AS 'MODULE_PATHNAME', 'ora_stats_ftest_finalfn'
+LANGUAGE C
+IMMUTABLE
+PARALLEL SAFE;
+
+CREATE AGGREGATE sys.stats_f_test(anycompatible, float8) (
+	SFUNC = sys.ora_stats_ftest_transfn2,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_ftest_finalfn,
+	COMBINEFUNC = sys.ora_stats_ftest_combine,
+	SERIALFUNC = sys.ora_stats_ftest_serialize,
+	DESERIALFUNC = sys.ora_stats_ftest_deserialize,
+	PARALLEL = SAFE
+);
+
+CREATE AGGREGATE sys.stats_f_test(anycompatible, float8, text) (
+	SFUNC = sys.ora_stats_ftest_transfn3,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_ftest_finalfn,
+	COMBINEFUNC = sys.ora_stats_ftest_combine,
+	SERIALFUNC = sys.ora_stats_ftest_serialize,
+	DESERIALFUNC = sys.ora_stats_ftest_deserialize,
+	PARALLEL = SAFE
+);
+
+CREATE AGGREGATE sys.stats_f_test(anycompatible, float8, text, anycompatible) (
+	SFUNC = sys.ora_stats_ftest_transfn4,
+	STYPE = internal,
+	FINALFUNC = sys.ora_stats_ftest_finalfn,
+	COMBINEFUNC = sys.ora_stats_ftest_combine,
+	SERIALFUNC = sys.ora_stats_ftest_serialize,
+	DESERIALFUNC = sys.ora_stats_ftest_deserialize,
+	PARALLEL = SAFE
+);
