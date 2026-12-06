@@ -266,9 +266,9 @@ WITH changed(doc) AS (
 SELECT existsnode(doc, '/p:s[not(p:i) and p:open[not(p:i)] and p:closed[count(p:i) = 2]]',
                   'xmlns:p="urn:ship"') AS correct_before FROM changed;
 
--- Overlapping parent selections can reach the same child.
+-- Both parents select the same child. Namespace nodes cannot have siblings.
 SELECT insertchildxmlbefore(XMLType('<s><a><i/></a></s>'), '/s | /s/a',
-                            './/i', XMLType('<marker/>'));
+                            './/i | namespace::*', XMLType('<marker/>'));
 
 -- insertchildxmlafter
 --

@@ -762,9 +762,9 @@ SELECT existsnode(doc, '/p:s[not(p:i) and p:open[not(p:i)] and p:closed[count(p:
               1
 (1 row)
 
--- Overlapping parent selections can reach the same child.
+-- Both parents select the same child. Namespace nodes cannot have siblings.
 SELECT insertchildxmlbefore(XMLType('<s><a><i/></a></s>'), '/s | /s/a',
-                            './/i', XMLType('<marker/>'));
+                            './/i | namespace::*', XMLType('<marker/>'));
  insertchildxmlbefore 
 ----------------------
  <s>                 +

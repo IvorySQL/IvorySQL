@@ -43,6 +43,7 @@
 #include "utils/builtins.h"
 #include "utils/datum.h"
 #include "utils/fmgroids.h"
+#include "utils/hsearch.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/selfuncs.h"
@@ -214,6 +215,7 @@ select_child_nodes(xpath_ws * ws, text *child_expr_text)
 	xmlXPathObjectPtr volatile matches = NULL;
 	char	   *expr = text_to_cstring(child_expr_text);
 	int			nparents = ivy_xpathobjnode_nr(parents);
+	HTAB	   *seen = NULL;
 
 	if (parents->type != XPATH_NODESET)
 		ereport(ERROR,
@@ -231,15 +233,29 @@ select_child_nodes(xpath_ws * ws, text *child_expr_text)
 				(errcode(ERRCODE_INTERNAL_ERROR),
 				 errmsg("invalid XPath expression")));
 
+	/* Matches within a single XPath node set are already distinct. */
+	if (nparents > 1)
+	{
+		HASHCTL		ctl = {0};
+
+		ctl.keysize = ctl.entrysize = sizeof(xmlNodePtr);
+		ctl.hcxt = CurrentMemoryContext;
+		seen = hash_create("XML child nodes", 32, &ctl,
+						   HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+	}
+
 	/* The caller's error handler owns the result in ws from here on. */
 	ws->xpathobj = NULL;
 	PG_TRY();
 	{
+		xmlNodeSetPtr targets;
+
 		ws->xpathobj = xmlXPathNewNodeSet(NULL);
-		if (ws->xpathobj == NULL)
+		if (ws->xpathobj == NULL || ws->xpathobj->nodesetval == NULL)
 			ereport(ERROR,
 					(errcode(ERRCODE_OUT_OF_MEMORY),
 					 errmsg("could not allocate XPath node set")));
+		targets = ws->xpathobj->nodesetval;
 
 		for (int i = 0; i < nparents; i++)
 		{
@@ -250,16 +266,45 @@ select_child_nodes(xpath_ws * ws, text *child_expr_text)
 						(errcode(ERRCODE_INTERNAL_ERROR),
 						 errmsg("child XPath expression must return a node set")));
 
-			if (matches->nodesetval != NULL &&
-				xmlXPathNodeSetMerge(ws->xpathobj->nodesetval,
-									 matches->nodesetval) == NULL)
-				ereport(ERROR,
-						(errcode(ERRCODE_OUT_OF_MEMORY),
-						 errmsg("could not merge XPath node sets")));
+			for (int j = 0; j < xmlXPathNodeSetGetLength(matches->nodesetval); j++)
+			{
+				xmlNodePtr	node = matches->nodesetval->nodeTab[j];
+				int			oldcount;
+
+				if (seen != NULL)
+				{
+					bool		found;
+
+					/*
+					 * XPath copies namespace nodes for each evaluation. Let
+					 * libxml2 compare their owners and prefixes.
+					 */
+					if (node->type == XML_NAMESPACE_DECL)
+						found = xmlXPathNodeSetContains(targets, node);
+					else
+						hash_search(seen, &node, HASH_ENTER, &found);
+					if (found)
+						continue;
+				}
+
+				/*
+				 * Older libxml2 versions return void, or append a NULL entry
+				 * if copying a namespace node fails.
+				 */
+				oldcount = targets->nodeNr;
+				xmlXPathNodeSetAddUnique(targets, node);
+				if (targets->nodeNr == oldcount || targets->nodeTab[oldcount] == NULL)
+				{
+					targets->nodeNr = oldcount;
+					ereport(ERROR,
+							(errcode(ERRCODE_OUT_OF_MEMORY),
+							 errmsg("could not append XPath node")));
+				}
+			}
 			xmlXPathFreeObject(matches);
 			matches = NULL;
 		}
-		xmlXPathNodeSetSort(ws->xpathobj->nodesetval);
+		xmlXPathNodeSetSort(targets);
 	}
 	PG_FINALLY();
 	{
@@ -267,6 +312,8 @@ select_child_nodes(xpath_ws * ws, text *child_expr_text)
 		if (matches)
 			xmlXPathFreeObject(matches);
 		xmlXPathFreeObject(parents);
+		if (seen != NULL)
+			hash_destroy(seen);
 	}
 	PG_END_TRY();
 }
