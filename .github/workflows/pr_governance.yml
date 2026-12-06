@@ -22,10 +22,22 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
+      - name: Check out governance code from the trusted workflow revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ github.repository }}
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts/pr-governance-core.cjs
+          sparse-checkout-cone-mode: false
+
       - name: Validate PR governance policy
         uses: actions/github-script@v7
         with:
           script: |
+            const { extractIssueReferences, readConnection, reduceTimelineEvents } =
+              require("./.github/scripts/pr-governance-core.cjs");
+
             const pr = context.payload.pull_request;
             const owner = context.repo.owner;
             const repo = context.repo.repo;
@@ -35,9 +47,6 @@ jobs:
             const errors = [];
             const warnings = [];
 
-            const issueRefRegex =
-              /(?:^|[\s(])(?:(?<repo>[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+))?#(?<number>\d+)\b/g;
-
             function uniqueById(items) {
               const map = new Map();
               for (const item of items) {
@@ -46,22 +55,6 @@ jobs:
               return [...map.values()];
             }
 
-            function extractIssueReferencesFromBody(text) {
-              const refs = [];
-            
-              for (const match of text.matchAll(issueRefRegex)) {
-                const repoName = match.groups?.repo || `${owner}/${repo}`;
-                const number = Number(match.groups?.number);
-            
-                refs.push({
-                  repository: { nameWithOwner: repoName },
-                  number,
-                });
-              }
-            
-              return refs;
-            }
-            
             async function filterOutPullRequestsFromBodyReferences(refs) {
               const validated = [];
             
@@ -94,105 +87,109 @@ jobs:
             }
 
             async function getSameRepoManuallyLinkedIssues(prNodeId) {
-              // Best-effort same-repository manual-link detection.
-              // Scans issue timeline ConnectedEvent entries and looks for this PR as the source.
-              const found = new Map();
-
-              let issuesCursor = null;
-              let issuesHasNextPage = true;
-              let scannedPages = 0;
-              const maxIssuePages = 10; // safety cap
-
-              while (issuesHasNextPage && scannedPages < maxIssuePages) {
-                const query = `
-                  query($owner: String!, $repo: String!, $cursor: String) {
-                    repository(owner: $owner, name: $repo) {
-                      issues(
-                        first: 100,
-                        after: $cursor,
-                        states: [OPEN, CLOSED],
-                        orderBy: {field: UPDATED_AT, direction: DESC}
-                      ) {
-                        nodes {
-                          number
-                          timelineItems(first: 20, itemTypes: [CONNECTED_EVENT]) {
-                            nodes {
-                              __typename
-                              ... on ConnectedEvent {
-                                source {
-                                  __typename
-                                  ... on PullRequest {
-                                    id
-                                    number
-                                  }
-                                }
-                                subject {
-                                  __typename
-                                  ... on Issue {
-                                    id
-                                    number
-                                  }
-                                }
-                              }
-                            }
-                          }
-                        }
-                        pageInfo {
-                          hasNextPage
-                          endCursor
-                        }
+              const timelineFragment = `
+                fragment ManualLinkTimeline on Issue {
+                  timelineItems(first: 20, after: $timelineCursor, itemTypes: [CONNECTED_EVENT, DISCONNECTED_EVENT]) {
+                    nodes {
+                      __typename
+                      ... on ConnectedEvent {
+                        createdAt
+                        source { __typename ... on PullRequest { id } }
+                        subject { __typename ... on Issue { id } }
+                      }
+                      ... on DisconnectedEvent {
+                        createdAt
+                        source { __typename ... on PullRequest { id } }
+                        subject { __typename ... on Issue { id } }
                       }
                     }
+                    pageInfo { hasNextPage endCursor }
                   }
-                `;
+                }
+              `;
 
-                const res = await github.graphql(query, {
-                  owner,
-                  repo,
-                  cursor: issuesCursor,
-                });
-
-                const issuesConn = res.repository?.issues;
-                if (!issuesConn) break;
-
-                for (const issue of issuesConn.nodes || []) {
-                  for (const item of issue.timelineItems?.nodes || []) {
-                    if (
-                      item?.__typename === "ConnectedEvent" &&
-                      item?.source?.__typename === "PullRequest" &&
-                      item?.source?.id === prNodeId &&
-                      item?.subject?.__typename === "Issue"
+              const issueQuery = `
+                query($owner: String!, $repo: String!, $cursor: String, $timelineCursor: String) {
+                  repository(owner: $owner, name: $repo) {
+                    issues(
+                      first: 100,
+                      after: $cursor,
+                      states: [OPEN, CLOSED],
+                      orderBy: {field: UPDATED_AT, direction: DESC}
                     ) {
-                      found.set(item.subject.id, {
-                        id: item.subject.id,
-                        number: item.subject.number,
-                        repository: { nameWithOwner: `${owner}/${repo}` },
-                      });
+                      nodes {
+                        id
+                        number
+                        ...ManualLinkTimeline
+                      }
+                      pageInfo { hasNextPage endCursor }
                     }
                   }
                 }
+                ${timelineFragment}
+              `;
 
-                issuesHasNextPage = issuesConn.pageInfo?.hasNextPage || false;
-                issuesCursor = issuesConn.pageInfo?.endCursor || null;
-                scannedPages += 1;
+              const timelinePageQuery = `
+                query($issueId: ID!, $timelineCursor: String) {
+                  node(id: $issueId) { ...ManualLinkTimeline }
+                }
+                ${timelineFragment}
+              `;
+
+              const scan = await readConnection(async cursor => {
+                const response = await github.graphql(issueQuery, { owner, repo, cursor });
+                return response?.repository?.issues;
+              });
+              let complete = !scan.error;
+              if (scan.error) warnings.push(`Manual-link issue scan stopped because ${scan.error}.`);
+
+              const candidates = scan.nodes.filter(issue => issue?.id);
+              if (candidates.length !== scan.nodes.length) {
+                complete = false;
+                warnings.push("Manual-link issue scan returned an issue without an ID.");
               }
 
-              if (issuesHasNextPage) {
-                warnings.push(
-                  "Manual-link scan hit the page cap before exhausting all issues. Increase maxIssuePages if needed."
-                );
+              const issues = [];
+              for (const issue of uniqueById(candidates)) {
+                const timeline = await readConnection(async cursor => {
+                  if (cursor === null) return issue.timelineItems;
+                  const response = await github.graphql(timelinePageQuery, {
+                    issueId: issue.id,
+                    timelineCursor: cursor,
+                  });
+                  return response?.node?.timelineItems;
+                });
+
+                const state = timeline.error
+                  ? "incomplete"
+                  : reduceTimelineEvents(timeline.nodes, prNodeId, issue.id);
+
+                if (state === "linked") {
+                  issues.push({
+                    id: issue.id,
+                    number: issue.number,
+                    repository: { nameWithOwner: `${owner}/${repo}` },
+                  });
+                } else if (state !== "unlinked") {
+                  complete = false;
+                  const reason = timeline.error || (state === "ambiguous"
+                    ? "the latest link and unlink events share a timestamp"
+                    : "the event data was incomplete");
+                  warnings.push(`Could not verify the sidebar link to issue #${issue.number} because ${reason}.`);
+                }
               }
 
-              return [...found.values()];
+              return { issues, complete };
             }
 
             // 1) Detect linked issues
             // Policy passes if either:
             // - the PR body references at least one issue
             // - a same-repository manual sidebar link is detected
-            const rawBodyReferences = extractIssueReferencesFromBody(body);
+            const rawBodyReferences = extractIssueReferences(body, `${owner}/${repo}`);
             const issuesMentionedInBody = await filterOutPullRequestsFromBodyReferences(rawBodyReferences);
-            const manualLinkedIssues = await getSameRepoManuallyLinkedIssues(pr.node_id);
+            const manualLinkScan = await getSameRepoManuallyLinkedIssues(pr.node_id);
+            const manualLinkedIssues = manualLinkScan.issues;
 
             const linkedIssues = uniqueById([
               ...issuesMentionedInBody,
@@ -201,7 +198,9 @@ jobs:
 
             if (linkedIssues.length === 0) {
               errors.push(
-                "PR must reference at least one issue in the description or be linked to one issue through the sidebar."
+                manualLinkScan.complete
+                  ? "PR must reference at least one issue in the description or be linked to one issue through the sidebar."
+                  : "Could not verify a sidebar link. Add an issue reference to the PR description or retry the check."
               );
             }
 
