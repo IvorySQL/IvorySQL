@@ -26,6 +26,27 @@ SELECT current_setting('timing.sample') AS sample \gset
 server
 SET TIMING invalid
 Usage: SET TIMING [=] {ON | OFF}
+-- A timing command inside pending SQL must never make \g reuse the
+-- previous query. Sending this buffer should report a syntax error.
+SELECT 'previous' AS marker \gset
+SELECT (42
+\timing off
+SET TIMING OFF
+\p
+SELECT (42
+SET TIMING OFF
+\g
+ERROR:  syntax error at or near "SET"
+LINE 2: SET TIMING OFF
+        ^
+-- Lines resembling timing commands inside an Oracle quoted string are data.
+SELECT q'[begin
+SET TIMING ON
+end]' AS quoted \gset
+\echo :quoted
+begin
+SET TIMING ON
+end
 --
 -- VAR[IABLE] command
 --

@@ -454,6 +454,7 @@ MainLoop(FILE *source)
 		{
 		    PsqlScanState	pstate;
 		    yyscan_t		yyscanner;
+			int			parse_result;
 		    char			*psqlplus_line = pg_strdup(line); // Copy current input line for Oracle command processing
 
 		    // Create and initialize Oracle compatibility mode scanning state
@@ -467,7 +468,21 @@ MainLoop(FILE *source)
 		    yyscanner = psqlplus_scanner_init(pstate);
 
 		    // Try to parse the command using syntax analyzer
-		    if (psqlplus_yyparse(yyscanner) == 0)
+			parse_result = psqlplus_yyparse(yyscanner);
+			/*
+			 * An incomplete statement can still have stmt_lineno == 1.
+			 * Leave SET TIMING in that SQL text instead of consuming the
+			 * line as a client command and clearing the pending query.
+			 */
+			if (query_buf->len > 0 && pstate->psqlpluscmd &&
+				pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_TIMING)
+			{
+				pg_free(pstate->psqlpluscmd);
+				pstate->psqlpluscmd = NULL;
+				goto non_psqlplus_cmd;
+			}
+
+			if (parse_result == 0)
 		    {
 		        /* Parsing succeeded, this is a valid Oracle client command */
 		        psqlplus_cmd	*psqlpluscmd = pstate->psqlpluscmd;

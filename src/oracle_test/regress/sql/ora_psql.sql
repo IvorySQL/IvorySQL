@@ -24,6 +24,20 @@ SELECT current_setting('timing.sample') AS sample \gset
 \echo :sample
 SET TIMING invalid
 
+-- A timing command inside pending SQL must never make \g reuse the
+-- previous query. Sending this buffer should report a syntax error.
+SELECT 'previous' AS marker \gset
+SELECT (42
+\timing off
+SET TIMING OFF
+\p
+\g
+-- Lines resembling timing commands inside an Oracle quoted string are data.
+SELECT q'[begin
+SET TIMING ON
+end]' AS quoted \gset
+\echo :quoted
+
 --
 -- VAR[IABLE] command
 --
