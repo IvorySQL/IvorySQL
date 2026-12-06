@@ -109,5 +109,7 @@ extern bool PartConstraintImpliedByRelConstraint(Relation scanrel,
 												 List *partConstraint);
 extern void check_function_depend_on_relation(Oid relid);
 extern void check_function_depend_on_relation_column(Oid relid, AttrNumber attnum);
+extern void CheckRelationHasVisibleColumn(Oid relid);
+extern bool ATDeferVisibleColumnCheck(Oid relid);
 
 #endif							/* TABLECMDS_H */

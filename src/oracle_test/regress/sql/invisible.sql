@@ -101,8 +101,8 @@ ALTER TABLE htest2 MODIFY c INVISIBLE;
 SELECT * FROM htest2;
 INSERT INTO htest2 VALUES (2);
 SELECT a,b,c FROM htest2;
-ALTER TABLE htest2 DROP COLUMN b;
-ALTER TABLE htest2 ADD COLUMN b int;
+ALTER TABLE htest2 DROP COLUMN b; -- error
+ALTER TABLE htest2 DROP COLUMN b, ADD COLUMN b int;
 INSERT INTO htest2 VALUES (4);
 SELECT a,b,c FROM htest2;
 DROP TABLE htest2 CASCADE;
@@ -262,6 +262,59 @@ EXECUTE q1(0); -- error: cached plan change result type
 ALTER TABLE htest1 MODIFY a INVISIBLE;
 EXECUTE q1(0);
 DEALLOCATE q1;
+
+-- Dropping the last visible column must reject an all-invisible final state,
+-- while atomic replacement, making an invisible column visible, or dropping
+-- all columns remains allowed.
+CREATE TABLE visibility_probe (a integer, h integer INVISIBLE);
+ALTER TABLE visibility_probe DROP COLUMN a; -- error
+ALTER TABLE visibility_probe DROP COLUMN a, ADD COLUMN b integer;
+SELECT * FROM visibility_probe;
+ALTER TABLE visibility_probe DROP COLUMN b, ADD COLUMN c integer INVISIBLE; -- error
+ALTER TABLE visibility_probe DROP COLUMN b, MODIFY h VISIBLE;
+SELECT * FROM visibility_probe;
+DROP TABLE visibility_probe;
+
+CREATE TABLE drop_all_probe (a integer, h integer INVISIBLE);
+ALTER TABLE drop_all_probe DROP COLUMN a, DROP COLUMN h;
+DROP TABLE drop_all_probe;
+
+-- Inherited column removal leaving a child all-invisible must fail unless a
+-- visible replacement column is added in the same ALTER TABLE.
+CREATE TABLE inh_vis_parent (a integer);
+CREATE TABLE inh_vis_child (h integer INVISIBLE) INHERITS (inh_vis_parent);
+ALTER TABLE inh_vis_parent DROP COLUMN a; -- error
+ALTER TABLE inh_vis_parent DROP COLUMN a, ADD COLUMN b integer;
+SELECT * FROM inh_vis_child;
+DROP TABLE inh_vis_child, inh_vis_parent;
+
+-- CASCADE removing a visible generated column must reject an all-invisible
+-- final state unless a visible replacement column is added.
+CREATE TABLE gen_vis_probe (
+    x integer,
+    a integer,
+    g integer GENERATED ALWAYS AS (a * 2) STORED
+);
+ALTER TABLE gen_vis_probe MODIFY (x INVISIBLE, a INVISIBLE);
+ALTER TABLE gen_vis_probe DROP COLUMN a CASCADE; -- error
+ALTER TABLE gen_vis_probe DROP COLUMN a CASCADE, ADD COLUMN b integer;
+SELECT * FROM gen_vis_probe;
+DROP TABLE gen_vis_probe;
+
+-- DROP TYPE ... CASCADE removing the last visible column must also fail.
+CREATE TYPE vis_drop_type AS (v integer);
+CREATE TABLE type_vis_probe (a vis_drop_type, h integer INVISIBLE);
+DROP TYPE vis_drop_type CASCADE; -- error
+DROP TABLE type_vis_probe;
+DROP TYPE vis_drop_type;
+
+-- Partitioned tables must reject dropping the last visible column too.
+CREATE TABLE part_vis_probe (a integer, h integer INVISIBLE) PARTITION BY LIST (h);
+CREATE TABLE part_vis_probe_1 PARTITION OF part_vis_probe FOR VALUES IN (1);
+ALTER TABLE part_vis_probe DROP COLUMN a; -- error
+ALTER TABLE part_vis_probe DROP COLUMN a, ADD COLUMN b integer;
+SELECT * FROM part_vis_probe;
+DROP TABLE part_vis_probe;
 
 
 -- SELECT * INTO and RETURNING * INTO has the same
