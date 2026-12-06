@@ -69,20 +69,33 @@ typedef enum FTestReturnKind
 } FTestReturnKind;
 
 /*
- * Numerically stable power-of-2 scaled online moments accumulated around the
- * exact unscaled local origin first_val (the first finite value seen in the
- * group).  True sample mean is first_val + mean * 2^scale_exp; true sum of
- * squared deviations M2 is m2 * 2^(2 * scale_exp).  Accumulating shifted
- * residuals prevents rounding an absolute mean from collapsing differences
- * between adjacent float8 values (e.g. 2^52 and 2^52 + 1).  all_equal tracks
- * constant datasets exactly so non-binary-exact decimals (e.g. 0.1) never
- * drift to spurious non-zero M2.
+ * Portable 106-bit double-double value (hi + lo, |lo| <= 0.5 ulp(hi)) used
+ * for shifted moment accumulation and tie-consistent variance comparisons
+ * independent of row order, partition boundaries, or FMA contraction.
+ */
+typedef struct FTestDD
+{
+	double		hi;
+	double		lo;
+}			FTestDD;
+
+/*
+ * Numerically stable power-of-2 scaled double-double online moments
+ * accumulated around the exact unscaled local origin first_val (the first
+ * finite value seen in the group).  True sample mean is
+ * first_val + (mean.hi + mean.lo) * 2^scale_exp; true sum of squared
+ * deviations M2 is (m2.hi + m2.lo) * 2^(2 * scale_exp).  Accumulating shifted
+ * 106-bit residuals prevents rounding an absolute mean from collapsing
+ * differences between adjacent float8 values (e.g. 2^52 and 2^52 + 1) and
+ * keeps exact variance ties invariant across sequential and partitioned plans.
+ * all_equal tracks constant datasets exactly so non-binary-exact decimals
+ * (e.g. 0.1) never drift to spurious non-zero M2.
  */
 typedef struct FTestMoments
 {
 	int64		n;
-	double		mean;
-	double		m2;
+	FTestDD		mean;
+	FTestDD		m2;
 	int32		scale_exp;
 	bool		all_equal;
 	double		first_val;
@@ -91,13 +104,14 @@ typedef struct FTestMoments
 }			FTestMoments;
 
 /*
- * Exact normalized positive variance representation:
- *   variance = mant * 2^exp2, with mant in [0.5, 1.0) when !is_zero.
+ * Exact normalized positive double-double variance representation:
+ *   variance = (mant.hi + mant.lo) * 2^exp2, with mant.hi in [0.5, 1.0)
+ * when !is_zero.
  */
 typedef struct FTestVariance
 {
 	bool		is_zero;
-	double		mant;
+	FTestDD		mant;
 	int64		exp2;
 }			FTestVariance;
 
@@ -141,6 +155,123 @@ ftest_ldexp_safe(double val, int64 exp_shift)
 	return ldexp(val, (int) exp_shift);
 }
 
+static inline FTestDD
+ftest_dd_zero(void)
+{
+	FTestDD		r = {0.0, 0.0};
+
+	return r;
+}
+
+static inline FTestDD
+ftest_dd_quick_two_sum(double a, double b)
+{
+	FTestDD		r;
+	double		s = a + b;
+
+	r.hi = s;
+	r.lo = b - (s - a);
+	return r;
+}
+
+static inline FTestDD
+ftest_dd_two_sum(double a, double b)
+{
+	FTestDD		r;
+	double		s = a + b;
+	double		bb = s - a;
+
+	r.hi = s;
+	r.lo = (a - (s - bb)) + (b - bb);
+	return r;
+}
+
+static inline FTestDD
+ftest_dd_from_uint64(uint64 v)
+{
+	double		hi_part = (double) (v >> 32) * 4294967296.0;
+	double		lo_part = (double) (uint32) v;
+
+	return ftest_dd_two_sum(hi_part, lo_part);
+}
+
+static inline FTestDD
+ftest_dd_add(FTestDD a, FTestDD b)
+{
+	FTestDD		s = ftest_dd_two_sum(a.hi, b.hi);
+	FTestDD		t = ftest_dd_two_sum(a.lo, b.lo);
+
+	s.lo += t.hi;
+	s = ftest_dd_quick_two_sum(s.hi, s.lo);
+	s.lo += t.lo;
+	return ftest_dd_quick_two_sum(s.hi, s.lo);
+}
+
+static inline FTestDD
+ftest_dd_sub(FTestDD a, FTestDD b)
+{
+	FTestDD		nb;
+
+	nb.hi = -b.hi;
+	nb.lo = -b.lo;
+	return ftest_dd_add(a, nb);
+}
+
+static inline FTestDD
+ftest_dd_mul(FTestDD a, FTestDD b)
+{
+	double		p = a.hi * b.hi;
+	double		e = fma(a.hi, b.hi, -p);
+
+	e += a.hi * b.lo + a.lo * b.hi;
+	return ftest_dd_quick_two_sum(p, e);
+}
+
+static inline FTestDD
+ftest_dd_div(FTestDD a, FTestDD b)
+{
+	double		q1;
+	double		q2;
+	double		q3;
+	FTestDD		r;
+	FTestDD		s;
+	FTestDD		q1d;
+	FTestDD		q2d;
+	FTestDD		q3d;
+
+	if (a.hi == 0.0 && a.lo == 0.0)
+		return ftest_dd_zero();
+
+	q1 = a.hi / b.hi;
+	q1d.hi = q1;
+	q1d.lo = 0.0;
+	r = ftest_dd_sub(a, ftest_dd_mul(q1d, b));
+
+	q2 = r.hi / b.hi;
+	q2d.hi = q2;
+	q2d.lo = 0.0;
+	r = ftest_dd_sub(r, ftest_dd_mul(q2d, b));
+
+	q3 = r.hi / b.hi;
+	q3d.hi = q3;
+	q3d.lo = 0.0;
+	s = ftest_dd_quick_two_sum(q1, q2);
+	return ftest_dd_add(s, q3d);
+}
+
+static inline FTestDD
+ftest_dd_ldexp_safe(FTestDD a, int64 exp_shift)
+{
+	FTestDD		r;
+
+	r.hi = ftest_ldexp_safe(a.hi, exp_shift);
+	if (!isfinite(r.hi))
+		r.lo = 0.0;
+	else
+		r.lo = ftest_ldexp_safe(a.lo, exp_shift);
+	return r;
+}
+
 static void
 ftest_moments_rescale(FTestMoments * m, int32 new_exp)
 {
@@ -150,59 +281,64 @@ ftest_moments_rescale(FTestMoments * m, int32 new_exp)
 		return;
 
 	diff = (int64) new_exp - (int64) m->scale_exp;
-	m->mean = ftest_ldexp_safe(m->mean, -diff);
+	m->mean = ftest_dd_ldexp_safe(m->mean, -diff);
 	if (diff > 1050)
-		m->m2 = 0.0;
+		m->m2 = ftest_dd_zero();
 	else if (diff < -1050)
-		m->m2 = (m->m2 > 0.0) ? INFINITY : 0.0;
+	{
+		m->m2.hi = (m->m2.hi > 0.0) ? INFINITY : 0.0;
+		m->m2.lo = 0.0;
+	}
 	else
-		m->m2 = ftest_ldexp_safe(m->m2, -2 * diff);
+		m->m2 = ftest_dd_ldexp_safe(m->m2, -2 * diff);
 
 	m->scale_exp = new_exp;
 }
 
 /*
- * Compute (a - b) in normalized binary floating-point form:
- *   a - b = return_value * 2^(*exp_out),
- * with |return_value| in [0.5, 1.0) when a != b, and 0.0 (exp 0) when a == b.
- * Avoids overflow when a and b have opposite signs near DBL_MAX, and is
- * bit-exact (Sterbenz's lemma) when a and b are within a factor of 2.
+ * Compute (a - b) in normalized 106-bit double-double binary form:
+ *   a - b = (return_value.hi + return_value.lo) * 2^(*exp_out),
+ * with |return_value.hi| in [0.5, 1.0) when a != b, and 0.0 (exp 0) when
+ * a == b.  Avoids overflow when a or b is near DBL_MAX via exact power-of-2
+ * half-scaling before subtraction, and preserves the exact TwoSum residual.
  */
-static double
+static FTestDD
 ftest_scaled_diff(double a, double b, int32 *exp_out)
 {
-	double		diff;
+	FTestDD		d;
+	FTestDD		r;
 	int			e;
 
 	if (a == b)
 	{
 		*exp_out = 0;
-		return 0.0;
+		return ftest_dd_zero();
 	}
 
-	diff = a - b;
-	if (isinf(diff))
+	if (fabs(a) > DBL_MAX * 0.25 || fabs(b) > DBL_MAX * 0.25)
 	{
-		double		half_diff = ldexp(a, -1) - ldexp(b, -1);
-		double		mant = frexp(half_diff, &e);
-
+		d = ftest_dd_two_sum(ldexp(a, -1), -ldexp(b, -1));
+		r.hi = frexp(d.hi, &e);
+		r.lo = ftest_ldexp_safe(d.lo, -(int64) e);
 		*exp_out = (int32) e + 1;
-		return mant;
+		return r;
 	}
 
-	diff = frexp(diff, &e);
+	d = ftest_dd_two_sum(a, -b);
+	r.hi = frexp(d.hi, &e);
+	r.lo = ftest_ldexp_safe(d.lo, -(int64) e);
 	*exp_out = (int32) e;
-	return diff;
+	return r;
 }
 
 static void
 ftest_moments_add(FTestMoments * m, double x)
 {
-	double		mant;
+	FTestDD		mant;
 	int32		e;
-	double		xs;
-	double		delta;
-	double		delta2;
+	FTestDD		xs;
+	FTestDD		delta;
+	FTestDD		delta2;
 
 	if (isnan(x))
 	{
@@ -218,8 +354,8 @@ ftest_moments_add(FTestMoments * m, double x)
 	if (m->n == 0)
 	{
 		m->scale_exp = 0;
-		m->mean = 0.0;
-		m->m2 = 0.0;
+		m->mean = ftest_dd_zero();
+		m->m2 = ftest_dd_zero();
 		m->n = 1;
 		m->all_equal = true;
 		m->first_val = x;
@@ -238,12 +374,13 @@ ftest_moments_add(FTestMoments * m, double x)
 
 	if (x == m->first_val)
 	{
-		xs = 0.0;
+		xs = ftest_dd_zero();
 	}
 	else
 	{
 		mant = ftest_scaled_diff(x, m->first_val, &e);
-		if (m->mean == 0.0 && m->m2 == 0.0)
+		if (m->mean.hi == 0.0 && m->mean.lo == 0.0 &&
+			m->m2.hi == 0.0 && m->m2.lo == 0.0)
 		{
 			m->scale_exp = e;
 			xs = mant;
@@ -255,15 +392,16 @@ ftest_moments_add(FTestMoments * m, double x)
 		}
 		else
 		{
-			xs = ftest_ldexp_safe(mant, (int64) e - (int64) m->scale_exp);
+			xs = ftest_dd_ldexp_safe(mant, (int64) e - (int64) m->scale_exp);
 		}
 	}
 
 	m->n++;
-	delta = xs - m->mean;
-	m->mean += delta / (double) m->n;
-	delta2 = xs - m->mean;
-	m->m2 += delta * delta2;
+	delta = ftest_dd_sub(xs, m->mean);
+	m->mean = ftest_dd_add(m->mean,
+						   ftest_dd_div(delta, ftest_dd_from_uint64((uint64) m->n)));
+	delta2 = ftest_dd_sub(xs, m->mean);
+	m->m2 = ftest_dd_add(m->m2, ftest_dd_mul(delta, delta2));
 }
 
 static void
@@ -277,15 +415,17 @@ ftest_moments_combine(FTestMoments * dst, const FTestMoments * src)
 	bool		have_exp = false;
 	int32		new_exp = 0;
 	int32		o_exp;
-	double		o_mant;
-	double		o_scaled;
+	FTestDD		o_mant;
+	FTestDD		o_scaled;
 	int64		d_src;
-	double		s_mean;
-	double		s_m2;
-	double		n_a;
-	double		n_b;
-	double		n_ab;
-	double		delta;
+	FTestDD		s_mean;
+	FTestDD		s_m2;
+	FTestDD		n_a;
+	FTestDD		n_b;
+	FTestDD		n_ab;
+	FTestDD		delta;
+	FTestDD		weight;
+	FTestDD		m2_cross;
 
 	if (src->n == 0)
 	{
@@ -314,9 +454,11 @@ ftest_moments_combine(FTestMoments * dst, const FTestMoments * src)
 	dst->all_equal = false;
 
 	o_mant = ftest_scaled_diff(src->first_val, dst->first_val, &o_exp);
-	dst_has_scale = (dst->mean != 0.0 || dst->m2 != 0.0);
-	src_has_scale = (src->mean != 0.0 || src->m2 != 0.0);
-	orig_has_scale = (o_mant != 0.0);
+	dst_has_scale = (dst->mean.hi != 0.0 || dst->mean.lo != 0.0 ||
+					 dst->m2.hi != 0.0 || dst->m2.lo != 0.0);
+	src_has_scale = (src->mean.hi != 0.0 || src->mean.lo != 0.0 ||
+					 src->m2.hi != 0.0 || src->m2.lo != 0.0);
+	orig_has_scale = (o_mant.hi != 0.0 || o_mant.lo != 0.0);
 
 	if (dst_has_scale)
 	{
@@ -339,42 +481,48 @@ ftest_moments_combine(FTestMoments * dst, const FTestMoments * src)
 	if (src_has_scale)
 	{
 		d_src = (int64) new_exp - (int64) src->scale_exp;
-		s_mean = ftest_ldexp_safe(src->mean, -d_src);
+		s_mean = ftest_dd_ldexp_safe(src->mean, -d_src);
 		if (d_src > 1050)
-			s_m2 = 0.0;
+			s_m2 = ftest_dd_zero();
 		else if (d_src < -1050)
-			s_m2 = (src->m2 > 0.0) ? INFINITY : 0.0;
+		{
+			s_m2.hi = (src->m2.hi > 0.0) ? INFINITY : 0.0;
+			s_m2.lo = 0.0;
+		}
 		else
-			s_m2 = ftest_ldexp_safe(src->m2, -2 * d_src);
+			s_m2 = ftest_dd_ldexp_safe(src->m2, -2 * d_src);
 	}
 	else
 	{
-		s_mean = 0.0;
-		s_m2 = 0.0;
+		s_mean = ftest_dd_zero();
+		s_m2 = ftest_dd_zero();
 	}
 
 	o_scaled = orig_has_scale
-		? ftest_ldexp_safe(o_mant, (int64) o_exp - (int64) new_exp)
-		: 0.0;
+		? ftest_dd_ldexp_safe(o_mant, (int64) o_exp - (int64) new_exp)
+		: ftest_dd_zero();
 
-	n_a = (double) dst->n;
-	n_b = (double) src->n;
-	n_ab = n_a + n_b;
+	n_a = ftest_dd_from_uint64((uint64) dst->n);
+	n_b = ftest_dd_from_uint64((uint64) src->n);
+	n_ab = ftest_dd_add(n_a, n_b);
 
-	if (fabs(dst->mean) >= fabs(s_mean))
-		delta = (o_scaled - dst->mean) + s_mean;
+	if (fabs(dst->mean.hi) >= fabs(s_mean.hi))
+		delta = ftest_dd_add(ftest_dd_sub(o_scaled, dst->mean), s_mean);
 	else
-		delta = (o_scaled + s_mean) - dst->mean;
+		delta = ftest_dd_sub(ftest_dd_add(o_scaled, s_mean), dst->mean);
 
-	dst->mean += delta * (n_b / n_ab);
-	dst->m2 += s_m2 + delta * delta * (n_a * n_b / n_ab);
+	weight = ftest_dd_div(n_b, n_ab);
+	dst->mean = ftest_dd_add(dst->mean, ftest_dd_mul(delta, weight));
+	m2_cross = ftest_dd_mul(ftest_dd_mul(delta, delta),
+							ftest_dd_div(ftest_dd_mul(n_a, n_b), n_ab));
+	dst->m2 = ftest_dd_add(dst->m2, ftest_dd_add(s_m2, m2_cross));
 	dst->n += src->n;
 
-	if (fabs(dst->mean) >= 1.0)
+	if (fabs(dst->mean.hi) >= 1.0)
 	{
 		int			me;
 
-		(void) frexp(dst->mean, &me);
+		(void) frexp(dst->mean.hi, &me);
 		if (me > 0)
 			ftest_moments_rescale(dst, dst->scale_exp + (int32) me);
 	}
@@ -386,8 +534,10 @@ ftest_moments_send(StringInfo buf, const FTestMoments * m)
 	uint8		flags = 0;
 
 	pq_sendint64(buf, m->n);
-	pq_sendfloat8(buf, m->mean);
-	pq_sendfloat8(buf, m->m2);
+	pq_sendfloat8(buf, m->mean.hi);
+	pq_sendfloat8(buf, m->mean.lo);
+	pq_sendfloat8(buf, m->m2.hi);
+	pq_sendfloat8(buf, m->m2.lo);
 	pq_sendint32(buf, (uint32) m->scale_exp);
 	if (m->all_equal)
 		flags |= 1;
@@ -405,8 +555,10 @@ ftest_moments_recv(StringInfo buf, FTestMoments * m)
 	uint8		flags;
 
 	m->n = pq_getmsgint64(buf);
-	m->mean = pq_getmsgfloat8(buf);
-	m->m2 = pq_getmsgfloat8(buf);
+	m->mean.hi = pq_getmsgfloat8(buf);
+	m->mean.lo = pq_getmsgfloat8(buf);
+	m->m2.hi = pq_getmsgfloat8(buf);
+	m->m2.lo = pq_getmsgfloat8(buf);
 	m->scale_exp = (int32) pq_getmsgint(buf, 4);
 	flags = (uint8) pq_getmsgbyte(buf);
 	m->all_equal = (flags & 1) != 0;
@@ -416,56 +568,83 @@ ftest_moments_recv(StringInfo buf, FTestMoments * m)
 }
 
 /*
- * Exact normalized sample variance s^2 = (m2 / (n - 1)) * 2^(2 * scale_exp).
+ * Exact normalized 106-bit sample variance
+ *   s^2 = (m2 / (n - 1)) * 2^(2 * scale_exp).
  */
 static FTestVariance
 ftest_compute_variance(const FTestMoments * m)
 {
 	FTestVariance v;
-	double		raw;
+	FTestDD		raw;
 	int			e;
 
-	if (m->all_equal || m->m2 <= 0.0 || m->n < 2)
+	if (m->all_equal || m->m2.hi <= 0.0 || m->n < 2)
 	{
 		v.is_zero = true;
-		v.mant = 0.0;
+		v.mant = ftest_dd_zero();
 		v.exp2 = 0;
 		return v;
 	}
 
-	raw = m->m2 / (double) (m->n - 1);
-	if (raw <= 0.0)
+	raw = ftest_dd_div(m->m2, ftest_dd_from_uint64((uint64) (m->n - 1)));
+	if (raw.hi <= 0.0)
 	{
 		v.is_zero = true;
-		v.mant = 0.0;
+		v.mant = ftest_dd_zero();
 		v.exp2 = 0;
 		return v;
 	}
 
 	v.is_zero = false;
-	v.mant = frexp(raw, &e);
+	v.mant.hi = frexp(raw.hi, &e);
+	v.mant.lo = ftest_ldexp_safe(raw.lo, -(int64) e);
 	v.exp2 = (int64) 2 * (int64) m->scale_exp + (int64) e;
 	return v;
 }
 
 /*
- * Compare two normalized non-negative variances: returns >0 if a > b, <0 if
- * a < b, 0 if equal.
+ * Compare two normalized non-negative 106-bit variances: returns >0 if a > b,
+ * <0 if a < b, 0 if tied.
+ *
+ * Aligns across adjacent power-of-2 boundaries (|exp2_a - exp2_b| <= 1) and
+ * treats relative differences <= 1e-24 (~2^-80) as exact ties.  Because
+ * double-double moment accumulation noise is O(2^-105) (~1e-32) while even a
+ * 1-ULP difference between float8 sample variances is >= 2^-53 (~1.1e-16),
+ * this resolves exact rational ties consistently across sequential and
+ * arbitrary partial-state plans without conflating distinct float8 variances.
  */
 static int
 ftest_variance_cmp(const FTestVariance * a, const FTestVariance * b)
 {
+	int64		exp_diff;
+	int64		max_e;
+	FTestDD		ma;
+	FTestDD		mb;
+	FTestDD		diff;
+	double		scale;
+
 	if (a->is_zero && b->is_zero)
 		return 0;
 	if (a->is_zero)
 		return -1;
 	if (b->is_zero)
 		return 1;
-	if (a->exp2 != b->exp2)
-		return (a->exp2 > b->exp2) ? 1 : -1;
-	if (a->mant != b->mant)
-		return (a->mant > b->mant) ? 1 : -1;
-	return 0;
+
+	exp_diff = a->exp2 - b->exp2;
+	if (exp_diff > 1)
+		return 1;
+	if (exp_diff < -1)
+		return -1;
+
+	max_e = Max(a->exp2, b->exp2);
+	ma = ftest_dd_ldexp_safe(a->mant, a->exp2 - max_e);
+	mb = ftest_dd_ldexp_safe(b->mant, b->exp2 - max_e);
+	diff = ftest_dd_sub(ma, mb);
+	scale = (ma.hi > mb.hi) ? ma.hi : mb.hi;
+
+	if (fabs(diff.hi) <= scale * 1.0e-24)
+		return 0;
+	return (diff.hi > 0.0) ? 1 : -1;
 }
 
 /*
@@ -1379,8 +1558,12 @@ ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 		PG_RETURN_FLOAT8(0.0);
 	}
 
-	f_mant = frexp(v_num.mant / v_den.mant, &e_f);
-	f_exp = v_num.exp2 - v_den.exp2 + (int64) e_f;
+	{
+		FTestDD		f_dd = ftest_dd_div(v_num.mant, v_den.mant);
+
+		f_mant = frexp(f_dd.hi, &e_f);
+		f_exp = v_num.exp2 - v_den.exp2 + (int64) e_f;
+	}
 
 	if (state->ret_kind == FTEST_RET_STATISTIC)
 	{

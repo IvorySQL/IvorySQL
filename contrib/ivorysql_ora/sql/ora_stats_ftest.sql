@@ -108,14 +108,15 @@ FROM (VALUES
     ('B', 1::binary_double)
 ) t(g, x);
 
--- Opposite-sign values near DBL_MAX (-1e308, +1e308): scaled difference
--- avoids overflow when subtracting from the local origin
+-- Opposite-sign values near DBL_MAX (-2^1023, +2^1023) vs non-overflowing
+-- reference group (0, +2^1023): only A's difference overflows float8, so exact
+-- STATISTIC = 4 (omitting the +1 exponent shift would yield 1)
 SELECT stats_f_test(g, x, 'STATISTIC', 'A') AS dblmax_f
 FROM (VALUES
-    ('A', -1.0e308::binary_double),
-    ('A',  1.0e308::binary_double),
-    ('B', -1.0e308::binary_double),
-    ('B',  1.0e308::binary_double)
+    ('A', -power(2.0::binary_double, 1023)),
+    ('A',  power(2.0::binary_double, 1023)),
+    ('B',  0::binary_double),
+    ('B',  power(2.0::binary_double, 1023))
 ) t(g, x);
 
 -- Scale invariance at 1e150 and 1e-150
@@ -411,7 +412,7 @@ DROP TABLE ora_ftest_par_inf;
 --   bucket 4: finite rows (p1) combined with src->n = 0, has_nan = true (p2)
 --   bucket 5: dst->n = 0 with has_inf = true (p1) combined with finite rows (p2)
 --   bucket 6: finite rows (p1) combined with src->n = 0, has_inf = true (p2)
---   bucket 7: opposite-sign DBL_MAX values split across p1/p2 (-1e308 + +1e308)
+--   bucket 7: overflowing A (-2^1023 | +2^1023) vs non-overflowing B (0 | +2^1023) -> F = 4
 --   bucket 8: multi-row adjacent float8 split across p1/p2 with distinct origins
 CREATE TABLE ora_ftest_pw (
     part_id integer,
@@ -457,10 +458,10 @@ INSERT INTO ora_ftest_pw VALUES
     (1, 6, 'B', 5::binary_double),
     (2, 6, 'A', 'Infinity'::binary_double),
 
-    (1, 7, 'A', -1.0e308::binary_double),
-    (1, 7, 'B', -1.0e308::binary_double),
-    (2, 7, 'A',  1.0e308::binary_double),
-    (2, 7, 'B',  1.0e308::binary_double),
+    (1, 7, 'A', -power(2.0::binary_double, 1023)),
+    (1, 7, 'B',  0::binary_double),
+    (2, 7, 'A',  power(2.0::binary_double, 1023)),
+    (2, 7, 'B',  power(2.0::binary_double, 1023)),
 
     (1, 8, 'A', 4503599627370496::binary_double),
     (1, 8, 'A', 4503599627370497::binary_double),
@@ -487,6 +488,77 @@ FROM ora_ftest_pw
 GROUP BY bucket
 ORDER BY bucket;
 
+-- Plan-invariant exact variance-tie numerator selection across sequential and
+-- partitioned partial-aggregate plans (all with unequal group sizes):
+--   case 1: A=[2,2]|[3] vs B=[0 x 11, 2] (exact s^2 = 1/3 -> B wins, DF_NUM=11)
+--   case 2: A=[1,1]|[3,1] vs B=[0,1,2] (exact s^2 = 1 -> B wins, DF_NUM=2)
+--   case 3: a=[2,2,3,4]|[7] vs b=[0,0,0]|[1,3,5] (exact s^2 = 4.3 -> b wins, DF_NUM=5)
+--   case 4: genuine 1-ULP difference A=[-(1+2^-52),0,1+2^-52] vs B=[-1,-1,0,1,1]
+--           (s_A^2 > s_B^2 by 2^-51 -> A wins, DF_NUM=2, not conflated as tie)
+CREATE TABLE ora_ftest_tie_pw (
+    part_id integer,
+    case_id integer,
+    grp varchar2(4) COLLATE "C",
+    x binary_double
+) PARTITION BY LIST (part_id);
+CREATE TABLE ora_ftest_tie_pw_p1 PARTITION OF ora_ftest_tie_pw FOR VALUES IN (1);
+CREATE TABLE ora_ftest_tie_pw_p2 PARTITION OF ora_ftest_tie_pw FOR VALUES IN (2);
+
+INSERT INTO ora_ftest_tie_pw VALUES
+    (1, 1, 'A', 2::binary_double), (1, 1, 'A', 2::binary_double),
+    (2, 1, 'A', 3::binary_double),
+    (1, 1, 'B', 0::binary_double), (1, 1, 'B', 0::binary_double),
+    (1, 1, 'B', 0::binary_double), (1, 1, 'B', 0::binary_double),
+    (1, 1, 'B', 0::binary_double), (1, 1, 'B', 0::binary_double),
+    (1, 1, 'B', 0::binary_double), (1, 1, 'B', 0::binary_double),
+    (1, 1, 'B', 0::binary_double), (1, 1, 'B', 0::binary_double),
+    (1, 1, 'B', 0::binary_double), (1, 1, 'B', 2::binary_double),
+
+    (1, 2, 'A', 1::binary_double), (1, 2, 'A', 1::binary_double),
+    (2, 2, 'A', 3::binary_double), (2, 2, 'A', 1::binary_double),
+    (1, 2, 'B', 0::binary_double), (1, 2, 'B', 1::binary_double),
+    (1, 2, 'B', 2::binary_double),
+
+    (1, 3, 'a', 2::binary_double), (1, 3, 'a', 2::binary_double),
+    (1, 3, 'a', 3::binary_double), (1, 3, 'a', 4::binary_double),
+    (2, 3, 'a', 7::binary_double),
+    (1, 3, 'b', 0::binary_double), (1, 3, 'b', 0::binary_double),
+    (1, 3, 'b', 0::binary_double),
+    (2, 3, 'b', 1::binary_double), (2, 3, 'b', 3::binary_double),
+    (2, 3, 'b', 5::binary_double),
+
+    (1, 4, 'A', -(1.0::binary_double + power(2.0::binary_double, -52))),
+    (1, 4, 'A', 0::binary_double),
+    (2, 4, 'A',  (1.0::binary_double + power(2.0::binary_double, -52))),
+    (1, 4, 'B', -1::binary_double), (1, 4, 'B', -1::binary_double),
+    (1, 4, 'B',  0::binary_double),
+    (2, 4, 'B',  1::binary_double), (2, 4, 'B',  1::binary_double);
+
+SET enable_partitionwise_aggregate = off;
+SELECT case_id,
+       stats_f_test(grp, x, 'DF_NUM') AS seq_df_num,
+       stats_f_test(grp, x, 'DF_DEN') AS seq_df_den,
+       round(stats_f_test(grp, x, 'STATISTIC')::numeric, 6) AS seq_f
+FROM ora_ftest_tie_pw
+GROUP BY case_id
+ORDER BY case_id;
+
+SET enable_partitionwise_aggregate = on;
+EXPLAIN (COSTS OFF)
+SELECT case_id, stats_f_test(grp, x, 'DF_NUM')
+FROM ora_ftest_tie_pw
+GROUP BY case_id
+ORDER BY case_id;
+
+SELECT case_id,
+       stats_f_test(grp, x, 'DF_NUM') AS pw_df_num,
+       stats_f_test(grp, x, 'DF_DEN') AS pw_df_den,
+       round(stats_f_test(grp, x, 'STATISTIC')::numeric, 6) AS pw_f
+FROM ora_ftest_tie_pw
+GROUP BY case_id
+ORDER BY case_id;
+
+DROP TABLE ora_ftest_tie_pw;
 RESET enable_partitionwise_aggregate;
 DROP TABLE ora_ftest_pw;
 
