@@ -69,10 +69,14 @@ typedef enum FTestReturnKind
 } FTestReturnKind;
 
 /*
- * Numerically stable power-of-2 scaled online moments.
- * True sample mean is mean * 2^scale_exp; true sum of squared deviations M2 is
- * m2 * 2^(2 * scale_exp).  all_equal tracks constant datasets exactly so
- * non-binary-exact decimals (e.g. 0.1) never drift to spurious non-zero M2.
+ * Numerically stable power-of-2 scaled online moments accumulated around the
+ * exact unscaled local origin first_val (the first finite value seen in the
+ * group).  True sample mean is first_val + mean * 2^scale_exp; true sum of
+ * squared deviations M2 is m2 * 2^(2 * scale_exp).  Accumulating shifted
+ * residuals prevents rounding an absolute mean from collapsing differences
+ * between adjacent float8 values (e.g. 2^52 and 2^52 + 1).  all_equal tracks
+ * constant datasets exactly so non-binary-exact decimals (e.g. 0.1) never
+ * drift to spurious non-zero M2.
  */
 typedef struct FTestMoments
 {
@@ -157,11 +161,45 @@ ftest_moments_rescale(FTestMoments * m, int32 new_exp)
 	m->scale_exp = new_exp;
 }
 
+/*
+ * Compute (a - b) in normalized binary floating-point form:
+ *   a - b = return_value * 2^(*exp_out),
+ * with |return_value| in [0.5, 1.0) when a != b, and 0.0 (exp 0) when a == b.
+ * Avoids overflow when a and b have opposite signs near DBL_MAX, and is
+ * bit-exact (Sterbenz's lemma) when a and b are within a factor of 2.
+ */
+static double
+ftest_scaled_diff(double a, double b, int32 *exp_out)
+{
+	double		diff;
+	int			e;
+
+	if (a == b)
+	{
+		*exp_out = 0;
+		return 0.0;
+	}
+
+	diff = a - b;
+	if (isinf(diff))
+	{
+		double		half_diff = ldexp(a, -1) - ldexp(b, -1);
+		double		mant = frexp(half_diff, &e);
+
+		*exp_out = (int32) e + 1;
+		return mant;
+	}
+
+	diff = frexp(diff, &e);
+	*exp_out = (int32) e;
+	return diff;
+}
+
 static void
 ftest_moments_add(FTestMoments * m, double x)
 {
 	double		mant;
-	int			e;
+	int32		e;
 	double		xs;
 	double		delta;
 	double		delta2;
@@ -179,17 +217,8 @@ ftest_moments_add(FTestMoments * m, double x)
 
 	if (m->n == 0)
 	{
-		if (x == 0.0)
-		{
-			m->scale_exp = 0;
-			m->mean = 0.0;
-		}
-		else
-		{
-			mant = frexp(x, &e);
-			m->scale_exp = e;
-			m->mean = mant;
-		}
+		m->scale_exp = 0;
+		m->mean = 0.0;
 		m->m2 = 0.0;
 		m->n = 1;
 		m->all_equal = true;
@@ -207,13 +236,13 @@ ftest_moments_add(FTestMoments * m, double x)
 		m->all_equal = false;
 	}
 
-	if (x == 0.0)
+	if (x == m->first_val)
 	{
 		xs = 0.0;
 	}
 	else
 	{
-		mant = frexp(x, &e);
+		mant = ftest_scaled_diff(x, m->first_val, &e);
 		if (m->mean == 0.0 && m->m2 == 0.0)
 		{
 			m->scale_exp = e;
@@ -242,7 +271,14 @@ ftest_moments_combine(FTestMoments * dst, const FTestMoments * src)
 {
 	bool		has_nan = dst->has_nan || src->has_nan;
 	bool		has_inf = dst->has_inf || src->has_inf;
-	int32		new_exp;
+	bool		dst_has_scale;
+	bool		src_has_scale;
+	bool		orig_has_scale;
+	bool		have_exp = false;
+	int32		new_exp = 0;
+	int32		o_exp;
+	double		o_mant;
+	double		o_scaled;
 	int64		d_src;
 	double		s_mean;
 	double		s_m2;
@@ -277,32 +313,71 @@ ftest_moments_combine(FTestMoments * dst, const FTestMoments * src)
 
 	dst->all_equal = false;
 
-	if (dst->mean == 0.0 && dst->m2 == 0.0)
-		new_exp = src->scale_exp;
-	else if (src->mean == 0.0 && src->m2 == 0.0)
+	o_mant = ftest_scaled_diff(src->first_val, dst->first_val, &o_exp);
+	dst_has_scale = (dst->mean != 0.0 || dst->m2 != 0.0);
+	src_has_scale = (src->mean != 0.0 || src->m2 != 0.0);
+	orig_has_scale = (o_mant != 0.0);
+
+	if (dst_has_scale)
+	{
 		new_exp = dst->scale_exp;
-	else
-		new_exp = Max(dst->scale_exp, src->scale_exp);
+		have_exp = true;
+	}
+	if (src_has_scale && (!have_exp || src->scale_exp > new_exp))
+	{
+		new_exp = src->scale_exp;
+		have_exp = true;
+	}
+	if (orig_has_scale && (!have_exp || o_exp > new_exp))
+	{
+		new_exp = o_exp;
+		have_exp = true;
+	}
 
 	ftest_moments_rescale(dst, new_exp);
 
-	d_src = (int64) new_exp - (int64) src->scale_exp;
-	s_mean = ftest_ldexp_safe(src->mean, -d_src);
-	if (d_src > 1050)
-		s_m2 = 0.0;
-	else if (d_src < -1050)
-		s_m2 = (src->m2 > 0.0) ? INFINITY : 0.0;
+	if (src_has_scale)
+	{
+		d_src = (int64) new_exp - (int64) src->scale_exp;
+		s_mean = ftest_ldexp_safe(src->mean, -d_src);
+		if (d_src > 1050)
+			s_m2 = 0.0;
+		else if (d_src < -1050)
+			s_m2 = (src->m2 > 0.0) ? INFINITY : 0.0;
+		else
+			s_m2 = ftest_ldexp_safe(src->m2, -2 * d_src);
+	}
 	else
-		s_m2 = ftest_ldexp_safe(src->m2, -2 * d_src);
+	{
+		s_mean = 0.0;
+		s_m2 = 0.0;
+	}
+
+	o_scaled = orig_has_scale
+		? ftest_ldexp_safe(o_mant, (int64) o_exp - (int64) new_exp)
+		: 0.0;
 
 	n_a = (double) dst->n;
 	n_b = (double) src->n;
 	n_ab = n_a + n_b;
-	delta = s_mean - dst->mean;
+
+	if (fabs(dst->mean) >= fabs(s_mean))
+		delta = (o_scaled - dst->mean) + s_mean;
+	else
+		delta = (o_scaled + s_mean) - dst->mean;
 
 	dst->mean += delta * (n_b / n_ab);
 	dst->m2 += s_m2 + delta * delta * (n_a * n_b / n_ab);
 	dst->n += src->n;
+
+	if (fabs(dst->mean) >= 1.0)
+	{
+		int			me;
+
+		(void) frexp(dst->mean, &me);
+		if (me > 0)
+			ftest_moments_rescale(dst, dst->scale_exp + (int32) me);
+	}
 }
 
 static void

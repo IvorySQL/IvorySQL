@@ -86,6 +86,38 @@ SELECT round(stats_f_test(grp, val, 'STATISTIC')::numeric, 6) =
        round(stats_f_test(grp, val + 1.0e9::binary_double, 'TWO_SIDED_SIG')::numeric, 6) AS offset_p2_eq
 FROM ora_ftest_asym;
 
+-- Adjacent float8 values (2^52 and 2^52 + 1): local-origin shifted moments
+-- preserve exact unit differences in both ascending and descending order
+SELECT stats_f_test(g, x, 'STATISTIC', 'A') AS adj_asc_f,
+       round(stats_f_test(g, x, 'ONE_SIDED_SIG', 'A')::numeric, 6) AS adj_asc_p1,
+       round(stats_f_test(g, x, 'TWO_SIDED_SIG')::numeric, 6) AS adj_asc_p2
+FROM (VALUES
+    ('A', 4503599627370496::binary_double),
+    ('A', 4503599627370497::binary_double),
+    ('B', 0::binary_double),
+    ('B', 1::binary_double)
+) t(g, x);
+
+SELECT stats_f_test(g, x, 'STATISTIC', 'A') AS adj_desc_f,
+       round(stats_f_test(g, x, 'ONE_SIDED_SIG', 'A')::numeric, 6) AS adj_desc_p1,
+       round(stats_f_test(g, x, 'TWO_SIDED_SIG')::numeric, 6) AS adj_desc_p2
+FROM (VALUES
+    ('A', 4503599627370497::binary_double),
+    ('A', 4503599627370496::binary_double),
+    ('B', 0::binary_double),
+    ('B', 1::binary_double)
+) t(g, x);
+
+-- Opposite-sign values near DBL_MAX (-1e308, +1e308): scaled difference
+-- avoids overflow when subtracting from the local origin
+SELECT stats_f_test(g, x, 'STATISTIC', 'A') AS dblmax_f
+FROM (VALUES
+    ('A', -1.0e308::binary_double),
+    ('A',  1.0e308::binary_double),
+    ('B', -1.0e308::binary_double),
+    ('B',  1.0e308::binary_double)
+) t(g, x);
+
 -- Scale invariance at 1e150 and 1e-150
 SELECT round(stats_f_test(grp, val, 'STATISTIC')::numeric, 6) =
        round(stats_f_test(grp, val * 1.0e150::binary_double, 'STATISTIC')::numeric, 6) AS scale_hi_eq,
@@ -337,8 +369,7 @@ FROM ora_ftest_dt_seq s, ora_ftest_dt_par p;
 RESET NLS_DATE_FORMAT;
 DROP TABLE ora_ftest_par_date;
 
--- Forced parallel NaN & Infinity combine preservation (leading 400 non-finite rows
--- ensures an early partial worker state has n = 0, has_nan/has_inf = true)
+-- Forced parallel NaN & Infinity propagation through serialize/deserialize/combine
 CREATE TABLE ora_ftest_par_nan (
     grp varchar2(4) COLLATE "C",
     x binary_double
@@ -371,6 +402,93 @@ FROM ora_ftest_par_inf;
 
 DROP TABLE ora_ftest_par_nan;
 DROP TABLE ora_ftest_par_inf;
+
+-- Deterministic per-partition partial-aggregate combine tests (single-process
+-- partitionwise aggregate guarantees exact partial-state boundaries per partition):
+--   bucket 1: adjacent float8 split asc across p1/p2 (A={2^52} + A={2^52+1})
+--   bucket 2: adjacent float8 split desc across p1/p2 (A={2^52+1} + A={2^52})
+--   bucket 3: dst->n = 0 with has_nan = true (p1) combined with finite rows (p2)
+--   bucket 4: finite rows (p1) combined with src->n = 0, has_nan = true (p2)
+--   bucket 5: dst->n = 0 with has_inf = true (p1) combined with finite rows (p2)
+--   bucket 6: finite rows (p1) combined with src->n = 0, has_inf = true (p2)
+--   bucket 7: opposite-sign DBL_MAX values split across p1/p2 (-1e308 + +1e308)
+--   bucket 8: multi-row adjacent float8 split across p1/p2 with distinct origins
+CREATE TABLE ora_ftest_pw (
+    part_id integer,
+    bucket integer,
+    grp varchar2(4) COLLATE "C",
+    x binary_double
+) PARTITION BY LIST (part_id);
+CREATE TABLE ora_ftest_pw_p1 PARTITION OF ora_ftest_pw FOR VALUES IN (1);
+CREATE TABLE ora_ftest_pw_p2 PARTITION OF ora_ftest_pw FOR VALUES IN (2);
+
+INSERT INTO ora_ftest_pw VALUES
+    (1, 1, 'A', 4503599627370496::binary_double),
+    (1, 1, 'B', 0::binary_double),
+    (2, 1, 'A', 4503599627370497::binary_double),
+    (2, 1, 'B', 1::binary_double),
+
+    (1, 2, 'A', 4503599627370497::binary_double),
+    (1, 2, 'B', 0::binary_double),
+    (2, 2, 'A', 4503599627370496::binary_double),
+    (2, 2, 'B', 1::binary_double),
+
+    (1, 3, 'A', 'NaN'::binary_double),
+    (2, 3, 'A', 1::binary_double),
+    (2, 3, 'A', 2::binary_double),
+    (2, 3, 'B', 3::binary_double),
+    (2, 3, 'B', 5::binary_double),
+
+    (1, 4, 'A', 1::binary_double),
+    (1, 4, 'A', 2::binary_double),
+    (1, 4, 'B', 3::binary_double),
+    (1, 4, 'B', 5::binary_double),
+    (2, 4, 'A', 'NaN'::binary_double),
+
+    (1, 5, 'A', 'Infinity'::binary_double),
+    (2, 5, 'A', 1::binary_double),
+    (2, 5, 'A', 2::binary_double),
+    (2, 5, 'B', 3::binary_double),
+    (2, 5, 'B', 5::binary_double),
+
+    (1, 6, 'A', 1::binary_double),
+    (1, 6, 'A', 2::binary_double),
+    (1, 6, 'B', 3::binary_double),
+    (1, 6, 'B', 5::binary_double),
+    (2, 6, 'A', 'Infinity'::binary_double),
+
+    (1, 7, 'A', -1.0e308::binary_double),
+    (1, 7, 'B', -1.0e308::binary_double),
+    (2, 7, 'A',  1.0e308::binary_double),
+    (2, 7, 'B',  1.0e308::binary_double),
+
+    (1, 8, 'A', 4503599627370496::binary_double),
+    (1, 8, 'A', 4503599627370497::binary_double),
+    (1, 8, 'B', 0::binary_double),
+    (1, 8, 'B', 1::binary_double),
+    (2, 8, 'A', 4503599627370498::binary_double),
+    (2, 8, 'A', 4503599627370499::binary_double),
+    (2, 8, 'B', 2::binary_double),
+    (2, 8, 'B', 3::binary_double);
+
+SET enable_partitionwise_aggregate = on;
+SET max_parallel_workers_per_gather = 0;
+
+EXPLAIN (COSTS OFF)
+SELECT bucket, stats_f_test(grp, x, 'STATISTIC', 'A')
+FROM ora_ftest_pw
+GROUP BY bucket
+ORDER BY bucket;
+
+SELECT bucket,
+       stats_f_test(grp, x, 'STATISTIC', 'A') AS stat_a,
+       stats_f_test(grp, x) IS NULL AS p2_is_null
+FROM ora_ftest_pw
+GROUP BY bucket
+ORDER BY bucket;
+
+RESET enable_partitionwise_aggregate;
+DROP TABLE ora_ftest_pw;
 
 RESET max_parallel_workers_per_gather;
 RESET parallel_setup_cost;
