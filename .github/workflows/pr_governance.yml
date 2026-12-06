@@ -36,7 +36,7 @@ jobs:
             const warnings = [];
 
             const issueRefRegex =
-              /(?:^|[\s(])(?:(?<repo>[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+))?#(?<number>\d+)\b/g;
+              /(?:^|[\s([:])(?:(?<repo>[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+))?#(?<number>\d+)\b|https?:\/\/github\.com\/(?<urlRepo>[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)\/issues\/(?<urlNumber>\d+)\b/g;
 
             function uniqueById(items) {
               const map = new Map();
@@ -46,19 +46,25 @@ jobs:
               return [...map.values()];
             }
 
+            function stripHtmlComments(text) {
+              return text.replace(/<!--[\s\S]*?-->/g, "");
+            }
+
             function extractIssueReferencesFromBody(text) {
               const refs = [];
-            
-              for (const match of text.matchAll(issueRefRegex)) {
-                const repoName = match.groups?.repo || `${owner}/${repo}`;
-                const number = Number(match.groups?.number);
-            
+              const visibleText = stripHtmlComments(text);
+
+              for (const match of visibleText.matchAll(issueRefRegex)) {
+                const isUrl = Boolean(match.groups?.urlNumber);
+                const repoName = (isUrl ? match.groups.urlRepo : match.groups?.repo) || `${owner}/${repo}`;
+                const number = Number(isUrl ? match.groups.urlNumber : match.groups?.number);
+
                 refs.push({
                   repository: { nameWithOwner: repoName },
                   number,
                 });
               }
-            
+
               return refs;
             }
             
@@ -115,10 +121,26 @@ jobs:
                       ) {
                         nodes {
                           number
-                          timelineItems(first: 20, itemTypes: [CONNECTED_EVENT]) {
+                          timelineItems(first: 50, itemTypes: [CONNECTED_EVENT, DISCONNECTED_EVENT]) {
                             nodes {
                               __typename
                               ... on ConnectedEvent {
+                                source {
+                                  __typename
+                                  ... on PullRequest {
+                                    id
+                                    number
+                                  }
+                                }
+                                subject {
+                                  __typename
+                                  ... on Issue {
+                                    id
+                                    number
+                                  }
+                                }
+                              }
+                              ... on DisconnectedEvent {
                                 source {
                                   __typename
                                   ... on PullRequest {
@@ -157,17 +179,19 @@ jobs:
 
                 for (const issue of issuesConn.nodes || []) {
                   for (const item of issue.timelineItems?.nodes || []) {
-                    if (
-                      item?.__typename === "ConnectedEvent" &&
+                    const isPrToIssue =
                       item?.source?.__typename === "PullRequest" &&
                       item?.source?.id === prNodeId &&
-                      item?.subject?.__typename === "Issue"
-                    ) {
+                      item?.subject?.__typename === "Issue";
+                    if (!isPrToIssue) continue;
+                    if (item?.__typename === "ConnectedEvent") {
                       found.set(item.subject.id, {
                         id: item.subject.id,
                         number: item.subject.number,
                         repository: { nameWithOwner: `${owner}/${repo}` },
                       });
+                    } else if (item?.__typename === "DisconnectedEvent") {
+                      found.delete(item.subject.id);
                     }
                   }
                 }
