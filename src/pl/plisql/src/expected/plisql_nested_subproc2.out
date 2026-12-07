@@ -1988,6 +1988,7 @@ end;
 /
 WARNING:  compilation error
 HINT:  A subprogram body must be defined for the forward declaration of mds
+drop function test(integer);
 DECLARE
   -- Declare proc1 (forward declaration):
   PROCEDURE proc1(number1 NUMBER);
