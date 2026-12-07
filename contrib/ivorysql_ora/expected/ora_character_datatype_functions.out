@@ -408,6 +408,47 @@ select trim('35' from id) from test_trim;
 
 --clean data
 drop table test_trim;
+-- A result trimmed down to the empty string is NULL, as in Oracle (issue #3495).
+-- Plain ltrim()/rtrim() on varchar2 still resolve to pg_catalog's text
+-- versions, so call the sys ones explicitly to cover their C functions.
+select trim('   ') is null, sys.ltrim('   ') is null, sys.rtrim('   ') is null;
+ ?column? | ?column? | ?column? 
+----------+----------+----------
+ t        | t        | t
+(1 row)
+
+select trim('x' from 'xxx') is null, sys.ltrim('abc', 'cba') is null, sys.rtrim('abc', 'cba') is null;
+ ?column? | ?column? | ?column? 
+----------+----------+----------
+ t        | t        | t
+(1 row)
+
+select trim(leading 'x' from 'xxx') is null, trim(trailing 'x' from 'xxx') is null;
+ ?column? | ?column? 
+----------+----------
+ t        | t
+(1 row)
+
+-- non-empty results are unaffected
+select '[' || trim('  a  ') || ']', '[' || sys.ltrim('  a  ') || ']', '[' || sys.rtrim('  a  ') || ']';
+ ?column? | ?column? | ?column? 
+----------+----------+----------
+ [a]      | [a  ]    | [  a]
+(1 row)
+
+create table test_trim_null(id int, name varchar2(20));
+insert into test_trim_null values (1, 'hello'), (2, ''), (3, '   ');
+select id, trim(name) is null, trim(leading from name) is null,
+       trim(trailing from name) is null, nvl(trim(name), 'IS NULL')
+  from test_trim_null order by id;
+ id | ?column? | ?column? | ?column? |   nvl   
+----+----------+----------+----------+---------
+  1 | f        | f        | f        | hello
+  2 | t        | t        | t        | IS NULL
+  3 | t        | t        | t        | IS NULL
+(3 rows)
+
+drop table test_trim_null;
 /*
  * regexp_replace
  */

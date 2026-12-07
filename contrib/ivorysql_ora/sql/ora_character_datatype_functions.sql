@@ -259,6 +259,21 @@ select trim('35' from id) from test_trim;
 --clean data
 drop table test_trim;
 
+-- A result trimmed down to the empty string is NULL, as in Oracle (issue #3495).
+-- Plain ltrim()/rtrim() on varchar2 still resolve to pg_catalog's text
+-- versions, so call the sys ones explicitly to cover their C functions.
+select trim('   ') is null, sys.ltrim('   ') is null, sys.rtrim('   ') is null;
+select trim('x' from 'xxx') is null, sys.ltrim('abc', 'cba') is null, sys.rtrim('abc', 'cba') is null;
+select trim(leading 'x' from 'xxx') is null, trim(trailing 'x' from 'xxx') is null;
+-- non-empty results are unaffected
+select '[' || trim('  a  ') || ']', '[' || sys.ltrim('  a  ') || ']', '[' || sys.rtrim('  a  ') || ']';
+create table test_trim_null(id int, name varchar2(20));
+insert into test_trim_null values (1, 'hello'), (2, ''), (3, '   ');
+select id, trim(name) is null, trim(leading from name) is null,
+       trim(trailing from name) is null, nvl(trim(name), 'IS NULL')
+  from test_trim_null order by id;
+drop table test_trim_null;
+
 /*
  * regexp_replace
  */
