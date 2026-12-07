@@ -273,6 +273,12 @@ select id, trim(name) is null, trim(leading from name) is null,
        trim(trailing from name) is null, nvl(trim(name), 'IS NULL')
   from test_trim_null order by id;
 drop table test_trim_null;
+-- The oid = char operators strip leading zeros with trim(); a value of
+-- only zeros must still compare as a plain boolean, not NULL.
+select 1::pg_catalog.oid <> cast('000' as char(3)), cast('000' as char(3)) <> 1::pg_catalog.oid,
+       1::pg_catalog.oid = cast('000' as char(3)), cast('000' as char(3)) = 1::pg_catalog.oid,
+       12::pg_catalog.oid = cast('0012' as char(4)), 12::pg_catalog.oid = cast(NULL as char(4)) is null;
+select count(*) from (values (1::pg_catalog.oid)) v(o) where o <> cast('000' as char(3));
 
 /*
  * regexp_replace
