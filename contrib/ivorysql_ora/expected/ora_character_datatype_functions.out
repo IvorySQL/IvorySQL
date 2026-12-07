@@ -408,6 +408,58 @@ select trim('35' from id) from test_trim;
 
 --clean data
 drop table test_trim;
+-- LTRIM/RTRIM on VARCHAR2 (oravarcharbyte) columns resolve to the sys
+-- functions, like TRIM(LEADING/TRAILING ...) does (issue #3708).
+create table test_ltrim_byte(v varchar2(10), c varchar2(10 char));
+insert into test_ltrim_byte values ('xxabcxx', 'xa');
+select pg_typeof(ltrim(v)), pg_typeof(rtrim(v)), pg_typeof(ltrim(v, 'x')), pg_typeof(rtrim(v, 'x'))
+  from test_ltrim_byte;
+ pg_typeof | pg_typeof | pg_typeof | pg_typeof 
+-----------+-----------+-----------+-----------
+ varchar2  | varchar2  | varchar2  | varchar2
+(1 row)
+
+select ltrim(v, 'x'), rtrim(v, 'x'), ltrim(rtrim(v, 'x'), 'x') from test_ltrim_byte;
+ ltrim | rtrim | ltrim 
+-------+-------+-------
+ abcxx | xxabc | abc
+(1 row)
+
+-- mixed VARCHAR2(n byte) / VARCHAR2(n char) arguments stay unambiguous
+select ltrim(v, c), rtrim(v, c), ltrim(c, 'x'), rtrim(c) from test_ltrim_byte;
+ ltrim | rtrim | ltrim | rtrim 
+-------+-------+-------+-------
+ bcxx  | xxabc | a     | xa
+(1 row)
+
+explain (verbose, costs off) select ltrim(v), rtrim(v, 'x') from test_ltrim_byte;
+               QUERY PLAN                
+-----------------------------------------
+ Seq Scan on public.test_ltrim_byte
+   Output: ltrim(v), rtrim(v, 'x'::text)
+(2 rows)
+
+-- one-argument calls on text and literals now also return VARCHAR2
+select pg_typeof(ltrim('  a')), pg_typeof(rtrim('a  '::text)), ltrim(null) is null;
+ pg_typeof | pg_typeof | ?column? 
+-----------+-----------+----------
+ varchar2  | varchar2  | t
+(1 row)
+
+-- other argument types keep their previous resolution
+select ltrim(100::number), rtrim(12::int4), pg_typeof(ltrim(1.5::number)), pg_typeof(rtrim(to_date('2024-01-02', 'YYYY-MM-DD')));
+ ltrim | rtrim | pg_typeof | pg_typeof 
+-------+-------+-----------+-----------
+ 100   | 12    | varchar2  | varchar2
+(1 row)
+
+select ltrim(c), rtrim(c, 'a'), pg_typeof(ltrim(c)) from test_ltrim_byte;
+ ltrim | rtrim | pg_typeof 
+-------+-------+-----------
+ xa    | x     | varchar2
+(1 row)
+
+drop table test_ltrim_byte;
 /*
  * regexp_replace
  */

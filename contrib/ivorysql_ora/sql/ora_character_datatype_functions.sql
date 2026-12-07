@@ -259,6 +259,23 @@ select trim('35' from id) from test_trim;
 --clean data
 drop table test_trim;
 
+-- LTRIM/RTRIM on VARCHAR2 (oravarcharbyte) columns resolve to the sys
+-- functions, like TRIM(LEADING/TRAILING ...) does (issue #3708).
+create table test_ltrim_byte(v varchar2(10), c varchar2(10 char));
+insert into test_ltrim_byte values ('xxabcxx', 'xa');
+select pg_typeof(ltrim(v)), pg_typeof(rtrim(v)), pg_typeof(ltrim(v, 'x')), pg_typeof(rtrim(v, 'x'))
+  from test_ltrim_byte;
+select ltrim(v, 'x'), rtrim(v, 'x'), ltrim(rtrim(v, 'x'), 'x') from test_ltrim_byte;
+-- mixed VARCHAR2(n byte) / VARCHAR2(n char) arguments stay unambiguous
+select ltrim(v, c), rtrim(v, c), ltrim(c, 'x'), rtrim(c) from test_ltrim_byte;
+explain (verbose, costs off) select ltrim(v), rtrim(v, 'x') from test_ltrim_byte;
+-- one-argument calls on text and literals now also return VARCHAR2
+select pg_typeof(ltrim('  a')), pg_typeof(rtrim('a  '::text)), ltrim(null) is null;
+-- other argument types keep their previous resolution
+select ltrim(100::number), rtrim(12::int4), pg_typeof(ltrim(1.5::number)), pg_typeof(rtrim(to_date('2024-01-02', 'YYYY-MM-DD')));
+select ltrim(c), rtrim(c, 'a'), pg_typeof(ltrim(c)) from test_ltrim_byte;
+drop table test_ltrim_byte;
+
 /*
  * regexp_replace
  */
