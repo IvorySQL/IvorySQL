@@ -95,6 +95,8 @@ typedef enum FTestReturnKind
 #define FTEST_M2_LIMBS			(FTEST_S2_LIMBS + 2)
 #define FTEST_DENOM_LIMBS		4
 #define FTEST_CMP_LIMBS			(FTEST_M2_LIMBS + FTEST_DENOM_LIMBS)
+#define FTEST_SUB_SHIFT_BITS	1075
+#define FTEST_SUB_LIMBS			(FTEST_CMP_LIMBS + (FTEST_SUB_SHIFT_BITS / 32) + 2)
 
 /*
  * Portable 106-bit double-double value (hi + lo, |lo| <= 0.5 ulp(hi)) used
@@ -784,6 +786,175 @@ ftest_exact_variance_cmp(const FTestExactVar * a, const FTestExactVar * b)
 			return (lhs[i] > rhs[i]) ? 1 : -1;
 	}
 	return 0;
+}
+
+static int
+ftest_limbs_bitlen(const uint32 *a, int len)
+{
+	int			top = len - 1;
+	uint32		w;
+	int			bits = 0;
+
+	while (top >= 0 && a[top] == 0U)
+		top--;
+	if (top < 0)
+		return 0;
+
+	w = a[top];
+	while (w != 0U)
+	{
+		bits++;
+		w >>= 1;
+	}
+	return top * 32 + bits;
+}
+
+static inline uint32
+ftest_shifted_limb(const uint32 *a, int a_len, int ws, int bs, int idx)
+{
+	int			src = idx - ws;
+	uint32		v = 0U;
+
+	if (src >= 0 && src < a_len)
+		v = a[src] << bs;
+	if (bs != 0 && src - 1 >= 0 && src - 1 < a_len)
+		v |= a[src - 1] >> (32 - bs);
+	return v;
+}
+
+/*
+ * Round exact variance ratio P / Q in the binary64 subnormal range (and across
+ * the DBL_MIN boundary, f_exp <= -1021) to the nearest IEEE-754 float8 using
+ * ties-to-even from the full untruncated Kulisch M2_scaled integers and exact
+ * sample-size factors:
+ *   P = num->m2 * (den->n * (den->n - 1))
+ *   Q = den->m2 * (num->n * (num->n - 1))
+ * Computes exact floor((P * 2^1075) / Q) and exact remainder sign so an exact
+ * ratio of 2^-1075 rounds to 0 (ties-to-even) while any ratio strictly above
+ * 2^-1075 (such as 2^-1075 + 3*2^-1404) rounds to 2^-1074.
+ */
+static double
+ftest_exact_subnormal_statistic(const FTestExactVar * num,
+								const FTestExactVar * den,
+								double f_mant, int64 f_exp)
+{
+	uint32		denom_num[FTEST_DENOM_LIMBS];
+	uint32		denom_den[FTEST_DENOM_LIMBS];
+	uint32		p[FTEST_CMP_LIMBS];
+	uint32		q_den[FTEST_CMP_LIMBS];
+	uint32		rem[FTEST_SUB_LIMBS];
+	int			dn_len;
+	int			dd_len;
+	int			p_len;
+	int			q_len;
+	int			ws_init = FTEST_SUB_SHIFT_BITS / 32;
+	int			bs_init = FTEST_SUB_SHIFT_BITS % 32;
+	int			p_bits;
+	int			q_bits;
+	int			max_bit;
+	int			shift;
+	int			i;
+	uint64		twice_q = 0;
+	uint64		q;
+	bool		half;
+	bool		has_rem = false;
+
+	ftest_build_var_denom(num->n, denom_num);
+	ftest_build_var_denom(den->n, denom_den);
+
+	dn_len = FTEST_DENOM_LIMBS;
+	while (dn_len > 1 && denom_num[dn_len - 1] == 0U)
+		dn_len--;
+	dd_len = FTEST_DENOM_LIMBS;
+	while (dd_len > 1 && denom_den[dd_len - 1] == 0U)
+		dd_len--;
+
+	ftest_mul_limbs(p, FTEST_CMP_LIMBS,
+					num->m2, num->m2_len,
+					denom_den, dd_len);
+	ftest_mul_limbs(q_den, FTEST_CMP_LIMBS,
+					den->m2, den->m2_len,
+					denom_num, dn_len);
+
+	p_len = FTEST_CMP_LIMBS;
+	while (p_len > 0 && p[p_len - 1] == 0U)
+		p_len--;
+	q_len = FTEST_CMP_LIMBS;
+	while (q_len > 0 && q_den[q_len - 1] == 0U)
+		q_len--;
+
+	if (p_len == 0 || q_len == 0)
+		return 0.0;
+
+	/* rem = P << 1075 (exact integer 2 * P * 2^1074) */
+	memset(rem, 0, sizeof(rem));
+	for (i = 0; i < p_len; i++)
+	{
+		uint64		shifted = ((uint64) p[i]) << bs_init;
+
+		rem[i + ws_init] |= (uint32) shifted;
+		rem[i + ws_init + 1] |= (uint32) (shifted >> 32);
+	}
+
+	p_bits = ftest_limbs_bitlen(rem, FTEST_SUB_LIMBS);
+	q_bits = ftest_limbs_bitlen(q_den, q_len);
+	if (p_bits < q_bits)
+		return 0.0;
+
+	max_bit = p_bits - q_bits;
+	if (max_bit > 54)
+		return ftest_ldexp_safe(f_mant, f_exp);
+
+	for (shift = max_bit; shift >= 0; shift--)
+	{
+		int			ws = shift >> 5;
+		int			bs = shift & 31;
+		bool		ge = true;
+
+		for (i = FTEST_SUB_LIMBS - 1; i >= 0; i--)
+		{
+			uint32		qv = ftest_shifted_limb(q_den, q_len, ws, bs, i);
+
+			if (rem[i] != qv)
+			{
+				ge = (rem[i] > qv);
+				break;
+			}
+		}
+
+		if (ge)
+		{
+			uint64		borrow = 0;
+
+			for (i = 0; i < FTEST_SUB_LIMBS; i++)
+			{
+				uint64		a_i = (uint64) rem[i];
+				uint64		b_i = (uint64) ftest_shifted_limb(q_den, q_len, ws, bs, i);
+				uint64		diff = a_i - b_i - borrow;
+
+				rem[i] = (uint32) diff;
+				borrow = (a_i < b_i + borrow) ? 1 : 0;
+			}
+			Assert(borrow == 0);
+			twice_q |= (UINT64CONST(1) << shift);
+		}
+	}
+
+	for (i = 0; i < FTEST_SUB_LIMBS; i++)
+	{
+		if (rem[i] != 0U)
+		{
+			has_rem = true;
+			break;
+		}
+	}
+
+	q = twice_q >> 1;
+	half = (twice_q & UINT64CONST(1)) != 0;
+	if (half && (has_rem || (q & UINT64CONST(1)) != 0))
+		q++;
+
+	return ldexp((double) q, -1074);
 }
 
 /*
@@ -1578,6 +1749,8 @@ ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 	int			idx_den;
 	const		FTestMoments *m_num;
 	const		FTestMoments *m_den;
+	const		FTestExactVar *ev_num;
+	const		FTestExactVar *ev_den;
 	FTestVariance v_num;
 	FTestVariance v_den;
 	double		df_num;
@@ -1618,9 +1791,6 @@ ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 	if (state->grp_m[0].n < 2 || state->grp_m[1].n < 2)
 		PG_RETURN_NULL();
 
-	ftest_compute_exact_variance(&state->grp_m[0], &ev0);
-	ftest_compute_exact_variance(&state->grp_m[1], &ev1);
-
 	if (state->has_high_arg)
 	{
 		if (ftest_cmp(state, state->grp_key[0], state->high_val) == 0)
@@ -1635,15 +1805,32 @@ ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 		}
 		else
 			PG_RETURN_NULL();
+
+		/*
+		 * Explicit-key DF_NUM / DF_DEN depends only on the matched key and
+		 * sample counts; skip exact variance computation on this path.
+		 */
+		if (state->ret_kind == FTEST_RET_DF_NUM)
+			PG_RETURN_FLOAT8((double) (state->grp_m[idx_num].n - 1));
+		if (state->ret_kind == FTEST_RET_DF_DEN)
+			PG_RETURN_FLOAT8((double) (state->grp_m[idx_den].n - 1));
+
+		ftest_compute_exact_variance(&state->grp_m[0], &ev0);
+		ftest_compute_exact_variance(&state->grp_m[1], &ev1);
 	}
 	else
 	{
+		int			vcmp;
+
+		ftest_compute_exact_variance(&state->grp_m[0], &ev0);
+		ftest_compute_exact_variance(&state->grp_m[1], &ev1);
+
 		/*
 		 * When expr3 is omitted, Oracle places the larger variance in the
 		 * numerator (F >= 1).  Break exact rational variance ties
 		 * deterministically using the higher sort-order group key.
 		 */
-		int			vcmp = ftest_exact_variance_cmp(&ev0, &ev1);
+		vcmp = ftest_exact_variance_cmp(&ev0, &ev1);
 
 		if (vcmp > 0 ||
 			(vcmp == 0 &&
@@ -1661,8 +1848,10 @@ ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 
 	m_num = &state->grp_m[idx_num];
 	m_den = &state->grp_m[idx_den];
-	v_num = (idx_num == 0) ? ev0.var : ev1.var;
-	v_den = (idx_den == 0) ? ev0.var : ev1.var;
+	ev_num = (idx_num == 0) ? &ev0 : &ev1;
+	ev_den = (idx_den == 0) ? &ev0 : &ev1;
+	v_num = ev_num->var;
+	v_den = ev_den->var;
 
 	df_num = (double) (m_num->n - 1);
 	df_den = (double) (m_den->n - 1);
@@ -1706,7 +1895,13 @@ ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 
 	if (state->ret_kind == FTEST_RET_STATISTIC)
 	{
-		double		f_stat = ftest_ldexp_safe(f_mant, f_exp);
+		double		f_stat;
+
+		if (f_exp <= -1021)
+			f_stat = ftest_exact_subnormal_statistic(ev_num, ev_den,
+													 f_mant, f_exp);
+		else
+			f_stat = ftest_ldexp_safe(f_mant, f_exp);
 
 		if (isinf(f_stat) || isnan(f_stat))
 			PG_RETURN_NULL();

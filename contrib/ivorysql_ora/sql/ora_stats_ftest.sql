@@ -576,6 +576,38 @@ DROP TABLE ora_ftest_tie_pw;
 RESET enable_partitionwise_aggregate;
 DROP TABLE ora_ftest_pw;
 
+-- Exact subnormal STATISTIC rounding (ties-to-even from full Kulisch M2):
+--   1. Exact 2^-1075 (halfway between 0 and 2^-1074) -> rounds to 0 (even)
+--   2. 2^-1075 + 3*2^-1404 (perturbation far below top 5 limbs) -> rounds to 2^-1074
+--   3. Exact 3*2^-1075 (halfway between 1*2^-1074 and 2*2^-1074) -> rounds to 2^-1073 (even)
+SELECT stats_f_test(g, x, 'STATISTIC', 'A') = 0::binary_double AS sub_half_to_zero
+FROM (VALUES
+    ('A', -power(2.0::binary_double, -537)),
+    ('A',  0::binary_double),
+    ('A',  power(2.0::binary_double, -537)),
+    ('A',  0::binary_double),
+    ('B', -1::binary_double), ('B', -1::binary_double),
+    ('B',  1::binary_double), ('B',  1::binary_double)
+) t(g, x);
+
+SELECT stats_f_test(g, x, 'STATISTIC', 'A') = power(2.0::binary_double, -1074) AS sub_above_half_to_min
+FROM (VALUES
+    ('A', -power(2.0::binary_double, -537)),
+    ('A',  0::binary_double),
+    ('A',  power(2.0::binary_double, -537)),
+    ('A',  power(2.0::binary_double, -700)),
+    ('B', -1::binary_double), ('B', -1::binary_double),
+    ('B',  1::binary_double), ('B',  1::binary_double)
+) t(g, x);
+
+SELECT stats_f_test(g, x, 'STATISTIC', 'A') = power(2.0::binary_double, -1073) AS sub_three_halves_to_even
+FROM (VALUES
+    ('A', -power(2.0::binary_double, -537)),
+    ('A',  power(2.0::binary_double, -537)),
+    ('B', -1::binary_double), ('B', -1::binary_double),
+    ('B',  1::binary_double), ('B',  1::binary_double)
+) t(g, x);
+
 RESET max_parallel_workers_per_gather;
 RESET parallel_setup_cost;
 RESET parallel_tuple_cost;
