@@ -1910,8 +1910,8 @@ select pg_get_viewdef('tt201v', true);
      SUBSTRING('foo'::text SIMILAR 'f'::text ESCAPE '#'::text) AS ss,                           +
      "substring"('foo'::text, 'oo'::text) AS ssf,                                               +
      "trim"(' foo '::varchar2, ' '::varchar2) AS bt,                                            +
-     ltrim(' foo '::varchar2, ' '::varchar2) AS lt,                                             +
-     rtrim(' foo '::varchar2) AS rt,                                                            +
+     ltrim(' foo '::varchar2, ' '::text) AS lt,                                                 +
+     rtrim(' foo '::text) AS rt,                                                                +
      "trim"('\x00546f6d00'::bytea, '\x00'::bytea) AS btb,                                       +
      ltrim('\x00546f6d00'::bytea::varchar2, '\x00'::bytea::varchar2) AS ltb,                    +
      rtrim('\x00546f6d00'::bytea::varchar2, '\x00'::bytea::varchar2) AS rtb;

@@ -92,3 +92,285 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+/*
+ * LTRIM/RTRIM on VARCHAR2 (oravarcharbyte) values.  Without these, the
+ * parser picks pg_catalog.ltrim(text)/rtrim(text, text) for VARCHAR2
+ * columns, because text is the preferred string type (issue #3708).
+ */
+CREATE FUNCTION sys.ltrim(sys.oravarcharbyte)
+RETURNS sys.oravarcharchar
+AS 'MODULE_PATHNAME','ltrim1'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.ltrim(sys.oravarcharbyte, pg_catalog.text)
+RETURNS sys.oravarcharchar
+AS 'MODULE_PATHNAME','ltrim2'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.rtrim(sys.oravarcharbyte)
+RETURNS sys.oravarcharchar
+AS 'MODULE_PATHNAME','rtrim1'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.rtrim(sys.oravarcharbyte, pg_catalog.text)
+RETURNS sys.oravarcharchar
+AS 'MODULE_PATHNAME','rtrim2'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+/*
+ * With the oravarcharbyte versions in place, text-like arguments (text,
+ * bpchar, CHAR, unknown literals) would match both VARCHAR2 versions
+ * equally well.  A text version makes them resolve to it, the same way
+ * sys.length(text) does.  It also means a one-argument LTRIM/RTRIM on
+ * CHAR/TEXT columns now returns VARCHAR2, as in Oracle.
+ */
+CREATE FUNCTION sys.ltrim(pg_catalog.text)
+RETURNS sys.oravarcharchar
+AS 'MODULE_PATHNAME','ltrim1'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.text)
+RETURNS sys.oravarcharchar
+AS 'MODULE_PATHNAME','rtrim1'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+/*
+ * Types with implicit casts to both VARCHAR2 types would make a one-argument
+ * LTRIM/RTRIM call ambiguous once the oravarcharbyte versions exist.  Keep
+ * them on the oravarcharchar versions they resolved to before, as
+ * sys.length() does.
+ */
+CREATE FUNCTION sys.ltrim(sys.binary_double)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(sys.binary_float)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(sys.oradate)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(sys.dsinterval)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(sys.yminterval)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(pg_catalog.money)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(sys.number)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(pg_catalog.float4)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(pg_catalog.float8)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(pg_catalog.int2)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(pg_catalog.int4)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(pg_catalog.int8)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(pg_catalog.numeric)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(pg_catalog.time)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(pg_catalog.timetz)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(sys.oratimestamp)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(sys.oratimestampltz)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.ltrim(sys.oratimestamptz)
+RETURNS sys.oravarcharchar
+AS 'select sys.ltrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(sys.binary_double)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(sys.binary_float)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(sys.oradate)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(sys.dsinterval)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(sys.yminterval)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.money)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(sys.number)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.float4)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.float8)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.int2)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.int4)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.int8)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.numeric)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.time)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(pg_catalog.timetz)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(sys.oratimestamp)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(sys.oratimestampltz)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
+
+CREATE FUNCTION sys.rtrim(sys.oratimestamptz)
+RETURNS sys.oravarcharchar
+AS 'select sys.rtrim($1::sys.oravarcharchar)'
+LANGUAGE SQL
+IMMUTABLE PARALLEL SAFE STRICT;
