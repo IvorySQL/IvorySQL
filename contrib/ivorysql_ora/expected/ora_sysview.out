@@ -758,3 +758,27 @@ DROP SCHEMA regress_ora_source;
 DROP USER regress_ora_source_reader;
 DROP USER regress_ora_source_owner;
 \pset format aligned
+-- standalone routine OWNER should report routine schema (#3705)
+BEGIN;
+\pset format unaligned
+CREATE ROLE app_owner_3705 NOLOGIN;
+CREATE SCHEMA app_owner_3705 AUTHORIZATION app_owner_3705;
+CREATE FUNCTION app_owner_3705.owner_probe_3705() RETURN integer IS
+BEGIN
+	RETURN 42;
+END;
+/
+SELECT owner, object_name, object_type
+FROM sys.all_procedures
+WHERE object_name = 'OWNER_PROBE_3705';
+owner|object_name|object_type
+APP_OWNER_3705|OWNER_PROBE_3705|FUNCTION
+(1 row)
+SELECT owner, object_name, object_type
+FROM sys.dba_procedures
+WHERE object_name = 'OWNER_PROBE_3705';
+owner|object_name|object_type
+APP_OWNER_3705|OWNER_PROBE_3705|FUNCTION
+(1 row)
+\pset format aligned
+ROLLBACK;
