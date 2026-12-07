@@ -532,13 +532,26 @@ INSERT INTO ora_ftest_tie_pw VALUES
     (2, 4, 'A',  (1.0::binary_double + power(2.0::binary_double, -52))),
     (1, 4, 'B', -1::binary_double), (1, 4, 'B', -1::binary_double),
     (1, 4, 'B',  0::binary_double),
-    (2, 4, 'B',  1::binary_double), (2, 4, 'B',  1::binary_double);
+    (2, 4, 'B',  1::binary_double), (2, 4, 'B',  1::binary_double),
+
+    (1, 5, 'a', -1::binary_double), (1, 5, 'a', -1::binary_double),
+    (1, 5, 'a',  1::binary_double), (2, 5, 'a',  1::binary_double),
+    (2, 5, 'a', power(2.0::binary_double, -40)),
+    (1, 5, 'b', -1::binary_double), (1, 5, 'b',  0::binary_double),
+    (2, 5, 'b',  1::binary_double),
+
+    (1, 6, 'a', -1::binary_double), (1, 6, 'a', -1::binary_double),
+    (1, 6, 'a',  1::binary_double), (2, 6, 'a',  1::binary_double),
+    (2, 6, 'a', power(2.0::binary_double, -200)),
+    (1, 6, 'b', -1::binary_double), (1, 6, 'b',  0::binary_double),
+    (2, 6, 'b',  1::binary_double);
 
 SET enable_partitionwise_aggregate = off;
 SELECT case_id,
        stats_f_test(grp, x, 'DF_NUM') AS seq_df_num,
        stats_f_test(grp, x, 'DF_DEN') AS seq_df_den,
-       round(stats_f_test(grp, x, 'STATISTIC')::numeric, 6) AS seq_f
+       round(stats_f_test(grp, x, 'STATISTIC')::numeric, 6) AS seq_f,
+       round(stats_f_test(grp, x, 'ONE_SIDED_SIG')::numeric, 6) AS seq_one_sig
 FROM ora_ftest_tie_pw
 GROUP BY case_id
 ORDER BY case_id;
@@ -553,7 +566,8 @@ ORDER BY case_id;
 SELECT case_id,
        stats_f_test(grp, x, 'DF_NUM') AS pw_df_num,
        stats_f_test(grp, x, 'DF_DEN') AS pw_df_den,
-       round(stats_f_test(grp, x, 'STATISTIC')::numeric, 6) AS pw_f
+       round(stats_f_test(grp, x, 'STATISTIC')::numeric, 6) AS pw_f,
+       round(stats_f_test(grp, x, 'ONE_SIDED_SIG')::numeric, 6) AS pw_one_sig
 FROM ora_ftest_tie_pw
 GROUP BY case_id
 ORDER BY case_id;

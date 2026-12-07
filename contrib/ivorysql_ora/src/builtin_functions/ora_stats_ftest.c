@@ -25,13 +25,14 @@
  *   - 'DF_NUM'        (numerator degrees of freedom n_num - 1)
  *   - 'DF_DEN'        (denominator degrees of freedom n_den - 1)
  *
- * Uses power-of-2 scaled Welford/Chan online moments for overflow-,
- * underflow-, and cancellation-free sample variance accumulation across
- * arbitrary magnitudes, exact (mantissa, exp2) variance ratios, complementary
- * (x, y) regularized incomplete beta evaluation (with Stirling log-beta and
- * Temme's O(1/a^2) incomplete-gamma reduction for extreme df), bit-exact
- * datumSerialize/datumRestore parallel state transfer, and full PARALLEL SAFE
- * execution.
+ * Uses an exact fixed-point Kulisch superaccumulator over IEEE-754 float8
+ * values and their exact 106-bit squares for overflow-, underflow-,
+ * cancellation-, order-, and partition-invariant sample variance accumulation
+ * and exact rational variance-tie resolution, normalized (mantissa, exp2)
+ * variance ratios, complementary (x, y) regularized incomplete beta
+ * evaluation (with Stirling log-beta and Temme's O(1/a^2) incomplete-gamma
+ * reduction for extreme df), bit-exact datumSerialize/datumRestore parallel
+ * state transfer, and full PARALLEL SAFE execution.
  *
  * Portions Copyright (c) 2023-2026, IvorySQL Global Development Team
  *
@@ -69,9 +70,35 @@ typedef enum FTestReturnKind
 } FTestReturnKind;
 
 /*
+ * Exact fixed-point Kulisch superaccumulator parameters for finite IEEE-754
+ * float8 values:
+ *   x = +/- mant * 2^exp_lsb, mant in [2^52, 2^53 - 1], exp_lsb in [-1126, 971].
+ *
+ * S1 stores 2^1152 * sum(x) as an exact two's-complement 71-limb (2272-bit)
+ * integer, covering every finite double from DBL_TRUE_MIN (lsb bit 26) up to
+ * 2^62 * DBL_MAX (msb bit 2237) with sign headroom.
+ *
+ * S2 stores 2^2304 * sum(x^2) as an exact unsigned 142-limb (4544-bit)
+ * integer (2304 = 2 * 1152), covering every exact 106-bit square from
+ * DBL_TRUE_MIN^2 (lsb bit 52) up to 2^62 * DBL_MAX^2 (msb bit 4413).
+ *
+ * Because S2's binary scale is exactly the square of S1's scale,
+ *   M2_scaled = n * S2 - |S1|^2 = 2^2304 * n * sum((x_i - mean)^2)
+ * is an exact non-negative integer with zero rounding error, zero
+ * cancellation, and exact associativity/commutativity across arbitrary row
+ * orders, partition boundaries, parallel combines, and FMA settings.
+ */
+#define FTEST_S1_OFFSET_BITS	1152
+#define FTEST_S2_OFFSET_BITS	(2 * FTEST_S1_OFFSET_BITS)
+#define FTEST_S1_LIMBS			71
+#define FTEST_S2_LIMBS			142
+#define FTEST_M2_LIMBS			(FTEST_S2_LIMBS + 2)
+#define FTEST_DENOM_LIMBS		4
+#define FTEST_CMP_LIMBS			(FTEST_M2_LIMBS + FTEST_DENOM_LIMBS)
+
+/*
  * Portable 106-bit double-double value (hi + lo, |lo| <= 0.5 ulp(hi)) used
- * for shifted moment accumulation and tie-consistent variance comparisons
- * independent of row order, partition boundaries, or FMA contraction.
+ * to derive high-precision normalized variance ratios from exact M2_scaled.
  */
 typedef struct FTestDD
 {
@@ -79,26 +106,11 @@ typedef struct FTestDD
 	double		lo;
 }			FTestDD;
 
-/*
- * Numerically stable power-of-2 scaled double-double online moments
- * accumulated around the exact unscaled local origin first_val (the first
- * finite value seen in the group).  True sample mean is
- * first_val + (mean.hi + mean.lo) * 2^scale_exp; true sum of squared
- * deviations M2 is (m2.hi + m2.lo) * 2^(2 * scale_exp).  Accumulating shifted
- * 106-bit residuals prevents rounding an absolute mean from collapsing
- * differences between adjacent float8 values (e.g. 2^52 and 2^52 + 1) and
- * keeps exact variance ties invariant across sequential and partitioned plans.
- * all_equal tracks constant datasets exactly so non-binary-exact decimals
- * (e.g. 0.1) never drift to spurious non-zero M2.
- */
 typedef struct FTestMoments
 {
 	int64		n;
-	FTestDD		mean;
-	FTestDD		m2;
-	int32		scale_exp;
-	bool		all_equal;
-	double		first_val;
+	uint32		s1[FTEST_S1_LIMBS];
+	uint32		s2[FTEST_S2_LIMBS];
 	bool		has_nan;
 	bool		has_inf;
 }			FTestMoments;
@@ -114,6 +126,18 @@ typedef struct FTestVariance
 	FTestDD		mant;
 	int64		exp2;
 }			FTestVariance;
+
+/*
+ * Exact integer representation of M2_scaled = 2^2304 * n * sum((x_i - mean)^2),
+ * paired with the normalized 106-bit variance summary derived from it.
+ */
+typedef struct FTestExactVar
+{
+	FTestVariance var;
+	uint32		m2[FTEST_M2_LIMBS];
+	int			m2_len;
+	uint64		n;
+}			FTestExactVar;
 
 typedef struct FTestState
 {
@@ -259,86 +283,126 @@ ftest_dd_div(FTestDD a, FTestDD b)
 	return ftest_dd_add(s, q3d);
 }
 
-static inline FTestDD
-ftest_dd_ldexp_safe(FTestDD a, int64 exp_shift)
+static void
+ftest_s1_add_shifted(uint32 *s1, uint64 mant, int bit_pos, bool neg)
 {
-	FTestDD		r;
+	int			word_idx = bit_pos / 32;
+	int			bit_off = bit_pos % 32;
+	uint32		v0 = (uint32) mant;
+	uint32		v1 = (uint32) (mant >> 32);
+	uint32		u[3];
+	int			j;
 
-	r.hi = ftest_ldexp_safe(a.hi, exp_shift);
-	if (!isfinite(r.hi))
-		r.lo = 0.0;
+	Assert(bit_pos >= 0 && word_idx + 2 < FTEST_S1_LIMBS);
+
+	if (bit_off == 0)
+	{
+		u[0] = v0;
+		u[1] = v1;
+		u[2] = 0U;
+	}
 	else
-		r.lo = ftest_ldexp_safe(a.lo, exp_shift);
-	return r;
+	{
+		u[0] = v0 << bit_off;
+		u[1] = (v0 >> (32 - bit_off)) | (v1 << bit_off);
+		u[2] = v1 >> (32 - bit_off);
+	}
+
+	if (!neg)
+	{
+		uint64		carry = 0;
+
+		for (j = 0; (j < 3 || carry != 0) && word_idx + j < FTEST_S1_LIMBS; j++)
+		{
+			uint64		addend = (j < 3) ? (uint64) u[j] : 0;
+
+			carry += (uint64) s1[word_idx + j] + addend;
+			s1[word_idx + j] = (uint32) carry;
+			carry >>= 32;
+		}
+	}
+	else
+	{
+		uint64		borrow = 0;
+
+		for (j = 0; (j < 3 || borrow != 0) && word_idx + j < FTEST_S1_LIMBS; j++)
+		{
+			uint64		sub = (j < 3) ? (uint64) u[j] : 0;
+			uint64		cur = (uint64) s1[word_idx + j];
+			uint64		diff = cur - sub - borrow;
+
+			s1[word_idx + j] = (uint32) diff;
+			borrow = (cur < sub + borrow) ? 1 : 0;
+		}
+	}
 }
 
 static void
-ftest_moments_rescale(FTestMoments * m, int32 new_exp)
+ftest_s2_add_shifted(uint32 *s2, uint64 mant, int bit_pos)
 {
-	int64		diff;
+	int			word_idx = bit_pos / 32;
+	int			bit_off = bit_pos % 32;
+	uint64		m_lo = mant & UINT64CONST(0xFFFFFFFF);
+	uint64		m_hi = mant >> 32;
+	uint64		p0 = m_lo * m_lo;
+	uint64		p1 = m_lo * m_hi;
+	uint64		p2 = m_hi * m_hi;
+	uint64		t1;
+	uint64		t2;
+	uint32		w0;
+	uint32		w1;
+	uint32		w2;
+	uint32		w3;
+	uint32		q[5];
+	uint64		carry = 0;
+	int			j;
 
-	if (m->scale_exp == new_exp)
-		return;
+	Assert(bit_pos >= 0 && word_idx + 4 < FTEST_S2_LIMBS);
 
-	diff = (int64) new_exp - (int64) m->scale_exp;
-	m->mean = ftest_dd_ldexp_safe(m->mean, -diff);
-	if (diff > 1050)
-		m->m2 = ftest_dd_zero();
-	else if (diff < -1050)
+	w0 = (uint32) p0;
+	t1 = (p0 >> 32) + ((p1 & UINT64CONST(0xFFFFFFFF)) << 1);
+	w1 = (uint32) t1;
+	t2 = (t1 >> 32) + ((p1 >> 32) << 1) + (p2 & UINT64CONST(0xFFFFFFFF));
+	w2 = (uint32) t2;
+	w3 = (uint32) ((t2 >> 32) + (p2 >> 32));
+
+	if (bit_off == 0)
 	{
-		m->m2.hi = (m->m2.hi > 0.0) ? INFINITY : 0.0;
-		m->m2.lo = 0.0;
+		q[0] = w0;
+		q[1] = w1;
+		q[2] = w2;
+		q[3] = w3;
+		q[4] = 0U;
 	}
 	else
-		m->m2 = ftest_dd_ldexp_safe(m->m2, -2 * diff);
-
-	m->scale_exp = new_exp;
-}
-
-/*
- * Compute (a - b) in normalized 106-bit double-double binary form:
- *   a - b = (return_value.hi + return_value.lo) * 2^(*exp_out),
- * with |return_value.hi| in [0.5, 1.0) when a != b, and 0.0 (exp 0) when
- * a == b.  Avoids overflow when a or b is near DBL_MAX via exact power-of-2
- * half-scaling before subtraction, and preserves the exact TwoSum residual.
- */
-static FTestDD
-ftest_scaled_diff(double a, double b, int32 *exp_out)
-{
-	FTestDD		d;
-	FTestDD		r;
-	int			e;
-
-	if (a == b)
 	{
-		*exp_out = 0;
-		return ftest_dd_zero();
+		int			rshift = 32 - bit_off;
+
+		q[0] = w0 << bit_off;
+		q[1] = (w0 >> rshift) | (w1 << bit_off);
+		q[2] = (w1 >> rshift) | (w2 << bit_off);
+		q[3] = (w2 >> rshift) | (w3 << bit_off);
+		q[4] = w3 >> rshift;
 	}
 
-	if (fabs(a) > DBL_MAX * 0.25 || fabs(b) > DBL_MAX * 0.25)
+	for (j = 0; (j < 5 || carry != 0) && word_idx + j < FTEST_S2_LIMBS; j++)
 	{
-		d = ftest_dd_two_sum(ldexp(a, -1), -ldexp(b, -1));
-		r.hi = frexp(d.hi, &e);
-		r.lo = ftest_ldexp_safe(d.lo, -(int64) e);
-		*exp_out = (int32) e + 1;
-		return r;
-	}
+		uint64		addend = (j < 5) ? (uint64) q[j] : 0;
 
-	d = ftest_dd_two_sum(a, -b);
-	r.hi = frexp(d.hi, &e);
-	r.lo = ftest_ldexp_safe(d.lo, -(int64) e);
-	*exp_out = (int32) e;
-	return r;
+		carry += (uint64) s2[word_idx + j] + addend;
+		s2[word_idx + j] = (uint32) carry;
+		carry >>= 32;
+	}
 }
 
 static void
 ftest_moments_add(FTestMoments * m, double x)
 {
-	FTestDD		mant;
-	int32		e;
-	FTestDD		xs;
-	FTestDD		delta;
-	FTestDD		delta2;
+	int			e;
+	double		f;
+	uint64		mant;
+	int			exp_lsb;
+	bool		neg;
 
 	if (isnan(x))
 	{
@@ -351,57 +415,17 @@ ftest_moments_add(FTestMoments * m, double x)
 		return;
 	}
 
-	if (m->n == 0)
-	{
-		m->scale_exp = 0;
-		m->mean = ftest_dd_zero();
-		m->m2 = ftest_dd_zero();
-		m->n = 1;
-		m->all_equal = true;
-		m->first_val = x;
-		return;
-	}
-
-	if (m->all_equal)
-	{
-		if (x == m->first_val)
-		{
-			m->n++;
-			return;
-		}
-		m->all_equal = false;
-	}
-
-	if (x == m->first_val)
-	{
-		xs = ftest_dd_zero();
-	}
-	else
-	{
-		mant = ftest_scaled_diff(x, m->first_val, &e);
-		if (m->mean.hi == 0.0 && m->mean.lo == 0.0 &&
-			m->m2.hi == 0.0 && m->m2.lo == 0.0)
-		{
-			m->scale_exp = e;
-			xs = mant;
-		}
-		else if (e > m->scale_exp)
-		{
-			ftest_moments_rescale(m, e);
-			xs = mant;
-		}
-		else
-		{
-			xs = ftest_dd_ldexp_safe(mant, (int64) e - (int64) m->scale_exp);
-		}
-	}
-
 	m->n++;
-	delta = ftest_dd_sub(xs, m->mean);
-	m->mean = ftest_dd_add(m->mean,
-						   ftest_dd_div(delta, ftest_dd_from_uint64((uint64) m->n)));
-	delta2 = ftest_dd_sub(xs, m->mean);
-	m->m2 = ftest_dd_add(m->m2, ftest_dd_mul(delta, delta2));
+	if (x == 0.0)
+		return;
+
+	neg = (x < 0.0);
+	f = frexp(fabs(x), &e);
+	mant = (uint64) ldexp(f, 53);
+	exp_lsb = e - 53;
+
+	ftest_s1_add_shifted(m->s1, mant, exp_lsb + FTEST_S1_OFFSET_BITS, neg);
+	ftest_s2_add_shifted(m->s2, mant, 2 * exp_lsb + FTEST_S2_OFFSET_BITS);
 }
 
 static void
@@ -409,23 +433,8 @@ ftest_moments_combine(FTestMoments * dst, const FTestMoments * src)
 {
 	bool		has_nan = dst->has_nan || src->has_nan;
 	bool		has_inf = dst->has_inf || src->has_inf;
-	bool		dst_has_scale;
-	bool		src_has_scale;
-	bool		orig_has_scale;
-	bool		have_exp = false;
-	int32		new_exp = 0;
-	int32		o_exp;
-	FTestDD		o_mant;
-	FTestDD		o_scaled;
-	int64		d_src;
-	FTestDD		s_mean;
-	FTestDD		s_m2;
-	FTestDD		n_a;
-	FTestDD		n_b;
-	FTestDD		n_ab;
-	FTestDD		delta;
-	FTestDD		weight;
-	FTestDD		m2_cross;
+	uint64		carry;
+	int			i;
 
 	if (src->n == 0)
 	{
@@ -444,207 +453,337 @@ ftest_moments_combine(FTestMoments * dst, const FTestMoments * src)
 
 	dst->has_nan = has_nan;
 	dst->has_inf = has_inf;
-
-	if (dst->all_equal && src->all_equal && dst->first_val == src->first_val)
-	{
-		dst->n += src->n;
-		return;
-	}
-
-	dst->all_equal = false;
-
-	o_mant = ftest_scaled_diff(src->first_val, dst->first_val, &o_exp);
-	dst_has_scale = (dst->mean.hi != 0.0 || dst->mean.lo != 0.0 ||
-					 dst->m2.hi != 0.0 || dst->m2.lo != 0.0);
-	src_has_scale = (src->mean.hi != 0.0 || src->mean.lo != 0.0 ||
-					 src->m2.hi != 0.0 || src->m2.lo != 0.0);
-	orig_has_scale = (o_mant.hi != 0.0 || o_mant.lo != 0.0);
-
-	if (dst_has_scale)
-	{
-		new_exp = dst->scale_exp;
-		have_exp = true;
-	}
-	if (src_has_scale && (!have_exp || src->scale_exp > new_exp))
-	{
-		new_exp = src->scale_exp;
-		have_exp = true;
-	}
-	if (orig_has_scale && (!have_exp || o_exp > new_exp))
-	{
-		new_exp = o_exp;
-		have_exp = true;
-	}
-
-	ftest_moments_rescale(dst, new_exp);
-
-	if (src_has_scale)
-	{
-		d_src = (int64) new_exp - (int64) src->scale_exp;
-		s_mean = ftest_dd_ldexp_safe(src->mean, -d_src);
-		if (d_src > 1050)
-			s_m2 = ftest_dd_zero();
-		else if (d_src < -1050)
-		{
-			s_m2.hi = (src->m2.hi > 0.0) ? INFINITY : 0.0;
-			s_m2.lo = 0.0;
-		}
-		else
-			s_m2 = ftest_dd_ldexp_safe(src->m2, -2 * d_src);
-	}
-	else
-	{
-		s_mean = ftest_dd_zero();
-		s_m2 = ftest_dd_zero();
-	}
-
-	o_scaled = orig_has_scale
-		? ftest_dd_ldexp_safe(o_mant, (int64) o_exp - (int64) new_exp)
-		: ftest_dd_zero();
-
-	n_a = ftest_dd_from_uint64((uint64) dst->n);
-	n_b = ftest_dd_from_uint64((uint64) src->n);
-	n_ab = ftest_dd_add(n_a, n_b);
-
-	if (fabs(dst->mean.hi) >= fabs(s_mean.hi))
-		delta = ftest_dd_add(ftest_dd_sub(o_scaled, dst->mean), s_mean);
-	else
-		delta = ftest_dd_sub(ftest_dd_add(o_scaled, s_mean), dst->mean);
-
-	weight = ftest_dd_div(n_b, n_ab);
-	dst->mean = ftest_dd_add(dst->mean, ftest_dd_mul(delta, weight));
-	m2_cross = ftest_dd_mul(ftest_dd_mul(delta, delta),
-							ftest_dd_div(ftest_dd_mul(n_a, n_b), n_ab));
-	dst->m2 = ftest_dd_add(dst->m2, ftest_dd_add(s_m2, m2_cross));
 	dst->n += src->n;
 
-	if (fabs(dst->mean.hi) >= 1.0)
+	carry = 0;
+	for (i = 0; i < FTEST_S1_LIMBS; i++)
 	{
-		int			me;
-
-		(void) frexp(dst->mean.hi, &me);
-		if (me > 0)
-			ftest_moments_rescale(dst, dst->scale_exp + (int32) me);
+		carry += (uint64) dst->s1[i] + (uint64) src->s1[i];
+		dst->s1[i] = (uint32) carry;
+		carry >>= 32;
 	}
+
+	carry = 0;
+	for (i = 0; i < FTEST_S2_LIMBS; i++)
+	{
+		carry += (uint64) dst->s2[i] + (uint64) src->s2[i];
+		dst->s2[i] = (uint32) carry;
+		carry >>= 32;
+	}
+}
+
+static void
+ftest_send_limbs(StringInfo buf, const uint32 *limbs, int nlimbs, uint32 fill)
+{
+	int			hi = nlimbs - 1;
+	int			lo = 0;
+	int			len;
+	int			i;
+
+	while (hi >= 0 && limbs[hi] == fill)
+		hi--;
+
+	if (hi < 0)
+	{
+		lo = 0;
+		len = 0;
+	}
+	else
+	{
+		while (lo <= hi && limbs[lo] == 0U)
+			lo++;
+		len = (lo <= hi) ? (hi - lo + 1) : 0;
+	}
+
+	pq_sendint16(buf, (uint16) lo);
+	pq_sendint16(buf, (uint16) len);
+	for (i = 0; i < len; i++)
+		pq_sendint32(buf, limbs[lo + i]);
+}
+
+static void
+ftest_recv_limbs(StringInfo buf, uint32 *limbs, int nlimbs, uint32 fill)
+{
+	int			lo = (int) (uint16) pq_getmsgint(buf, 2);
+	int			len = (int) (uint16) pq_getmsgint(buf, 2);
+	int			i;
+
+	if (lo < 0 || len < 0 || lo > nlimbs || len > nlimbs - lo)
+		elog(ERROR, "corrupt serialized accumulator span (%d, %d) in STATS_F_TEST",
+			 lo, len);
+
+	for (i = 0; i < lo; i++)
+		limbs[i] = 0U;
+	for (i = 0; i < len; i++)
+		limbs[lo + i] = (uint32) pq_getmsgint(buf, 4);
+	for (i = lo + len; i < nlimbs; i++)
+		limbs[i] = fill;
 }
 
 static void
 ftest_moments_send(StringInfo buf, const FTestMoments * m)
 {
 	uint8		flags = 0;
+	bool		s1_neg = (m->s1[FTEST_S1_LIMBS - 1] & 0x80000000U) != 0;
 
 	pq_sendint64(buf, m->n);
-	pq_sendfloat8(buf, m->mean.hi);
-	pq_sendfloat8(buf, m->mean.lo);
-	pq_sendfloat8(buf, m->m2.hi);
-	pq_sendfloat8(buf, m->m2.lo);
-	pq_sendint32(buf, (uint32) m->scale_exp);
-	if (m->all_equal)
-		flags |= 1;
 	if (m->has_nan)
-		flags |= 2;
+		flags |= 1;
 	if (m->has_inf)
+		flags |= 2;
+	if (s1_neg)
 		flags |= 4;
 	pq_sendbyte(buf, flags);
-	pq_sendfloat8(buf, m->first_val);
+
+	ftest_send_limbs(buf, m->s1, FTEST_S1_LIMBS, s1_neg ? 0xFFFFFFFFU : 0U);
+	ftest_send_limbs(buf, m->s2, FTEST_S2_LIMBS, 0U);
 }
 
 static void
 ftest_moments_recv(StringInfo buf, FTestMoments * m)
 {
 	uint8		flags;
+	bool		s1_neg;
 
 	m->n = pq_getmsgint64(buf);
-	m->mean.hi = pq_getmsgfloat8(buf);
-	m->mean.lo = pq_getmsgfloat8(buf);
-	m->m2.hi = pq_getmsgfloat8(buf);
-	m->m2.lo = pq_getmsgfloat8(buf);
-	m->scale_exp = (int32) pq_getmsgint(buf, 4);
 	flags = (uint8) pq_getmsgbyte(buf);
-	m->all_equal = (flags & 1) != 0;
-	m->has_nan = (flags & 2) != 0;
-	m->has_inf = (flags & 4) != 0;
-	m->first_val = pq_getmsgfloat8(buf);
+	m->has_nan = (flags & 1) != 0;
+	m->has_inf = (flags & 2) != 0;
+	s1_neg = (flags & 4) != 0;
+
+	ftest_recv_limbs(buf, m->s1, FTEST_S1_LIMBS, s1_neg ? 0xFFFFFFFFU : 0U);
+	ftest_recv_limbs(buf, m->s2, FTEST_S2_LIMBS, 0U);
 }
 
-/*
- * Exact normalized 106-bit sample variance
- *   s^2 = (m2 / (n - 1)) * 2^(2 * scale_exp).
- */
-static FTestVariance
-ftest_compute_variance(const FTestMoments * m)
+static void
+ftest_mul_limbs(uint32 *dst, int dst_len,
+				const uint32 *a, int a_len,
+				const uint32 *b, int b_len)
 {
-	FTestVariance v;
-	FTestDD		raw;
-	int			e;
+	int			i;
+	int			j;
 
-	if (m->all_equal || m->m2.hi <= 0.0 || m->n < 2)
+	memset(dst, 0, sizeof(uint32) * (Size) dst_len);
+
+	for (i = 0; i < a_len; i++)
 	{
-		v.is_zero = true;
-		v.mant = ftest_dd_zero();
-		v.exp2 = 0;
-		return v;
-	}
+		uint64		ai = (uint64) a[i];
+		uint64		carry = 0;
 
-	raw = ftest_dd_div(m->m2, ftest_dd_from_uint64((uint64) (m->n - 1)));
-	if (raw.hi <= 0.0)
-	{
-		v.is_zero = true;
-		v.mant = ftest_dd_zero();
-		v.exp2 = 0;
-		return v;
-	}
+		if (ai == 0)
+			continue;
 
-	v.is_zero = false;
-	v.mant.hi = frexp(raw.hi, &e);
-	v.mant.lo = ftest_ldexp_safe(raw.lo, -(int64) e);
-	v.exp2 = (int64) 2 * (int64) m->scale_exp + (int64) e;
-	return v;
+		for (j = 0; j < b_len; j++)
+		{
+			uint64		prod = ai * (uint64) b[j] + (uint64) dst[i + j] + carry;
+
+			dst[i + j] = (uint32) prod;
+			carry = prod >> 32;
+		}
+
+		for (j = i + b_len; carry != 0 && j < dst_len; j++)
+		{
+			uint64		sum = (uint64) dst[j] + carry;
+
+			dst[j] = (uint32) sum;
+			carry = sum >> 32;
+		}
+	}
 }
 
 /*
- * Compare two normalized non-negative 106-bit variances: returns >0 if a > b,
- * <0 if a < b, 0 if tied.
- *
- * Aligns across adjacent power-of-2 boundaries (|exp2_a - exp2_b| <= 1) and
- * treats relative differences <= 1e-24 (~2^-80) as exact ties.  Because
- * double-double moment accumulation noise is O(2^-105) (~1e-32) while even a
- * 1-ULP difference between float8 sample variances is >= 2^-53 (~1.1e-16),
- * this resolves exact rational ties consistently across sequential and
- * arbitrary partial-state plans without conflating distinct float8 variances.
+ * Compute exact M2_scaled = 2^2304 * n * sum((x_i - mean)^2) = n * S2 - |S1|^2
+ * and derive the normalized 106-bit sample variance summary:
+ *   s^2 = M2_scaled / (2^2304 * n * (n - 1)).
+ */
+static void
+ftest_compute_exact_variance(const FTestMoments * m, FTestExactVar * out)
+{
+	uint32		abs_s1[FTEST_S1_LIMBS];
+	uint32		s1_sq[FTEST_M2_LIMBS];
+	uint32		n_s2[FTEST_M2_LIMBS];
+	uint32		n_limbs[2];
+	bool		s1_neg;
+	int			s1_lo;
+	int			s1_hi;
+	int			s2_hi;
+	int			top;
+	uint64		borrow;
+	int			i;
+
+	memset(out, 0, sizeof(FTestExactVar));
+	out->n = (uint64) m->n;
+
+	if (m->n < 2)
+	{
+		out->var.is_zero = true;
+		return;
+	}
+
+	s1_neg = (m->s1[FTEST_S1_LIMBS - 1] & 0x80000000U) != 0;
+	if (s1_neg)
+	{
+		uint64		carry = 1;
+
+		for (i = 0; i < FTEST_S1_LIMBS; i++)
+		{
+			carry += (uint64) (~m->s1[i]);
+			abs_s1[i] = (uint32) carry;
+			carry >>= 32;
+		}
+	}
+	else
+		memcpy(abs_s1, m->s1, sizeof(abs_s1));
+
+	s1_hi = FTEST_S1_LIMBS - 1;
+	while (s1_hi >= 0 && abs_s1[s1_hi] == 0U)
+		s1_hi--;
+	s1_lo = 0;
+	while (s1_lo <= s1_hi && abs_s1[s1_lo] == 0U)
+		s1_lo++;
+
+	memset(s1_sq, 0, sizeof(s1_sq));
+	if (s1_lo <= s1_hi)
+		ftest_mul_limbs(s1_sq + 2 * s1_lo, FTEST_M2_LIMBS - 2 * s1_lo,
+						abs_s1 + s1_lo, s1_hi - s1_lo + 1,
+						abs_s1 + s1_lo, s1_hi - s1_lo + 1);
+
+	s2_hi = FTEST_S2_LIMBS - 1;
+	while (s2_hi >= 0 && m->s2[s2_hi] == 0U)
+		s2_hi--;
+
+	n_limbs[0] = (uint32) out->n;
+	n_limbs[1] = (uint32) (out->n >> 32);
+	memset(n_s2, 0, sizeof(n_s2));
+	if (s2_hi >= 0)
+		ftest_mul_limbs(n_s2, FTEST_M2_LIMBS,
+						m->s2, s2_hi + 1,
+						n_limbs, (n_limbs[1] != 0U) ? 2 : 1);
+
+	borrow = 0;
+	for (i = 0; i < FTEST_M2_LIMBS; i++)
+	{
+		uint64		a_i = (uint64) n_s2[i];
+		uint64		b_i = (uint64) s1_sq[i];
+		uint64		diff = a_i - b_i - borrow;
+
+		out->m2[i] = (uint32) diff;
+		borrow = (a_i < b_i + borrow) ? 1 : 0;
+	}
+	Assert(borrow == 0);
+
+	top = FTEST_M2_LIMBS - 1;
+	while (top >= 0 && out->m2[top] == 0U)
+		top--;
+
+	if (top < 0)
+	{
+		out->var.is_zero = true;
+		out->m2_len = 0;
+		return;
+	}
+
+	out->m2_len = top + 1;
+
+	/*
+	 * Convert the leading >=128 bits of exact M2_scaled into a normalized
+	 * 106-bit double-double mantissa, then divide by exact n * (n - 1).
+	 */
+	{
+		FTestDD		acc = ftest_dd_zero();
+		FTestDD		raw;
+		int			k;
+		int			e1;
+		int			e2;
+
+		for (k = 0; k < 5 && top - k >= 0; k++)
+		{
+			FTestDD		term;
+
+			term.hi = ldexp((double) out->m2[top - k], -32 * k);
+			term.lo = 0.0;
+			acc = ftest_dd_add(acc, term);
+		}
+
+		acc.hi = frexp(acc.hi, &e1);
+		acc.lo = ftest_ldexp_safe(acc.lo, -(int64) e1);
+
+		raw = ftest_dd_div(acc, ftest_dd_from_uint64(out->n));
+		raw = ftest_dd_div(raw, ftest_dd_from_uint64(out->n - 1));
+
+		out->var.is_zero = false;
+		out->var.mant.hi = frexp(raw.hi, &e2);
+		out->var.mant.lo = ftest_ldexp_safe(raw.lo, -(int64) e2);
+		out->var.exp2 = (int64) top * 32 + (int64) e1 -
+			(int64) FTEST_S2_OFFSET_BITS + (int64) e2;
+	}
+}
+
+static void
+ftest_build_var_denom(uint64 n, uint32 denom[FTEST_DENOM_LIMBS])
+{
+	uint32		n_l[2];
+	uint32		nm1_l[2];
+	uint64		nm1 = n - 1;
+
+	n_l[0] = (uint32) n;
+	n_l[1] = (uint32) (n >> 32);
+	nm1_l[0] = (uint32) nm1;
+	nm1_l[1] = (uint32) (nm1 >> 32);
+
+	ftest_mul_limbs(denom, FTEST_DENOM_LIMBS,
+					n_l, (n_l[1] != 0U) ? 2 : 1,
+					nm1_l, (nm1_l[1] != 0U) ? 2 : 1);
+}
+
+/*
+ * Exact comparison of two sample variances without any floating-point
+ * tolerance band:
+ *   s_a^2 ? s_b^2  <=>  m2_a * (n_b * (n_b - 1)) ? m2_b * (n_a * (n_a - 1))
+ * Returns >0 if s_a^2 > s_b^2, <0 if s_a^2 < s_b^2, 0 iff mathematically
+ * equal as exact rationals over the observed IEEE-754 float8 inputs.
  */
 static int
-ftest_variance_cmp(const FTestVariance * a, const FTestVariance * b)
+ftest_exact_variance_cmp(const FTestExactVar * a, const FTestExactVar * b)
 {
-	int64		exp_diff;
-	int64		max_e;
-	FTestDD		ma;
-	FTestDD		mb;
-	FTestDD		diff;
-	double		scale;
+	uint32		denom_a[FTEST_DENOM_LIMBS];
+	uint32		denom_b[FTEST_DENOM_LIMBS];
+	uint32		lhs[FTEST_CMP_LIMBS];
+	uint32		rhs[FTEST_CMP_LIMBS];
+	int			da_len;
+	int			db_len;
+	int			i;
 
-	if (a->is_zero && b->is_zero)
+	if (a->var.is_zero && b->var.is_zero)
 		return 0;
-	if (a->is_zero)
+	if (a->var.is_zero)
 		return -1;
-	if (b->is_zero)
+	if (b->var.is_zero)
 		return 1;
 
-	exp_diff = a->exp2 - b->exp2;
-	if (exp_diff > 1)
-		return 1;
-	if (exp_diff < -1)
-		return -1;
+	ftest_build_var_denom(a->n, denom_a);
+	ftest_build_var_denom(b->n, denom_b);
 
-	max_e = Max(a->exp2, b->exp2);
-	ma = ftest_dd_ldexp_safe(a->mant, a->exp2 - max_e);
-	mb = ftest_dd_ldexp_safe(b->mant, b->exp2 - max_e);
-	diff = ftest_dd_sub(ma, mb);
-	scale = (ma.hi > mb.hi) ? ma.hi : mb.hi;
+	da_len = FTEST_DENOM_LIMBS;
+	while (da_len > 1 && denom_a[da_len - 1] == 0U)
+		da_len--;
+	db_len = FTEST_DENOM_LIMBS;
+	while (db_len > 1 && denom_b[db_len - 1] == 0U)
+		db_len--;
 
-	if (fabs(diff.hi) <= scale * 1.0e-24)
-		return 0;
-	return (diff.hi > 0.0) ? 1 : -1;
+	ftest_mul_limbs(lhs, FTEST_CMP_LIMBS,
+					a->m2, a->m2_len,
+					denom_b, db_len);
+	ftest_mul_limbs(rhs, FTEST_CMP_LIMBS,
+					b->m2, b->m2_len,
+					denom_a, da_len);
+
+	for (i = FTEST_CMP_LIMBS - 1; i >= 0; i--)
+	{
+		if (lhs[i] != rhs[i])
+			return (lhs[i] > rhs[i]) ? 1 : -1;
+	}
+	return 0;
 }
 
 /*
@@ -1433,8 +1572,8 @@ Datum
 ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 {
 	FTestState *state;
-	FTestVariance v0;
-	FTestVariance v1;
+	FTestExactVar ev0;
+	FTestExactVar ev1;
 	int			idx_num;
 	int			idx_den;
 	const		FTestMoments *m_num;
@@ -1479,8 +1618,8 @@ ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 	if (state->grp_m[0].n < 2 || state->grp_m[1].n < 2)
 		PG_RETURN_NULL();
 
-	v0 = ftest_compute_variance(&state->grp_m[0]);
-	v1 = ftest_compute_variance(&state->grp_m[1]);
+	ftest_compute_exact_variance(&state->grp_m[0], &ev0);
+	ftest_compute_exact_variance(&state->grp_m[1], &ev1);
 
 	if (state->has_high_arg)
 	{
@@ -1501,10 +1640,10 @@ ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 	{
 		/*
 		 * When expr3 is omitted, Oracle places the larger variance in the
-		 * numerator (F >= 1).  Break exact variance ties deterministically
-		 * using the higher sort-order group key.
+		 * numerator (F >= 1).  Break exact rational variance ties
+		 * deterministically using the higher sort-order group key.
 		 */
-		int			vcmp = ftest_variance_cmp(&v0, &v1);
+		int			vcmp = ftest_exact_variance_cmp(&ev0, &ev1);
 
 		if (vcmp > 0 ||
 			(vcmp == 0 &&
@@ -1522,8 +1661,8 @@ ora_stats_ftest_finalfn(PG_FUNCTION_ARGS)
 
 	m_num = &state->grp_m[idx_num];
 	m_den = &state->grp_m[idx_den];
-	v_num = (idx_num == 0) ? v0 : v1;
-	v_den = (idx_den == 0) ? v0 : v1;
+	v_num = (idx_num == 0) ? ev0.var : ev1.var;
+	v_den = (idx_den == 0) ? ev0.var : ev1.var;
 
 	df_num = (double) (m_num->n - 1);
 	df_den = (double) (m_den->n - 1);
