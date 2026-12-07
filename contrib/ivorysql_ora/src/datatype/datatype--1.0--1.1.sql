@@ -88,3 +88,24 @@ CREATE FUNCTION sys.length(pg_catalog.int8)
 RETURNS pg_catalog.int4
 AS 'SELECT sys.length($1::pg_catalog.text)'
 LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
+
+/* Preserve CHAR padding when converting to either VARCHAR2 length semantic. */
+CREATE OR REPLACE FUNCTION sys.orachar_oravarchar(sys.oracharchar)
+RETURNS sys.oravarcharchar
+AS 'MODULE_PATHNAME', 'orachar_oravarchar'
+LANGUAGE C STRICT IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.orachar_oravarcharbyte(sys.oracharchar)
+RETURNS sys.oravarcharbyte
+AS 'MODULE_PATHNAME', 'orachar_oravarchar'
+LANGUAGE C STRICT IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.orachar_oravarchar(sys.oracharbyte)
+RETURNS sys.oravarcharchar
+AS 'MODULE_PATHNAME', 'orachar_oravarchar'
+LANGUAGE C STRICT IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.orachar_oravarcharbyte(sys.oracharbyte)
+RETURNS sys.oravarcharbyte
+AS 'MODULE_PATHNAME', 'orachar_oravarchar'
+LANGUAGE C STRICT IMMUTABLE;
