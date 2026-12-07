@@ -305,7 +305,19 @@ jobs:
             // - a same-repository manual sidebar link is detected
             const rawBodyReferences = extractIssueReferencesFromBody(body);
             const issuesMentionedInBody = await filterOutPullRequestsFromBodyReferences(rawBodyReferences);
-            const manualLinkedIssues = await getSameRepoManuallyLinkedIssues(pr.node_id);
+            let manualLinkedIssues = [];
+            try {
+              manualLinkedIssues = await getSameRepoManuallyLinkedIssues(pr.node_id);
+            } catch (err) {
+              if (issuesMentionedInBody.length > 0) {
+                const msg = err instanceof Error ? err.message : String(err);
+                warnings.push(
+                  `Manual-link scan failed (${msg}); continuing because PR body already references a validated issue.`
+                );
+              } else {
+                throw err;
+              }
+            }
 
             const linkedIssues = uniqueById([
               ...issuesMentionedInBody,
