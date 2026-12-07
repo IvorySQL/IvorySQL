@@ -36,6 +36,10 @@ command_fails(
 
 command_fails([ 'initdb', '--username' => 'pg_test', $datadir ],
 	'role names cannot begin with "pg_"');
+command_fails_like(
+	[ 'initdb', '--username' => 'PG_TEST', $datadir ],
+	qr/role names cannot begin with "pg_"/,
+	'uppercase Oracle superuser folding cannot bypass reserved "pg_" prefix');
 
 mkdir $datadir;
 
