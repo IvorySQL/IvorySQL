@@ -157,7 +157,9 @@ IMMUTABLE;
  * Types with implicit casts to both VARCHAR2 types would make a one-argument
  * LTRIM/RTRIM call ambiguous once the oravarcharbyte versions exist.  Keep
  * them on the oravarcharchar versions they resolved to before, as
- * sys.length() does.
+ * sys.length() does.  The money, date/time and interval wrappers are
+ * STABLE because their text conversion depends on session settings
+ * (nls_date_format, lc_monetary, ...), like the casts they wrap.
  */
 CREATE FUNCTION sys.ltrim(sys.binary_double)
 RETURNS sys.oravarcharchar
@@ -175,25 +177,25 @@ CREATE FUNCTION sys.ltrim(sys.oradate)
 RETURNS sys.oravarcharchar
 AS 'select sys.ltrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.ltrim(sys.dsinterval)
 RETURNS sys.oravarcharchar
 AS 'select sys.ltrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.ltrim(sys.yminterval)
 RETURNS sys.oravarcharchar
 AS 'select sys.ltrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.ltrim(pg_catalog.money)
 RETURNS sys.oravarcharchar
 AS 'select sys.ltrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.ltrim(sys.number)
 RETURNS sys.oravarcharchar
@@ -253,19 +255,19 @@ CREATE FUNCTION sys.ltrim(sys.oratimestamp)
 RETURNS sys.oravarcharchar
 AS 'select sys.ltrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.ltrim(sys.oratimestampltz)
 RETURNS sys.oravarcharchar
 AS 'select sys.ltrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.ltrim(sys.oratimestamptz)
 RETURNS sys.oravarcharchar
 AS 'select sys.ltrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.rtrim(sys.binary_double)
 RETURNS sys.oravarcharchar
@@ -283,25 +285,25 @@ CREATE FUNCTION sys.rtrim(sys.oradate)
 RETURNS sys.oravarcharchar
 AS 'select sys.rtrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.rtrim(sys.dsinterval)
 RETURNS sys.oravarcharchar
 AS 'select sys.rtrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.rtrim(sys.yminterval)
 RETURNS sys.oravarcharchar
 AS 'select sys.rtrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.rtrim(pg_catalog.money)
 RETURNS sys.oravarcharchar
 AS 'select sys.rtrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.rtrim(sys.number)
 RETURNS sys.oravarcharchar
@@ -361,16 +363,16 @@ CREATE FUNCTION sys.rtrim(sys.oratimestamp)
 RETURNS sys.oravarcharchar
 AS 'select sys.rtrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.rtrim(sys.oratimestampltz)
 RETURNS sys.oravarcharchar
 AS 'select sys.rtrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
 
 CREATE FUNCTION sys.rtrim(sys.oratimestamptz)
 RETURNS sys.oravarcharchar
 AS 'select sys.rtrim($1::sys.oravarcharchar)'
 LANGUAGE SQL
-IMMUTABLE PARALLEL SAFE STRICT;
+STABLE PARALLEL SAFE STRICT;
