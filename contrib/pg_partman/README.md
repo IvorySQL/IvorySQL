@@ -76,7 +76,7 @@ With Perl and IPC::Run available, configure Meson with `-Dtap_tests=enabled`
 and run the test.
 
 ```powershell
-meson test -C build --suite pg_partman --print-errorlogs
+meson test -C build --suite setup --suite pg_partman --print-errorlogs
 ```
 
 The test exercises fresh installation, upgrade script discovery, row routing,
