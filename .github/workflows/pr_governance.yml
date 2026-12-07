@@ -101,8 +101,99 @@ jobs:
 
             async function getSameRepoManuallyLinkedIssues(prNodeId) {
               // Best-effort same-repository manual-link detection.
-              // Scans issue timeline ConnectedEvent entries and looks for this PR as the source.
+              // Scans issue timeline connect/disconnect events in chronological order.
               const found = new Map();
+
+              function applyTimelineEvents(nodes) {
+                for (const item of nodes || []) {
+                  const isPrToIssue =
+                    item?.source?.__typename === "PullRequest" &&
+                    item?.source?.id === prNodeId &&
+                    item?.subject?.__typename === "Issue";
+                  if (!isPrToIssue) continue;
+                  if (item?.__typename === "ConnectedEvent") {
+                    found.set(item.subject.id, {
+                      id: item.subject.id,
+                      number: item.subject.number,
+                      repository: { nameWithOwner: `${owner}/${repo}` },
+                    });
+                  } else if (item?.__typename === "DisconnectedEvent") {
+                    found.delete(item.subject.id);
+                  }
+                }
+              }
+
+              async function fetchRemainingTimelineItems(issueNumber, startCursor) {
+                const collected = [];
+                let tlCursor = startCursor;
+                let tlHasNextPage = Boolean(tlCursor);
+
+                while (tlHasNextPage) {
+                  const tlQuery = `
+                    query($owner: String!, $repo: String!, $issueNumber: Int!, $tlCursor: String) {
+                      repository(owner: $owner, name: $repo) {
+                        issue(number: $issueNumber) {
+                          timelineItems(first: 100, after: $tlCursor, itemTypes: [CONNECTED_EVENT, DISCONNECTED_EVENT]) {
+                            nodes {
+                              __typename
+                              ... on ConnectedEvent {
+                                source {
+                                  __typename
+                                  ... on PullRequest {
+                                    id
+                                    number
+                                  }
+                                }
+                                subject {
+                                  __typename
+                                  ... on Issue {
+                                    id
+                                    number
+                                  }
+                                }
+                              }
+                              ... on DisconnectedEvent {
+                                source {
+                                  __typename
+                                  ... on PullRequest {
+                                    id
+                                    number
+                                  }
+                                }
+                                subject {
+                                  __typename
+                                  ... on Issue {
+                                    id
+                                    number
+                                  }
+                                }
+                              }
+                            }
+                            pageInfo {
+                              hasNextPage
+                              endCursor
+                            }
+                          }
+                        }
+                      }
+                    }
+                  `;
+
+                  const tlRes = await github.graphql(tlQuery, {
+                    owner,
+                    repo,
+                    issueNumber,
+                    tlCursor,
+                  });
+                  const tlConn = tlRes.repository?.issue?.timelineItems;
+                  if (!tlConn) break;
+                  collected.push(...(tlConn.nodes || []));
+                  tlHasNextPage = Boolean(tlConn.pageInfo?.hasNextPage);
+                  tlCursor = tlConn.pageInfo?.endCursor || null;
+                }
+
+                return collected;
+              }
 
               let issuesCursor = null;
               let issuesHasNextPage = true;
@@ -157,6 +248,10 @@ jobs:
                                 }
                               }
                             }
+                            pageInfo {
+                              hasNextPage
+                              endCursor
+                            }
                           }
                         }
                         pageInfo {
@@ -178,22 +273,16 @@ jobs:
                 if (!issuesConn) break;
 
                 for (const issue of issuesConn.nodes || []) {
-                  for (const item of issue.timelineItems?.nodes || []) {
-                    const isPrToIssue =
-                      item?.source?.__typename === "PullRequest" &&
-                      item?.source?.id === prNodeId &&
-                      item?.subject?.__typename === "Issue";
-                    if (!isPrToIssue) continue;
-                    if (item?.__typename === "ConnectedEvent") {
-                      found.set(item.subject.id, {
-                        id: item.subject.id,
-                        number: item.subject.number,
-                        repository: { nameWithOwner: `${owner}/${repo}` },
-                      });
-                    } else if (item?.__typename === "DisconnectedEvent") {
-                      found.delete(item.subject.id);
-                    }
+                  const firstTimeline = issue.timelineItems;
+                  const allEvents = [...(firstTimeline?.nodes || [])];
+                  if (firstTimeline?.pageInfo?.hasNextPage) {
+                    const remaining = await fetchRemainingTimelineItems(
+                      issue.number,
+                      firstTimeline.pageInfo.endCursor
+                    );
+                    allEvents.push(...remaining);
                   }
+                  applyTimelineEvents(allEvents);
                 }
 
                 issuesHasNextPage = issuesConn.pageInfo?.hasNextPage || false;
@@ -293,3 +382,4 @@ jobs:
             summary.push("### Result");
             summary.push("- All required governance checks passed.");
             await core.summary.addRaw(summary.join("\n")).write();
+            
