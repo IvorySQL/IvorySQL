@@ -384,6 +384,3 @@ ORDER BY owner, object_id
 	$view$, varchar2_type);
 END
 $$ LANGUAGE plpgsql;
-
-GRANT SELECT ON sys.dba_procedures TO PUBLIC;
-GRANT SELECT ON sys.all_procedures TO PUBLIC;
