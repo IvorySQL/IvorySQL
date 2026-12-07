@@ -282,7 +282,7 @@ drop table test_ltrim_date;
 select p.oid::regprocedure, p.provolatile from pg_proc p
   where p.proname in ('ltrim', 'rtrim') and p.pronamespace = 'sys'::regnamespace
     and p.pronargs = 1 and p.provolatile <> 'i'
-  order by 1::text;
+  order by p.oid::regprocedure::text collate "C";
 drop table test_ltrim_byte;
 
 /*

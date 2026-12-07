@@ -470,23 +470,23 @@ drop table test_ltrim_date;
 select p.oid::regprocedure, p.provolatile from pg_proc p
   where p.proname in ('ltrim', 'rtrim') and p.pronamespace = 'sys'::regnamespace
     and p.pronargs = 1 and p.provolatile <> 'i'
-  order by 1::text;
+  order by p.oid::regprocedure::text collate "C";
                   oid                  | provolatile 
 ---------------------------------------+-------------
  ltrim(date)                           | s
  ltrim(interval day to second)         | s
  ltrim(interval year to month)         | s
  ltrim(money)                          | s
- ltrim(timestamp)                      | s
  ltrim(timestamp with local time zone) | s
  ltrim(timestamp with time zone)       | s
+ ltrim(timestamp)                      | s
  rtrim(date)                           | s
  rtrim(interval day to second)         | s
  rtrim(interval year to month)         | s
  rtrim(money)                          | s
- rtrim(timestamp)                      | s
  rtrim(timestamp with local time zone) | s
  rtrim(timestamp with time zone)       | s
+ rtrim(timestamp)                      | s
 (14 rows)
 
 drop table test_ltrim_byte;
