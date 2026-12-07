@@ -274,6 +274,15 @@ select pg_typeof(ltrim('  a')), pg_typeof(rtrim('a  '::text)), ltrim(null) is nu
 -- other argument types keep their previous resolution
 select ltrim(100::number), rtrim(12::int4), pg_typeof(ltrim(1.5::number)), pg_typeof(rtrim(to_date('2024-01-02', 'YYYY-MM-DD')));
 select ltrim(c), rtrim(c, 'a'), pg_typeof(ltrim(c)) from test_ltrim_byte;
+-- wrappers whose conversion depends on session settings are not IMMUTABLE,
+-- so they cannot be used in an index on a date column
+create table test_ltrim_date(d date);
+create index on test_ltrim_date (ltrim(d));
+drop table test_ltrim_date;
+select p.oid::regprocedure, p.provolatile from pg_proc p
+  where p.proname in ('ltrim', 'rtrim') and p.pronamespace = 'sys'::regnamespace
+    and p.pronargs = 1 and p.provolatile <> 'i'
+  order by 1::text;
 drop table test_ltrim_byte;
 
 /*
