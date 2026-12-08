@@ -349,6 +349,51 @@ SELECT NVL( );--报错
 ERROR:  syntax error at or near ")"
 LINE 1: SELECT NVL( );
                     ^
+--expr1为text类型的字符表达式时,expr2转换为expr1的类型
+SELECT NVL('sa' || 'les', -1);
+  nvl  
+-------
+ sales
+(1 row)
+
+SELECT NVL(upper(col1), 0) from test11;
+  nvl  
+-------
+ DJOES
+ 9898
+ 0
+ 22
+ 0
+(5 rows)
+
+SELECT NVL(substr(col1, 1, 2), 0) from test11;
+ nvl 
+-----
+ dj
+ 98
+ 0
+ 22
+ 0
+(5 rows)
+
+SELECT NVL((SELECT 'sales' FROM dual), -1) FROM dual;
+  nvl  
+-------
+ sales
+(1 row)
+
+SELECT NVL(CAST(NULL AS text), 2.5);
+ nvl 
+-----
+ 2.5
+(1 row)
+
+SELECT NVL(CAST(NULL AS text), 'abc');
+ nvl 
+-----
+ abc
+(1 row)
+
 --参数expr1为任意数据类型
 --数值类型
 --1.smallint:
