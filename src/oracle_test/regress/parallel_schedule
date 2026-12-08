@@ -19,9 +19,9 @@ test: test_setup
 test: oracle_builtin_oid
 
 # ----------
-# Oracle TO_CHAR(number) B (blank) element
+# Oracle Oracle TO_CHAR compatibility tests
 # ----------
-test: ora_to_char_blank
+test: ora_to_char_datetime ora_to_char_number ora_to_char_blank
 
 # ----------
 # The first group of parallel tests
