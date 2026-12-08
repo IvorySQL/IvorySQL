@@ -1503,6 +1503,31 @@ SELECT INSTR('Information for the information age requires information.', 'infor
  select asciistr('Αλφάβητο') from dual;
  select asciistr('Привет') from dual;
 
+ -- a value of a byte-length character type can end in the middle of a
+ -- multi-byte character: sys.oracharbyte(n) truncates at a byte boundary,
+ -- so asciistr() has to judge each sequence by the bytes that are actually
+ -- left in the datum
+ select asciistr(convert_from('\xC3A9'::bytea, 'UTF8')::sys.oracharbyte(2)) from dual;
+ select asciistr(convert_from('\xE4BDA0'::bytea, 'UTF8')::sys.oracharbyte(3)) from dual;
+ select asciistr(convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(4)) from dual;
+
+ -- two-byte sequence cut short by the end of the datum
+ select asciistr(convert_from('\xC3A9'::bytea, 'UTF8')::sys.oracharbyte(1)) from dual;
+
+ -- three-byte sequence cut short by the end of the datum
+ select asciistr(convert_from('\xE4BDA0'::bytea, 'UTF8')::sys.oracharbyte(1)) from dual;
+ select asciistr(convert_from('\xE4BDA0'::bytea, 'UTF8')::sys.oracharbyte(2)) from dual;
+
+ -- four-byte sequence cut short by the end of the datum
+ select asciistr(convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(1)) from dual;
+ select asciistr(convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(2)) from dual;
+ select asciistr(convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(3)) from dual;
+
+ -- the same after a complete character
+ select asciistr(convert_from('\x41C3A9'::bytea, 'UTF8')::sys.oracharbyte(2)) from dual;
+ select asciistr(convert_from('\x41E4BDA0'::bytea, 'UTF8')::sys.oracharbyte(3)) from dual;
+ select asciistr('A' || convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(3)) from dual;
+
 /*
  * compose & decompose
  */
