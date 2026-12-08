@@ -6319,6 +6319,53 @@ END victim_pkg;
 /
 
 RESET ROLE;
+
+--
+-- Functions of the same name whose arguments use package types
+--
+SELECT current_setting('search_path') AS saved_search_path \gset
+CREATE SCHEMA pkgarg_a;
+CREATE OR REPLACE PACKAGE pkgarg_a.p AS TYPE t IS RECORD (a int); END p;
+/
+CREATE OR REPLACE FUNCTION pkgarg_a.g(x pkgarg_a.p.t) RETURN int IS BEGIN RETURN x.a; END;
+/
+CREATE SCHEMA pkgarg_b;
+CREATE OR REPLACE PACKAGE pkgarg_b.p AS TYPE t IS RECORD (a int); END p;
+/
+CREATE OR REPLACE FUNCTION pkgarg_b.g(x pkgarg_b.p.t) RETURN int IS BEGIN RETURN x.a; END;
+/
+CREATE SCHEMA pkgarg_c;
+SET search_path = pkgarg_c, sys, pg_catalog, public;
+CREATE OR REPLACE PACKAGE pkgarg_c.p AS
+  TYPE t IS RECORD (a int);
+  FUNCTION mk(v int) RETURN t;
+END p;
+/
+CREATE OR REPLACE PACKAGE BODY pkgarg_c.p AS
+  FUNCTION mk(v int) RETURN t IS r t; BEGIN r.a := v; RETURN r; END;
+END p;
+/
+-- a third one, which takes its schema's position on the search_path
+CREATE OR REPLACE FUNCTION pkgarg_c.g(x pkgarg_c.p.t, y int DEFAULT 0) RETURN int IS
+BEGIN
+  RETURN x.a + y;
+END;
+/
+SELECT g(p.mk(5)) AS positional, g(y => 2, x => p.mk(7)) AS named;
+-- dropping a package leaves the functions using its type invalid, and they
+-- do not get in the way of looking up the others
+DROP PACKAGE pkgarg_a.p CASCADE;
+SET search_path = pkgarg_c, pkgarg_a, sys, pg_catalog, public;
+SELECT oid::regprocedure, prostatus FROM pg_proc
+  WHERE proname = 'g' AND pronamespace::regnamespace::text LIKE 'pkgarg%'
+  ORDER BY 1::text;
+SELECT g(p.mk(8)) AS after_drop;
+DROP SCHEMA pkgarg_a CASCADE;
+DROP PACKAGE pkgarg_b.p CASCADE;
+DROP PACKAGE pkgarg_c.p CASCADE;
+DROP SCHEMA pkgarg_b, pkgarg_c CASCADE;
+SELECT set_config('search_path', :'saved_search_path', false) IS NOT NULL AS restored;
+
 --clean data
 RESET ivorysql.allow_out_parameter_const;
 DROP FUNCTION test_event_trigger;

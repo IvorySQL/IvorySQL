@@ -1213,6 +1213,62 @@ TypeIsVisibleExt(Oid typid, bool *is_missing)
 
 
 /*
+ * resolve_stored_argtype
+ *		Resolve the type name an Oracle-mode routine stores for one argument
+ *		(pg_proc.protypenames), such as a package type or a %TYPE reference.
+ *
+ * An empty name means the argument has no stored name, and *argtype is left
+ * as it is.  So is a name that no longer resolves, as when the package that
+ * declared the type has been dropped and left the routine invalid; it is
+ * stored as schema.package.type, which a plain type lookup would read as a
+ * reference to another database.
+ */
+static void
+resolve_stored_argtype(const char *typname, Oid *argtype)
+{
+	TypeName   *tname;
+	PkgType    *pkgtype;
+
+	if (strcmp(typname, "") == 0)
+		return;
+
+	tname = (TypeName *) stringToNode(typname);
+
+	pkgtype = LookupPkgTypeByTypename(tname->names, false);
+	if (pkgtype != NULL)
+	{
+		*argtype = pkgtype->basetypid;
+		pfree(pkgtype);
+	}
+	else if (!tname->pct_type && !tname->row_type &&
+			 list_length(tname->names) == 3 &&
+			 strcmp(strVal(linitial(tname->names)),
+					get_database_name(MyDatabaseId)) != 0)
+	{
+		/* a package type whose package is gone; keep the stored OID */
+	}
+	else
+	{
+		Type		typtup;
+
+		typtup = LookupOraTypeName(NULL, tname, NULL, true);
+		if (typtup)
+		{
+			if (!((Form_pg_type) GETSTRUCT(typtup))->typisdefined)
+				ereport(NOTICE,
+						(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+						 errmsg("argument type %s is invalid",
+								TypeNameToString(tname))));
+
+			*argtype = typeTypeId(typtup);
+			ReleaseSysCache(typtup);
+		}
+	}
+
+	pfree(tname);
+}
+
+/*
  * FuncnameGetCandidates
  *		Given a possibly-qualified routine name, argument count, and arg names,
  *		retrieve a list of the possible matches.
@@ -1572,8 +1628,8 @@ FuncnameGetCandidates(List *names, int nargs, List *argnames,
 									TEXTOID, -1, false, 'i',
 									&elems, NULL, &nelems);
 				argtypenames = (char **) palloc(sizeof(char *) * nelems);
-				for (i = 0; i < nelems; i++)
-					argtypenames[i] = TextDatumGetCString(elems[i]);
+				for (int k = 0; k < nelems; k++)
+					argtypenames[k] = TextDatumGetCString(elems[k]);
 			}
 		}
 
@@ -1583,92 +1639,20 @@ FuncnameGetCandidates(List *names, int nargs, List *argnames,
 			for (int j = 0; j < pronargs; j++)
 			{
 				newResult->args[j] = proargtypes[argnumbers[j]];
-
-				if (argtypenames != NULL && strcmp(argtypenames[argnumbers[i]], "") != 0)
-				{
-					TypeName	*tname;
-					PkgType *pkgtype;
-
-					tname = (TypeName *) stringToNode(argtypenames[argnumbers[i]]);
-
-					pkgtype = LookupPkgTypeByTypename(tname->names, false);
-					if (pkgtype != NULL)
-					{
-						newResult->args[i] = pkgtype->basetypid;
-						pfree(pkgtype);
-					}
-					else
-					{
-						Type	typtup;
-
-						typtup = LookupOraTypeName(NULL, tname, NULL, false);
-
-						if (typtup)
-						{
-							if (!((Form_pg_type) GETSTRUCT(typtup))->typisdefined)
-								ereport(NOTICE,
-									(errcode(ERRCODE_WRONG_OBJECT_TYPE),
-									 errmsg("argument type %s is invalid",
-										TypeNameToString(tname))));
-
-							newResult->args[i] = typeTypeId(typtup);
-							ReleaseSysCache(typtup);
-						}
-					}
-
-					pfree(tname);
-				}
+				if (argtypenames != NULL)
+					resolve_stored_argtype(argtypenames[argnumbers[j]],
+										   &newResult->args[j]);
 			}
 		}
 		else
 		{
 			/* Simple positional case, just copy proargtypes as-is */
+			memcpy(newResult->args, proargtypes, pronargs * sizeof(Oid));
 			if (argtypenames != NULL)
 			{
-				int j;
-
-				for (j = 0; j < pronargs; j++)
-				{
-					newResult->args[j] = proargtypes[j];
-
-					if (strcmp(argtypenames[j], "") != 0)
-					{
-						TypeName	*tname;
-						PkgType *pkgtype;
-
-						tname = (TypeName *) stringToNode(argtypenames[j]);
-
-						pkgtype = LookupPkgTypeByTypename(tname->names, false);
-						if (pkgtype != NULL)
-						{
-							newResult->args[j] = pkgtype->basetypid;
-							pfree(pkgtype);
-						}
-						else
-						{
-							Type	typtup;
-
-							typtup = LookupOraTypeName(NULL, tname, NULL, true);
-
-							if (typtup)
-							{
-								if (!((Form_pg_type) GETSTRUCT(typtup))->typisdefined)
-									ereport(NOTICE,
-										(errcode(ERRCODE_WRONG_OBJECT_TYPE),
-										 errmsg("argument type %s is invalid",
-											TypeNameToString(tname))));
-
-								newResult->args[j] = typeTypeId(typtup);
-								ReleaseSysCache(typtup);
-							}
-						}
-
-						pfree(tname);
-					}
-				}
+				for (int j = 0; j < pronargs; j++)
+					resolve_stored_argtype(argtypenames[j], &newResult->args[j]);
 			}
-			else
-				memcpy(newResult->args, proargtypes, pronargs * sizeof(Oid));
 		}
 		if (argtypenames != NULL)
 			pfree(argtypenames);
