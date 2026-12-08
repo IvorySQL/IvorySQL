@@ -55,3 +55,72 @@ SELECT TO_CHAR(TIMESTAMP '2024-02-29 00:00:05', 'FMHH24:SSSSS') AS fm_carried,
  0:5        | 0:00005        | 00:00005
 (1 row)
 
+-- ----------
+-- TZR and TZD (Oracle time zone region and daylight-saving abbreviation)
+-- ----------
+SET timezone = 'UTC';
+-- TZR prints the UTC offset of the value; it does not keep a region name
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 +08:00', 'TZR') AS tzr_utc;
+ tzr_utc 
+---------
+ +00:00
+(1 row)
+
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 +08:00', 'YYYY-MM-DD HH24:MI TZR') AS tzr_full,
+       TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 +08:00', 'tzr') AS tzr_lower;
+        tzr_full         | tzr_lower 
+-------------------------+-----------
+ 2024-01-15 02:30 +00:00 | +00:00
+(1 row)
+
+SET timezone = 'Asia/Kolkata';
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 +00:00', 'TZR') AS tzr_half_hour;
+ tzr_half_hour 
+---------------
+ +05:30
+(1 row)
+
+SET timezone = 'America/St_Johns';
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 +00:00', 'TZR') AS tzr_negative;
+ tzr_negative 
+--------------
+ -03:30
+(1 row)
+
+SET timezone = 'America/New_York';
+-- TZD is the abbreviation; it was parsed as TZ followed by D (day of week)
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 America/New_York', 'TZD') AS tzd_winter,
+       TO_CHAR(TIMESTAMP '2024-07-15 10:30:00 America/New_York', 'TZD') AS tzd_summer;
+ tzd_winter | tzd_summer 
+------------+------------
+ EST        | EDT
+(1 row)
+
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 America/New_York', 'HH24:MI TZD D') AS tzd_then_d;
+ tzd_then_d  
+-------------
+ 10:30 EST 2
+(1 row)
+
+-- TZ, TZH and TZM are unchanged
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 America/New_York', 'TZ TZH:TZM') AS tz_unchanged;
+ tz_unchanged 
+--------------
+ EST -05:00
+(1 row)
+
+-- input formats do not support TZR or TZD
+SELECT TO_TIMESTAMP('2024-01-15 10:30 +00:00', 'YYYY-MM-DD HH24:MI TZR');
+ERROR:  formatting field "TZR" is only supported in to_char
+-- PostgreSQL mode keeps parsing TZD as TZ followed by D.  Use format
+-- strings not seen above, because parsed formats are cached by their text.
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR('2024-01-15 10:30:00-05'::timestamptz, 'HH24 TZD') AS pg_tzd,
+       TO_CHAR('2024-01-15 10:30:00-05'::timestamptz, 'HH24 TZR') AS pg_tzr;
+ pg_tzd  | pg_tzr  
+---------+---------
+ 10 EST2 | 10 ESTR
+(1 row)
+
+SET ivorysql.compatible_mode = oracle;
+RESET timezone;

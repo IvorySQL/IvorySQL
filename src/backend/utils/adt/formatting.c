@@ -670,8 +670,10 @@ typedef enum
 	DCH_SSSS,
 	DCH_SS,
 	DCH_SYYYY,
+	DCH_TZD,
 	DCH_TZH,
 	DCH_TZM,
+	DCH_TZR,
 	DCH_TZ,
 	DCH_US,
 	DCH_WW,
@@ -731,8 +733,10 @@ typedef enum
 	DCH_ssss,
 	DCH_ss,
 	DCH_syyyy,
+	DCH_tzd,
 	DCH_tzh,
 	DCH_tzm,
+	DCH_tzr,
 	DCH_tz,
 	DCH_us,
 	DCH_ww,
@@ -849,8 +853,10 @@ static const KeyWord DCH_keywords[] = {
 	{"SSSS", 4, DCH_SSSS, true, FROM_CHAR_DATE_NONE},
 	{"SS", 2, DCH_SS, true, FROM_CHAR_DATE_NONE},
 	{"SYYYY", 5, DCH_SYYYY, true, FROM_CHAR_DATE_GREGORIAN},
-	{"TZH", 3, DCH_TZH, false, FROM_CHAR_DATE_NONE},	/* T */
+	{"TZD", 3, DCH_TZD, false, FROM_CHAR_DATE_NONE},	/* T */
+	{"TZH", 3, DCH_TZH, false, FROM_CHAR_DATE_NONE},
 	{"TZM", 3, DCH_TZM, true, FROM_CHAR_DATE_NONE},
+	{"TZR", 3, DCH_TZR, false, FROM_CHAR_DATE_NONE},
 	{"TZ", 2, DCH_TZ, false, FROM_CHAR_DATE_NONE},
 	{"US", 2, DCH_US, true, FROM_CHAR_DATE_NONE},	/* U */
 	{"WW", 2, DCH_WW, true, FROM_CHAR_DATE_GREGORIAN},	/* W */
@@ -910,8 +916,10 @@ static const KeyWord DCH_keywords[] = {
 	{"ssss", 4, DCH_SSSS, true, FROM_CHAR_DATE_NONE},
 	{"ss", 2, DCH_SS, true, FROM_CHAR_DATE_NONE},
 	{"syyyy", 5, DCH_SYYYY, true, FROM_CHAR_DATE_GREGORIAN},
+	{"tzd", 3, DCH_TZD, false, FROM_CHAR_DATE_NONE},
 	{"tzh", 3, DCH_tzh, false, FROM_CHAR_DATE_NONE},
 	{"tzm", 3, DCH_tzm, true, FROM_CHAR_DATE_NONE},
+	{"tzr", 3, DCH_TZR, false, FROM_CHAR_DATE_NONE},
 	{"tz", 2, DCH_tz, false, FROM_CHAR_DATE_NONE},
 	{"us", 2, DCH_US, true, FROM_CHAR_DATE_NONE},	/* u */
 	{"ww", 2, DCH_WW, true, FROM_CHAR_DATE_GREGORIAN},	/* w */
@@ -989,10 +997,10 @@ static const int DCH_index[KeyWord_INDEX_SIZE] = {
 	-1, -1, -1, -1, -1, -1, -1, -1, -1, -1,
 	-1, -1, -1, -1, -1, DCH_A_D, DCH_B_C, DCH_CC, DCH_DAY, -1,
 	DCH_FF1, -1, DCH_HH24, DCH_IDDD, DCH_J, -1, -1, DCH_MI, -1, DCH_OF,
-	DCH_P_M, DCH_Q, DCH_RM, DCH_SSSSS, DCH_TZH, DCH_US, -1, DCH_WW, -1, DCH_Y_YYY,
+	DCH_P_M, DCH_Q, DCH_RM, DCH_SSSSS, DCH_TZD, DCH_US, -1, DCH_WW, -1, DCH_Y_YYY,
 	-1, -1, -1, -1, -1, -1, -1, DCH_a_d, DCH_b_c, DCH_cc,
 	DCH_day, -1, DCH_ff1, -1, DCH_hh24, DCH_iddd, DCH_j, -1, -1, DCH_mi,
-	-1, DCH_of, DCH_p_m, DCH_q, DCH_rm, DCH_sssss, DCH_tzh, DCH_us, -1, DCH_ww,
+	-1, DCH_of, DCH_p_m, DCH_q, DCH_rm, DCH_sssss, DCH_tzd, DCH_us, -1, DCH_ww,
 	-1, DCH_y_yyy, -1, -1, -1, -1
 
 	/*---- chars over 126 are skipped ----*/
@@ -1158,6 +1166,19 @@ index_seq_search(const char *str, const KeyWord *kw, const int *index)
 
 		do
 		{
+			/*
+			 * TZD and TZR are Oracle datetime format elements.  Outside Oracle
+			 * mode keep PostgreSQL's parsing (TZ followed by D or R).
+			 */
+			if (kw == DCH_keywords && ORA_PARSER != compatible_db &&
+				(k->id == DCH_TZD || k->id == DCH_TZR))
+			{
+				k++;
+				if (!k->name)
+					break;
+				continue;
+			}
+
 			if (strncmp(str, k->name, k->len) == 0)
 			{
 				if(temk == NULL || temk->len <= k->len)
@@ -2762,6 +2783,29 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 					s += strlen(s);
 				}
 				break;
+			case DCH_TZD:
+				/* Oracle: abbreviated time zone name, e.g. EST or EDT */
+				INVALID_FOR_INTERVAL;
+				if (tmtcTzn(in))
+				{
+					strcpy(s, tmtcTzn(in));
+					s += strlen(s);
+				}
+				break;
+			case DCH_TZR:
+
+				/*
+				 * Oracle: time zone region.  The value does not keep a region
+				 * name, so print its UTC offset, as Oracle does for values that
+				 * carry only an offset.
+				 */
+				INVALID_FOR_INTERVAL;
+				sprintf(s, "%c%02d:%02d",
+						(tm->tm_gmtoff >= 0) ? '+' : '-',
+						abs((int) tm->tm_gmtoff) / SECS_PER_HOUR,
+						(abs((int) tm->tm_gmtoff) % SECS_PER_HOUR) / SECS_PER_MINUTE);
+				s += strlen(s);
+				break;
 			case DCH_TZH:
 			case DCH_tzh:
 				INVALID_FOR_INTERVAL;
@@ -3732,6 +3776,12 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					return;
 				SKIP_THth(s, n->suffix);
 				break;
+			case DCH_TZD:
+			case DCH_TZR:
+				ereturn(escontext,,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("formatting field \"%s\" is only supported in to_char",
+								n->key->name)));
 			case DCH_tz:
 			case DCH_TZ:
 				{
@@ -4381,6 +4431,8 @@ DCH_datetime_type(FormatNode *node)
 				break;
 			case DCH_tz:
 			case DCH_TZ:
+			case DCH_TZD:
+			case DCH_TZR:
 			case DCH_OF:
 			case DCH_TZH:
 			case DCH_TZM:
