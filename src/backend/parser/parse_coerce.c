@@ -39,6 +39,22 @@
 #include "utils/syscache.h"
 #include "utils/typcache.h"
 
+/*
+ * Oracle has a single numeric type, NUMBER, and converts a NUMBER (or
+ * BINARY_FLOAT/BINARY_DOUBLE) value implicitly when it is passed to a
+ * parameter that the function declares as an integer.  Here NUMBER -> integer
+ * is only an assignment cast, so a call such as CHR(n) or
+ * REGEXP_SUBSTR(s, p, pos) with a NUMBER argument finds no function.
+ *
+ * ParseFuncOrColumn() sets this flag, in Oracle mode only, while it retries
+ * a function lookup that found no candidate at all, and while it then builds
+ * the argument coercions for the function it found that way.  While it is
+ * set, find_coercion_pathway() treats the assignment cast from such a type to
+ * int2/int4/int8 as implicit.  Nothing else changes, so calls that resolve
+ * today keep resolving to the same function.
+ */
+bool		ora_numeric_integer_arg_coercion = false;
+
 
 static Node *coerce_type_typmod(Node *node,
 								Oid targetTypeId, int32 targetTypMod,
@@ -3543,6 +3559,16 @@ find_coercion_pathway(Oid targetTypeId, Oid sourceTypeId,
 				break;
 		}
 
+		/* See ora_numeric_integer_arg_coercion above */
+		if (ora_numeric_integer_arg_coercion &&
+			ccontext == COERCION_IMPLICIT &&
+			castcontext == COERCION_ASSIGNMENT &&
+			(targetTypeId == INT2OID ||
+			 targetTypeId == INT4OID ||
+			 targetTypeId == INT8OID) &&
+			ora_is_noninteger_numeric_type(sourceTypeId))
+			castcontext = COERCION_IMPLICIT;
+
 		/* Rely on ordering of enum for correct behavior here */
 		if (ccontext >= castcontext)
 		{
@@ -3633,6 +3659,31 @@ find_coercion_pathway(Oid targetTypeId, Oid sourceTypeId,
 		result = COERCION_PATH_COERCEVIAIO;
 
 	return result;
+}
+
+
+/*
+ * ora_is_noninteger_numeric_type
+ *		Is this one of the non-integer numeric types (NUMBER, NUMERIC,
+ *		BINARY_FLOAT, BINARY_DOUBLE, float4, float8) that Oracle converts
+ *		implicitly to an integer parameter?  See
+ *		ora_numeric_integer_arg_coercion.
+ */
+bool
+ora_is_noninteger_numeric_type(Oid typid)
+{
+	switch (getBaseType(typid))
+	{
+		case NUMBEROID:
+		case NUMERICOID:
+		case BINARY_FLOATOID:
+		case BINARY_DOUBLEOID:
+		case FLOAT4OID:
+		case FLOAT8OID:
+			return true;
+		default:
+			return false;
+	}
 }
 
 

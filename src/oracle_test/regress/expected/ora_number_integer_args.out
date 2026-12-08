@@ -1,0 +1,211 @@
+--
+-- NUMBER (and other non-integer numeric) arguments for integer parameters
+-- of built-in functions.  Oracle has a single numeric type, NUMBER, and
+-- converts it implicitly when it is passed to a parameter that takes an
+-- integer, such as the argument of CHR, the position/occurrence of
+-- REGEXP_SUBSTR or the offset of LAG.
+--
+CREATE TABLE numint_t (id number, s varchar2(20), pos number(3), occ number,
+                       bd binary_double);
+INSERT INTO numint_t VALUES (1, 'abcabc', 1, 2, 2);
+INSERT INTO numint_t VALUES (2, 'xbxbxb', 2, 3, 1);
+INSERT INTO numint_t VALUES (3, 'bbb', 1, 1, 3);
+-- CHR
+SELECT chr(65::number), chr(66.0), chr(id + 64) FROM numint_t ORDER BY id;
+ chr | chr | chr 
+-----+-----+-----
+ A   | B   | A
+ A   | B   | B
+ A   | B   | C
+(3 rows)
+
+-- REGEXP_SUBSTR / REGEXP_INSTR / REGEXP_REPLACE position, occurrence,
+-- return option and subexpression
+SELECT id, regexp_substr(s, 'b', pos, occ) FROM numint_t ORDER BY id;
+ id | regexp_substr 
+----+---------------
+ 1  | b
+ 2  | b
+ 3  | b
+(3 rows)
+
+SELECT id, regexp_instr(s, 'b', pos, occ) FROM numint_t ORDER BY id;
+ id | regexp_instr 
+----+--------------
+ 1  | 5
+ 2  | 6
+ 3  | 1
+(3 rows)
+
+SELECT id, regexp_instr(s, 'b', pos, occ, 1::number) FROM numint_t ORDER BY id;
+ id | regexp_instr 
+----+--------------
+ 1  | 6
+ 2  | 7
+ 3  | 2
+(3 rows)
+
+SELECT id, regexp_replace(s, 'b', 'X', pos, occ) FROM numint_t ORDER BY id;
+ id | regexp_replace 
+----+----------------
+ 1  | abcaXc
+ 2  | xbxbxX
+ 3  | Xbb
+(3 rows)
+
+SELECT regexp_substr('abcabc', '(b)(c)', 1, 2.0, 'i', 2::number) FROM dual;
+ regexp_substr 
+---------------
+ c
+(1 row)
+
+SELECT regexp_substr('abcabc', 'b', bd) FROM numint_t WHERE id = 1;
+ regexp_substr 
+---------------
+ b
+(1 row)
+
+SELECT regexp_instr(to_char('abcabc'), 'c', 1::number) FROM dual;
+ regexp_instr 
+--------------
+ 3
+(1 row)
+
+-- LAG / LEAD / NTILE / NTH_VALUE
+SELECT id, lag(id, occ::number - 1) OVER (ORDER BY id),
+       lead(id, 1::number, 0) OVER (ORDER BY id),
+       ntile(2::number) OVER (ORDER BY id),
+       nth_value(id, 2.0) OVER (ORDER BY id)
+FROM numint_t ORDER BY id;
+ id | lag | lead | ntile | nth_value 
+----+-----+------+-------+-----------
+ 1  |     | 2    |     1 | 
+ 2  |     | 3    |     1 | 2
+ 3  | 3   | 0    |     2 | 2
+(3 rows)
+
+-- WIDTH_BUCKET bucket count
+SELECT width_bucket(5, 0, 10, 5::number) FROM dual;
+ width_bucket 
+--------------
+            3
+(1 row)
+
+SELECT id, width_bucket(id, 0, 4, occ) FROM numint_t ORDER BY id;
+ id | width_bucket 
+----+--------------
+ 1  |            1
+ 2  |            2
+ 3  |            1
+(3 rows)
+
+-- PL/iSQL NUMBER variables
+DECLARE
+  v_pos number := 2;
+  v_occ number := 2;
+  v_code number := 72;
+BEGIN
+  raise notice '%', regexp_substr('abcabcabc', 'b', v_pos, v_occ);
+  raise notice '%', regexp_instr('abcabcabc', 'b', v_pos, v_occ);
+  raise notice '%', chr(v_code) || chr(v_code + 33);
+END;
+/
+NOTICE:  b
+NOTICE:  5
+NOTICE:  Hi
+-- views keep working; the stored definition spells out the conversion
+CREATE VIEW numint_v AS
+  SELECT id, regexp_substr(s, 'b', pos, occ) AS m, chr(id + 64) AS c
+  FROM numint_t;
+SELECT * FROM numint_v ORDER BY id;
+ id | m | c 
+----+---+---
+ 1  | b | A
+ 2  | b | B
+ 3  | b | C
+(3 rows)
+
+SELECT pg_get_viewdef('numint_v'::regclass);
+                                                                   pg_get_viewdef                                                                    
+-----------------------------------------------------------------------------------------------------------------------------------------------------
+  SELECT id,                                                                                                                                        +
+     regexp_substr(s, 'b'::varchar2, (trunc((pos)::pg_catalog.numeric))::pg_catalog.int4, (trunc((occ)::pg_catalog.numeric))::pg_catalog.int4) AS m,+
+     chr((trunc(((id + (64)::number))::pg_catalog.numeric))::pg_catalog.int4) AS c                                                                  +
+    FROM numint_t;
+(1 row)
+
+-- a non-integer value is truncated, as Oracle does (ROUND(15.193, 2.7)
+-- gives 15.19), not rounded
+SELECT chr(65.6::number), chr(66.9), chr(67.5::binary_double) FROM dual;
+ chr | chr | chr 
+-----+-----+-----
+ A   | B   | C
+(1 row)
+
+SELECT regexp_substr('abcdef', '.', 2.6), regexp_instr('abcabc', 'b', 1, 2.9) FROM dual;
+ regexp_substr | regexp_instr 
+---------------+--------------
+ b             | 5
+(1 row)
+
+SELECT x, lag(x, 1.9) OVER (ORDER BY x)
+FROM (SELECT 1 x FROM dual UNION ALL SELECT 2 FROM dual) s ORDER BY x;
+ x | lag 
+---+-----
+ 1 |    
+ 2 |   1
+(2 rows)
+
+-- out of range for the integer parameter
+SELECT chr(1e20::number) FROM dual;
+ERROR:  integer out of range
+-- calls that already resolve keep resolving to the same function
+SELECT chr(65), regexp_substr('abcabc', 'b', 1, 2), regexp_instr('abcabc', 'b', 1, 2) FROM dual;
+ chr | regexp_substr | regexp_instr 
+-----+---------------+--------------
+ A   | b             | 5
+(1 row)
+
+SELECT lpad('a', 3::number, 'x'), substr('abcdef', 2::number, 3::number) FROM dual;
+ lpad | substr 
+------+--------
+ xxa  | bcd
+(1 row)
+
+-- still an error: no function takes these arguments at all
+SELECT chr(65::number, 66::number) FROM dual;
+ERROR:  function chr(number, number) does not exist
+LINE 1: SELECT chr(65::number, 66::number) FROM dual;
+               ^
+DETAIL:  No function of that name accepts the given number of arguments.
+SELECT regexp_substr('abc', 'b', 'x'::varchar2, 1::number) FROM dual;
+ERROR:  function regexp_substr(unknown, unknown, varchar2, number) does not exist
+LINE 1: SELECT regexp_substr('abc', 'b', 'x'::varchar2, 1::number) F...
+               ^
+DETAIL:  No function of that name accepts the given argument types.
+HINT:  You might need to add explicit type casts.
+-- only built-in functions get the conversion; user-defined ones keep the
+-- usual resolution rules
+CREATE FUNCTION numint_f(a integer) RETURN integer IS
+BEGIN
+  RETURN a + 1;
+END;
+/
+SELECT numint_f(1::number) FROM dual;
+ERROR:  function numint_f(number) does not exist
+LINE 1: SELECT numint_f(1::number) FROM dual;
+               ^
+DETAIL:  No function of that name accepts the given argument types.
+HINT:  You might need to add explicit type casts.
+DROP FUNCTION numint_f;
+-- PostgreSQL mode is unchanged
+SET ivorysql.compatible_mode TO pg;
+SELECT chr(65::numeric);
+ERROR:  function chr(numeric) does not exist
+LINE 1: SELECT chr(65::numeric);
+               ^
+DETAIL:  No function of that name accepts the given argument types.
+HINT:  You might need to add explicit type casts.
+RESET ivorysql.compatible_mode;
+DROP VIEW numint_v;
+DROP TABLE numint_t;
