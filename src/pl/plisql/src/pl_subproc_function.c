@@ -134,8 +134,8 @@ static void plsql_init_glovalvar_from_stack(PLiSQL_execstate * estate, int dno,
 static void plsql_assign_out_glovalvar_from_stack(PLiSQL_execstate * estate,
 												  int dno, int *start_level);
 static bool is_subprocfunc_argnum(PLiSQL_function * pfunc, int dno);
-static bool is_object_constructor_subproc(PLiSQL_function *pfunc,
-										  PLiSQL_nsitem *nse,
+static bool is_object_constructor_subproc(PLiSQL_function * pfunc,
+										  PLiSQL_nsitem * nse,
 										  const char *funcname);
 
 /*
@@ -299,7 +299,7 @@ plisql_build_variable_from_funcargs(PLiSQL_subproc_function * subprocfunc, bool 
 										forValidator,
 										plisql_error_funcname);
 
-	outvar = (PLiSQL_variable **) palloc(sizeof(PLiSQL_variable *) * (nargs + 1));
+	outvar = (PLiSQL_variable * *) palloc(sizeof(PLiSQL_variable *) * (nargs + 1));
 	i = 0;
 	noutargs = 0;
 	nargdefaults = 0;
@@ -347,15 +347,16 @@ plisql_build_variable_from_funcargs(PLiSQL_subproc_function * subprocfunc, bool 
 			argitemtype = PLISQL_NSTYPE_VAR;
 
 			/*
-			 * Use the info field to remember the variable' IN, OUT, IN OUT mode,
-			 * IN mode variable is not allowned to be assigned with value.
+			 * Use the info field to remember the variable' IN, OUT, IN OUT
+			 * mode, IN mode variable is not allowned to be assigned with
+			 * value.
 			 */
 			if (argmode == PROARGMODE_IN ||
 				argmode == PROARGMODE_OUT ||
 				argmode == PROARGMODE_INOUT)
-				((PLiSQL_var *)argvariable)->info = argmode;
+				((PLiSQL_var *) argvariable)->info = argmode;
 			else
-				((PLiSQL_var *)argvariable)->info = PROARGMODE_IN;
+				((PLiSQL_var *) argvariable)->info = PROARGMODE_IN;
 		}
 		else
 		{
@@ -363,15 +364,16 @@ plisql_build_variable_from_funcargs(PLiSQL_subproc_function * subprocfunc, bool 
 			argitemtype = PLISQL_NSTYPE_REC;
 
 			/*
-			 * Use the info field to remember the variable' IN, OUT, IN OUT mode,
-			 * IN mode variable is not allowned to be assigned with value.
+			 * Use the info field to remember the variable' IN, OUT, IN OUT
+			 * mode, IN mode variable is not allowned to be assigned with
+			 * value.
 			 */
 			if (argmode == PROARGMODE_IN ||
 				argmode == PROARGMODE_OUT ||
 				argmode == PROARGMODE_INOUT)
-				((PLiSQL_rec *)argvariable)->info = argmode;
+				((PLiSQL_rec *) argvariable)->info = argmode;
 			else
-				((PLiSQL_rec *)argvariable)->info = PROARGMODE_IN;
+				((PLiSQL_rec *) argvariable)->info = PROARGMODE_IN;
 
 			/*
 			 * A constructor's hidden SELF is an input in its callable
@@ -447,7 +449,7 @@ plisql_build_variable_from_funcargs(PLiSQL_subproc_function * subprocfunc, bool 
 	}
 
 	norigoutargs = noutargs;
-	/*Build a '_retval_' varaible for the function return value */
+	/* Build a '_retval_' varaible for the function return value */
 	if (noutargs > 0)
 	{
 		if (subprocfunc->rettype != NULL &&
@@ -456,7 +458,7 @@ plisql_build_variable_from_funcargs(PLiSQL_subproc_function * subprocfunc, bool 
 			char		buf[32];
 			PLiSQL_type *argdtype;
 			PLiSQL_nsitem_type argitemtype;
-			Oid 		argtypeid = subprocfunc->rettype->typoid;
+			Oid			argtypeid = subprocfunc->rettype->typoid;
 
 			/* Is the function's return type a PSEUDO type? */
 			if (IsPolymorphicType(argtypeid))
@@ -475,9 +477,9 @@ plisql_build_variable_from_funcargs(PLiSQL_subproc_function * subprocfunc, bool 
 					argtypeid = get_fn_expr_rettype(fcinfo->flinfo);
 					if (!OidIsValid(argtypeid))
 						ereport(ERROR,
-							(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-								errmsg("could not determine actual return type "
-									"for polymorphic function \"%s\"",
+								(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+								 errmsg("could not determine actual return type "
+										"for polymorphic function \"%s\"",
 										plisql_error_funcname)));
 				}
 			}
@@ -485,9 +487,9 @@ plisql_build_variable_from_funcargs(PLiSQL_subproc_function * subprocfunc, bool 
 			snprintf(buf, sizeof(buf), "$%d", i + 1);
 
 			argdtype = plisql_build_datatype(argtypeid,
-								-1,
-								function->fn_input_collation,
-								NULL);
+											 -1,
+											 function->fn_input_collation,
+											 NULL);
 			argvariable = plisql_build_variable("_RETVAL_", 0, argdtype, false);
 			function->fn_ret_vardno = argvariable->dno;
 
@@ -496,7 +498,10 @@ plisql_build_variable_from_funcargs(PLiSQL_subproc_function * subprocfunc, bool 
 			else
 				argitemtype = PLISQL_NSTYPE_REC;
 
-			/* the new builded variable for function return value is after all function OUT args */
+			/*
+			 * the new builded variable for function return value is after all
+			 * function OUT args
+			 */
 			outvar[noutargs] = argvariable;
 			noutargs++;
 
@@ -526,6 +531,7 @@ no_argument:
 	 * Note: using FEATURE_NOT_SUPPORTED reflects that resolution should
 	 * generally succeed; failure indicates missing context.
 	 */
+
 	/*
 	 * proceduew with out paramster, change its rettypeid to RECORDOID
 	 */
@@ -540,7 +546,7 @@ no_argument:
 	{
 		if (norigoutargs > 0)
 			elog(ERROR, "result type must not be PolymorphicType because "
-					"of OUT parameters");
+				 "of OUT parameters");
 
 		if (forValidator)
 		{
@@ -914,7 +920,7 @@ plisql_build_object_self_type(void)
 	Oid			typeOid;
 
 	packageTuple = SearchSysCache1(PKGOID,
-								ObjectIdGetDatum(plisql_curr_compile->fn_oid));
+								   ObjectIdGetDatum(plisql_curr_compile->fn_oid));
 	if (!HeapTupleIsValid(packageTuple))
 		ereport(ERROR,
 				(errcode(ERRCODE_SYNTAX_ERROR),
@@ -945,7 +951,7 @@ plisql_build_object_self_arg(int argmode)
 }
 
 void
-plisql_set_object_method_kind(PLiSQL_subproc_function *subprocfunc,
+plisql_set_object_method_kind(PLiSQL_subproc_function * subprocfunc,
 							  ObjectTypeMethodKind method_kind)
 {
 	if (subprocfunc->object_method_kind != OBJECT_METHOD_NONE &&
@@ -1373,9 +1379,9 @@ plisql_init_subprocfunc_globalvar(PLiSQL_execstate * estate, FunctionCallInfo fc
 			continue;
 
 		/*
-		 * Skip RECFIELD datums.  A RECFIELD carries no independent value;
-		 * it is purely field-reference metadata (recparentno + fieldname).
-		 * Such datums can appear in the outer-scope range as a compile-time
+		 * Skip RECFIELD datums.  A RECFIELD carries no independent value; it
+		 * is purely field-reference metadata (recparentno + fieldname). Such
+		 * datums can appear in the outer-scope range as a compile-time
 		 * side-effect: when scanning a DEFAULT expression that references a
 		 * record field (e.g. "var1 integer := new.id"), plisql_build_recfield
 		 * is called by the lexer before lastassignvardno is recorded, placing
@@ -1604,8 +1610,7 @@ plisql_get_subprocfunc_detail(ParseState *pstate,
 		{
 			/* Begin - ReqID:SRS-SQL-PACKAGE */
 			/*
-			 * procedure with out parameter, we replace rettype
-			 * use RECORDOID
+			 * procedure with out parameter, we replace rettype use RECORDOID
 			 */
 			if (subprocfunc->noutargs != 0)
 				*rettype = RECORDOID;
@@ -1654,10 +1659,10 @@ plisql_get_subprocfunc_detail(ParseState *pstate,
 
 			/*
 			 * After reordering fargs to declared order, we must also rebuild
-			 * true_typeids (which becomes declared_arg_types in the caller) to
-			 * match. The original best_candidate->args is in call order for
-			 * overload resolution, but make_fn_arguments needs declared order
-			 * to match the reordered fargs.
+			 * true_typeids (which becomes declared_arg_types in the caller)
+			 * to match. The original best_candidate->args is in call order
+			 * for overload resolution, but make_fn_arguments needs declared
+			 * order to match the reordered fargs.
 			 */
 			if (best_candidate->argnumbers != NULL)
 			{
@@ -1831,7 +1836,7 @@ plisql_build_subproc_function_internal(char *funcname, List *args,
 	PLiSQL_function *function;
 	bool		has_poly_argument = false;
 	MemoryContext func_cxt = plisql_curr_compile->fn_cxt;
-	int		noutargs = 0;
+	int			noutargs = 0;
 
 	funcs = (PLiSQL_subproc_function *) palloc0(sizeof(PLiSQL_subproc_function));
 	funcs->function = (PLiSQL_function *) palloc0(sizeof(PLiSQL_function));
@@ -2806,9 +2811,9 @@ build_subprocfunction_result_tupdesc_t(PLiSQL_subproc_function * subprocfunc)
 			outargtypes[i] = argitem->type->typoid;
 
 			/*
-			 * If the guc pararmeter out_parameter_column_position is set to be true,
-			 * make out parameter column name to be special,
-			 * so we can distinguish it from the return value.
+			 * If the guc pararmeter out_parameter_column_position is set to
+			 * be true, make out parameter column name to be special, so we
+			 * can distinguish it from the return value.
 			 */
 			if (out_parameter_column_position)
 				outargnames[i] = psprintf("_column_%d", i + 1);
@@ -3278,7 +3283,7 @@ is_subprocfunc_argnum(PLiSQL_function * pfunc, int dno)
  * the caller, so their stored subprogram signature cannot be matched directly.
  */
 static bool
-is_object_constructor_subproc(PLiSQL_function *pfunc, PLiSQL_nsitem *nse,
+is_object_constructor_subproc(PLiSQL_function * pfunc, PLiSQL_nsitem * nse,
 							  const char *funcname)
 {
 	ListCell   *lc;
@@ -3383,9 +3388,9 @@ plisql_subprocfunc_ref(ParseState *pstate, List *funcname,
 		/*
 		 * An unqualified constructor call made inside an object method first
 		 * finds the constructor in the PL/iSQL subprogram namespace.  Its
-		 * hidden SELF argument makes the direct lookup fail.  Let parse_func.c
-		 * continue with object-constructor lookup, which creates SELF and then
-		 * resolves the routine in the hidden object package.
+		 * hidden SELF argument makes the direct lookup fail.  Let
+		 * parse_func.c continue with object-constructor lookup, which creates
+		 * SELF and then resolves the routine in the hidden object package.
 		 */
 		if (detail == FUNCDETAIL_NOTFOUND && !proc_call && list_len == 1 &&
 			is_object_constructor_subproc(expr->func, nse, func_name))
