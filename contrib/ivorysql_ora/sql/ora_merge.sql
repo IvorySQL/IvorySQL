@@ -476,3 +476,56 @@ select * from wq_target_TIMU048170046;
 DROP function merge_when_and_write_TIMU048170046;
 DROP table wq_target_TIMU048170046;
 DROP table wq_source_TIMU048170046;
+
+--
+-- INSERT column list qualified with the target alias, or with the table
+-- name when there is no alias, as in Oracle's MERGE examples
+--
+CREATE TABLE mq_target (id int PRIMARY KEY, v varchar2(20), n number);
+CREATE TABLE mq_source (id int, v varchar2(20), n number);
+INSERT INTO mq_target VALUES (1, 'a', 10);
+INSERT INTO mq_source VALUES (1, 'aa', 11);
+INSERT INTO mq_source VALUES (2, 'b', 20);
+INSERT INTO mq_source VALUES (3, 'c', 30);
+
+BEGIN;
+MERGE INTO mq_target t
+USING mq_source s
+ON (t.id = s.id)
+WHEN MATCHED THEN UPDATE SET t.v = s.v
+WHEN NOT MATCHED THEN INSERT (t.id, t.v, t.n) VALUES (s.id, s.v, s.n)
+  WHERE s.id = 2;
+SELECT * FROM mq_target ORDER BY id;
+ROLLBACK;
+
+-- no alias: qualify with the table name
+BEGIN;
+MERGE INTO mq_target
+USING mq_source s
+ON (mq_target.id = s.id)
+WHEN NOT MATCHED THEN INSERT (mq_target.id, mq_target.v) VALUES (s.id, s.v);
+SELECT * FROM mq_target ORDER BY id;
+ROLLBACK;
+
+-- qualified and plain names mixed, in any order
+BEGIN;
+MERGE INTO mq_target t
+USING mq_source s
+ON (t.id = s.id)
+WHEN NOT MATCHED THEN INSERT (t.n, id, t.v) VALUES (s.n, s.id, s.v);
+SELECT * FROM mq_target ORDER BY id;
+ROLLBACK;
+
+-- still rejected: source qualifier, table name when an alias is given,
+-- duplicate column, unknown column
+MERGE INTO mq_target t USING mq_source s ON (t.id = s.id)
+WHEN NOT MATCHED THEN INSERT (s.id) VALUES (s.id);
+MERGE INTO mq_target t USING mq_source s ON (t.id = s.id)
+WHEN NOT MATCHED THEN INSERT (mq_target.id) VALUES (s.id);
+MERGE INTO mq_target t USING mq_source s ON (t.id = s.id)
+WHEN NOT MATCHED THEN INSERT (t.id, id) VALUES (s.id, s.id);
+MERGE INTO mq_target t USING mq_source s ON (t.id = s.id)
+WHEN NOT MATCHED THEN INSERT (t.nosuch) VALUES (s.id);
+
+DROP TABLE mq_target;
+DROP TABLE mq_source;
