@@ -494,6 +494,28 @@ select seq_session1.nextval from dual;
 select seq_session1.nextval from dual;
 DROP SEQUENCE seq_session1;
 
+-- sequence.NEXTVAL and sequence.CURRVAL as a column DEFAULT
+create sequence seq_default1;
+create table seq_default_t(id number default seq_default1.nextval, v varchar2(10));
+insert into seq_default_t(v) values ('a');
+insert into seq_default_t(v) values ('b');
+insert into seq_default_t(id, v) values (100, 'c');
+select id, v from seq_default_t order by v;
+create table seq_default_d(id number, mid number default seq_default1.currval);
+insert into seq_default_d(id) values (1);
+select id, mid from seq_default_d;
+alter table seq_default_d add (k number default seq_default1.nextval);
+alter table seq_default_d alter column id set default seq_default1.NEXTVAL;
+insert into seq_default_d(mid) values (0);
+select id, mid, k from seq_default_d order by k;
+-- still rejected: a real column reference, an unknown sequence
+create table seq_default_bad(a int, b int default a);
+create table seq_default_bad(a int default seq_default_t.id);
+create table seq_default_bad(a int default no_such_seq.nextval);
+drop table seq_default_t;
+drop table seq_default_d;
+drop sequence seq_default1;
+
 -- Reject duplicate and conflicting SESSION/GLOBAL options.
 CREATE SEQUENCE seq_dup_session SESSION SESSION;
 CREATE SEQUENCE seq_dup_global GLOBAL GLOBAL;

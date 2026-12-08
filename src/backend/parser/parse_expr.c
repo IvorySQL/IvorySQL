@@ -709,6 +709,20 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 			break;
 
 		case EXPR_KIND_COLUMN_DEFAULT:
+
+			/*
+			 * Oracle allows the sequence pseudocolumns sequence.NEXTVAL and
+			 * sequence.CURRVAL in a column DEFAULT.  They are not column
+			 * references; they are turned into nextval()/currval() calls
+			 * below.
+			 */
+			if (compatible_db == ORA_PARSER &&
+				list_length(cref->fields) >= 2 &&
+				list_length(cref->fields) <= 4 &&
+				IsA(llast(cref->fields), String) &&
+				(pg_strcasecmp(strVal(llast(cref->fields)), "nextval") == 0 ||
+				 pg_strcasecmp(strVal(llast(cref->fields)), "currval") == 0))
+				break;
 			err = _("cannot use column reference in DEFAULT expression");
 			break;
 		case EXPR_KIND_PARTITION_BOUND:
