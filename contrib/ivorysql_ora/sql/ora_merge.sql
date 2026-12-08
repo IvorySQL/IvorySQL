@@ -476,3 +476,55 @@ select * from wq_target_TIMU048170046;
 DROP function merge_when_and_write_TIMU048170046;
 DROP table wq_target_TIMU048170046;
 DROP table wq_source_TIMU048170046;
+
+--
+-- MERGE into an auto-updatable view whose column count differs from the
+-- source's column count
+--
+CREATE TABLE mv_base (id int PRIMARY KEY, v varchar2(20), n number);
+CREATE TABLE mv_src (id int, v varchar2(20), n number);
+INSERT INTO mv_base VALUES (1, 'a', 10);
+INSERT INTO mv_base VALUES (2, 'b', 20);
+INSERT INTO mv_src VALUES (1, 'aa', 11);
+INSERT INTO mv_src VALUES (3, 'c', 30);
+CREATE VIEW mv_view AS SELECT id, v FROM mv_base;
+CREATE VIEW mv_view2 AS SELECT n, id FROM mv_base;
+
+BEGIN;
+MERGE INTO mv_view t
+USING mv_src s
+ON (t.id = s.id)
+WHEN MATCHED THEN UPDATE SET v = s.v
+WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, s.v);
+SELECT * FROM mv_base ORDER BY id;
+ROLLBACK;
+
+BEGIN;
+MERGE INTO mv_view t
+USING mv_src s
+ON (t.id = s.id)
+WHEN MATCHED THEN UPDATE SET v = 'u' DELETE WHERE t.id = 1;
+SELECT * FROM mv_base ORDER BY id;
+ROLLBACK;
+
+BEGIN;
+MERGE INTO mv_view2 t
+USING mv_src s
+ON (t.id = s.id)
+WHEN NOT MATCHED THEN INSERT VALUES (s.n, s.id);
+SELECT * FROM mv_base ORDER BY id;
+ROLLBACK;
+
+-- source with fewer columns than the view
+BEGIN;
+MERGE INTO mv_view t
+USING (SELECT 5 AS id FROM dual) s
+ON (t.id = s.id)
+WHEN NOT MATCHED THEN INSERT (id, v) VALUES (s.id, 'one');
+SELECT * FROM mv_base ORDER BY id;
+ROLLBACK;
+
+DROP VIEW mv_view;
+DROP VIEW mv_view2;
+DROP TABLE mv_base;
+DROP TABLE mv_src;
