@@ -796,6 +796,45 @@ ivy_xml_delenode(xmlXPathObjectPtr xpathobj)
 	}
 }
 
+/*
+ * ivy_xml_parse_new_node
+ *		Parse the document whose root element is to be inserted.
+ *
+ *		XML_PARSE_NOENT substitutes entities while parsing.  The global
+ *		substitution default is only turned on by ivy_xml_parser_init(), which
+ *		insertchildxml reaches through ivy_xml_xpath() after this parse, so
+ *		without NOENT the result would depend on whether the backend had
+ *		already processed some other XML value.  Parsing inside the error
+ *		context also keeps external entities from being loaded.
+ *
+ *		Returns NULL for input that is not a well-formed document.  The caller
+ *		reports that, since it may own a workspace to release first.
+ */
+static xmlDocPtr
+ivy_xml_parse_new_node(xmlChar *nodestring, int len)
+{
+	PgXmlErrorContext *xmlerrcxt;
+	xmlDocPtr	doc = NULL;
+
+	xmlerrcxt = ivy_xml_parser_init(PG_XML_STRICTNESS_LEGACY);
+
+	PG_TRY();
+	{
+		doc = xmlReadMemory((const char *) nodestring, len, NULL, NULL,
+							XML_PARSE_NOENT);
+	}
+	PG_CATCH();
+	{
+		pg_xml_done(xmlerrcxt, true);
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
+
+	pg_xml_done(xmlerrcxt, doc == NULL);
+
+	return doc;
+}
+
 static void
 ivy_xml_addchildnode(xmlXPathObjectPtr xpathobj, xmlNodePtr cnode)
 {
@@ -823,10 +862,20 @@ ivy_xml_addchildnode(xmlXPathObjectPtr xpathobj, xmlNodePtr cnode)
                                 if (target == NULL)
                                         continue;
 
+				/*
+				 * cnode is the parsed document.  Attach its root element: a
+				 * comment, a processing instruction or the DTD may precede it as
+				 * the first child of the document.
+				 */
+				if (cnode->type == XML_DOCUMENT_NODE)
+				{
+					cnode = (xmlNodePtr) xmlDocGetRootElement((xmlDocPtr) cnode);
+					if (cnode == NULL)
+						continue;
+				}
+
 				cnode_copy = xmlCopyNode(cnode, 1);
-				xmlAddChild(target, cnode_copy->children);
-				cnode_copy->children = NULL;
-				xmlFreeNode(cnode_copy);
+				xmlAddChild(target, cnode_copy);
 			}
 		}
 	}
@@ -1442,7 +1491,7 @@ ivy_appendchildxml(PG_FUNCTION_ARGS)
 
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, NULL);
 
-	new_node = xmlParseDoc(nodestring);
+	new_node = ivy_xml_parse_new_node(nodestring, len);
 	if (new_node == NULL)
 	{
 		cleanup_ws(&ws);
@@ -1517,7 +1566,7 @@ ivy_appendchildxml2(PG_FUNCTION_ARGS)
 
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, cns);
 
-	new_node = xmlParseDoc(nodestring);
+	new_node = ivy_xml_parse_new_node(nodestring, len);
 	if (new_node == NULL)
 	{
 		cleanup_ws(&ws);
@@ -1807,6 +1856,7 @@ ivy_insertchildxml(PG_FUNCTION_ARGS)
 	int 		len;
 	xpath_ws	ws;
 	xmlDocPtr 	new_node = NULL;
+	xmlNodePtr	root = NULL;
 	xmlChar	   *nodestring = NULL;
 	xmlXPathObjectPtr res;
 
@@ -1840,7 +1890,7 @@ ivy_insertchildxml(PG_FUNCTION_ARGS)
 		ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
 				errmsg("invalid XPath expression")));
 
-	new_node = xmlParseDoc(nodestring);
+	new_node = ivy_xml_parse_new_node(nodestring, len);
 	if (new_node == NULL)
 	{
 		ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
@@ -1849,7 +1899,18 @@ ivy_insertchildxml(PG_FUNCTION_ARGS)
 	else
 	{
 		/* Begin - Bug#Z204 */
-		if (strcmp(cname, (char *)((xmlNodePtr)new_node->children->name)) != 0)
+		/*
+		 * Compare the child name with the root element of the document,
+		 * which is not necessarily its first child.
+		 */
+		root = xmlDocGetRootElement(new_node);
+		if (root == NULL || root->name == NULL)
+		{
+			xmlFreeDoc(new_node);
+			ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
+					errmsg("could not parse XML new node")));
+		}
+		if (strcmp(cname, (char *) root->name) != 0)
 		{
 			xmlFreeDoc(new_node);
 			ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
@@ -1891,6 +1952,7 @@ ivy_insertchildxml2(PG_FUNCTION_ARGS)
 	int 		len;
 	xpath_ws	ws;
 	xmlDocPtr 	new_node = NULL;
+	xmlNodePtr	root = NULL;
 	xmlChar	   *nodestring = NULL;
 	xmlXPathObjectPtr res;
 
@@ -1932,7 +1994,7 @@ ivy_insertchildxml2(PG_FUNCTION_ARGS)
 		cns = text_to_cstring(ns);
 	}
 
-	new_node = xmlParseDoc(nodestring);
+	new_node = ivy_xml_parse_new_node(nodestring, len);
 	if (new_node == NULL)
 	{
 		ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
@@ -1941,13 +2003,38 @@ ivy_insertchildxml2(PG_FUNCTION_ARGS)
 	else
 	{
 		/* Begin - Bug#Z204, Bug#Z215 */
+		/*
+		 * Compare the child name with the root element of the document,
+		 * which is not necessarily its first child.
+		 */
+		root = xmlDocGetRootElement(new_node);
+		if (root == NULL || root->name == NULL)
+		{
+			xmlFreeDoc(new_node);
+			ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
+					errmsg("could not parse XML new node")));
+		}
 		initStringInfo(&r);
 		appendStringInfoString(&r, "<");
 		appendStringInfoString(&r, cname);
 
 		if (strstr((char *)nodestring, r.data))
 		{
-			if (!strstr(cname, (char *)((xmlNodePtr)new_node->children->name)))
+			const xmlChar *prefix = root->ns ? root->ns->prefix : NULL;
+			int			match;
+
+			/* compare the qualified name (e.g. typ:IVY), not a substring */
+			if (prefix == NULL)
+				match = strcmp(cname, (char *) root->name) == 0;
+			else
+			{
+				size_t	plen = strlen((char *) prefix);
+
+				match = strncmp(cname, (char *) prefix, plen) == 0 &&
+					cname[plen] == ':' &&
+					strcmp(cname + plen + 1, (char *) root->name) == 0;
+			}
+			if (!match)
 			{
 				xmlFreeDoc(new_node);
 				ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),

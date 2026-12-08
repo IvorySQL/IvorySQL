@@ -130,6 +130,14 @@ SELECT appendchildxml(XMLType('<a><b>666</b></a>'), '/a/b', XMLtype('<name>1000<
 
 SELECT appendchildxml(XMLType('<ers:OPS xmlns:ers="http://www.test.com/schema/ers/v3"></ers:OPS>'), '/ers:OPS', XMLType('<ers:LOG xmlns:ers="http://www.test.com/schema/ers/v3" IVY="666"></ers:LOG>'),'xmlns:ers="http://www.test.com/schema/ers/v3"') from dual;
 
+-- the element to append is the root element of the new document, not its
+-- first child: a comment, a processing instruction or the DTD may precede it
+SELECT appendchildxml(XMLType('<a><b></b></a>'), '/a/b', XMLType('<!-- c --><name>1000</name>')) from dual;
+
+SELECT appendchildxml(XMLType('<a><b></b></a>'), '/a/b', XMLType('<?pi x?><name>1000</name>')) from dual;
+
+SELECT appendchildxml(XMLType('<a><b></b></a>'), '/a/b', XMLType('<!DOCTYPE name><name>1000</name>')) from dual;
+
 --
 -- updatexml
 --
@@ -215,6 +223,43 @@ SELECT insertchildxml(XMLType('<a><b>100</b><b>200</b></a>'), '/a/b[2]', 'c', XM
 SELECT insertchildxml(XMLType('<a><b>100</b><b>200</b></a>'), '/a/b[2]', '"c"', XMLType('<c>88</c>')) from dual;
 
 SELECT insertchildxml(data, 'soapenv:Envelope/soapenv:Body/web:BBB/typ:EEE','typ:IVY', XMLType('<typ:IVY xmlns:typ="http://www.def.com">Ivory</typ:IVY>'), 'xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:typ="http://www.def.com" xmlns:web="http://www.abc.com"') from xmlnstest where id = 1;
+
+-- the element to insert is the root element of the new document, not its
+-- first child: a comment, a processing instruction or the DTD may precede it
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c --><c>88</c>')) from dual;
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<?pi x?><c>88</c>')) from dual;
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!DOCTYPE c><c>88</c>')) from dual;
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c --><d>88</d>')) from dual;
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c --><c>88</c>'), '') from dual;
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c --><d>88</d>'), '') from dual;
+
+-- the root name must match exactly, not as a substring of the requested name
+SELECT insertchildxml(XMLType('<a/>'), '/a', 'cd', XMLType('<!-- prefix --><c><cd/></c>'), '') from dual;
+
+-- internal entities are substituted at parse time, so the copy carries their values
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!DOCTYPE c [<!ENTITY e "value">]><c>&e;</c>')) from dual;
+
+SELECT appendchildxml(XMLType('<a><b></b></a>'), '/a/b', XMLType('<!DOCTYPE name [<!ENTITY e "value">]><name>&e;</name>')) from dual;
+
+-- an entity in an attribute value is substituted as well
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!DOCTYPE c [<!ENTITY e "value">]><c attr="&e;">x</c>')) from dual;
+
+-- xpath '/' is rejected for append (pre-existing guard)
+SELECT appendchildxml(XMLType('<!-- c --><a><b></b></a>'), '/', XMLType('<x/>')) from dual;
+
+SELECT insertchildxml(data, 'soapenv:Envelope/soapenv:Body/web:BBB/typ:EEE','typ:IVY', XMLType('<!-- c --><typ:IVY xmlns:typ="http://www.def.com">Ivory</typ:IVY>'), 'xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:typ="http://www.def.com" xmlns:web="http://www.abc.com"') from xmlnstest where id = 1;
+
+-- a document without a root element is rejected by the XML parser
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<?xml version="1.0"?>')) from dual;
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c -->')) from dual;
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c -->'), '') from dual;
 
 --
 -- insertchildxmlbefore
