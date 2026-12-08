@@ -139,3 +139,32 @@ EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF)
   CREATE TABLE IF NOT EXISTS ctas_ine_tbl AS EXECUTE ctas_ine_query; -- ok
 DROP TABLE ctas_ine_tbl;
 reset ivorysql.enable_emptystring_to_null;
+
+--
+-- CREATE TABLE AS carries over explicitly created NOT NULL constraints of
+-- columns the subquery selects directly, but not those implied by a primary
+-- key or an identity column, nor those of expressions or of columns from
+-- the nullable side of an outer join.
+--
+CREATE TABLE ctas_nn_src (a number(5,2) NOT NULL, b varchar2(10) NOT NULL,
+  c int, d int PRIMARY KEY, e int GENERATED ALWAYS AS IDENTITY, f int NOT NULL);
+INSERT INTO ctas_nn_src (a, b, c, d, f) VALUES (1.5, 'x', NULL, 1, 10);
+CREATE TABLE ctas_nn1 AS SELECT * FROM ctas_nn_src;
+CREATE TABLE ctas_nn2 AS SELECT a + 0 AS a, b || 'y' AS b, f FROM ctas_nn_src;
+CREATE TABLE ctas_nn3 (p, q) AS SELECT a, c FROM ctas_nn_src;
+CREATE TABLE ctas_nn4 AS SELECT s.a, t.f FROM ctas_nn_src s
+  LEFT JOIN ctas_nn_src t ON s.d = t.d + 100;
+CREATE TABLE ctas_nn5 AS SELECT a FROM ctas_nn_src
+  UNION ALL SELECT a FROM ctas_nn_src;
+CREATE TABLE ctas_nn6 AS SELECT * FROM ctas_nn_src WITH NO DATA;
+SELECT attrelid::regclass AS tab, attname, attnotnull
+  FROM pg_attribute
+ WHERE attrelid IN ('ctas_nn1'::regclass, 'ctas_nn2'::regclass,
+                    'ctas_nn3'::regclass, 'ctas_nn4'::regclass,
+                    'ctas_nn5'::regclass, 'ctas_nn6'::regclass)
+   AND attnum > 0
+ ORDER BY attrelid::regclass::text, attnum;
+SELECT * FROM ctas_nn4;
+INSERT INTO ctas_nn1 (a, b, f) VALUES (NULL, 'z', 1); -- error
+INSERT INTO ctas_nn1 (a, b, d, f) VALUES (2, 'z', NULL, 1); -- ok
+DROP TABLE ctas_nn1, ctas_nn2, ctas_nn3, ctas_nn4, ctas_nn5, ctas_nn6, ctas_nn_src;

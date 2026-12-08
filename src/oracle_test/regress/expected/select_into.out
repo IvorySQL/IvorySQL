@@ -223,3 +223,62 @@ NOTICE:  relation "ctas_ine_tbl" already exists, skipping
 
 DROP TABLE ctas_ine_tbl;
 reset ivorysql.enable_emptystring_to_null;
+--
+-- CREATE TABLE AS carries over explicitly created NOT NULL constraints of
+-- columns the subquery selects directly, but not those implied by a primary
+-- key or an identity column, nor those of expressions or of columns from
+-- the nullable side of an outer join.
+--
+CREATE TABLE ctas_nn_src (a number(5,2) NOT NULL, b varchar2(10) NOT NULL,
+  c int, d int PRIMARY KEY, e int GENERATED ALWAYS AS IDENTITY, f int NOT NULL);
+INSERT INTO ctas_nn_src (a, b, c, d, f) VALUES (1.5, 'x', NULL, 1, 10);
+CREATE TABLE ctas_nn1 AS SELECT * FROM ctas_nn_src;
+CREATE TABLE ctas_nn2 AS SELECT a + 0 AS a, b || 'y' AS b, f FROM ctas_nn_src;
+CREATE TABLE ctas_nn3 (p, q) AS SELECT a, c FROM ctas_nn_src;
+CREATE TABLE ctas_nn4 AS SELECT s.a, t.f FROM ctas_nn_src s
+  LEFT JOIN ctas_nn_src t ON s.d = t.d + 100;
+CREATE TABLE ctas_nn5 AS SELECT a FROM ctas_nn_src
+  UNION ALL SELECT a FROM ctas_nn_src;
+CREATE TABLE ctas_nn6 AS SELECT * FROM ctas_nn_src WITH NO DATA;
+SELECT attrelid::regclass AS tab, attname, attnotnull
+  FROM pg_attribute
+ WHERE attrelid IN ('ctas_nn1'::regclass, 'ctas_nn2'::regclass,
+                    'ctas_nn3'::regclass, 'ctas_nn4'::regclass,
+                    'ctas_nn5'::regclass, 'ctas_nn6'::regclass)
+   AND attnum > 0
+ ORDER BY attrelid::regclass::text, attnum;
+   tab    | attname | attnotnull 
+----------+---------+------------
+ ctas_nn1 | a       | t
+ ctas_nn1 | b       | t
+ ctas_nn1 | c       | f
+ ctas_nn1 | d       | f
+ ctas_nn1 | e       | f
+ ctas_nn1 | f       | t
+ ctas_nn2 | a       | f
+ ctas_nn2 | b       | f
+ ctas_nn2 | f       | t
+ ctas_nn3 | p       | t
+ ctas_nn3 | q       | f
+ ctas_nn4 | a       | t
+ ctas_nn4 | f       | f
+ ctas_nn5 | a       | f
+ ctas_nn6 | a       | t
+ ctas_nn6 | b       | t
+ ctas_nn6 | c       | f
+ ctas_nn6 | d       | f
+ ctas_nn6 | e       | f
+ ctas_nn6 | f       | t
+(20 rows)
+
+SELECT * FROM ctas_nn4;
+  a  | f 
+-----+---
+ 1.5 |  
+(1 row)
+
+INSERT INTO ctas_nn1 (a, b, f) VALUES (NULL, 'z', 1); -- error
+ERROR:  null value in column "a" of relation "ctas_nn1" violates not-null constraint
+DETAIL:  Failing row contains (null, z, null, null, null, 1).
+INSERT INTO ctas_nn1 (a, b, d, f) VALUES (2, 'z', NULL, 1); -- ok
+DROP TABLE ctas_nn1, ctas_nn2, ctas_nn3, ctas_nn4, ctas_nn5, ctas_nn6, ctas_nn_src;
