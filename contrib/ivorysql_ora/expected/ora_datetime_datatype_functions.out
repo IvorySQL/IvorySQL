@@ -1916,6 +1916,15 @@ select * from timestp_tb;
 (1 row)
 
 drop table timestp_tb;
+-- the warning names the actual type
+CREATE TABLE timestpltz_tb(timestpltz_clo timestamp(7) with local time zone);
+WARNING:  TIMESTAMP(7) WITH LOCAL TIME ZONE effective number of fractional seconds is 6, the part of excess is 0
+LINE 1: CREATE TABLE timestpltz_tb(timestpltz_clo timestamp(7) with ...
+                                                  ^
+WARNING:  TIMESTAMP(7) WITH LOCAL TIME ZONE effective number of fractional seconds is 6, the part of excess is 0
+drop table timestpltz_tb;
+SELECT sys.oratimestampltztypmodin('{-1}'::cstring[]);
+ERROR:  TIMESTAMP(-1) WITH LOCAL TIME ZONE precision must not be negative
 reset nls_date_format;
 reset nls_timestamp_format;
 reset nls_timestamp_tz_format;

@@ -728,6 +728,10 @@ CREATE TABLE timestp_tb(timestp_clo timestamp(7));
 insert into timestp_tb values ('2022-08-19 03.37.05 PM');
 select * from timestp_tb;
 drop table timestp_tb;
+-- the warning names the actual type
+CREATE TABLE timestpltz_tb(timestpltz_clo timestamp(7) with local time zone);
+drop table timestpltz_tb;
+SELECT sys.oratimestampltztypmodin('{-1}'::cstring[]);
 
 reset nls_date_format;
 reset nls_timestamp_format;

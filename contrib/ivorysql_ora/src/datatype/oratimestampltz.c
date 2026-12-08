@@ -121,13 +121,13 @@ anytimestamp_typmodin(bool istz, ArrayType *ta)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("TIMESTAMP(%d)%s precision must not be negative",
-						*tl, (istz ? " WITH TIME ZONE" : ""))));
+						*tl, (istz ? " WITH LOCAL TIME ZONE" : ""))));
 	if (*tl > MAX_TIMESTAMP_PRECISION && *tl <= ORACLE_MAX_TIMESTAMP_PRECISION)
 	{
 		ereport(WARNING,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("TIMESTAMP(%d)%s effective number of fractional seconds is 6, the part of excess is 0",
-						*tl, (istz ? " WITH TIME ZONE" : ""))));
+						*tl, (istz ? " WITH LOCAL TIME ZONE" : ""))));
 		typmod = *tl;
 	}
 	else if (*tl > ORACLE_MAX_TIMESTAMP_PRECISION)
