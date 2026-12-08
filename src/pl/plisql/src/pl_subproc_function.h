@@ -163,6 +163,7 @@ typedef struct PLiSQL_subproc_function
 									 * function can use */
 	PLiSQL_nsitem *global_cur;	/* the namespace in which function searches
 								 * for global var */
+	Bitmapset  *outer_varnos;	/* enclosing local variables in package code */
 	HTAB	   *poly_tab;		/* hash table for polymorphic argtype function
 								 * or procedure */
 	int			location;		/* nice errors position */
@@ -231,10 +232,12 @@ extern PLiSQL_function * plisql_get_subproc_func(FunctionCallInfo fcinfo,
 												 bool forValidator);
 
 extern void plisql_init_subprocfunc_globalvar(PLiSQL_execstate * estate,
-											  FunctionCallInfo fcinfo);
+											  FunctionCallInfo fcinfo,
+											  PLiSQL_execstate * previous_estate);
 
 extern void plisql_assign_out_subprocfunc_globalvar(PLiSQL_execstate * estate,
-													FunctionCallInfo fcinfo);
+													FunctionCallInfo fcinfo,
+													PLiSQL_execstate * previous_estate);
 extern int	plisql_subprocfunc_ref(ParseState *pstate, List *funcname,
 								   List **fargs,	/* return value */
 								   List *fargnames,

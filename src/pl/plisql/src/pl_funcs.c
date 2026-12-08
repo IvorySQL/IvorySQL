@@ -610,19 +610,18 @@ plisql_statement_tree_walker_impl(PLiSQL_stmt * stmt,
 }
 
 /**********************************************************************
- * Mark assignment source expressions that have local target variables,
- * that is, the target variable is declared within the exception block
- * most closely containing the assignment itself.  (Such target variables
- * need not be preserved if the assignment's source expression raises an
- * error, since the variable will no longer be accessible afterwards.
- * Detecting this allows better optimization.)
+ * Mark assignment source expressions whose targets are local to the function
+ * and declared within the closest enclosing exception block, if any.  Such
+ * targets need not be preserved if evaluating the source expression raises
+ * an error, because the variable will no longer be accessible afterwards.
  *
  * This code need not be called if the plisql function contains no exception
- * blocks, because mark_expr_as_assignment_source will have set all the flags
- * to true already.  Also, we need not reconsider default-value expressions
- * for variables, because variable declarations are necessarily within the
- * nearest exception block.  (In DECLARE ... BEGIN ... EXCEPTION ... END, the
- * variable initializations are done before entering the exception scope.)
+ * blocks, because mark_expr_as_assignment_source already checks whether the
+ * target is local to the function.  Also, we need not reconsider default-value
+ * expressions for variables, because variable declarations are necessarily
+ * within the nearest exception block.  (In DECLARE ... BEGIN ... EXCEPTION ...
+ * END, the variable initializations are done before entering the exception
+ * scope.)
  *
  * Within the recursion, local_dnos is a Bitmapset of dnos of variables
  * known to be declared within the current exception level.
@@ -673,10 +672,10 @@ static void
 mark_expr(PLiSQL_expr * expr, Bitmapset *local_dnos)
 {
 	/*
-	 * If this expression has an assignment target, check whether the target
-	 * is local, and mark the expression accordingly.
+	 * A target local to the function must also be local to the current
+	 * exception scope.
 	 */
-	if (expr && expr->target_param >= 0)
+	if (expr && expr->target_is_local)
 		expr->target_is_local = bms_is_member(expr->target_param, local_dnos);
 }
 
@@ -796,8 +795,8 @@ plisql_free_function_memory(PLiSQL_function * func,
 			subprocfunc->poly_tab == NULL)
 		{
 			/*
-			 * if there is no action, the lastoutvardno and lastoutinlinefno must be invalid,
-			 * we should not free its context.
+			 * if there is no action, the lastoutvardno and lastoutinlinefno
+			 * must be invalid, we should not free its context.
 			 */
 			if (subprocfunc->function->action != NULL)
 				plisql_free_function_memory(subprocfunc->function, subprocfunc->lastoutvardno,
@@ -812,8 +811,8 @@ plisql_free_function_memory(PLiSQL_function * func,
 			Assert(subprocfunc->poly_tab != NULL);
 
 			/*
-			 * if there is no action, the lastoutvardno and lastoutinlinefno must be invalid,
-			 * we should not free its context.
+			 * if there is no action, the lastoutvardno and lastoutinlinefno
+			 * must be invalid, we should not free its context.
 			 */
 			if (subprocfunc->function->action != NULL)
 			{

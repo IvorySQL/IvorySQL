@@ -387,30 +387,22 @@ plisql_parse_recvar(PLiSQL_function * func,
 					int match_start_loc)
 {
 	int			list_size;
-	int			i;
 	char	   *parse_name;
+	PLiSQL_recfield *fld;
 
 	list_size = list_length(names);
 	Assert(match_start_loc < list_size);
 
 	parse_name = strVal(list_nth(names, match_start_loc));
 
-	i = rec->firstfield;
-	while (i >= 0)
+	fld = plisql_find_recfield(func->datums, func->ndatums, rec->dno,
+							   parse_name);
+	if (fld != NULL)
 	{
-		PLiSQL_recfield *fld = (PLiSQL_recfield *) func->datums[i];
-
-		Assert(fld->dtype == PLISQL_DTYPE_RECFIELD &&
-			   fld->recparentno == rec->dno);
-		if (strcmp(fld->fieldname, parse_name) == 0)
-		{
-			if (match_start_loc == list_size - 1)
-				return (PLiSQL_datum *) fld;
-			else
-				elog(ERROR, "\"%s\" is not a recfield var and doesn't support recfield.xx",
-					 parse_name);
-		}
-		i = fld->nextfield;
+		if (match_start_loc == list_size - 1)
+			return (PLiSQL_datum *) fld;
+		elog(ERROR, "\"%s\" is not a recfield var and doesn't support recfield.xx",
+			 parse_name);
 	}
 
 	elog(ERROR, "\"%s\" doesn't in record var \"%s\"", parse_name,
@@ -1139,6 +1131,8 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 	plisql_finish_datums(function);
 	plisql_finish_subproc_func(function);
 	plisql_check_subproc_define(function, scanner);
+	if (function->has_exception_block)
+		plisql_mark_local_assignment_targets(function);
 
 	plisql_scanner_finish(scanner);
 	pfree(body_source);
@@ -1308,6 +1302,7 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 													  InvalidOid,
 													  NULL),
 								true);
+	var->pkgoid = pkgStruct->oid;
 	function->found_varno = var->dno;
 
 	PG_TRY();
@@ -2069,6 +2064,7 @@ plisql_build_package_local_variable(const char *refname, int lineno,
 	pkg_datum = (PLiSQL_pkg_datum *) palloc(sizeof(PLiSQL_pkg_datum));
 
 	pkg_datum->dtype = PLISQL_DTYPE_PACKAGE_DATUM;
+	pkg_datum->pkgoid = InvalidOid;
 	pkg_datum->lineno = lineno;
 	pkg_datum->refname = pstrdup(refname);
 	pkg_datum->item = pkgvar->item;
@@ -2347,6 +2343,7 @@ plisql_parse_package_entry(const char *refname, int lineno,
 	pkg_datum = (PLiSQL_pkg_datum *) palloc(sizeof(PLiSQL_pkg_datum));
 
 	pkg_datum->dtype = PLISQL_DTYPE_PACKAGE_DATUM;
+	pkg_datum->pkgoid = InvalidOid;
 	pkg_datum->lineno = lineno;
 	pkg_datum->refname = pstrdup(refname);
 	pkg_datum->item = pkgentry->item;
@@ -3084,9 +3081,8 @@ get_package_datum_bydno(PLiSQL_execstate * estate,
 						Oid pkgoid, int dno)
 {
 	/*
-	 * there maybe a package function which has polymorphic arguments type,
-	 * its datum dno maybe not in psource its datums is added during dynamic
-	 * comping
+	 * Within a package, the routine and the package source share the same
+	 * entries for package variables.
 	 */
 	if (estate->func->item != NULL &&
 		estate->func->item->pkey == pkgoid)

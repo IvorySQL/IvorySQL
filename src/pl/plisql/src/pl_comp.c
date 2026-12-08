@@ -1908,23 +1908,12 @@ resolve_column_ref(ParseState *pstate, PLiSQL_expr * expr,
 			if (nnames == nnames_field)
 			{
 				/* colname could be a field in this record */
-				PLiSQL_rec *rec = (PLiSQL_rec *) estate->datums[nse->itemno];
-				int			i;
+				PLiSQL_recfield *fld;
 
-				/* search for a datum referencing this field */
-				i = rec->firstfield;
-				while (i >= 0)
-				{
-					PLiSQL_recfield *fld = (PLiSQL_recfield *) estate->datums[i];
-
-					Assert(fld->dtype == PLISQL_DTYPE_RECFIELD &&
-						   fld->recparentno == nse->itemno);
-					if (strcmp(fld->fieldname, colname) == 0)
-					{
-						return make_datum_param(expr, i, cref->location);
-					}
-					i = fld->nextfield;
-				}
+				fld = plisql_find_recfield(estate->datums, estate->ndatums,
+										   nse->itemno, colname);
+				if (fld != NULL)
+					return make_datum_param(expr, fld->dno, cref->location);
 
 				/*
 				 * Ideally we'd never get here, because a RECFIELD datum
@@ -1963,75 +1952,65 @@ resolve_column_ref(ParseState *pstate, PLiSQL_expr * expr,
 				 * (which would surface as a generic "invalid identifier" even
 				 * though the type is fully known).
 				 */
-				PLiSQL_rec *rec = (PLiSQL_rec *) estate->datums[nse->itemno];
-				int			i;
+				PLiSQL_recfield *fld;
 
-				i = rec->firstfield;
-				while (i >= 0)
+				fld = plisql_find_recfield(estate->datums, estate->ndatums,
+										   nse->itemno, name2);
+				if (fld != NULL)
 				{
-					PLiSQL_recfield *fld = (PLiSQL_recfield *) estate->datums[i];
+					Oid			ftypeid;
+					int32		ftypmod;
+					Oid			fcollation;
 
-					Assert(fld->dtype == PLISQL_DTYPE_RECFIELD &&
-						   fld->recparentno == nse->itemno);
-					if (strcmp(fld->fieldname, name2) == 0)
+					plisql_exec_get_datum_type_info(estate,
+													(PLiSQL_datum *) fld,
+													&ftypeid, &ftypmod, &fcollation);
+
+					if (type_is_rowtype(ftypeid))
 					{
-						Oid			ftypeid;
-						int32		ftypmod;
-						Oid			fcollation;
+						TupleDesc	tupdesc;
+						int			attnum;
 
-						plisql_exec_get_datum_type_info(estate,
-														(PLiSQL_datum *) fld,
-														&ftypeid, &ftypmod, &fcollation);
-
-						if (type_is_rowtype(ftypeid))
+						/*
+						 * noError: ftypeid/ftypmod may be a rowtype whose
+						 * structure isn't resolvable here (e.g. an anonymous
+						 * RECORDOID with no blessed typmod) without that
+						 * being a real error -- fall through to "not
+						 * composite, or no matching subfield" instead of
+						 * erroring out of the parse.
+						 */
+						tupdesc = lookup_rowtype_tupdesc_noerror(ftypeid, ftypmod, true);
+						if (tupdesc != NULL)
 						{
-							TupleDesc	tupdesc;
-							int			attnum;
-
-							/*
-							 * noError: ftypeid/ftypmod may be a rowtype whose
-							 * structure isn't resolvable here (e.g. an
-							 * anonymous RECORDOID with no blessed typmod)
-							 * without that being a real error -- fall through
-							 * to "not composite, or no matching subfield"
-							 * instead of erroring out of the parse.
-							 */
-							tupdesc = lookup_rowtype_tupdesc_noerror(ftypeid, ftypmod, true);
-							if (tupdesc != NULL)
+							for (attnum = 0; attnum < tupdesc->natts; attnum++)
 							{
-								for (attnum = 0; attnum < tupdesc->natts; attnum++)
+								Form_pg_attribute attr = TupleDescAttr(tupdesc, attnum);
+
+								if (attr->attisdropped)
+									continue;
+								if (strcmp(NameStr(attr->attname), name3) == 0)
 								{
-									Form_pg_attribute attr = TupleDescAttr(tupdesc, attnum);
+									FieldSelect *fselect = makeNode(FieldSelect);
 
-									if (attr->attisdropped)
-										continue;
-									if (strcmp(NameStr(attr->attname), name3) == 0)
-									{
-										FieldSelect *fselect = makeNode(FieldSelect);
-
-										/*
-										 * Only now, with a confirmed match,
-										 * register this datum in
-										 * expr->paramnos -- registering it
-										 * earlier would leave a stray unused
-										 * paramno set if no subfield matched.
-										 */
-										fselect->arg = (Expr *) make_datum_param(expr, i, cref->location);
-										fselect->fieldnum = attr->attnum;
-										fselect->resulttype = attr->atttypid;
-										fselect->resulttypmod = attr->atttypmod;
-										fselect->resultcollid = attr->attcollation;
-										ReleaseTupleDesc(tupdesc);
-										return (Node *) fselect;
-									}
+									/*
+									 * Only now, with a confirmed match,
+									 * register this datum in expr->paramnos
+									 * -- registering it earlier would leave a
+									 * stray unused paramno set if no subfield
+									 * matched.
+									 */
+									fselect->arg = (Expr *) make_datum_param(expr, fld->dno, cref->location);
+									fselect->fieldnum = attr->attnum;
+									fselect->resulttype = attr->atttypid;
+									fselect->resulttypmod = attr->atttypmod;
+									fselect->resultcollid = attr->attcollation;
+									ReleaseTupleDesc(tupdesc);
+									return (Node *) fselect;
 								}
-								ReleaseTupleDesc(tupdesc);
 							}
+							ReleaseTupleDesc(tupdesc);
 						}
-						/* not composite, or no matching subfield */
-						break;
 					}
-					i = fld->nextfield;
 				}
 			}
 			break;
@@ -2899,6 +2878,31 @@ plisql_parse_cwordrowtype(List *idents)
 }
 
 /*
+ * Only declarations in the package namespace have session-lifetime values.
+ * Cursor arguments have a transient namespace of their own, but share the
+ * lifetime of the cursor declaration.
+ */
+static Oid
+package_variable_oid(void)
+{
+	PLiSQL_nsitem *nse;
+
+	if (plisql_compile_packageitem == NULL ||
+		plisql_curr_compile != &plisql_compile_packageitem->source ||
+		plisql_IdentifierLookup != IDENTIFIER_LOOKUP_DECLARE)
+		return InvalidOid;
+
+	for (nse = plisql_ns_top(); nse != NULL; nse = nse->prev)
+	{
+		if (nse->itemtype == PLISQL_NSTYPE_LABEL &&
+			nse->itemno != PLISQL_LABEL_OTHER && nse->prev != NULL)
+			return InvalidOid;
+	}
+
+	return plisql_compile_packageitem->source.fn_oid;
+}
+
+/*
  * plisql_build_variable - build a datum-array entry of a given
  * datatype
  *
@@ -2931,7 +2935,8 @@ plisql_build_variable(const char *refname, int lineno, PLiSQL_type * dtype,
 				var->value = 0;
 				var->isnull = true;
 				var->freeval = false;
-				var->pkgoid = (plisql_compile_packageitem == NULL ? InvalidOid : plisql_compile_packageitem->source.fn_oid);
+				var->pkgoid = package_variable_oid();
+				var->declaring_func = plisql_curr_compile;
 
 				plisql_adddatum((PLiSQL_datum *) var);
 				if (add2namespace)
@@ -2985,13 +2990,13 @@ plisql_build_record(const char *refname, int lineno,
 	/* other fields are left as 0, might be changed by caller */
 	rec->datatype = dtype;
 	rec->rectypeid = rectypeid;
-	rec->firstfield = -1;
 	rec->erh = NULL;
 	plisql_adddatum((PLiSQL_datum *) rec);
 	if (add2namespace)
 		plisql_ns_additem(PLISQL_NSTYPE_REC, rec->dno, rec->refname);
 
-	rec->pkgoid = (plisql_compile_packageitem == NULL ? InvalidOid : plisql_compile_packageitem->source.fn_oid);
+	rec->pkgoid = package_variable_oid();
+	rec->declaring_func = plisql_curr_compile;
 
 	/*
 	 * there, if we compile package, and build a rec like table%rowtype but
@@ -3083,42 +3088,51 @@ build_row_from_vars(PLiSQL_variable * *vars, int numvars)
 }
 
 /*
+ * Find a record field in the caller's datum table. Nested routines share
+ * record declarations, but their tables can contain different field datums.
+ */
+PLiSQL_recfield *
+plisql_find_recfield(PLiSQL_datum * *datums, int ndatums, int recparentno,
+					 const char *fldname)
+{
+	int			i;
+
+	/* A field datum is always added after its parent record. */
+	for (i = recparentno + 1; i < ndatums; i++)
+	{
+		PLiSQL_recfield *fld;
+
+		if (datums[i]->dtype != PLISQL_DTYPE_RECFIELD)
+			continue;
+
+		fld = (PLiSQL_recfield *) datums[i];
+		if (fld->recparentno == recparentno && strcmp(fld->fieldname, fldname) == 0)
+			return fld;
+	}
+	return NULL;
+}
+
+/*
  * Build a RECFIELD datum for the named field of the specified record variable
- *
- * If there's already such a datum, just return it; we don't need duplicate one
  */
 PLiSQL_recfield *
 plisql_build_recfield(PLiSQL_rec * rec, const char *fldname)
 {
 	PLiSQL_recfield *recfield;
-	int			i;
 
-	/* search for an existing datum referencing this field */
-	i = rec->firstfield;
-	while (i >= 0)
-	{
-		PLiSQL_recfield *fld = (PLiSQL_recfield *) plisql_Datums[i];
+	recfield = plisql_find_recfield(plisql_Datums, plisql_nDatums, rec->dno,
+									fldname);
+	if (recfield != NULL)
+		return recfield;
 
-		Assert(fld->dtype == PLISQL_DTYPE_RECFIELD &&
-			   fld->recparentno == rec->dno);
-		if (strcmp(fld->fieldname, fldname) == 0)
-			return fld;
-		i = fld->nextfield;
-	}
-
-	/* nope, so make a new one */
 	recfield = palloc0_object(PLiSQL_recfield);
 	recfield->dtype = PLISQL_DTYPE_RECFIELD;
 	recfield->fieldname = pstrdup(fldname);
 	recfield->recparentno = rec->dno;
 	recfield->rectupledescid = INVALID_TUPLEDESC_IDENTIFIER;
-	recfield->pkgoid = (plisql_compile_packageitem == NULL ? InvalidOid : plisql_compile_packageitem->source.fn_oid);
+	recfield->pkgoid = rec->pkgoid;
 
 	plisql_adddatum((PLiSQL_datum *) recfield);
-
-	/* now we can link it into the parent's chain */
-	recfield->nextfield = rec->firstfield;
-	rec->firstfield = recfield->dno;
 
 	return recfield;
 }
@@ -3484,6 +3498,9 @@ plisql_finish_datums(PLiSQL_function * function)
 	for (i = 0; i < function->ndatums; i++)
 	{
 		/* This must agree with copy_plisql_datums on what is copiable */
+		if (OidIsValid(function->datums[i]->pkgoid))
+			continue;
+
 		switch (function->datums[i]->dtype)
 		{
 			case PLISQL_DTYPE_VAR:

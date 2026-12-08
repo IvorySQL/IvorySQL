@@ -218,9 +218,10 @@ typedef struct PLiSQL_type
 	Oid			collation;		/* from pg_type, but can be overridden */
 	bool		typisarray;		/* is "true" array, or domain over one */
 	int32		atttypmod;		/* typmod (taken from someplace else) */
-	bool		notnull;		/* the type is built by variable%type,
-						 * isnull or notnull of the variable */
-	TypeName   *pctrowtypname;	/* type name only for the types that use %TYPE or %ROWTYPE */
+	bool		notnull;		/* the type is built by variable%type, isnull
+								 * or notnull of the variable */
+	TypeName   *pctrowtypname;	/* type name only for the types that use %TYPE
+								 * or %ROWTYPE */
 	/* Remaining fields are used only for named composite types (not RECORD) */
 	TypeName   *origtypname;	/* type name as written by user */
 	TypeCacheEntry *tcache;		/* typcache entry for composite type */
@@ -357,11 +358,15 @@ typedef struct PLiSQL_var
 	int			cursor_explicit_argrow;
 	int			cursor_options;
 
-	char		info; /* record the argument mode which may be IN, OUT or IN OUT.
-			       * If variable is built in plisql block locally, it is empty */
+	char		info;			/* record the argument mode which may be IN,
+								 * OUT or IN OUT. If variable is built in
+								 * plisql block locally, it is empty */
+
+	struct PLiSQL_function *declaring_func;
 
 	/* Fields below here can change at runtime */
 
+	MemoryContext value_context;	/* owning frame for package routine locals */
 	Datum		value;
 	bool		isnull;
 	bool		freeval;
@@ -439,14 +444,15 @@ typedef struct PLiSQL_rec
 
 	PLiSQL_type *datatype;		/* can be NULL, if rectypeid is RECORDOID */
 	Oid			rectypeid;		/* declared type of variable */
-	/* RECFIELDs for this record are chained together for easy access */
-	int			firstfield;		/* dno of first RECFIELD, or -1 if none */
+	char		info;			/* record the argument mode which may be IN,
+								 * OUT or IN OUT. If variable is built in
+								 * plisql block locally, it is empty */
 
-	char		info;  /* record the argument mode which may be IN, OUT or IN OUT.
-				* If variable is built in plisql block locally, it is empty */
+	struct PLiSQL_function *declaring_func;
 
 	/* Fields below here can change at runtime */
 
+	MemoryContext value_context;	/* owning frame for package routine locals */
 	/* We always store record variables as "expanded" records */
 	ExpandedRecordHeader *erh;
 }			PLiSQL_rec;
@@ -464,7 +470,6 @@ typedef struct PLiSQL_recfield
 
 	char	   *fieldname;		/* name of field */
 	int			recparentno;	/* dno of parent record */
-	int			nextfield;		/* dno of next child, or -1 if none */
 	uint64		rectupledescid; /* record's tupledesc ID as of last lookup */
 	ExpandedRecordFieldInfo finfo;	/* field's attnum and type info */
 	/* if rectupledescid == INVALID_TUPLEDESC_IDENTIFIER, finfo isn't valid */
@@ -907,7 +912,8 @@ typedef struct PLiSQL_stmt_raise
 	char	   *message;		/* old-style message format literal, or NULL */
 	List	   *params;			/* list of expressions for old-style message */
 	List	   *options;		/* list of PLiSQL_raise_option */
-	struct PLiSQL_exception_var *exception_var;	/* user-defined exception, or NULL */
+	struct PLiSQL_exception_var *exception_var; /* user-defined exception, or
+												 * NULL */
 }			PLiSQL_stmt_raise;
 
 /*
@@ -1072,14 +1078,20 @@ typedef struct PLiSQL_function
 	/* these fields change when the function is used */
 	struct PLiSQL_execstate *cur_estate;
 	unsigned long use_count;
-	int		fn_ret_vardno;	/* the variable dno for the function return value */
-	bool		fn_no_return;	/* when the function return type is not VOIDOID, if the body has not a RETURN statment,
-					 * the CREATE FUNCTION can be executed successfully, but when the function is called,
-					 * an error will be reported */
+	int			fn_ret_vardno;	/* the variable dno for the function return
+								 * value */
+	bool		fn_no_return;	/* when the function return type is not
+								 * VOIDOID, if the body has not a RETURN
+								 * statment, the CREATE FUNCTION can be
+								 * executed successfully, but when the
+								 * function is called, an error will be
+								 * reported */
 	bool		do_from_call;
-	char		**paramnames;	/* saved do + using parameter'name */
-	bool		is_with_clause_func;	/* true: body is a WITH FUNCTION/PROCEDURE inline subprogram */
-} PLiSQL_function;
+	char	  **paramnames;		/* saved do + using parameter'name */
+	bool		is_with_clause_func;	/* true: body is a WITH
+										 * FUNCTION/PROCEDURE inline
+										 * subprogram */
+}			PLiSQL_function;
 
 typedef struct plisql_hashent
 {
@@ -1124,8 +1136,8 @@ typedef struct PLiSQL_execstate
 	/*
 	 * The datums representing the function's local variables.  Some of these
 	 * are local storage in this execstate, but some just point to the shared
-	 * copy belonging to the PLiSQL_function, depending on whether or not we
-	 * need any per-execution state for the datum's dtype.
+	 * copy belonging to the PLiSQL_function or to the owning invocation for
+	 * captured package routine locals.
 	 */
 	int			ndatums;
 	PLiSQL_datum **datums;
@@ -1328,8 +1340,8 @@ extern List *plisql_active_with_func_entries;
 extern PGDLLEXPORT PLiSQL_function * plisql_compile(FunctionCallInfo fcinfo,
 													bool forValidator);
 
-extern PLiSQL_function *plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
-											  Oid initial_rettype, bool initial_is_proc);
+extern PLiSQL_function * plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
+											   Oid initial_rettype, bool initial_is_proc);
 extern PGDLLEXPORT void plisql_parser_setup(struct ParseState *pstate,
 											PLiSQL_expr * expr);
 extern bool plisql_parse_word(char *paramname, char *word1, const char *yytxt,
@@ -1355,6 +1367,8 @@ extern PLiSQL_rec * plisql_build_record(const char *refname, int lineno,
 										bool add2namespace);
 extern PLiSQL_recfield * plisql_build_recfield(PLiSQL_rec * rec,
 											   const char *fldname);
+extern PLiSQL_recfield * plisql_find_recfield(PLiSQL_datum * *datums, int ndatums,
+											  int recparentno, const char *fldname);
 extern PGDLLEXPORT int plisql_recognize_err_condition(const char *condname,
 													  bool allow_sqlstate);
 extern PLiSQL_condition * plisql_parse_err_condition(char *condname);

@@ -130,9 +130,11 @@ static void plisql_init_subprocfunc_compile(PLiSQL_subproc_function * subprocfun
 static bool plisql_object_method_has_self(ObjectTypeMethodKind method_kind);
 
 static void plsql_init_glovalvar_from_stack(PLiSQL_execstate * estate, int dno,
-											int *start_level);
+											int *start_level,
+											PLiSQL_execstate * previous_estate);
 static void plsql_assign_out_glovalvar_from_stack(PLiSQL_execstate * estate,
-												  int dno, int *start_level);
+												  int dno, int *start_level,
+												  PLiSQL_execstate * previous_estate);
 static bool is_subprocfunc_argnum(PLiSQL_function * pfunc, int dno);
 static bool is_object_constructor_subproc(PLiSQL_function * pfunc,
 										  PLiSQL_nsitem * nse,
@@ -733,6 +735,35 @@ plisql_set_subprocfunc_action(PLiSQL_subproc_function * subprocfunc,
 
 	subprocfunc->function->action = action;
 
+	/*
+	 * A package's datum array also includes locals of previously compiled
+	 * routines. Only variables in the enclosing namespace can be inherited
+	 * from another invocation. Package variables and FOUND are handled by the
+	 * executor.
+	 */
+	if (subprocfunc->function->item != NULL)
+	{
+		PLiSQL_nsitem *nse;
+
+		for (nse = subprocfunc->global_cur; nse != NULL; nse = nse->prev)
+		{
+			PLiSQL_datum *datum;
+
+			if ((nse->itemtype != PLISQL_NSTYPE_VAR &&
+				 nse->itemtype != PLISQL_NSTYPE_REC) ||
+				nse->itemno == subprocfunc->function->found_varno)
+				continue;
+
+			datum = plisql_Datums[nse->itemno];
+			if ((datum->dtype == PLISQL_DTYPE_VAR ||
+				 datum->dtype == PLISQL_DTYPE_PROMISE ||
+				 datum->dtype == PLISQL_DTYPE_REC) &&
+				!OidIsValid(datum->pkgoid))
+				subprocfunc->outer_varnos =
+					bms_add_member(subprocfunc->outer_varnos, nse->itemno);
+		}
+	}
+
 	if (subprocfunc->noutargs > 0 &&
 		subprocfunc->rettype != NULL &&
 		((PLiSQL_stmt *) llast(subprocfunc->function->action->body))->cmd_type != PLISQL_STMT_RETURN)
@@ -749,6 +780,9 @@ plisql_set_subprocfunc_action(PLiSQL_subproc_function * subprocfunc,
 	if (subprocfunc->noutargs > 0 || subprocfunc->function->fn_rettype == VOIDOID ||
 		subprocfunc->function->fn_retset)
 		add_dummy_return(subprocfunc->function);
+
+	if (subprocfunc->function->has_exception_block)
+		plisql_mark_local_assignment_targets(subprocfunc->function);
 
 	return;
 }
@@ -1339,10 +1373,60 @@ plisql_get_subproc_func(FunctionCallInfo fcinfo, bool forValidator)
 }
 
 /*
+ * Bind package captures to the live invocation that declared each variable.
+ * A forward-declared sibling can capture a local declared after its caller
+ * was compiled, so the declaring invocation may be further up the SPI stack.
+ */
+static void
+bind_package_captures(PLiSQL_execstate * estate,
+					  PLiSQL_subproc_function * subprocfunc,
+					  PLiSQL_execstate * parestate,
+					  PLiSQL_execstate * previous_estate)
+{
+	int			dno = -1;
+
+	while ((dno = bms_next_member(subprocfunc->outer_varnos, dno)) >= 0)
+	{
+		PLiSQL_datum *datum = estate->func->datums[dno];
+		PLiSQL_function *declaring_func;
+		PLiSQL_execstate *owner = parestate;
+
+		if (datum->dtype == PLISQL_DTYPE_REC)
+			declaring_func = ((PLiSQL_rec *) datum)->declaring_func;
+		else
+			declaring_func = ((PLiSQL_var *) datum)->declaring_func;
+
+		if (owner->func != declaring_func)
+		{
+			int			level;
+
+			owner = NULL;
+			for (level = SPI_get_connected() - 1; level >= 0; level--)
+			{
+				PLiSQL_function *func = (PLiSQL_function *) SPI_get_func(level);
+
+				if (func == declaring_func)
+				{
+					owner = (func == estate->func) ? previous_estate : func->cur_estate;
+					break;
+				}
+			}
+		}
+
+		if (owner == NULL)
+			elog(ERROR, "could not find declaring frame for PL/iSQL datum %d", dno);
+		Assert(dno < owner->ndatums);
+		Assert(owner->func->datums[dno] == datum);
+		estate->datums[dno] = owner->datums[dno];
+	}
+}
+
+/*
  * Initialize subproc variables from parent scope values.
  */
 void
-plisql_init_subprocfunc_globalvar(PLiSQL_execstate * estate, FunctionCallInfo fcinfo)
+plisql_init_subprocfunc_globalvar(PLiSQL_execstate * estate, FunctionCallInfo fcinfo,
+								  PLiSQL_execstate * previous_estate)
 {
 	PLiSQL_function *pfunc;
 	PLiSQL_execstate *parestate;
@@ -1357,12 +1441,18 @@ plisql_init_subprocfunc_globalvar(PLiSQL_execstate * estate, FunctionCallInfo fc
 
 	fno = (int) funcexpr->funcid;
 	pfunc = (PLiSQL_function *) funcexpr->parent_func;
-	parestate = pfunc->cur_estate;
+	parestate = (pfunc == estate->func) ? previous_estate : pfunc->cur_estate;
 
 	Assert(parestate != NULL);
 	Assert(fno >= 0 && fno < pfunc->nsubprocfuncs);
 
 	subprocfunc = pfunc->subprocfuncs[fno];
+
+	if (estate->func->item != NULL)
+	{
+		bind_package_captures(estate, subprocfunc, parestate, previous_estate);
+		return;
+	}
 
 	for (i = 0; i < subprocfunc->lastassignvardno; i++)
 	{
@@ -1410,7 +1500,8 @@ plisql_init_subprocfunc_globalvar(PLiSQL_execstate * estate, FunctionCallInfo fc
 			if (start_level == -1)
 				start_level = SPI_get_connected() - 1;
 			/* Otherwise, resolve from outer stack frames */
-			plsql_init_glovalvar_from_stack(estate, i, &start_level);
+			plsql_init_glovalvar_from_stack(estate, i, &start_level,
+											previous_estate);
 		}
 	}
 
@@ -1423,7 +1514,8 @@ plisql_init_subprocfunc_globalvar(PLiSQL_execstate * estate, FunctionCallInfo fc
  */
 void
 plisql_assign_out_subprocfunc_globalvar(PLiSQL_execstate * estate,
-										FunctionCallInfo fcinfo)
+										FunctionCallInfo fcinfo,
+										PLiSQL_execstate * previous_estate)
 {
 	PLiSQL_function *pfunc;
 	PLiSQL_execstate *parestate;
@@ -1438,7 +1530,7 @@ plisql_assign_out_subprocfunc_globalvar(PLiSQL_execstate * estate,
 
 	fno = (int) funcexpr->funcid;
 	pfunc = (PLiSQL_function *) funcexpr->parent_func;
-	parestate = pfunc->cur_estate;
+	parestate = (pfunc == estate->func) ? previous_estate : pfunc->cur_estate;
 
 	Assert(parestate != NULL);
 	Assert(fno >= 0 && fno < pfunc->nsubprocfuncs);
@@ -1476,7 +1568,8 @@ plisql_assign_out_subprocfunc_globalvar(PLiSQL_execstate * estate,
 		{
 			if (start_level == -1)
 				start_level = SPI_get_connected() - 1;
-			plsql_assign_out_glovalvar_from_stack(estate, i, &start_level);
+			plsql_assign_out_glovalvar_from_stack(estate, i, &start_level,
+												  previous_estate);
 		}
 	}
 
@@ -3189,7 +3282,8 @@ plisql_dynamic_compile_subproc(FunctionCallInfo fcinfo,
  *  parent (the anonymous block).
  */
 static void
-plsql_init_glovalvar_from_stack(PLiSQL_execstate * estate, int dno, int *start_level)
+plsql_init_glovalvar_from_stack(PLiSQL_execstate * estate, int dno,
+								int *start_level, PLiSQL_execstate * previous_estate)
 {
 	int			connected;
 	PLiSQL_execstate *parestate;
@@ -3202,7 +3296,7 @@ plsql_init_glovalvar_from_stack(PLiSQL_execstate * estate, int dno, int *start_l
 		/* Might originate from plpgsql; skip if so */
 		if (func == NULL)
 			continue;
-		parestate = func->cur_estate;
+		parestate = (func == estate->func) ? previous_estate : func->cur_estate;
 
 		/* DNO does not match */
 		if (dno >= parestate->ndatums)
@@ -3220,7 +3314,8 @@ plsql_init_glovalvar_from_stack(PLiSQL_execstate * estate, int dno, int *start_l
  * Similar to plsql_init_glovalvar_from_stack, but assigns OUT values.
  */
 static void
-plsql_assign_out_glovalvar_from_stack(PLiSQL_execstate * estate, int dno, int *start_level)
+plsql_assign_out_glovalvar_from_stack(PLiSQL_execstate * estate, int dno,
+									  int *start_level, PLiSQL_execstate * previous_estate)
 {
 	int			connected;
 	PLiSQL_execstate *parestate;
@@ -3233,7 +3328,7 @@ plsql_assign_out_glovalvar_from_stack(PLiSQL_execstate * estate, int dno, int *s
 		/* Possibly NULL */
 		if (func == NULL)
 			continue;
-		parestate = func->cur_estate;
+		parestate = (func == estate->func) ? previous_estate : func->cur_estate;
 
 		/* DNO does not match */
 		if (dno >= parestate->ndatums)
