@@ -263,6 +263,32 @@ ALTER TABLE htest1 MODIFY a INVISIBLE;
 EXECUTE q1(0);
 DEALLOCATE q1;
 
+-- Oracle documents VISIBLE | INVISIBLE before DEFAULT and the inline
+-- constraints: column datatype [VISIBLE | INVISIBLE] [DEFAULT expr] [constraints]
+CREATE TABLE htest_ord (
+    a int,
+    b int INVISIBLE DEFAULT 5,
+    c int INVISIBLE NOT NULL,
+    d int INVISIBLE PRIMARY KEY,
+    e int VISIBLE DEFAULT 7 CHECK (e > 0),
+    f int INVISIBLE GENERATED ALWAYS AS (a * 2)
+);
+SELECT attname, attisinvisible FROM pg_attribute
+  WHERE attrelid = 'htest_ord'::regclass AND attnum > 0 ORDER BY attnum;
+INSERT INTO htest_ord (a, c, d) VALUES (1, 10, 20);
+SELECT * FROM htest_ord ORDER BY a;
+SELECT a, b, c, d, e, f FROM htest_ord ORDER BY a;
+ALTER TABLE htest_ord ADD (g int INVISIBLE DEFAULT 9);
+SELECT * FROM htest_ord ORDER BY a;
+SELECT a, g FROM htest_ord ORDER BY a;
+-- The trailing form keeps working.
+CREATE TABLE htest_ord2 (a int, b int DEFAULT 1 NOT NULL INVISIBLE);
+SELECT attname, attisinvisible FROM pg_attribute
+  WHERE attrelid = 'htest_ord2'::regclass AND attnum > 0 ORDER BY attnum;
+-- Only one visibility clause per column.
+CREATE TABLE htest_ord3 (a int, b int INVISIBLE DEFAULT 1 VISIBLE);
+DROP TABLE htest_ord, htest_ord2;
+
 
 -- SELECT * INTO and RETURNING * INTO has the same
 -- behavior, the invisible column is not returned.
