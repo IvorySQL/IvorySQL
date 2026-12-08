@@ -112,8 +112,9 @@ SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 America/New_York', 'TZ TZH:TZM') A
 -- input formats do not support TZR or TZD
 SELECT TO_TIMESTAMP('2024-01-15 10:30 +00:00', 'YYYY-MM-DD HH24:MI TZR');
 ERROR:  formatting field "TZR" is only supported in to_char
--- PostgreSQL mode keeps parsing TZD as TZ followed by D.  Use format
--- strings not seen above, because parsed formats are cached by their text.
+-- PostgreSQL mode keeps parsing TZD as TZ followed by D.  The cache is
+-- keyed by compatible mode as well, so the same strings may be reused
+-- across modes (see the cache tests below).
 SET ivorysql.compatible_mode = pg;
 SELECT TO_CHAR('2024-01-15 10:30:00-05'::timestamptz, 'HH24 TZD') AS pg_tzd,
        TO_CHAR('2024-01-15 10:30:00-05'::timestamptz, 'HH24 TZR') AS pg_tzr;
@@ -122,5 +123,56 @@ SELECT TO_CHAR('2024-01-15 10:30:00-05'::timestamptz, 'HH24 TZD') AS pg_tzd,
  10 EST2 | 10 ESTR
 (1 row)
 
+-- ----------
+-- The parsed format is cached by its text; switching compatible mode must
+-- not reuse a parse made in the other mode.
+-- ----------
+SET ivorysql.compatible_mode = oracle;
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 America/New_York', 'HH24 TZD') AS cache_ora_tzd;
+ cache_ora_tzd 
+---------------
+ 10 EST
+(1 row)
+
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR('2024-01-15 10:30:00-05'::timestamptz, 'HH24 TZD') AS cache_pg_tzd;
+ cache_pg_tzd 
+--------------
+ 10 EST2
+(1 row)
+
+SELECT TO_CHAR('2024-01-15 10:30:00-05'::timestamptz, 'HH24:MI TZD') AS cache_pg_tzd2;
+ cache_pg_tzd2 
+---------------
+ 10:30 EST2
+(1 row)
+
+SET ivorysql.compatible_mode = oracle;
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 America/New_York', 'HH24:MI TZD') AS cache_ora_tzd2;
+ cache_ora_tzd2 
+----------------
+ 10:30 EST
+(1 row)
+
+SELECT TO_CHAR(TIMESTAMP '2024-01-15 10:30:00 +08:00', 'HH24 TZR') AS cache_ora_tzr;
+ cache_ora_tzr 
+---------------
+ 21 -05:00
+(1 row)
+
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR('2024-01-15 10:30:00-05'::timestamptz, 'HH24 TZR') AS cache_pg_tzr;
+ cache_pg_tzr 
+--------------
+ 10 ESTR
+(1 row)
+
+SET ivorysql.compatible_mode = oracle;
+-- to_timestamp must reject a trailing TZR/TZD even when the input string
+-- is already consumed by the earlier fields
+SELECT TO_TIMESTAMP('2024-01-15', 'YYYY-MM-DD TZR');
+ERROR:  formatting field "TZR" is only supported in to_char
+SELECT TO_TIMESTAMP('2024-01-15', 'YYYY-MM-DD TZD');
+ERROR:  formatting field "TZD" is only supported in to_char
 SET ivorysql.compatible_mode = oracle;
 RESET timezone;

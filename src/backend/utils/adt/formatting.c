@@ -389,6 +389,7 @@ typedef struct
 	FormatNode	format[DCH_CACHE_SIZE + 1];
 	char		str[DCH_CACHE_SIZE + 1];
 	bool		std;
+	int			mode;	/* compatible_db value the entry was parsed with */
 	bool		valid;
 	int			age;
 } DCHCacheEntry;
@@ -1135,8 +1136,8 @@ static char *NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 static char *ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 		   char *number, int from_char_input_len, int to_char_out_pre_spaces,
 			  int sign, bool is_to_char, Oid collid);
-static DCHCacheEntry *DCH_cache_getnew(const char *str, bool std);
-static DCHCacheEntry *DCH_cache_search(const char *str, bool std);
+static DCHCacheEntry *DCH_cache_getnew(const char *str, bool std, int mode);
+static DCHCacheEntry *DCH_cache_search(const char *str, bool std, int mode);
 static DCHCacheEntry *DCH_cache_fetch(const char *str, bool std);
 static NUMCacheEntry *NUM_cache_getnew(const char *str);
 static NUMCacheEntry *NUM_cache_search(const char *str);
@@ -4333,6 +4334,29 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 		}
 	}
 
+	/*
+	 * TZD and TZR are output-only fields.  The loop above stops as soon
+	 * as the input string is consumed, so a trailing TZD or TZR would
+	 * otherwise be silently ignored in Oracle mode.  Reject them here;
+	 * other trailing fields keep their historical behaviour.
+	 */
+	if (ORA_PARSER == compatible_db)
+	{
+		FormatNode *rn;
+
+		for (rn = n; rn->type != NODE_TYPE_END; rn++)
+		{
+			if (rn->type == NODE_TYPE_ACTION &&
+				(rn->key->id == DCH_TZD || rn->key->id == DCH_TZR))
+			{
+				ereturn(escontext,,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("formatting field \"%s\" is only supported in to_char",
+								rn->key->name)));
+			}
+		}
+	}
+
 	if (!pmamflg && out->clock_12_hour && out->hh == 12 && out->pm == 0)
 		out->pm = 1;
 	/*
@@ -4492,7 +4516,7 @@ DCH_datetime_type(FormatNode *node)
 
 /* select a DCHCacheEntry to hold the given format picture */
 static DCHCacheEntry *
-DCH_cache_getnew(const char *str, bool std)
+DCH_cache_getnew(const char *str, bool std, int mode)
 {
 	DCHCacheEntry *ent;
 
@@ -4528,6 +4552,8 @@ DCH_cache_getnew(const char *str, bool std)
 #endif
 		old->valid = false;
 		strlcpy(old->str, str, DCH_CACHE_SIZE + 1);
+		old->std = std;
+		old->mode = mode;
 		old->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		return old;
@@ -4543,6 +4569,7 @@ DCH_cache_getnew(const char *str, bool std)
 		ent->valid = false;
 		strlcpy(ent->str, str, DCH_CACHE_SIZE + 1);
 		ent->std = std;
+		ent->mode = mode;
 		ent->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		++n_DCHCache;
@@ -4552,7 +4579,7 @@ DCH_cache_getnew(const char *str, bool std)
 
 /* look for an existing DCHCacheEntry matching the given format picture */
 static DCHCacheEntry *
-DCH_cache_search(const char *str, bool std)
+DCH_cache_search(const char *str, bool std, int mode)
 {
 	/* Ensure we can advance DCHCounter below */
 	DCH_prevent_counter_overflow();
@@ -4561,7 +4588,8 @@ DCH_cache_search(const char *str, bool std)
 	{
 		DCHCacheEntry *ent = DCHCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std)
+		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std &&
+			ent->mode == mode)
 		{
 			ent->age = (++DCHCounter);
 			return ent;
@@ -4577,14 +4605,14 @@ DCH_cache_fetch(const char *str, bool std)
 {
 	DCHCacheEntry *ent;
 
-	if ((ent = DCH_cache_search(str, std)) == NULL)
+	if ((ent = DCH_cache_search(str, std, compatible_db)) == NULL)
 	{
 		/*
 		 * Not in the cache, must run parser and save a new format-picture to
 		 * the cache.  Do not mark the cache entry valid until parsing
 		 * succeeds.
 		 */
-		ent = DCH_cache_getnew(str, std);
+		ent = DCH_cache_getnew(str, std, compatible_db);
 
 		parse_format(ent->format, str, DCH_keywords, DCH_suff, DCH_index,
 					 DCH_FLAG | (std ? STD_FLAG : 0), NULL);
