@@ -121,6 +121,8 @@
 #include "nodes/nodeFuncs.h"
 
 static TupleTableSlot *ExecProcNodeFirst(PlanState *node);
+static bool contain_rownum_walker(Node *node, void *context);
+static TupleTableSlot *ExecJoinCountRownum(PlanState *pstate);
 static bool ExecShutdownNode_walker(PlanState *node, void *context);
 
 
@@ -388,6 +390,23 @@ ExecInitNode(Plan *node, EState *estate, int eflags)
 			break;
 	}
 
+	/*
+	 * For Oracle ROWNUM compatibility: a ROWNUM condition in the WHERE clause
+	 * of a query block whose row source is a join is placed in the join's
+	 * quals.  Number the join's own output rows for it.
+	 */
+	if ((IsA(node, NestLoop) || IsA(node, MergeJoin) || IsA(node, HashJoin)) &&
+		(contain_rownum_walker((Node *) ((Join *) node)->joinqual, NULL) ||
+		 contain_rownum_walker((Node *) node->qual, NULL)))
+	{
+		JoinState  *js = (JoinState *) result;
+
+		js->js_rownum_qual = true;
+		js->js_rownum = 0;
+		js->js_ExecProcNodeReal = result->ExecProcNode;
+		result->ExecProcNode = ExecJoinCountRownum;
+	}
+
 	ExecSetExecProcNode(result, result->ExecProcNode);
 
 	/*
@@ -470,6 +489,38 @@ ExecProcNodeFirst(PlanState *node)
 }
 
 
+
+/*
+ * contain_rownum_walker
+ *		Does the expression tree contain an Oracle ROWNUM reference?
+ */
+static bool
+contain_rownum_walker(Node *node, void *context)
+{
+	if (node == NULL)
+		return false;
+	if (IsA(node, RownumExpr))
+		return true;
+	return expression_tree_walker(node, contain_rownum_walker, context);
+}
+
+/*
+ * ExecJoinCountRownum
+ *		ExecProcNode wrapper for a join whose quals reference ROWNUM: count
+ *		the rows the join returns, so that ExecEvalRownum can give the next
+ *		candidate row its ROWNUM.
+ */
+static TupleTableSlot *
+ExecJoinCountRownum(PlanState *pstate)
+{
+	JoinState  *js = (JoinState *) pstate;
+	TupleTableSlot *slot;
+
+	slot = js->js_ExecProcNodeReal(pstate);
+	if (!TupIsNull(slot))
+		js->js_rownum++;
+	return slot;
+}
 
 /* ----------------------------------------------------------------
  *		MultiExecProcNode

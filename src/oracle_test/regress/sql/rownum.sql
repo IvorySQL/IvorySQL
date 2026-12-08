@@ -978,6 +978,67 @@ SELECT rownum.id FROM alias_test rownum;
 DROP TABLE alias_test;
 
 --
+-- ROWNUM condition evaluated by a join: ROWNUM numbers the joined rows
+-- ("the order in which Oracle selects the row from a table or set of joined
+-- rows").  These queries are not rewritten to LIMIT (aggregate, ORDER BY,
+-- sublink), so the condition stays in the join's quals.
+--
+CREATE TABLE rownum_j1 (id int);
+CREATE TABLE rownum_j2 (id int);
+INSERT INTO rownum_j1 SELECT generate_series(1, 10);
+INSERT INTO rownum_j2 SELECT generate_series(1, 10);
+ANALYZE rownum_j1;
+ANALYZE rownum_j2;
+
+SET enable_mergejoin = off;
+SET enable_nestloop = off;
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+SELECT count(*) FROM rownum_j1 a LEFT JOIN rownum_j2 b ON a.id = b.id + 100 WHERE ROWNUM <= 3;
+RESET enable_mergejoin;
+RESET enable_nestloop;
+
+SET enable_hashjoin = off;
+SET enable_nestloop = off;
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+SELECT count(*) FROM rownum_j1 a LEFT JOIN rownum_j2 b ON a.id = b.id + 100 WHERE ROWNUM <= 3;
+RESET enable_hashjoin;
+RESET enable_nestloop;
+
+SET enable_hashjoin = off;
+SET enable_mergejoin = off;
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+SELECT count(*) FROM rownum_j1 a LEFT JOIN rownum_j2 b ON a.id = b.id + 100 WHERE ROWNUM <= 3;
+RESET enable_hashjoin;
+RESET enable_mergejoin;
+
+-- other conditions and ROWNUM together, ROWNUM = 1, ROWNUM > 1
+SELECT count(*) FROM rownum_j1 a, rownum_j2 b WHERE a.id = b.id AND a.id > 5 AND ROWNUM <= 2;
+SELECT count(*) FROM rownum_j1 a, rownum_j2 b WHERE a.id = b.id AND ROWNUM = 1;
+SELECT count(*) FROM rownum_j1 a, rownum_j2 b WHERE a.id = b.id AND ROWNUM > 1;
+
+-- ORDER BY is applied after ROWNUM: three rows come back
+SELECT count(*) OVER () AS cnt
+FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id
+WHERE ROWNUM <= 3
+ORDER BY a.id DESC;
+
+-- ROWNUM in a join inside an IN sublink
+SELECT count(*) FROM rownum_j2
+WHERE id IN (SELECT a.id FROM rownum_j1 a, rownum_j1 b WHERE a.id = b.id AND ROWNUM <= 2);
+DELETE FROM rownum_j2
+WHERE id IN (SELECT a.id FROM rownum_j1 a, rownum_j1 b WHERE a.id = b.id AND ROWNUM <= 2);
+SELECT count(*) FROM rownum_j2;
+
+DROP TABLE rownum_j1;
+DROP TABLE rownum_j2;
+
+--
 -- Cleanup
 --
 
