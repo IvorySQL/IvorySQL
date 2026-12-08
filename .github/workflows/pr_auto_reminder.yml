@@ -95,13 +95,20 @@ jobs:
               }
             }
 
-            // Did author give any response after afterMs?
-            // （Conversation comment / inline review comment / commit push）
-            async function authorHasResponded(
-              prNumber,
-              authorLogin,
-              afterMs
-            ) {
+            // Latest author response anywhere in the PR
+            // (Conversation comment / inline review comment / commit push),
+            // or null if the author never responded. Comparing this single
+            // timestamp against each thread's own last non-author comment
+            // keeps the check per-thread: a reply to an older thread does
+            // not mask a newer unanswered one (issue #3665).
+            async function authorLatestResponseMs(prNumber, authorLogin) {
+              let latest = null;
+              const consider = (ms) => {
+                if (Number.isFinite(ms) && (latest === null || ms > latest)) {
+                  latest = ms;
+                }
+              };
+
               // 1) Conversation normal comment
               try {
                 const issueComments = await github.paginate(
@@ -113,14 +120,10 @@ jobs:
                     per_page: 100
                   }
                 );
-                if (
-                  issueComments.some(
-                    (c) =>
-                      c.user.login === authorLogin &&
-                      new Date(c.created_at).getTime() > afterMs
-                  )
-                ) {
-                  return true;
+                for (const c of issueComments) {
+                  if (c.user.login === authorLogin) {
+                    consider(new Date(c.created_at).getTime());
+                  }
                 }
               } catch (e) {
                 console.warn(
@@ -139,14 +142,10 @@ jobs:
                     per_page: 100
                   }
                 );
-                if (
-                  reviewComments.some(
-                    (c) =>
-                      c.user.login === authorLogin &&
-                      new Date(c.created_at).getTime() > afterMs
-                  )
-                ) {
-                  return true;
+                for (const c of reviewComments) {
+                  if (c.user.login === authorLogin) {
+                    consider(new Date(c.created_at).getTime());
+                  }
                 }
               } catch (e) {
                 console.warn(
@@ -155,12 +154,102 @@ jobs:
               }
 
               // 3) commit push
-              return await authorPushedAfter(
+              try {
+                const commits = await github.paginate(
+                  github.rest.pulls.listCommits,
+                  { owner, repo, pull_number: prNumber, per_page: 100 }
+                );
+                for (const c of commits) {
+                  const login = (
+                    c.author?.login ||
+                    c.committer?.login ||
+                    ''
+                  ).toLowerCase();
+                  const dateStr =
+                    c.commit?.author?.date || c.commit?.committer?.date;
+                  if (login === authorLogin.toLowerCase() && dateStr) {
+                    consider(new Date(dateStr).getTime());
+                  }
+                }
+              } catch (e) {
+                console.warn(
+                  `PR #${prNumber}: listCommits failed: ${e.message}`
+                );
+              }
+
+              return latest;
+            }
+
+            // Did author give any response after afterMs?
+            async function authorHasResponded(
+              prNumber,
+              authorLogin,
+              afterMs
+            ) {
+              const latest = await authorLatestResponseMs(
                 prNumber,
-                afterMs,
                 authorLogin
               );
+              return latest !== null && latest > afterMs;
             }
+
+            // [pure-logic:start] Kept dependency-free so the regression
+            // test in .github/scripts/pr_auto_reminder.test.mjs can extract
+            // and exercise exactly this code.
+            // Given unresolved review threads, return the oldest thread
+            // that is still waiting on the author past the threshold:
+            // its last non-author comment must be older than the
+            // threshold and have no author response after it. Threads
+            // the author already replied to (in-thread or elsewhere
+            // after that comment) and author-only threads never count.
+            function findWaitingThread(
+              threads,
+              authorLogin,
+              latestAuthorResponseMs,
+              nowMs,
+              thresholdDays
+            ) {
+              const msPerDayLocal = 24 * 60 * 60 * 1000;
+              let oldestWaitingMs = null;
+              for (const th of threads) {
+                if (th.isResolved) continue;
+                const comments = th.comments?.nodes || [];
+                let lastNonAuthorMs = null;
+                for (const c of comments) {
+                  const login = c.author?.login;
+                  if (login && login !== authorLogin) {
+                    const t = new Date(c.createdAt).getTime();
+                    if (
+                      Number.isFinite(t) &&
+                      (lastNonAuthorMs === null || t > lastNonAuthorMs)
+                    ) {
+                      lastNonAuthorMs = t;
+                    }
+                  }
+                }
+                if (lastNonAuthorMs === null) continue;
+                if (
+                  latestAuthorResponseMs !== null &&
+                  latestAuthorResponseMs > lastNonAuthorMs
+                ) {
+                  continue;
+                }
+                if (
+                  (nowMs - lastNonAuthorMs) / msPerDayLocal <
+                  thresholdDays
+                ) {
+                  continue;
+                }
+                if (
+                  oldestWaitingMs === null ||
+                  lastNonAuthorMs < oldestWaitingMs
+                ) {
+                  oldestWaitingMs = lastNonAuthorMs;
+                }
+              }
+              return oldestWaitingMs;
+            }
+            // [pure-logic:end]
 
             // Compute the "waiting start" time: the last non-author comment in unresolved review threads.
             // Returns { waitingMs, reason } or null (no waiting needed).
@@ -210,50 +299,21 @@ jobs:
 
               if (unresolved.length === 0) return null;
 
-              // Among all unresolved threads, take the earliest "last non-author comment" time
-              // (i.e. the thread that has been waiting the longest).
-              let oldestWaitingMs = null;
-
-              for (const th of unresolved) {
-                const comments = th.comments.nodes || [];
-                let lastNonAuthorMs = null;
-                for (let i = comments.length - 1; i >= 0; i--) {
-                  const c = comments[i];
-                  const login = c.author?.login;
-                  if (login && login !== authorLogin) {
-                    lastNonAuthorMs = new Date(c.createdAt).getTime();
-                    break;
-                  }
-                }
-                // If the whole thread is only the author's own comments, fall back to the first comment's time
-                if (lastNonAuthorMs === null && comments.length > 0) {
-                  lastNonAuthorMs = new Date(
-                    comments[0].createdAt
-                  ).getTime();
-                }
-                if (lastNonAuthorMs !== null) {
-                  if (
-                    oldestWaitingMs === null ||
-                    lastNonAuthorMs < oldestWaitingMs
-                  ) {
-                    oldestWaitingMs = lastNonAuthorMs;
-                  }
-                }
-              }
-
+              // Evaluate each thread against the author's latest
+              // response after that thread's own last non-author
+              // comment, not against the oldest thread overall.
+              const latestAuthorResponseMs =
+                await authorLatestResponseMs(prNumber, authorLogin);
+              const oldestWaitingMs = findWaitingThread(
+                unresolved,
+                authorLogin,
+                latestAuthorResponseMs,
+                now,
+                DAYS_THRESHOLD
+              );
               if (oldestWaitingMs === null) return null;
 
-              // Has the author replied after this point in time?
-              const responded = await authorHasResponded(
-                prNumber,
-                authorLogin,
-                oldestWaitingMs
-              );
-              if (responded) return null;
-
               const d = daysSince(oldestWaitingMs);
-              if (d < DAYS_THRESHOLD) return null;
-
               return {
                 waitingMs: oldestWaitingMs,
                 days: Math.floor(d),
