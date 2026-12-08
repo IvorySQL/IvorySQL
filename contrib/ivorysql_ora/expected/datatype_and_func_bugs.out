@@ -130,3 +130,14 @@ SELECT EXTRACT(DAY FROM c) = EXTRACT(DAY FROM CAST(c AS TIMESTAMP WITH TIME ZONE
 
 DROP TABLE extract_ltz_tb;
 RESET timezone;
+-- same instant in a non-UTC session crosses the year boundary
+SET timezone = 'Asia/Shanghai';
+SELECT EXTRACT(YEAR FROM CAST(TIMESTAMP '2023-12-31 23:30:00 +00:00' AS TIMESTAMP WITH LOCAL TIME ZONE)) AS ltz_year_sh,
+       EXTRACT(DAY FROM CAST(TIMESTAMP '2023-12-31 23:30:00 +00:00' AS TIMESTAMP WITH LOCAL TIME ZONE)) AS ltz_day_sh,
+       EXTRACT(HOUR FROM CAST(TIMESTAMP '2023-12-31 23:30:00 +00:00' AS TIMESTAMP WITH LOCAL TIME ZONE)) AS ltz_hour_sh;
+ ltz_year_sh | ltz_day_sh | ltz_hour_sh 
+-------------+------------+-------------
+        2024 |          1 |           7
+(1 row)
+
+RESET timezone;
