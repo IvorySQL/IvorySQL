@@ -1113,7 +1113,7 @@ static bool do_to_timestamp(const text *date_txt, const text *fmt, Oid collid, b
 							struct pg_tm *tm, fsec_t *fsec, struct fmt_tz *tz,
 							int *fprec, uint32 *flags, Node *escontext);
 static char *fill_str(char *str, int c, int max);
-static void ora_fix_blank_zero(char *result, NUMDesc *num, const char *numstr);
+static void ora_fix_blank_zero(char *result, NUMDesc *num, const char *numstr, bool overflow);
 static FormatNode *NUM_cache(int len, NUMDesc *Num, const text *pars_str, bool *shouldFree);
 static char *int_to_roman(int number);
 static int	roman_to_int(NUMProc *Np, size_t input_len);
@@ -5941,11 +5941,19 @@ fill_str(char *str, int c, int max)
  * collapses to nothing, again matching Oracle.
  */
 static void
-ora_fix_blank_zero(char *result, NUMDesc *num, const char *numstr)
+ora_fix_blank_zero(char *result, NUMDesc *num, const char *numstr, bool overflow)
 {
 	const char *p;
 
 	if (ORA_PARSER != compatible_db || num == NULL || !IS_BLANK(num))
+		return;
+
+	/*
+	 * An overflowed field is filled with '#' markers by ora_fill_overflow(),
+	 * which contain no digit either; masking it with blanks would hide the
+	 * overflow.  Oracle keeps the markers in that case.
+	 */
+	if (overflow)
 		return;
 
 	/* only a value whose every digit is zero takes the blank form */
@@ -8249,7 +8257,7 @@ do { \
 	ora_fill_overflow(VARDATA(result), &num_before_processing, format, numstr, out_pre_spaces, sign, PG_GET_COLLATION(), VARSIZE_ANY_EXHDR(fmt), overflow); \
 									\
 	/* Oracle's B element prints blanks when the whole value is zero */ \
-	ora_fix_blank_zero(VARDATA(result), &Num, numstr); \
+	ora_fix_blank_zero(VARDATA(result), &Num, numstr, overflow); \
 									\
 	if (shouldFree)					\
 		pfree(format);				\
