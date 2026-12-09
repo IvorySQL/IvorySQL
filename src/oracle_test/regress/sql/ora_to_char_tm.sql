@@ -32,3 +32,9 @@ SELECT '[' || TO_CHAR(0.5::int4, 'TM') || ']' AS int4_trunc,
 SET ivorysql.compatible_mode = pg;
 SELECT '[' || TO_CHAR(1.5, 'TM') || ']' AS pg_mode;
 RESET ivorysql.compatible_mode;
+
+-- A TM inside a double-quoted literal is literal text, not the element; the
+-- scan has to follow the same lexing rules as parse_format()
+SELECT '[' || TO_CHAR(1234, '9999" TM"') || ']' AS quoted_literal,
+       '[' || TO_CHAR(1.5, '"x"TM') || ']' AS after_literal,
+       '[' || TO_CHAR(1.5, 'TM" x"') || ']' AS before_literal;
