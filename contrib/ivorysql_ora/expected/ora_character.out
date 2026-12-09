@@ -133,6 +133,18 @@ SELECT cast('abcdef'::text AS sys.long(4)) = 'abcd';
  t
 (1 row)
 
+-- Implicit LONG(n) assignment overflow still raises an error
+CREATE TEMP TABLE test_oralong_trunc(a sys.long(5));
+INSERT INTO test_oralong_trunc VALUES ('中'::text);
+SELECT a = '中' AND lengthb(a) = 3 FROM test_oralong_trunc;
+ ?column? 
+----------
+ t
+(1 row)
+
+INSERT INTO test_oralong_trunc VALUES ('中文'::text);
+ERROR:  value too long for type long(5)
+DROP TABLE test_oralong_trunc;
 INSERT INTO TEST_ORACHAR SELECT generate_series(1,10), generate_series(1,10);
 INSERT INTO TEST_ORAVARCHAR SELECT generate_series(1,10), generate_series(1,10);
 -- Comparison operator

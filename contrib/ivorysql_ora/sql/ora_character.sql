@@ -58,6 +58,12 @@ SELECT cast('中文'::text AS sys.long(5)) = '中'
        AND encode(convert_to(cast('中文'::text AS sys.long(5))::text, 'UTF8'), 'hex') = 'e4b8ad';
 SELECT coalesce(lengthb(cast('中文'::text AS sys.long(2))), 0) = 0;
 SELECT cast('abcdef'::text AS sys.long(4)) = 'abcd';
+-- Implicit LONG(n) assignment overflow still raises an error
+CREATE TEMP TABLE test_oralong_trunc(a sys.long(5));
+INSERT INTO test_oralong_trunc VALUES ('中'::text);
+SELECT a = '中' AND lengthb(a) = 3 FROM test_oralong_trunc;
+INSERT INTO test_oralong_trunc VALUES ('中文'::text);
+DROP TABLE test_oralong_trunc;
 
 INSERT INTO TEST_ORACHAR SELECT generate_series(1,10), generate_series(1,10);
 
