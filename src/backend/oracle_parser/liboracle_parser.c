@@ -880,10 +880,13 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 					{
 						/*
 						 * Get third token, if it is TIME return WITH_LA
-						 * otherwise return WITH.
+						 * otherwise return WITH.  Reading it overwrites
+						 * *llocp, so restore the location of WITH afterwards;
+						 * otherwise WITH would be reported at the third token.
 						 */
 						next_token = ora_internal_yylex(yyscanner, llocp, &aux1);
 						push_back_token(yyscanner, next_token, &aux1);
+						*llocp = cur_yylloc;
 
 						if (next_token == TIME)
 							cur_token = WITH_LA;
