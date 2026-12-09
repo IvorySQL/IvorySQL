@@ -99,6 +99,7 @@
 #include "catalog/pg_package.h"
 #include "executor/spi.h"
 #include "fmgr.h"
+#include "funcapi.h"
 #include "nodes/parsenodes.h"
 #include "nodes/plannodes.h"
 #include "nodes/primnodes.h"
@@ -106,6 +107,7 @@
 #include "tcop/pquery.h"
 #include "utils/builtins.h"
 #include "utils/lsyscache.h"
+#include "utils/packagecache.h"
 #include "utils/portal.h"
 #include "utils/syscache.h"
 
@@ -190,20 +192,30 @@ check_not_nested_in_pl_call(FunctionCallInfo fcinfo,
 	 * Ensure the C bridge is only invoked through a top-level CALL
 	 * DBMS_TRANSACTION.<expected_subproc>(...).  Direct calls from SQL
 	 * (SELECT sys.ora_dbms_transaction_savepoint(...)), anonymous DO blocks,
-	 * or user-defined procedures run with SPI_get_connected() <= 0, yet may
-	 * evaluate further expressions or catalog lookups before
+	 * user-defined routines, or helper functions evaluated inside the CALL
+	 * argument list run with SPI_get_connected() <= 0, yet may evaluate
+	 * further expressions or catalog lookups (or let the wrapper's own
+	 * PERFORM run a second time on TBLOCK_SUBRESTART) before
 	 * CommitTransactionCommand() completes the deferred subtransaction
 	 * handoff -- triggering FATAL in xact.c or Assert(IsTransactionState())
 	 * SIGABRT in relcache.c.
+	 *
+	 * Because ExecuteCallStmt() evaluates CALL arguments under the outer
+	 * CALL's ActivePortal before entering the target package procedure, we
+	 * also verify via SPI_get_func(0) that the active SPI level-0 routine
+	 * actually belongs to SYS.DBMS_TRANSACTION itself (not a standalone
+	 * PL/iSQL function, another package, or a non-PL/iSQL handler).
 	 */
 	if (SPI_get_connected() == 0 &&
 		ActivePortal != NULL &&
 		ActivePortal->commandTag == CMDTAG_CALL &&
 		list_length(ActivePortal->stmts) == 1)
 	{
+		void	   *spi_func = SPI_get_func(0);
 		PlannedStmt *pstmt = linitial_node(PlannedStmt, ActivePortal->stmts);
 
-		if (pstmt->commandType == CMD_UTILITY &&
+		if (spi_func != NULL &&
+			pstmt->commandType == CMD_UTILITY &&
 			pstmt->utilityStmt != NULL &&
 			IsA(pstmt->utilityStmt, CallStmt))
 		{
@@ -216,20 +228,31 @@ check_not_nested_in_pl_call(FunctionCallInfo fcinfo,
 				callstmt->funccall != NULL &&
 				callstmt->funccall->funcname != NIL)
 			{
-				const char *subproc_name = strVal(llast(callstmt->funccall->funcname));
-				Oid			fn_nsp = get_func_namespace(fcinfo->flinfo->fn_oid);
-				HeapTuple	tp = SearchSysCache1(PKGOID,
-												 ObjectIdGetDatum(fexpr->pkgoid));
+				bool		spi_is_package = false;
+				Oid			spi_pkgoid = InvalidOid;
 
-				if (HeapTupleIsValid(tp))
+				plisql_internel_funcs_init();
+				if (plisql_internal_funcs.get_top_function_id != NULL)
+					spi_pkgoid = plisql_internal_funcs.get_top_function_id(spi_func,
+																		   &spi_is_package);
+
+				if (spi_is_package && spi_pkgoid == fexpr->pkgoid)
 				{
-					Form_pg_package pkg = (Form_pg_package) GETSTRUCT(tp);
+					const char *subproc_name = strVal(llast(callstmt->funccall->funcname));
+					Oid			fn_nsp = get_func_namespace(fcinfo->flinfo->fn_oid);
+					HeapTuple	tp = SearchSysCache1(PKGOID,
+													 ObjectIdGetDatum(fexpr->pkgoid));
 
-					if (pkg->pkgnamespace == fn_nsp &&
-						pg_strcasecmp(NameStr(pkg->pkgname), "dbms_transaction") == 0 &&
-						pg_strcasecmp(subproc_name, expected_subproc) == 0)
-						valid = true;
-					ReleaseSysCache(tp);
+					if (HeapTupleIsValid(tp))
+					{
+						Form_pg_package pkg = (Form_pg_package) GETSTRUCT(tp);
+
+						if (pkg->pkgnamespace == fn_nsp &&
+							pg_strcasecmp(NameStr(pkg->pkgname), "dbms_transaction") == 0 &&
+							pg_strcasecmp(subproc_name, expected_subproc) == 0)
+							valid = true;
+						ReleaseSysCache(tp);
+					}
 				}
 			}
 		}

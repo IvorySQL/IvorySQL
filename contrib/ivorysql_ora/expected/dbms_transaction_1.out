@@ -633,4 +633,74 @@ CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_savepoint('sp_proc')"
 PL/iSQL function dbms_tx_direct_helper_proc() line 2 at PERFORM
 rollback;
 drop procedure dbms_tx_direct_helper_proc();
+-- Direct C helper calls inside CALL argument expressions (standalone PL/iSQL,
+-- another package, or PL/pgSQL) run under the outer CALL's ActivePortal at
+-- SPI level 0 before DBMS_TRANSACTION executes and must also be rejected.
+create or replace function dbms_tx_arg_helper_rb() return varchar2 is
+begin
+    perform sys.ora_dbms_transaction_rollback_savepoint('sp_arg');
+    return 'sp_arg';
+end;
+/
+create or replace function dbms_tx_arg_helper_sp() return varchar2 is
+begin
+    perform sys.ora_dbms_transaction_savepoint('sp_arg');
+    return 'sp_arg';
+end;
+/
+create or replace package dbms_tx_arg_pkg is
+    function helper_rb return varchar2;
+end dbms_tx_arg_pkg;
+/
+create or replace package body dbms_tx_arg_pkg is
+    function helper_rb return varchar2 is
+    begin
+        perform sys.ora_dbms_transaction_rollback_savepoint('sp_arg');
+        return 'sp_arg';
+    end;
+end dbms_tx_arg_pkg;
+/
+create or replace function dbms_tx_arg_helper_pg() returns varchar2
+language plpgsql as $$
+begin
+    perform sys.ora_dbms_transaction_rollback_savepoint('sp_arg');
+    return 'sp_arg';
+end;
+$$;
+/
+begin;
+call dbms_transaction.savepoint('sp_arg');
+call dbms_transaction.rollback_savepoint(dbms_tx_arg_helper_rb());
+ERROR:  DBMS_TRANSACTION.ROLLBACK_SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.ROLLBACK_SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_rollback_savepoint('sp_arg')"
+PL/iSQL function dbms_tx_arg_helper_rb() line 2 at PERFORM
+rollback;
+begin;
+call dbms_transaction.savepoint(dbms_tx_arg_helper_sp());
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_savepoint('sp_arg')"
+PL/iSQL function dbms_tx_arg_helper_sp() line 2 at PERFORM
+rollback;
+begin;
+call dbms_transaction.savepoint('sp_arg');
+call dbms_transaction.rollback_savepoint(dbms_tx_arg_pkg.helper_rb());
+ERROR:  DBMS_TRANSACTION.ROLLBACK_SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.ROLLBACK_SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_rollback_savepoint('sp_arg')"
+PL/iSQL function public.dbms_tx_arg_pkg.helper_rb line 3 at PERFORM
+rollback;
+begin;
+call dbms_transaction.savepoint('sp_arg');
+call dbms_transaction.rollback_savepoint(dbms_tx_arg_helper_pg());
+ERROR:  DBMS_TRANSACTION.ROLLBACK_SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.ROLLBACK_SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_rollback_savepoint('sp_arg')"
+PL/pgSQL function dbms_tx_arg_helper_pg() line 3 at PERFORM
+rollback;
+drop function dbms_tx_arg_helper_pg();
+drop package dbms_tx_arg_pkg;
+drop function dbms_tx_arg_helper_sp();
+drop function dbms_tx_arg_helper_rb();
 drop table dbms_tx_t;

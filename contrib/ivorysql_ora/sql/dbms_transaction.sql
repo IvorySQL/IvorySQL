@@ -481,4 +481,64 @@ call dbms_tx_direct_helper_proc();
 rollback;
 drop procedure dbms_tx_direct_helper_proc();
 
+-- Direct C helper calls inside CALL argument expressions (standalone PL/iSQL,
+-- another package, or PL/pgSQL) run under the outer CALL's ActivePortal at
+-- SPI level 0 before DBMS_TRANSACTION executes and must also be rejected.
+create or replace function dbms_tx_arg_helper_rb() return varchar2 is
+begin
+    perform sys.ora_dbms_transaction_rollback_savepoint('sp_arg');
+    return 'sp_arg';
+end;
+/
+create or replace function dbms_tx_arg_helper_sp() return varchar2 is
+begin
+    perform sys.ora_dbms_transaction_savepoint('sp_arg');
+    return 'sp_arg';
+end;
+/
+create or replace package dbms_tx_arg_pkg is
+    function helper_rb return varchar2;
+end dbms_tx_arg_pkg;
+/
+create or replace package body dbms_tx_arg_pkg is
+    function helper_rb return varchar2 is
+    begin
+        perform sys.ora_dbms_transaction_rollback_savepoint('sp_arg');
+        return 'sp_arg';
+    end;
+end dbms_tx_arg_pkg;
+/
+create or replace function dbms_tx_arg_helper_pg() returns varchar2
+language plpgsql as $$
+begin
+    perform sys.ora_dbms_transaction_rollback_savepoint('sp_arg');
+    return 'sp_arg';
+end;
+$$;
+/
+
+begin;
+call dbms_transaction.savepoint('sp_arg');
+call dbms_transaction.rollback_savepoint(dbms_tx_arg_helper_rb());
+rollback;
+
+begin;
+call dbms_transaction.savepoint(dbms_tx_arg_helper_sp());
+rollback;
+
+begin;
+call dbms_transaction.savepoint('sp_arg');
+call dbms_transaction.rollback_savepoint(dbms_tx_arg_pkg.helper_rb());
+rollback;
+
+begin;
+call dbms_transaction.savepoint('sp_arg');
+call dbms_transaction.rollback_savepoint(dbms_tx_arg_helper_pg());
+rollback;
+
+drop function dbms_tx_arg_helper_pg();
+drop package dbms_tx_arg_pkg;
+drop function dbms_tx_arg_helper_sp();
+drop function dbms_tx_arg_helper_rb();
+
 drop table dbms_tx_t;
