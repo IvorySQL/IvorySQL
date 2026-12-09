@@ -1035,6 +1035,35 @@ DELETE FROM rownum_j2
 WHERE id IN (SELECT a.id FROM rownum_j1 a, rownum_j1 b WHERE a.id = b.id AND ROWNUM <= 2);
 SELECT count(*) FROM rownum_j2;
 
+-- Parallel Hash Join switches its ExecProcNode method at parallel startup;
+-- the join's ROWNUM counting must stay in place.  In a parallel plan each
+-- process numbers its own joined rows, so with two workers and the leader
+-- at most 3 * 3 rows pass ROWNUM <= 3 (before, every row passed).
+CREATE TABLE rownum_p1 (id int);
+INSERT INTO rownum_p1 SELECT generate_series(1, 10000);
+ANALYZE rownum_p1;
+SET parallel_setup_cost = 0;
+SET parallel_tuple_cost = 0;
+SET min_parallel_table_scan_size = 0;
+SET max_parallel_workers_per_gather = 2;
+SET enable_nestloop = off;
+SET enable_mergejoin = off;
+SET enable_parallel_hash = on;
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM rownum_p1 a JOIN rownum_p1 b ON a.id = b.id WHERE ROWNUM <= 3;
+SELECT count(*) BETWEEN 1 AND 9 AS limited
+FROM rownum_p1 a JOIN rownum_p1 b ON a.id = b.id WHERE ROWNUM <= 3;
+SELECT count(*) BETWEEN 1 AND 3 AS limited
+FROM rownum_p1 a JOIN rownum_p1 b ON a.id = b.id WHERE ROWNUM = 1;
+RESET parallel_setup_cost;
+RESET parallel_tuple_cost;
+RESET min_parallel_table_scan_size;
+RESET max_parallel_workers_per_gather;
+RESET enable_nestloop;
+RESET enable_mergejoin;
+RESET enable_parallel_hash;
+DROP TABLE rownum_p1;
+
 DROP TABLE rownum_j1;
 DROP TABLE rownum_j2;
 

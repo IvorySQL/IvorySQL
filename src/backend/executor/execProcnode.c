@@ -449,6 +449,20 @@ void
 ExecSetExecProcNode(PlanState *node, ExecProcNodeMtd function)
 {
 	/*
+	 * Keep the ROWNUM counting wrapper of a join (see ExecInitNode) when the
+	 * node switches to another method, as Parallel Hash Join does at parallel
+	 * startup; the wrapper then calls the new method.
+	 */
+	if ((IsA(node, NestLoopState) || IsA(node, MergeJoinState) ||
+		 IsA(node, HashJoinState)) &&
+		((JoinState *) node)->js_rownum_qual &&
+		function != ExecJoinCountRownum)
+	{
+		((JoinState *) node)->js_ExecProcNodeReal = function;
+		function = ExecJoinCountRownum;
+	}
+
+	/*
 	 * Add a wrapper around the ExecProcNode callback that checks stack depth
 	 * during the first execution and maybe adds an instrumentation wrapper.
 	 * When the callback is changed after execution has already begun that
