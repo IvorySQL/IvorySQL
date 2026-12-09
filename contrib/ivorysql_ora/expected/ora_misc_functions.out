@@ -4564,6 +4564,28 @@ select o.id,
  3  | none
 (3 rows)
 
+-- a NULL expression matches a search value that evaluates to NULL
+select decode(cast(NULL as number), (select cast(NULL as number) from dual), 'match', 'other') from dual;
+ decode 
+--------
+ match
+(1 row)
+
+select decode(cast(NULL as number), (select 1 from dual), 'match', 'other') from dual;
+ decode 
+--------
+ other
+(1 row)
+
+select o.id, decode(cast(NULL as varchar2(10)), o.code, 'null code', 'has code') as name
+  from t_decode_sub o order by o.id;
+ id |   name    
+----+-----------
+ 1  | has code
+ 2  | has code
+ 3  | null code
+(3 rows)
+
 drop table t_decode_sub;
 reset nls_date_format;
 reset nls_timestamp_format;

@@ -3723,8 +3723,16 @@ eval_const_expressions_mutator(Node *node,
 						}
 						else
 						{
+							/*
+							 * The search value is not a constant (a column, a scalar
+							 * subquery, ...).  Even if the DECODE expression is a
+							 * NULL constant this alternative can still match, because
+							 * DECODE treats two NULLs as equal and the search value
+							 * may evaluate to NULL.  So keep the alternative and just
+							 * simplify its generated null-aware test condition.
+							 */
 							if (IsA(caseexpr->arg, Const) && ((Const *) caseexpr->arg)->constisnull)
-								continue;
+								goto eval_whenexpr2;
 							else if (IsA(caseexpr->arg, CoerceViaIO))
 							{
 								/*

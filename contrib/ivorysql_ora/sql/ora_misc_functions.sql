@@ -2474,6 +2474,11 @@ select o.id,
        decode((select i.code from t_decode_sub i where i.id = o.id),
               'A', 'alpha', 'B', 'beta', null, 'none', 'other') as name
   from t_decode_sub o order by o.id;
+-- a NULL expression matches a search value that evaluates to NULL
+select decode(cast(NULL as number), (select cast(NULL as number) from dual), 'match', 'other') from dual;
+select decode(cast(NULL as number), (select 1 from dual), 'match', 'other') from dual;
+select o.id, decode(cast(NULL as varchar2(10)), o.code, 'null code', 'has code') as name
+  from t_decode_sub o order by o.id;
 drop table t_decode_sub;
 
 reset nls_date_format;
