@@ -14,19 +14,24 @@
 #include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
 #include "commands/extension.h"
+#include "common/ip.h"
 #include "executor/spi.h"
 #include "fmgr.h"
 #include "libpq/libpq-be.h"
+#include "libpq/pqcomm.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
 #include "parser/parse_func.h"
 #include "parser/parse_type.h"
+#include "storage/fd.h"
 #include "utils/builtins.h"
 #include "utils/datum.h"
 #include "utils/guc.h"
 #include "utils/inval.h"
 #include "utils/lsyscache.h"
+#include "utils/pidfile.h"
 #include "utils/syscache.h"
+#include "utils/varlena.h"
 
 #include "plisql.h"
 #include "pl_autonomous.h"
@@ -419,6 +424,488 @@ execute_autonomous_function(char *connstr, char *sql, Oid rettype, FunctionCallI
 	return result;
 }
 
+/*
+ * Append a key='value' parameter to a libpq conninfo string, escaping single
+ * quotes and backslashes.
+ */
+static void
+append_libpq_conn_param(StringInfo buf, const char *key, const char *val)
+{
+	if (buf->len > 0)
+		appendStringInfoChar(buf, ' ');
+	appendStringInfo(buf, "%s='", key);
+	for (const char *p = val; *p; p++)
+	{
+		if (*p == '\'' || *p == '\\')
+			appendStringInfoChar(buf, '\\');
+		appendStringInfoChar(buf, *p);
+	}
+	appendStringInfoChar(buf, '\'');
+}
+
+/*
+ * Resolve a unix_socket_directories entry to a host string that libpq will
+ * recognize as a Unix-domain socket directory.  Absolute filesystem paths and
+ * '@' abstract socket names are preserved as-is; relative filesystem paths are
+ * resolved against DataDir (the postmaster working directory).
+ */
+static char *
+resolve_socket_directory(const char *dir)
+{
+	char	   *resolved;
+
+	if (is_unixsock_path(dir))
+		return pstrdup(dir);
+
+	if (DataDir != NULL && DataDir[0] != '\0')
+	{
+		resolved = psprintf("%s/%s", DataDir, dir);
+		canonicalize_path(resolved);
+		return resolved;
+	}
+
+	{
+		char	   *abs_path = make_absolute_path(dir);
+
+		resolved = pstrdup(abs_path);
+		free(abs_path);
+		return resolved;
+	}
+}
+
+static bool
+is_loopback_ip(const char *addr)
+{
+	return (strcmp(addr, "127.0.0.1") == 0 || strcmp(addr, "::1") == 0);
+}
+
+static bool
+is_wildcard_addr(const char *addr)
+{
+	return (strcmp(addr, "*") == 0 ||
+			strcmp(addr, "0.0.0.0") == 0 ||
+			strcmp(addr, "::") == 0);
+}
+
+static bool
+is_loopback_or_wildcard(const char *addr)
+{
+	return (is_loopback_ip(addr) ||
+			is_wildcard_addr(addr) ||
+			strcmp(addr, "localhost") == 0);
+}
+
+/*
+ * Append a (host, hostaddr) candidate pair to parallel lists, preserving
+ * first-seen order and deduplicating on the pair.
+ */
+static void
+append_unique_endpoint(List **hosts, List **hostaddrs,
+					   const char *host, const char *hostaddr)
+{
+	const char *norm_addr = (hostaddr != NULL) ? hostaddr : "";
+	ListCell   *hc;
+	ListCell   *ac;
+
+	if (host == NULL || host[0] == '\0')
+		return;
+
+	forboth(hc, *hosts, ac, *hostaddrs)
+	{
+		if (strcmp((const char *) lfirst(hc), host) == 0 &&
+			strcmp((const char *) lfirst(ac), norm_addr) == 0)
+			return;
+	}
+
+	*hosts = lappend(*hosts, pstrdup(host));
+	*hostaddrs = lappend(*hostaddrs, pstrdup(norm_addr));
+}
+
+/*
+ * Map a confirmed bound TCP listen address to a libpq (host, hostaddr) pair.
+ * Loopback IPs and single-family wildcards keep "localhost" as the host name
+ * so .pgpass entries matching "localhost" continue to work while connecting
+ * directly to the bound loopback IP via hostaddr.
+ */
+static void
+append_listen_endpoint(List **hosts, List **hostaddrs, const char *addr)
+{
+	if (addr == NULL || addr[0] == '\0')
+		return;
+
+	if (strcmp(addr, "0.0.0.0") == 0)
+		append_unique_endpoint(hosts, hostaddrs, "localhost", "127.0.0.1");
+	else if (strcmp(addr, "::") == 0)
+		append_unique_endpoint(hosts, hostaddrs, "localhost", "::1");
+	else if (strcmp(addr, "*") == 0)
+		append_unique_endpoint(hosts, hostaddrs, "localhost", NULL);
+	else if (is_loopback_ip(addr))
+		append_unique_endpoint(hosts, hostaddrs, "localhost", addr);
+	else
+		append_unique_endpoint(hosts, hostaddrs, addr, NULL);
+}
+
+/*
+ * Format parallel (host, hostaddr) candidate lists into comma-separated libpq
+ * connection parameter values.  Whenever a host value is emitted, an explicit
+ * hostaddr value (paired list or empty string) is also emitted so an inherited
+ * PGHOSTADDR environment variable cannot override or mismatch the host list.
+ */
+static void
+format_endpoint_lists(List *hosts, List *hostaddrs,
+					  char **out_host, char **out_hostaddr)
+{
+	StringInfoData host_buf;
+	StringInfoData addr_buf;
+	ListCell   *lc;
+	bool		has_any_addr = false;
+
+	*out_host = NULL;
+	*out_hostaddr = NULL;
+
+	if (hosts == NIL)
+		return;
+
+	foreach(lc, hostaddrs)
+	{
+		if (((const char *) lfirst(lc))[0] != '\0')
+		{
+			has_any_addr = true;
+			break;
+		}
+	}
+
+	initStringInfo(&host_buf);
+	foreach(lc, hosts)
+	{
+		if (host_buf.len > 0)
+			appendStringInfoChar(&host_buf, ',');
+		appendStringInfoString(&host_buf, (const char *) lfirst(lc));
+	}
+	*out_host = host_buf.data;
+
+	if (has_any_addr)
+	{
+		bool		first = true;
+
+		initStringInfo(&addr_buf);
+		foreach(lc, hostaddrs)
+		{
+			if (!first)
+				appendStringInfoChar(&addr_buf, ',');
+			appendStringInfoString(&addr_buf, (const char *) lfirst(lc));
+			first = false;
+		}
+		*out_hostaddr = addr_buf.data;
+	}
+	else
+	{
+		*out_hostaddr = pstrdup("");
+	}
+}
+
+/*
+ * Read the first confirmed Unix socket directory (line 5) and first confirmed
+ * TCP listen address (line 6) recorded by this postmaster in postmaster.pid.
+ * Returns true if postmaster.pid was opened and read.
+ */
+static bool
+read_postmaster_pid_endpoints(char **bound_sock_dir, char **bound_listen_addr)
+{
+	char	   *pidfile_path;
+	FILE	   *fp;
+	char		line[MAXPGPATH];
+	int			lineno = 0;
+
+	*bound_sock_dir = NULL;
+	*bound_listen_addr = NULL;
+
+	if (DataDir != NULL && DataDir[0] != '\0')
+		pidfile_path = psprintf("%s/postmaster.pid", DataDir);
+	else
+		pidfile_path = pstrdup("postmaster.pid");
+
+	fp = AllocateFile(pidfile_path, "r");
+	pfree(pidfile_path);
+	if (fp == NULL)
+		return false;
+
+	while (lineno < LOCK_FILE_LINE_LISTEN_ADDR &&
+		   fgets(line, sizeof(line), fp) != NULL)
+	{
+		size_t		len = strlen(line);
+		bool		saw_newline = (len > 0 && line[len - 1] == '\n');
+
+		while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
+			line[--len] = '\0';
+
+		if (!saw_newline)
+		{
+			int			ch;
+
+			while ((ch = fgetc(fp)) != EOF && ch != '\n')
+				;
+		}
+
+		lineno++;
+		if (lineno == LOCK_FILE_LINE_SOCKET_DIR && line[0] != '\0')
+			*bound_sock_dir = resolve_socket_directory(line);
+		else if (lineno == LOCK_FILE_LINE_LISTEN_ADDR && line[0] != '\0')
+			*bound_listen_addr = pstrdup(line);
+	}
+
+	FreeFile(fp);
+	return true;
+}
+
+/*
+ * Return the numeric local TCP IP address of the current client connection if
+ * it was accepted on the PostgreSQL port (port_str), or NULL otherwise.
+ */
+static char *
+get_current_conn_local_tcp_addr(const char *port_str)
+{
+	char		hostbuf[NI_MAXHOST];
+	char		portbuf[NI_MAXSERV];
+
+	if (MyProcPort == NULL || port_str == NULL || port_str[0] == '\0')
+		return NULL;
+
+	if (MyProcPort->laddr.salen == 0 ||
+		(MyProcPort->laddr.addr.ss_family != AF_INET &&
+		 MyProcPort->laddr.addr.ss_family != AF_INET6))
+		return NULL;
+
+	if (pg_getnameinfo_all(&MyProcPort->laddr.addr,
+						   MyProcPort->laddr.salen,
+						   hostbuf, sizeof(hostbuf),
+						   portbuf, sizeof(portbuf),
+						   NI_NUMERICHOST | NI_NUMERICSERV) != 0)
+		return NULL;
+
+	if (strcmp(portbuf, port_str) != 0)
+		return NULL;
+
+	return pstrdup(hostbuf);
+}
+
+/*
+ * Choose confirmed local endpoint(s) (host and hostaddr) bound by this
+ * instance for dblink self-connection based on postmaster.pid, the current
+ * connection's local address, listen_addresses, and unix_socket_directories.
+ * Leaves *out_host and *out_hostaddr NULL to let libpq use its default
+ * (including PGHOST / PGHOSTADDR when set).
+ */
+static void
+resolve_autonomous_endpoint(const char *port_str,
+							char **out_host, char **out_hostaddr)
+{
+	const char *pghost = getenv("PGHOST");
+	bool		has_pghost = (pghost != NULL && pghost[0] != '\0');
+	const char *sock_str;
+	const char *listen_str;
+	bool		has_sock_config = false;
+	bool		has_listen_config = false;
+	bool		wildcard_only = false;
+	bool		pidfile_ok;
+	char	   *bound_sock_dir = NULL;
+	char	   *bound_listen_addr = NULL;
+	char	   *conn_local_ip = NULL;
+	List	   *hosts = NIL;
+	List	   *hostaddrs = NIL;
+
+	*out_host = NULL;
+	*out_hostaddr = NULL;
+
+	sock_str = GetConfigOption("unix_socket_directories", false, false);
+	if (sock_str && sock_str[0] != '\0')
+	{
+		char	   *sock_copy = pstrdup(sock_str);
+		List	   *sock_list = NIL;
+
+		if (SplitDirectoriesString(sock_copy, ',', &sock_list))
+		{
+			ListCell   *lc;
+
+			foreach(lc, sock_list)
+			{
+				const char *dir = (const char *) lfirst(lc);
+
+				if (dir && dir[0] != '\0')
+				{
+					has_sock_config = true;
+					break;
+				}
+			}
+		}
+		list_free_deep(sock_list);
+		pfree(sock_copy);
+	}
+
+	listen_str = GetConfigOption("listen_addresses", false, false);
+	if (listen_str && listen_str[0] != '\0')
+	{
+		char	   *listen_copy = pstrdup(listen_str);
+		List	   *listen_list = NIL;
+
+		if (SplitGUCList(listen_copy, ',', &listen_list))
+		{
+			ListCell   *lc;
+			bool		saw_non_wildcard = false;
+
+			foreach(lc, listen_list)
+			{
+				const char *addr = (const char *) lfirst(lc);
+
+				if (addr == NULL || addr[0] == '\0')
+					continue;
+				has_listen_config = true;
+				if (!is_wildcard_addr(addr))
+					saw_non_wildcard = true;
+			}
+			wildcard_only = (has_listen_config && !saw_non_wildcard);
+		}
+		list_free(listen_list);
+		pfree(listen_copy);
+	}
+
+	pidfile_ok = read_postmaster_pid_endpoints(&bound_sock_dir,
+											   &bound_listen_addr);
+
+	/*
+	 * Discard lockfile lines that do not belong to active PostgreSQL-port
+	 * listeners (e.g. IvorySQL records OraListenAddresses on line 6 when
+	 * listen_addresses is empty).
+	 */
+	if (!has_sock_config && bound_sock_dir != NULL)
+	{
+		pfree(bound_sock_dir);
+		bound_sock_dir = NULL;
+	}
+	if (!has_listen_config && bound_listen_addr != NULL)
+	{
+		pfree(bound_listen_addr);
+		bound_listen_addr = NULL;
+	}
+
+	/*
+	 * Defensive fallback if postmaster.pid could not be read: resolve the
+	 * first configured socket directory when sockets are enabled.
+	 */
+	if (!pidfile_ok && has_sock_config && bound_sock_dir == NULL)
+	{
+		char	   *sock_copy = pstrdup(sock_str);
+		List	   *sock_list = NIL;
+
+		if (SplitDirectoriesString(sock_copy, ',', &sock_list))
+		{
+			ListCell   *lc;
+
+			foreach(lc, sock_list)
+			{
+				const char *dir = (const char *) lfirst(lc);
+
+				if (dir && dir[0] != '\0')
+				{
+					bound_sock_dir = resolve_socket_directory(dir);
+					break;
+				}
+			}
+		}
+		list_free_deep(sock_list);
+		pfree(sock_copy);
+	}
+
+	if (has_listen_config)
+		conn_local_ip = get_current_conn_local_tcp_addr(port_str);
+
+	if (has_listen_config && !wildcard_only)
+	{
+		/*
+		 * Only use endpoints confirmed bound by this instance (the current
+		 * connection's local TCP address on PostPortNumber and/or the bound
+		 * listen address / Unix socket directory recorded in postmaster.pid).
+		 * Never emit unconfirmed addresses from listen_addresses that failed
+		 * to bind and might belong to another server.
+		 */
+		bool		conn_is_loopback = (conn_local_ip != NULL &&
+										is_loopback_ip(conn_local_ip));
+		bool		bound_is_loopback = (bound_listen_addr != NULL &&
+										 is_loopback_or_wildcard(bound_listen_addr));
+
+		if (conn_is_loopback || bound_is_loopback)
+		{
+			if (conn_is_loopback)
+				append_listen_endpoint(&hosts, &hostaddrs, conn_local_ip);
+			if (bound_is_loopback)
+				append_listen_endpoint(&hosts, &hostaddrs, bound_listen_addr);
+			if (bound_sock_dir != NULL)
+				append_unique_endpoint(&hosts, &hostaddrs,
+									   bound_sock_dir, NULL);
+			if (conn_local_ip != NULL && !conn_is_loopback)
+				append_listen_endpoint(&hosts, &hostaddrs, conn_local_ip);
+			if (bound_listen_addr != NULL && !bound_is_loopback)
+				append_listen_endpoint(&hosts, &hostaddrs, bound_listen_addr);
+		}
+		else
+		{
+			if (bound_sock_dir != NULL)
+				append_unique_endpoint(&hosts, &hostaddrs,
+									   bound_sock_dir, NULL);
+			if (conn_local_ip != NULL)
+				append_listen_endpoint(&hosts, &hostaddrs, conn_local_ip);
+			if (bound_listen_addr != NULL)
+				append_listen_endpoint(&hosts, &hostaddrs, bound_listen_addr);
+		}
+	}
+	else if (has_listen_config && wildcard_only)
+	{
+		/*
+		 * Wildcard listening: preserve an existing PGHOST (e.g. for .pgpass
+		 * credential lookup).  When PGHOST is unset, use a non-default Unix
+		 * socket directory with confirmed wildcard fallback, or the confirmed
+		 * wildcard listener directly when Unix sockets are disabled.
+		 */
+		if (!has_pghost)
+		{
+			const char *wild = (bound_listen_addr != NULL) ? bound_listen_addr : "*";
+
+			if (bound_sock_dir != NULL)
+			{
+				if (strcmp(bound_sock_dir, DEFAULT_PGSOCKET_DIR) != 0)
+				{
+					append_unique_endpoint(&hosts, &hostaddrs,
+										   bound_sock_dir, NULL);
+					append_listen_endpoint(&hosts, &hostaddrs, wild);
+				}
+			}
+			else
+				append_listen_endpoint(&hosts, &hostaddrs, wild);
+		}
+	}
+	else if (bound_sock_dir != NULL && !has_pghost)
+	{
+		/*
+		 * Unix sockets only: preserve PGHOST when set, omit host when only
+		 * DEFAULT_PGSOCKET_DIR is configured, otherwise provide the resolved
+		 * bound socket directory.
+		 */
+		if (strcmp(bound_sock_dir, DEFAULT_PGSOCKET_DIR) != 0)
+			append_unique_endpoint(&hosts, &hostaddrs, bound_sock_dir, NULL);
+	}
+
+	format_endpoint_lists(hosts, hostaddrs, out_host, out_hostaddr);
+
+	if (bound_sock_dir != NULL)
+		pfree(bound_sock_dir);
+	if (bound_listen_addr != NULL)
+		pfree(bound_listen_addr);
+	if (conn_local_ip != NULL)
+		pfree(conn_local_ip);
+	list_free_deep(hosts);
+	list_free_deep(hostaddrs);
+}
+
 /**
  * Execute a PL/iSQL function or procedure in an autonomous transaction.
  *
@@ -440,7 +927,8 @@ plisql_exec_autonomous_function(PLiSQL_function *func, FunctionCallInfo fcinfo,
 	char *connstr;
 	StringInfoData connstr_buf;
 	const char *port_str;
-	const char *host_str;
+	char	   *host_str = NULL;
+	char	   *hostaddr_str = NULL;
 	char *dbname;
 	Datum connstr_datum;
 	Datum sql_datum;
@@ -484,23 +972,19 @@ plisql_exec_autonomous_function(PLiSQL_function *func, FunctionCallInfo fcinfo,
 	port_str = GetConfigOption("port", false, false);
 	initStringInfo(&connstr_buf);
 
-	/* Append dbname with single-quote escaping for libpq */
-	appendStringInfoString(&connstr_buf, "dbname='");
-	for (const char *p = dbname; *p; p++)
-	{
-		if (*p == '\'' || *p == '\\')
-			appendStringInfoChar(&connstr_buf, '\\');
-		appendStringInfoChar(&connstr_buf, *p);
-	}
-	appendStringInfoChar(&connstr_buf, '\'');
+	append_libpq_conn_param(&connstr_buf, "dbname", dbname);
 
-	/* Add host if configured */
-	host_str = GetConfigOption("listen_addresses", false, false);
-	if (host_str && strcmp(host_str, "*") != 0 && strcmp(host_str, "") != 0)
+	/* Resolve confirmed local endpoint(s) bound by this instance */
+	resolve_autonomous_endpoint(port_str, &host_str, &hostaddr_str);
+	if (host_str != NULL)
 	{
-		/* Use localhost for local connections */
-		appendStringInfoString(&connstr_buf, " host=localhost");
+		append_libpq_conn_param(&connstr_buf, "host", host_str);
+		if (hostaddr_str != NULL)
+			append_libpq_conn_param(&connstr_buf, "hostaddr", hostaddr_str);
+		pfree(host_str);
 	}
+	if (hostaddr_str != NULL)
+		pfree(hostaddr_str);
 
 	/* Add port if configured */
 	if (port_str)
