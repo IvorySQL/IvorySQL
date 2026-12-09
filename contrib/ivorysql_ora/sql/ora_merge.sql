@@ -527,5 +527,31 @@ WHEN NOT MATCHED THEN INSERT (t.id, id) VALUES (s.id, s.id);
 MERGE INTO mq_target t USING mq_source s ON (t.id = s.id)
 WHEN NOT MATCHED THEN INSERT (t.nosuch) VALUES (s.id);
 
+-- a target column with the same name as the alias keeps its meaning:
+-- t.x is field x of composite column t, not the scalar column x
+CREATE TYPE mq_pair AS (x int, y int);
+CREATE TABLE mq_comp (id int, t mq_pair, x int);
+BEGIN;
+MERGE INTO mq_comp t
+USING mq_source s
+ON (t.id = s.id)
+WHEN NOT MATCHED THEN INSERT (id, t.x, x) VALUES (s.id, s.n, s.id * 100);
+SELECT id, t, x FROM mq_comp ORDER BY id;
+ROLLBACK;
+
+-- stripping the alias keeps the rest of the name: t.payload.x is field x
+-- of composite column payload
+CREATE TABLE mq_comp2 (id int, payload mq_pair);
+BEGIN;
+MERGE INTO mq_comp2 t
+USING mq_source s
+ON (t.id = s.id)
+WHEN NOT MATCHED THEN INSERT (t.id, t.payload.x, t.payload.y) VALUES (s.id, s.n, -s.n);
+SELECT id, payload FROM mq_comp2 ORDER BY id;
+ROLLBACK;
+DROP TABLE mq_comp;
+DROP TABLE mq_comp2;
+DROP TYPE mq_pair;
+
 DROP TABLE mq_target;
 DROP TABLE mq_source;
