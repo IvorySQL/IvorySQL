@@ -586,9 +586,12 @@ next_day(PG_FUNCTION_ARGS)
 		goto found;
 
 	changstr = pg_server_to_any(str, len, PG_UTF8);
-	changstrlen = strlen(changstr);
+	changstrlen = (changstr == str) ? len : strlen(changstr);
 
-	if ((d = weekday_search(&WEEKDAYS[0], changstr, changstrlen)) >= 0)
+	d = weekday_search(&WEEKDAYS[0], changstr, changstrlen);
+	if (changstr != str)
+		pfree(changstr);
+	if (d >= 0)
 		goto found;
 
 	CHECK_SEQ_SEARCH(-1, "DAY/Day/day");
