@@ -48,3 +48,28 @@ SELECT TO_CHAR(DATE '2024-02-04', 'JSP') AS jsp,
 -- TH alone keeps its numeric form
 SELECT TO_CHAR(DATE '2024-02-04', 'DDTH') AS ddth,
        TO_CHAR(DATE '2024-02-04', 'ddth') AS ddth_lower;
+
+-- FF7, FF8 and FF9 spell the whole padded fraction, also as an ordinal
+SELECT TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7SP') AS ff7sp,
+       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7SPTH') AS ff7spth,
+       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7THSP') AS ff7thsp,
+       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF8SPTH') AS ff8spth,
+       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF9SPTH') AS ff9spth;
+
+-- the suffixes are valid only to format output
+SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDSPTH');
+SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDTHSP');
+SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDsp');
+SELECT TO_DATE('2024', 'YYYY-MMsp');
+
+-- PostgreSQL mode keeps its own behavior, and a format parsed in one mode
+-- is not reused in the other
+SET ivorysql.compatible_mode = pg;
+SELECT pg_catalog.to_char(TIMESTAMP '2024-02-04', 'DDSP') AS pg_ddsp,
+       pg_catalog.to_char(TIMESTAMP '2024-02-04', 'DDsp') AS pg_ddsp_lower;
+RESET ivorysql.compatible_mode;
+SELECT TO_CHAR(DATE '2024-02-04', 'DDSP') AS ddsp,
+       TO_CHAR(DATE '2024-02-04', 'DDsp') AS ddsp_lower;
+SET ivorysql.compatible_mode = pg;
+SELECT pg_catalog.to_char(TIMESTAMP '2024-02-04', 'DDsp') AS pg_ddsp_lower_again;
+RESET ivorysql.compatible_mode;

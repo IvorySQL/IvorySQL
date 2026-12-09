@@ -372,7 +372,7 @@ typedef struct
  * resp. NUM_CACHE_ENTRIES.
  */
 #define DCH_CACHE_OVERHEAD \
-	MAXALIGN(sizeof(bool) + sizeof(int))
+	MAXALIGN(sizeof(bool) * 3 + sizeof(int))
 #define NUM_CACHE_OVERHEAD \
 	MAXALIGN(sizeof(bool) + sizeof(int) + sizeof(NUMDesc))
 
@@ -389,6 +389,7 @@ typedef struct
 	FormatNode	format[DCH_CACHE_SIZE + 1];
 	char		str[DCH_CACHE_SIZE + 1];
 	bool		std;
+	bool		ora;			/* parsed in Oracle compatibility mode? */
 	bool		valid;
 	int			age;
 } DCHCacheEntry;
@@ -1100,7 +1101,6 @@ static void dump_node(FormatNode *node, int max);
 static const char *get_th(const char *num, enum TH_Case type);
 static char *str_numth(char *dest, const char *num, enum TH_Case type);
 static char *ora_spell_node(const FormatNode *n, char *start, char *end);
-static bool ora_format_may_spell(const char *fmt);
 static int	adjust_partial_year_to_2020(int year);
 static int	ora_adjust_partial_year(int year, int id);
 static size_t strspace_len(const char *str);
@@ -1871,19 +1871,6 @@ ora_spell_node(const FormatNode *n, char *start, char *end)
 	memcpy(start, buf.data, buf.len + 1);
 	pfree(buf.data);
 	return start + strlen(start);
-}
-
-/*
- * Could this datetime format use the Oracle SP suffix?  Used to size the
- * output buffer.
- */
-static bool
-ora_format_may_spell(const char *fmt)
-{
-	for (; *fmt && fmt[1]; fmt++)
-		if ((fmt[0] == 'S' || fmt[0] == 's') && (fmt[1] == 'P' || fmt[1] == 'p'))
-			return true;
-	return false;
 }
 
 /*
@@ -2946,21 +2933,34 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 			case DCH_FF:
 				DCH_to_char_fsec("%06d", in->fsec);
 				break;
+			/*
+			 * FF7..FF9 pad the microseconds with zeroes.  With SPTH or THSP
+			 * the whole digit string is spelled, so leave the ordinal to
+			 * ora_spell_node() instead of putting it before the padding.
+			 */
+#define DCH_to_char_fsec_pad(zeros) \
+				if (ORA_PARSER == compatible_db && IS_SUFFIX_SPELL(n->suffix)) \
+				{ \
+					sprintf(s, "%06d%s", (int) in->fsec, zeros); \
+					s += strlen(s); \
+				} \
+				else \
+				{ \
+					DCH_to_char_fsec("%06d", in->fsec); \
+					strcpy(s, zeros); \
+					s += strlen(s); \
+				}
+
 			case DCH_FF7:
-				DCH_to_char_fsec("%06d", in->fsec);
-				sprintf(s, "%s", "0");
-				s += 1;
+				DCH_to_char_fsec_pad("0");
 				break;
 			case DCH_FF8:
-				DCH_to_char_fsec("%06d", in->fsec);
-				sprintf(s, "%s", "00");
-				s += 2;
+				DCH_to_char_fsec_pad("00");
 				break;
 			case DCH_FF9:
-				DCH_to_char_fsec("%06d", in->fsec);
-				sprintf(s, "%s", "000");
-				s += 3;
+				DCH_to_char_fsec_pad("000");
 				break;
+#undef DCH_to_char_fsec_pad
 #undef DCH_to_char_fsec
 			case DCH_SSSS:
 				{
@@ -3612,6 +3612,24 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	bool fx_mode1 = false;
 
 	sep = ivy_getsep(in);
+
+	/*
+	 * Oracle mode: the spelled-number suffixes are valid only to format
+	 * output.  Reject the forms that only the Oracle-mode parser accepts
+	 * (sp, SPTH and THSP) rather than silently ignoring them.
+	 */
+	if (ORA_PARSER == compatible_db)
+	{
+		for (n = node; n->type != NODE_TYPE_END; n++)
+		{
+			if (n->type == NODE_TYPE_ACTION &&
+				((n->suffix & DCH_SUFFIX_sp) ||
+				 ((n->suffix & DCH_SUFFIX_SP) && IS_SUFFIX_THth(n->suffix))))
+				ereturn(escontext,,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("date format not recognized")));
+		}
+	}
 
 	/* cache localized days and months */
 	cache_locale_time();
@@ -4727,6 +4745,7 @@ DCH_cache_getnew(const char *str, bool std)
 #endif
 		old->valid = false;
 		strlcpy(old->str, str, DCH_CACHE_SIZE + 1);
+		old->ora = (ORA_PARSER == compatible_db);
 		old->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		return old;
@@ -4742,6 +4761,7 @@ DCH_cache_getnew(const char *str, bool std)
 		ent->valid = false;
 		strlcpy(ent->str, str, DCH_CACHE_SIZE + 1);
 		ent->std = std;
+		ent->ora = (ORA_PARSER == compatible_db);
 		ent->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		++n_DCHCache;
@@ -4760,7 +4780,13 @@ DCH_cache_search(const char *str, bool std)
 	{
 		DCHCacheEntry *ent = DCHCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std)
+		/*
+		 * The parse depends on the compatibility mode (for example the
+		 * Oracle-only "sp" suffix), so never reuse a picture parsed in the
+		 * other mode.
+		 */
+		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std &&
+			ent->ora == (ORA_PARSER == compatible_db))
 		{
 			ent->age = (++DCHCounter);
 			return ent;
@@ -4816,17 +4842,6 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 	fmt_str = text_to_cstring(fmt);
 	fmt_len = strlen(fmt_str);
 
-	/*
-	 * Allocate workspace for result as C string.  In Oracle mode a SP suffix
-	 * can expand a short element such as JSP to a long spelled-out number.
-	 */
-	alloc_len = mul_size(fmt_len, DCH_MAX_ITEM_SIZ);
-	if (ORA_PARSER == compatible_db && ora_format_may_spell(fmt_str))
-		alloc_len = add_size(alloc_len,
-							 mul_size(fmt_len / 3 + 1, ORA_SPELL_MAX_LEN));
-	result = palloc(alloc_len + 1);
-	*result = '\0';
-
 	if (fmt_len > DCH_CACHE_SIZE)
 	{
 		/*
@@ -4850,6 +4865,24 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 		incache = true;
 		format = ent->format;
 	}
+
+	/*
+	 * Allocate workspace for result as C string.  In Oracle mode a SP suffix
+	 * can expand a short element such as JSP to a long spelled-out number,
+	 * so reserve extra room for each element that carries one.
+	 */
+	alloc_len = mul_size(fmt_len, DCH_MAX_ITEM_SIZ);
+	if (ORA_PARSER == compatible_db)
+	{
+		size_t		nspell = 0;
+
+		for (FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+			if (n->type == NODE_TYPE_ACTION && IS_SUFFIX_SPELL(n->suffix))
+				nspell++;
+		alloc_len = add_size(alloc_len, mul_size(nspell, ORA_SPELL_MAX_LEN));
+	}
+	result = palloc(alloc_len + 1);
+	*result = '\0';
 
 	/* The real work is here */
 	DCH_to_char(format, is_interval, tmtc, result, collid);

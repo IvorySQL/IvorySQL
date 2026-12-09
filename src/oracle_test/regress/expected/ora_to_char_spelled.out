@@ -97,3 +97,49 @@ SELECT TO_CHAR(DATE '2024-02-04', 'DDTH') AS ddth,
  04TH | 04th
 (1 row)
 
+-- FF7, FF8 and FF9 spell the whole padded fraction, also as an ordinal
+SELECT TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7SP') AS ff7sp,
+       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7SPTH') AS ff7spth,
+       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7THSP') AS ff7thsp,
+       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF8SPTH') AS ff8spth,
+       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF9SPTH') AS ff9spth;
+ ff7sp | ff7spth | ff7thsp |    ff8spth    |    ff9spth     
+-------+---------+---------+---------------+----------------
+ TEN   | TENTH   | TENTH   | ONE HUNDREDTH | ONE THOUSANDTH
+(1 row)
+
+-- the suffixes are valid only to format output
+SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDSPTH');
+ERROR:  date format not recognized
+SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDTHSP');
+ERROR:  date format not recognized
+SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDsp');
+ERROR:  date format not recognized
+SELECT TO_DATE('2024', 'YYYY-MMsp');
+ERROR:  date format not recognized
+-- PostgreSQL mode keeps its own behavior, and a format parsed in one mode
+-- is not reused in the other
+SET ivorysql.compatible_mode = pg;
+SELECT pg_catalog.to_char(TIMESTAMP '2024-02-04', 'DDSP') AS pg_ddsp,
+       pg_catalog.to_char(TIMESTAMP '2024-02-04', 'DDsp') AS pg_ddsp_lower;
+ pg_ddsp | pg_ddsp_lower 
+---------+---------------
+ 04      | 04sp
+(1 row)
+
+RESET ivorysql.compatible_mode;
+SELECT TO_CHAR(DATE '2024-02-04', 'DDSP') AS ddsp,
+       TO_CHAR(DATE '2024-02-04', 'DDsp') AS ddsp_lower;
+ ddsp | ddsp_lower 
+------+------------
+ FOUR | FOUR
+(1 row)
+
+SET ivorysql.compatible_mode = pg;
+SELECT pg_catalog.to_char(TIMESTAMP '2024-02-04', 'DDsp') AS pg_ddsp_lower_again;
+ pg_ddsp_lower_again 
+---------------------
+ 04sp
+(1 row)
+
+RESET ivorysql.compatible_mode;
