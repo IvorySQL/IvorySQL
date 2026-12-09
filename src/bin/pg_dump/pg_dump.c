@@ -1510,6 +1510,9 @@ setup_connection(Archive *AH, const char *dumpencoding,
 	/* Likewise, avoid using sql_standard intervalstyle */
 	ExecuteSqlStatement(AH, "SET INTERVALSTYLE = POSTGRES");
 
+	/* IvorySQL: likewise for the Oracle-compatible datetime types */
+	PQclear(ExecuteSqlQuery(AH, IVY_SET_LOSSLESS_NLS_FORMATS, PGRES_TUPLES_OK));
+
 	/*
 	 * Use an explicitly specified extra_float_digits if it has been provided.
 	 * Otherwise, set extra_float_digits so that we can dump float data

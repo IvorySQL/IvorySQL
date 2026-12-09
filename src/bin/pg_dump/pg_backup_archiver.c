@@ -3473,6 +3473,9 @@ _doSetFixedOutputState(ArchiveHandle *AH)
 
 	ahprintf(AH, "SET ivorysql.enable_emptystring_to_NULL = off;\n");
 
+	/* Read Oracle-compatible datetime values in the format they were dumped */
+	ahprintf(AH, "%s;\n", IVY_SET_LOSSLESS_NLS_FORMATS);
+
 	/*
 	 * In --transaction-size mode, we should always be in a transaction when
 	 * we begin to restore objects.
