@@ -34,3 +34,11 @@ SELECT * FROM delete_nofrom;
 DELETE delete_nofrom;
 SELECT count(*) FROM delete_nofrom;
 DROP TABLE delete_nofrom;
+
+-- FROM can be omitted with FOR PORTION OF too
+CREATE TABLE delete_portion (id int, valid_at int4range, v varchar2(10));
+INSERT INTO delete_portion VALUES (1, '[1,10)', 'a'), (2, '[1,10)', 'b');
+DELETE delete_portion FOR PORTION OF valid_at FROM 3 TO 6 WHERE id = 1;
+DELETE delete_portion FOR PORTION OF valid_at (int4range(8, 20)) dp WHERE dp.id = 2;
+SELECT * FROM delete_portion ORDER BY id, valid_at;
+DROP TABLE delete_portion;
