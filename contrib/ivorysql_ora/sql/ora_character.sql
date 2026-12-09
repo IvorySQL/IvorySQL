@@ -28,6 +28,37 @@ SELECT coalesce(lengthb(cast('中文' AS varchar2(2 byte))), 0) = 0;
 SELECT cast('abcdef' AS varchar2(4 byte)) = 'abcd';
 SELECT cast('abc' AS varchar2(4 byte)) = 'abc';
 
+-- Explicit CHAR(n BYTE) casts retain only complete characters and blank-pad
+SELECT cast('中文' AS char(6 byte)) = '中文'
+       AND lengthb(cast('中文' AS char(6 byte))) = 6
+       AND length(cast('中文' AS char(6 byte))) = 2;
+SELECT cast('中文' AS char(5 byte)) = '中'
+       AND cast('中文' AS char(5 byte))::text = '中'
+       AND lengthb(cast('中文' AS char(5 byte))) = 5
+       AND length(cast('中文' AS char(5 byte))) = 3
+       AND encode(cast('中文' AS char(5 byte))::bytea, 'hex') = 'e4b8ad2020'
+       AND encode(convert_to(cast('中文' AS char(5 byte))::text, 'UTF8'), 'hex') = 'e4b8ad';
+SELECT lengthb(cast('中文' AS char(2 byte))) = 2
+       AND length(cast('中文' AS char(2 byte))) = 2
+       AND encode(cast('中文' AS char(2 byte))::bytea, 'hex') = '2020'
+       AND coalesce(lengthb(cast('中文' AS char(2 byte))::text), 0) = 0;
+SELECT cast('abcdef' AS char(4 byte)) = 'abcd'
+       AND lengthb(cast('abcdef' AS char(4 byte))) = 4;
+SELECT cast('abc' AS char(4 byte)) = 'abc'
+       AND lengthb(cast('abc' AS char(4 byte))) = 4;
+-- Implicit CHAR(n BYTE) overflow still raises an error
+INSERT INTO TEST_ORACHAR(a) VALUES ('中文');
+
+-- Explicit LONG(n) casts retain only complete characters
+SELECT cast('中文'::text AS sys.long(6)) = '中文'
+       AND lengthb(cast('中文'::text AS sys.long(6))) = 6;
+SELECT cast('中文'::text AS sys.long(5)) = '中'
+       AND lengthb(cast('中文'::text AS sys.long(5))) = 3
+       AND length(cast('中文'::text AS sys.long(5))) = 1
+       AND encode(convert_to(cast('中文'::text AS sys.long(5))::text, 'UTF8'), 'hex') = 'e4b8ad';
+SELECT coalesce(lengthb(cast('中文'::text AS sys.long(2))), 0) = 0;
+SELECT cast('abcdef'::text AS sys.long(4)) = 'abcd';
+
 INSERT INTO TEST_ORACHAR SELECT generate_series(1,10), generate_series(1,10);
 
 INSERT INTO TEST_ORAVARCHAR SELECT generate_series(1,10), generate_series(1,10);
