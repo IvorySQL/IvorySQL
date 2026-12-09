@@ -1024,5 +1024,16 @@ END $$;
 /* integer place counts keep resolving as before */
 SELECT round(123.456::number, 2) AS r, trunc(123.456::number, 2) AS t,
        round(123.456, 2) AS r_lit, trunc('1.55', 1) AS t_text;
+/* a fractional place count is truncated toward zero */
+SELECT round(15.193::number, 1.9::number) AS r_pos, trunc(15.79::number, 1.9::number) AS t_pos,
+       round(15.193::number, -1.9::number) AS r_neg, trunc(15.79::number, -1.9::number) AS t_neg,
+       round(15.193::number, -0.5::number) AS r_half;
+/* a smallint place count is not ambiguous */
+CREATE TABLE round_trunc_int2 (val number, places smallint);
+INSERT INTO round_trunc_int2 VALUES (123.456, 2), (-123.456, -1);
+SELECT val, places, round(val, places) AS r, trunc(val, places) AS t
+  FROM round_trunc_int2 ORDER BY places;
+SELECT round(123.456::number, 2::smallint) AS r, trunc(123.456::number, 2::smallint) AS t;
+DROP TABLE round_trunc_int2;
 DROP TABLE round_trunc_places;
 /* End - ROUND/TRUNC with a NUMBER decimal-places argument */

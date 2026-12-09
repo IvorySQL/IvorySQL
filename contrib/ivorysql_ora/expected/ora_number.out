@@ -2000,5 +2000,32 @@ SELECT round(123.456::number, 2) AS r, trunc(123.456::number, 2) AS t,
  123.46 | 123.45 | 123.46 | 1.5
 (1 row)
 
+/* a fractional place count is truncated toward zero */
+SELECT round(15.193::number, 1.9::number) AS r_pos, trunc(15.79::number, 1.9::number) AS t_pos,
+       round(15.193::number, -1.9::number) AS r_neg, trunc(15.79::number, -1.9::number) AS t_neg,
+       round(15.193::number, -0.5::number) AS r_half;
+ r_pos | t_pos | r_neg | t_neg | r_half 
+-------+-------+-------+-------+--------
+ 15.2  | 15.7  | 20    | 10    | 15
+(1 row)
+
+/* a smallint place count is not ambiguous */
+CREATE TABLE round_trunc_int2 (val number, places smallint);
+INSERT INTO round_trunc_int2 VALUES (123.456, 2), (-123.456, -1);
+SELECT val, places, round(val, places) AS r, trunc(val, places) AS t
+  FROM round_trunc_int2 ORDER BY places;
+   val    | places |   r    |   t    
+----------+--------+--------+--------
+ -123.456 |     -1 |   -120 | -120
+ 123.456  |      2 | 123.46 | 123.45
+(2 rows)
+
+SELECT round(123.456::number, 2::smallint) AS r, trunc(123.456::number, 2::smallint) AS t;
+   r    |   t    
+--------+--------
+ 123.46 | 123.45
+(1 row)
+
+DROP TABLE round_trunc_int2;
 DROP TABLE round_trunc_places;
 /* End - ROUND/TRUNC with a NUMBER decimal-places argument */

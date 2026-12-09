@@ -101,6 +101,17 @@ RETURNS sys.number
 AS 'SELECT pg_catalog.round($1::pg_catalog.numeric, pg_catalog.trunc($2::pg_catalog.numeric)::pg_catalog.int4)::sys.number'
 LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
 
+/*
+ * With sys.round(number, number) present, a smallint place count matches
+ * both it and sys.round(number, integer) equally well, so the call would be
+ * ambiguous.  Keep resolving it to the integer overload as before; the
+ * explicit int4 cast avoids calling this function recursively.
+ */
+CREATE FUNCTION sys.round(sys.number, pg_catalog.int2)
+RETURNS numeric
+AS 'SELECT sys.round($1, $2::pg_catalog.int4)'
+LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
+
 CREATE FUNCTION sys.trunc(sys.number, sys.number)
 RETURNS sys.number
 AS 'SELECT pg_catalog.trunc($1::pg_catalog.numeric, pg_catalog.trunc($2::pg_catalog.numeric)::pg_catalog.int4)::sys.number'
