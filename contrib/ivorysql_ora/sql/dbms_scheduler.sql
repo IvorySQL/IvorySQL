@@ -113,11 +113,18 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=WEEKLY;BYDAY=7;BYHOUR=6;BYMINUTE=0;BYSECOND=0',
   '2026-01-05 00:00:00+00', '2026-07-01 00:00:00+00') AS byday_numeric_sunday;
 
+-- leading empty clause before FREQ is still accepted
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  ';FREQ=DAILY;BYHOUR=9;BYMINUTE=30',
+  '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00') AS leading_semi_freq;
+
 -- calendar errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9;FREQ=DAILY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'BYHOUR=9;;FREQ=DAILY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'INTERVAL=2;FREQ=DAILY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
