@@ -839,3 +839,16 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+--
+-- ISO 8601 interval strings with a leading minus sign, as accepted by Oracle
+--
+SELECT TO_YMINTERVAL('-P1Y2M') FROM dual;
+SELECT TO_YMINTERVAL('-P14M') FROM dual;
+SELECT TO_DSINTERVAL('-P1DT1H') FROM dual;
+SELECT TO_DSINTERVAL('-PT1H2M3.5S') FROM dual;
+SELECT TO_DSINTERVAL('-P1DT1H') + TO_DSINTERVAL('P1DT1H') FROM dual;
+SELECT TO_DATE('2020-03-15', 'YYYY-MM-DD') + TO_YMINTERVAL('-P1Y2M') FROM dual;
+SELECT TO_YMINTERVAL('-P') FROM dual;
+SELECT TO_DSINTERVAL('-PT3.25S') FROM dual;
+SELECT TO_DSINTERVAL('-1DT1H') FROM dual;

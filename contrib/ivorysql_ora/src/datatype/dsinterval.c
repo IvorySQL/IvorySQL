@@ -1162,6 +1162,7 @@ ora_DecodeISO8601Interval(char *str,
 
 	*dtype = DTK_DELTA;
 	memset(tm, 0, sizeof(struct tm));
+	*fsec = 0;
 
 	if (strlen(str) < 2 || str[0] != 'P')
 		return DTERR_BAD_FORMAT;
@@ -1552,8 +1553,24 @@ dsinterval_in(PG_FUNCTION_ARGS)
 	/* if those functions think it's a bad format, try ISO8601 style */
 	if (dterr == DTERR_BAD_FORMAT)
 	{
-		dterr = ora_DecodeISO8601Interval(str,
+		/*
+		 * Oracle accepts a leading minus sign before the ISO 8601 designator,
+		 * e.g. '-P1Y2M' or '-P1DT1H'; it negates the whole interval.
+		 */
+		bool		isoneg = (str[0] == '-' && str[1] == 'P');
+
+		dterr = ora_DecodeISO8601Interval(isoneg ? str + 1 : str,
 										  &dtype, tm, &fsec);
+		if (dterr == 0 && isoneg)
+		{
+			tm->tm_year = -tm->tm_year;
+			tm->tm_mon = -tm->tm_mon;
+			tm->tm_mday = -tm->tm_mday;
+			tm->tm_hour = -tm->tm_hour;
+			tm->tm_min = -tm->tm_min;
+			tm->tm_sec = -tm->tm_sec;
+			fsec = -fsec;
+		}
 		isiso = true;
 	}
 
