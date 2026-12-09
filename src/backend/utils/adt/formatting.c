@@ -164,7 +164,15 @@ typedef struct
 								 * (DCH_SUFFIX_*) */
 	const KeyWord *key;			/* if type is ACTION */
 	bool		sep;
+	uint8		ora_case;		/* Oracle mode: case of the element as written
+								 * (ORA_CASE_*), used by SP/SPTH/THSP */
 } FormatNode;
+
+/* case of a format element as written, for spelled-out numbers */
+#define ORA_CASE_UPPER		0	/* DDSP, Y,YYYsp -> FOUR */
+#define ORA_CASE_LOWER		1	/* ddsp -> four */
+#define ORA_CASE_INITCAP	2	/* Ddsp -> Four */
+#define ORA_CASE_ONE_LETTER 3	/* D, J: the SP suffix decides */
 
 
 /*
@@ -1101,6 +1109,7 @@ static void dump_node(FormatNode *node, int max);
 static const char *get_th(const char *num, enum TH_Case type);
 static char *str_numth(char *dest, const char *num, enum TH_Case type);
 static char *ora_spell_node(const FormatNode *n, char *start, char *end);
+static uint8 ora_element_case(const char *str, int len);
 static int	adjust_partial_year_to_2020(int year);
 static int	ora_adjust_partial_year(int year, int id);
 static size_t strspace_len(const char *str);
@@ -1455,6 +1464,7 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 		{
 			n->type = NODE_TYPE_ACTION;
 			n->suffix = suffix;
+			n->ora_case = ora_element_case(str, n->key->len);
 			if ((flags & DCH_FLAG) && ora_fm)
 				n->suffix |= DCH_SUFFIX_FM_INH;
 			if (n->key->len)
@@ -1806,7 +1816,6 @@ ora_spell_number(StringInfo buf, int64 value, bool ordinal)
 static char *
 ora_spell_node(const FormatNode *n, char *start, char *end)
 {
-	const char *name = n->key->name;
 	const char *p = start;
 	int64		value = 0;
 	int			ndigits = 0;
@@ -1835,21 +1844,25 @@ ora_spell_node(const FormatNode *n, char *start, char *end)
 					 isalpha((unsigned char) p[1])))
 		return end;
 
-	if (islower((unsigned char) name[0]))
+	switch (n->ora_case)
 	{
-		upper = false;
-		initcap = false;
-	}
-	else if (isalpha((unsigned char) name[1]))
-	{
-		upper = isupper((unsigned char) name[1]);
-		initcap = !upper;
-	}
-	else
-	{
-		/* one-letter element such as J or D: the suffix decides */
-		upper = !(n->suffix & DCH_SUFFIX_sp);
-		initcap = !upper;
+		case ORA_CASE_LOWER:
+			upper = false;
+			initcap = false;
+			break;
+		case ORA_CASE_INITCAP:
+			upper = false;
+			initcap = true;
+			break;
+		case ORA_CASE_ONE_LETTER:
+			/* one-letter element such as J or D: the suffix decides */
+			upper = !(n->suffix & DCH_SUFFIX_sp);
+			initcap = !upper;
+			break;
+		default:
+			upper = true;
+			initcap = false;
+			break;
 	}
 
 	initStringInfo(&buf);
@@ -1871,6 +1884,27 @@ ora_spell_node(const FormatNode *n, char *start, char *end)
 	memcpy(start, buf.data, buf.len + 1);
 	pfree(buf.data);
 	return start + strlen(start);
+}
+
+/*
+ * Case of a format element as the user wrote it.  Oracle takes the case of a
+ * spelled-out number from the first two letters of the element: DDsp and
+ * Y,YYYsp give FOUR / TWO THOUSAND ..., Ddspth gives Fourth, ddsp gives four.
+ * A one-letter element (D, J) takes it from the suffix: DSP -> ONE, Dsp ->
+ * One.  Keyword matching itself is case-insensitive in Oracle mode, so the
+ * matched keyword's name cannot tell these apart.
+ */
+static uint8
+ora_element_case(const char *str, int len)
+{
+	if (islower((unsigned char) str[0]))
+		return ORA_CASE_LOWER;
+	for (int i = 1; i < len && str[i]; i++)
+	{
+		if (isalpha((unsigned char) str[i]))
+			return isupper((unsigned char) str[i]) ? ORA_CASE_UPPER : ORA_CASE_INITCAP;
+	}
+	return ORA_CASE_ONE_LETTER;
 }
 
 /*
@@ -2934,14 +2968,16 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				DCH_to_char_fsec("%06d", in->fsec);
 				break;
 			/*
-			 * FF7..FF9 pad the microseconds with zeroes.  With SPTH or THSP
-			 * the whole digit string is spelled, so leave the ordinal to
-			 * ora_spell_node() instead of putting it before the padding.
+			 * FF7..FF9 pad the microseconds with zeroes.  Spelled out (SP,
+			 * SPTH, THSP), Oracle names the fraction in nanoseconds whatever
+			 * the precision: .000001 gives ONE THOUSAND for FF7SP and ONE
+			 * THOUSANDTH for FF7SPTH and FF9SPTH.  The ordinal is left to
+			 * ora_spell_node().
 			 */
 #define DCH_to_char_fsec_pad(zeros) \
 				if (ORA_PARSER == compatible_db && IS_SUFFIX_SPELL(n->suffix)) \
 				{ \
-					sprintf(s, "%06d%s", (int) in->fsec, zeros); \
+					sprintf(s, "%09d", (int) in->fsec * 1000); \
 					s += strlen(s); \
 				} \
 				else \
@@ -3612,24 +3648,6 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	bool fx_mode1 = false;
 
 	sep = ivy_getsep(in);
-
-	/*
-	 * Oracle mode: the spelled-number suffixes are valid only to format
-	 * output.  Reject the forms that only the Oracle-mode parser accepts
-	 * (sp, SPTH and THSP) rather than silently ignoring them.
-	 */
-	if (ORA_PARSER == compatible_db)
-	{
-		for (n = node; n->type != NODE_TYPE_END; n++)
-		{
-			if (n->type == NODE_TYPE_ACTION &&
-				((n->suffix & DCH_SUFFIX_sp) ||
-				 ((n->suffix & DCH_SUFFIX_SP) && IS_SUFFIX_THth(n->suffix))))
-				ereturn(escontext,,
-						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-						 errmsg("date format not recognized")));
-		}
-	}
 
 	/* cache localized days and months */
 	cache_locale_time();

@@ -97,26 +97,45 @@ SELECT TO_CHAR(DATE '2024-02-04', 'DDTH') AS ddth,
  04TH | 04th
 (1 row)
 
--- FF7, FF8 and FF9 spell the whole padded fraction, also as an ordinal
+-- spelled out, FF7 and FF9 name the fraction in nanoseconds, as Oracle does
 SELECT TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7SP') AS ff7sp,
        TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7SPTH') AS ff7spth,
-       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7THSP') AS ff7thsp,
-       TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF8SPTH') AS ff8spth,
        TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF9SPTH') AS ff9spth;
- ff7sp | ff7spth | ff7thsp |    ff8spth    |    ff9spth     
--------+---------+---------+---------------+----------------
- TEN   | TENTH   | TENTH   | ONE HUNDREDTH | ONE THOUSANDTH
+    ff7sp     |    ff7spth     |    ff9spth     
+--------------+----------------+----------------
+ ONE THOUSAND | ONE THOUSANDTH | ONE THOUSANDTH
 (1 row)
 
--- the suffixes are valid only to format output
+-- the case comes from the first two letters of the element as written
+SELECT TO_CHAR(DATE '2024-02-04', 'Y,YYYSP') AS y_yyysp,
+       TO_CHAR(DATE '2024-02-04', 'Y,YYYsp') AS y_yyysp_lower_suffix,
+       TO_CHAR(DATE '2024-02-04', 'y,yyysp') AS y_yyysp_lower,
+       TO_CHAR(DATE '2024-02-04', 'DDsp') AS ddsp_lower_suffix,
+       TO_CHAR(DATE '2024-02-04', 'Ddspth') AS ddspth_initcap;
+         y_yyysp          |   y_yyysp_lower_suffix   |      y_yyysp_lower       | ddsp_lower_suffix | ddspth_initcap 
+--------------------------+--------------------------+--------------------------+-------------------+----------------
+ TWO THOUSAND TWENTY-FOUR | TWO THOUSAND TWENTY-FOUR | two thousand twenty-four | FOUR              | Fourth
+(1 row)
+
+-- TO_DATE accepts the suffixes, as Oracle does
 SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDSPTH');
-ERROR:  date format not recognized
-SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDTHSP');
-ERROR:  date format not recognized
-SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDsp');
-ERROR:  date format not recognized
-SELECT TO_DATE('2024', 'YYYY-MMsp');
-ERROR:  date format not recognized
+  to_date   
+------------
+ 2024-02-04
+(1 row)
+
+SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDSP');
+  to_date   
+------------
+ 2024-02-04
+(1 row)
+
+SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDTH');
+  to_date   
+------------
+ 2024-02-04
+(1 row)
+
 -- PostgreSQL mode keeps its own behavior, and a format parsed in one mode
 -- is not reused in the other
 SET ivorysql.compatible_mode = pg;
