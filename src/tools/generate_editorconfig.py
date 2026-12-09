@@ -32,9 +32,24 @@ indent_size = tab
 """
 
     for line in lines:
+        line = line.strip()
         if line.startswith("#") or len(line) == 0:
             continue
-        name, git_rules = line.split()
+        # A .gitattributes line is a pattern followed by one or more
+        # attributes (e.g. "*.py text whitespace=tab-in-indent"), so
+        # pick the whitespace attribute out of the list instead of
+        # assuming it is the only one.
+        name, *attrs = line.split()
+        git_rules = next(
+            (
+                attr
+                for attr in attrs
+                if attr == "-whitespace" or attr.startswith("whitespace=")
+            ),
+            None,
+        )
+        if git_rules is None:
+            continue
         if git_rules == "-whitespace":
             rules = [
                 "indent_style = unset",
