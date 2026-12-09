@@ -83,9 +83,10 @@ typedef enum PLSQL_endSymbolState
  */
 typedef enum psqlplus_cmd_type
 {
-    PSQLPLUS_CMD_VARIABLE, /* VARIABLE command */
-    PSQLPLUS_CMD_EXECUTE,  /* EXECUTE command */
-    PSQLPLUS_CMD_PRINT     /* PRINT command */
+	PSQLPLUS_CMD_VARIABLE,		/* VARIABLE command */
+	PSQLPLUS_CMD_EXECUTE,		/* EXECUTE command */
+	PSQLPLUS_CMD_PRINT,			/* PRINT command */
+	PSQLPLUS_CMD_COLINVISIBLE
 } psqlplus_cmd_type;
 
 /*
@@ -174,6 +175,12 @@ typedef struct psqlplus_cmd_execute
 	char				*plisqlstmts;	/* plisql statements text */
 } psqlplus_cmd_execute;
 
+typedef struct psqlplus_cmd_colinvisible
+{
+	psqlplus_cmd_type	cmd_type;
+	bool				enabled;
+} psqlplus_cmd_colinvisible;
+
 /*
  * All working state of the lexer must be stored in PsqlScanStateData
  * between calls.  This allows us to have multiple open lexer operations,
@@ -223,8 +230,6 @@ typedef struct PsqlScanStateData
 	 * State to track boundaries of BEGIN ... END blocks in function
 	 * definitions, so that semicolons do not send query too early.
 	 */
-	int			identifier_count;	/* identifiers since start of statement */
-	char		identifiers[4]; /* records the first few identifiers */
 	int			begin_depth;	/* depth of begin/end pairs */
 	bool		cancel_semicolon_terminator; /* not send command when semicolon found */
 
@@ -250,6 +255,11 @@ typedef struct PsqlScanStateData
 	 * BEGIN can also be a PostgreSQL transaction statement.
 	 */
 	bool		maybe_anonymous_begin_start;	/* T if the first token is BEGIN */
+	int			init_idents_count;	/* # identifiers since start of statement */
+	char		init_idents[5]; /* records the first few identifiers */
+	int			sub_idents_count;	/* # identifiers since start of a CREATE
+									 * SCHEMA element */
+	char		sub_idents[4];	/* records the first few of those identifiers */
 
 	/*
 	 * Callback functions provided by the program making use of the lexer,

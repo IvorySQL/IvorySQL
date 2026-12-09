@@ -77,6 +77,7 @@ typedef struct
 	List	   *active_fns;
 	Node	   *case_val;
 	bool		estimate;
+	bool		defer_evaluation;	/* later arguments of an Oracle MinMaxExpr */
 } eval_const_expressions_context;
 
 typedef struct
@@ -2546,6 +2547,7 @@ eval_const_expressions(PlannerInfo *root, Node *node)
 	context.active_fns = NIL;	/* nothing being recursively simplified */
 	context.case_val = NULL;	/* no CASE being examined */
 	context.estimate = false;	/* safe transformations only */
+	context.defer_evaluation = false;
 	return eval_const_expressions_mutator(node, &context);
 }
 
@@ -2581,7 +2583,8 @@ convert_saop_to_hashed_saop_walker(Node *node, void *context)
 	if (IsA(node, ScalarArrayOpExpr))
 	{
 		ScalarArrayOpExpr *saop = (ScalarArrayOpExpr *) node;
-		Expr	   *arrayarg = (Expr *) lsecond(saop->args);
+		Node	   *leftarg = (Node *) linitial(saop->args);
+		Node	   *arrayarg = (Node *) lsecond(saop->args);
 		Oid			lefthashfunc;
 		Oid			righthashfunc;
 
@@ -2590,7 +2593,8 @@ convert_saop_to_hashed_saop_walker(Node *node, void *context)
 		{
 			if (saop->useOr)
 			{
-				if (get_op_hash_functions(saop->opno, &lefthashfunc, &righthashfunc) &&
+				if (get_op_hash_functions_ext(saop->opno, exprType(leftarg),
+											  &lefthashfunc, &righthashfunc) &&
 					lefthashfunc == righthashfunc)
 				{
 					Datum		arrdatum = ((Const *) arrayarg)->constvalue;
@@ -2622,7 +2626,8 @@ convert_saop_to_hashed_saop_walker(Node *node, void *context)
 				 * just ensure the lookup items are not in the hash table.
 				 */
 				if (OidIsValid(negator) &&
-					get_op_hash_functions(negator, &lefthashfunc, &righthashfunc) &&
+					get_op_hash_functions_ext(negator, exprType(leftarg),
+											  &lefthashfunc, &righthashfunc) &&
 					lefthashfunc == righthashfunc)
 				{
 					Datum		arrdatum = ((Const *) arrayarg)->constvalue;
@@ -2685,6 +2690,7 @@ estimate_expression_value(PlannerInfo *root, Node *node)
 	context.active_fns = NIL;	/* nothing being recursively simplified */
 	context.case_val = NULL;	/* no CASE being examined */
 	context.estimate = true;	/* unsafe transformations OK */
+	context.defer_evaluation = false;
 	return eval_const_expressions_mutator(node, &context);
 }
 
@@ -2711,7 +2717,8 @@ estimate_expression_value(PlannerInfo *root, Node *node)
 
 /* Generic macro for applying evaluate_expr */
 #define ece_evaluate_expr(node) \
-	((Node *) evaluate_expr((Expr *) (node), \
+	(context->defer_evaluation ? (Node *) (node) : \
+	 (Node *) evaluate_expr((Expr *) (node), \
 							exprType((Node *) (node)), \
 							exprTypmod((Node *) (node)), \
 							exprCollation((Node *) (node))))
@@ -3305,7 +3312,6 @@ eval_const_expressions_mutator(Node *node,
 				}
 				break;
 			}
-
 		case T_JsonValueExpr:
 			{
 				JsonValueExpr *jve = (JsonValueExpr *) node;
@@ -3329,7 +3335,21 @@ eval_const_expressions_mutator(Node *node,
 												  (Expr *) formatted_expr,
 												  copyObject(jve->format));
 			}
+		case T_JsonConstructorExpr:
+			{
+				JsonConstructorExpr *jce = (JsonConstructorExpr *) node;
 
+				/*
+				 * JSCTOR_JSON_ARRAY_QUERY carries a pre-built executable form
+				 * in its func field (a COALESCE-wrapped JSON_ARRAYAGG
+				 * subquery, constructed during parse analysis).  Replace the
+				 * node with that expression and continue simplifying.
+				 */
+				if (jce->type == JSCTOR_JSON_ARRAY_QUERY)
+					return eval_const_expressions_mutator((Node *) jce->func,
+														  context);
+			}
+			break;
 		case T_SubPlan:
 		case T_AlternativeSubPlan:
 
@@ -3804,10 +3824,56 @@ eval_const_expressions_mutator(Node *node,
 				else
 					return copyObject(node);
 			}
+		case T_MinMaxExpr:
+			{
+				MinMaxExpr *minmax = (MinMaxExpr *) node;
+				MinMaxExpr *newminmax;
+				bool		saved_defer = context->defer_evaluation;
+				bool		all_const = true;
+				ListCell   *lc;
+
+				if (minmax->op != IS_ORACLE_GREATEST &&
+					minmax->op != IS_ORACLE_LEAST)
+				{
+					/* Assume the btree comparison function is immutable. */
+					node = ece_generic_processing(node);
+					if (ece_all_arguments_const(node))
+						return ece_evaluate_expr(node);
+					return node;
+				}
+
+				newminmax = makeNode(MinMaxExpr);
+				*newminmax = *minmax;
+				newminmax->args = NIL;
+				foreach(lc, minmax->args)
+				{
+					Node	   *arg;
+
+					/*
+					 * A nonconstant argument could be NULL at execution time.
+					 * Canonicalize subsequent arguments (including defaults and
+					 * named arguments), but do not execute them while planning.
+					 */
+					context->defer_evaluation = saved_defer || !all_const;
+					arg = eval_const_expressions_mutator(lfirst(lc), context);
+					newminmax->args = lappend(newminmax->args, arg);
+					if (IsA(arg, Const))
+					{
+						/* Later arguments are unreachable after a known NULL. */
+						if (((Const *) arg)->constisnull)
+							break;
+					}
+					else
+						all_const = false;
+				}
+				context->defer_evaluation = saved_defer;
+				if (all_const)
+					return ece_evaluate_expr(newminmax);
+				return (Node *) newminmax;
+			}
 		case T_SubscriptingRef:
 		case T_ArrayExpr:
 		case T_RowExpr:
-		case T_MinMaxExpr:
 			{
 				/*
 				 * Generic handling for node types whose own processing is
@@ -3818,10 +3884,6 @@ eval_const_expressions_mutator(Node *node,
 				 * fetch and assignment are both immutable.  This constrains
 				 * type-specific subscripting implementations; maybe we should
 				 * relax it someday.
-				 *
-				 * Treating MinMaxExpr this way amounts to assuming that the
-				 * btree comparison function it calls is immutable; see the
-				 * reasoning in contain_mutable_functions_walker.
 				 */
 
 				/* Copy the node and const-simplify its arguments */
@@ -3907,7 +3969,7 @@ eval_const_expressions_mutator(Node *node,
 				 */
 				SQLValueFunction *svf = (SQLValueFunction *) node;
 
-				if (context->estimate)
+				if (context->estimate && !context->defer_evaluation)
 					return (Node *) evaluate_expr((Expr *) svf,
 												  svf->type,
 												  svf->typmod,
@@ -4385,6 +4447,9 @@ ece_function_is_safe(Oid funcid, eval_const_expressions_context *context)
 {
 	char		provolatile = func_volatile(funcid);
 
+	if (context->defer_evaluation)
+		return false;
+
 	/*
 	 * Ordinarily we are only allowed to simplify immutable functions. But for
 	 * purposes of estimation, we consider it okay to simplify functions that
@@ -4732,6 +4797,11 @@ simplify_function(Oid funcid, Oid result_type, int32 result_typmod,
 	}
 
 	/* Now attempt simplification of the function call proper. */
+	if (context->defer_evaluation)
+	{
+		ReleaseSysCache(func_tuple);
+		return NULL;
+	}
 
 	newexpr = evaluate_function(funcid, result_type, result_typmod,
 								result_collid, input_collid,
@@ -5019,19 +5089,22 @@ expr_is_nonnullable(PlannerInfo *root, Expr *expr, NotNullSource source)
 			break;
 		case T_MinMaxExpr:
 			{
-				/*
-				 * Like CoalesceExpr, a MinMaxExpr returns NULL only if all
-				 * its arguments evaluate to NULL.
-				 */
 				MinMaxExpr *minmaxexpr = (MinMaxExpr *) expr;
+				bool		is_oracle = minmaxexpr->op == IS_ORACLE_GREATEST ||
+					minmaxexpr->op == IS_ORACLE_LEAST;
 
+				/* Oracle returns NULL if any argument is NULL. */
 				foreach_ptr(Expr, arg, minmaxexpr->args)
 				{
-					if (expr_is_nonnullable(root, arg, source))
+					bool		nonnullable = expr_is_nonnullable(root, arg, source);
+
+					if (is_oracle && !nonnullable)
+						return false;
+					if (!is_oracle && nonnullable)
 						return true;
 				}
+				return is_oracle;
 			}
-			break;
 		case T_CaseExpr:
 			{
 				/*
@@ -5354,7 +5427,7 @@ recheck_cast_function_args(List *args, Oid result_type,
 						   HeapTuple func_tuple)
 {
 	int			nargs;
-	Oid			actual_arg_types[FUNC_MAX_ARGS];
+	Oid			actual_arg_types[FUNC_MAX_ARGS] = {0};
 	Oid			declared_arg_types[FUNC_MAX_ARGS];
 	Oid			rettype;
 	Oid			declared_rettype;

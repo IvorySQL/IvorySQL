@@ -137,6 +137,7 @@ oracle_raw_parser(const char *str, RawParseMode mode)
 	yyextra.num_pushbacks = 0;
 	yyextra.loc_pushback = 0;
 	yyextra.lookahead_end = NULL;
+	yyextra.insert_target_state = ORA_INSERT_TARGET_NONE;
 
 	set_oracle_plsql_body(yyscanner, OraBody_UNKOWN);
 
@@ -320,6 +321,41 @@ token_is_col_id(int token)
 	return false;
 }
 
+/* Recognize a bare alias only after the name of an INSERT target. */
+static int
+insert_target_token(ora_base_yy_extra_type *yyextra, int token, YYSTYPE *lvalp)
+{
+	switch (yyextra->insert_target_state)
+	{
+		case ORA_INSERT_TARGET_NONE:
+			break;
+		case ORA_INSERT_TARGET_NAME:
+			yyextra->insert_target_state = ORA_INSERT_TARGET_AFTER_NAME;
+			break;
+		case ORA_INSERT_TARGET_AFTER_NAME:
+			if (token == '.')
+			{
+				yyextra->insert_target_state = ORA_INSERT_TARGET_NAME;
+				break;
+			}
+			yyextra->insert_target_state = ORA_INSERT_TARGET_NONE;
+
+			/* These tokens begin clauses that can follow a target name. */
+			if (token == VALUES || token == '(' || token == SELECT ||
+				token == AS || token == OVERRIDING)
+				break;
+
+			if (token_is_col_id(token))
+			{
+				if (token != IDENT)
+					lvalp->str = pstrdup(lvalp->keyword);
+				return INSERT_TARGET_ALIAS;
+			}
+			break;
+	}
+	return token;
+}
+
 
 /*
  * Intermediate filter between parser and core lexer (core_yylex in scan.l).
@@ -445,6 +481,19 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 		bool found_foreign_begin = false;
 		int subproc_define_level = 0;
 
+		/*
+		 * Stored routine bodies start after IS or AS.  Skip whitespace
+		 * up to the first comment or token, which keeps leading comments
+		 * without changing the stored source of comment-free bodies.
+		 */
+		if (yyextra->body_style == OraBody_FUNC && beginpos >= 0)
+		{
+			const char *scanbuf = yyextra->core_yy_extra.scanbuf;
+
+			while (beginpos < *llocp && scanner_isspace(scanbuf[beginpos]))
+				beginpos++;
+		}
+
 		if (blocklevel > 0)
 		{
 			found_begin = true;
@@ -542,7 +591,8 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 	}
 
 	else if ((yyextra->body_style == OraBody_PACKAGE ||
-		yyextra->body_style == OraBody_PACKAGEBODY) &&
+		yyextra->body_style == OraBody_PACKAGEBODY ||
+		yyextra->body_style == OraBody_TYPEBODY) &&
 			cur_token != SCONST)
 	{
 		int beginpos = yyextra->body_start;
@@ -555,7 +605,8 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 			if (beginpos < 0)
 				beginpos = *llocp;
 
-			if (yyextra->body_style == OraBody_PACKAGEBODY &&
+			if ((yyextra->body_style == OraBody_PACKAGEBODY ||
+				yyextra->body_style == OraBody_TYPEBODY) &&
 				(cur_token == FUNCTION || cur_token == PROCEDURE))
 			{
 				while(true)
@@ -607,7 +658,8 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 					/*
 					 * package body may have init block
 					 */
-					if (yyextra->body_style == OraBody_PACKAGEBODY &&
+					if ((yyextra->body_style == OraBody_PACKAGEBODY ||
+						yyextra->body_style == OraBody_TYPEBODY) &&
 						blocklevel == 0)
 					{
 						if (sub_proc_level > 0)
@@ -649,6 +701,16 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 
 	set_oracle_plsql_body(yyscanner, OraBody_UNKOWN);
 
+	/* Keep a target name and its alias separate from multiword tokens. */
+	if (yyextra->insert_target_state != ORA_INSERT_TARGET_NONE && cur_token != UIDENT)
+	{
+		bool		in_target_name = yyextra->insert_target_state == ORA_INSERT_TARGET_NAME;
+
+		cur_token = insert_target_token(yyextra, cur_token, lvalp);
+		if (in_target_name || cur_token == INSERT_TARGET_ALIAS)
+			return cur_token;
+	}
+
 	/*
 	 * If this token isn't one that requires lookahead, just return it.  If it
 	 * does, determine the token length.  (We could get that via strlen(), but
@@ -681,6 +743,24 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 			break;
 		case PACKAGE:
 			cur_token_length = 7;
+			break;
+		case TYPE_P:
+			cur_token_length = 4;
+			break;
+		case REF_P:
+			cur_token_length = 3;
+			break;
+		case MEMBER:
+			cur_token_length = 6;
+			break;
+		case CONSTRUCTOR:
+			cur_token_length = 11;
+			break;
+		case STATIC_P:
+			cur_token_length = 6;
+			break;
+		case '(':
+			cur_token_length = 1;
 			break;
 		default:
 			return cur_token;
@@ -758,6 +838,34 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 			/* Replace PACKAGE by PACKAGE_BODY if it's followed by BODY */
 			if (next_token == BODY)
 				cur_token = PACKAGE_BODY;
+			break;
+
+		case TYPE_P:
+			/* Replace TYPE by TYPE_BODY if it's followed by BODY. */
+			if (next_token == BODY)
+				cur_token = TYPE_BODY;
+			break;
+
+		case REF_P:
+			/* A REF declaration starts with a (possibly quoted) type name. */
+			if (next_token == IDENT)
+				cur_token = REF_LA;
+			break;
+
+		case MEMBER:
+			/* Distinguish an object method prefix from an identifier. */
+			if (next_token == FUNCTION || next_token == PROCEDURE)
+				cur_token = MEMBER_LA;
+			break;
+
+		case CONSTRUCTOR:
+			if (next_token == FUNCTION)
+				cur_token = CONSTRUCTOR_LA;
+			break;
+
+		case STATIC_P:
+			if (next_token == FUNCTION || next_token == PROCEDURE)
+				cur_token = STATIC_LA;
 			break;
 
 		case WITH:
@@ -865,9 +973,49 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 				cur_token = SCONST;
 			}
 			break;
+
+		case '(':
+			/*
+			 * Combine the three tokens "(" "+" ")" into one ORAJOINOPR token
+			 * (the Oracle outer join operator).  Whitespace and comments may
+			 * appear between them, which is why this is done here with
+			 * lookahead rather than as a scanner rule.
+			 */
+			if (next_token == '+')
+			{
+				/* fetch the third token directly (not via the cache) */
+				next_token = ora_internal_yylex(yyscanner, llocp, &aux1);
+				if (next_token == ')')
+				{
+					cur_token = ORAJOINOPR;
+					/*
+					 * Consume the cached '+'; the ')' just fetched is
+					 * simply dropped.  lookahead_end / lookahead_hold_char
+					 * were already set up for '(' by the common lookahead
+					 * code above and still point one past '(' with the real
+					 * character saved, so leave them alone -- recomputing
+					 * lookahead_hold_char here would capture the scanner's
+					 * temporary '\0' after ')' instead of the real byte.
+					 */
+					yyextra->loc_pushback++;
+				}
+				else
+				{
+					/* not "(+)": keep '(', replay the cached '+' then this token */
+					push_back_token(yyscanner, next_token, &aux1);
+				}
+
+				/*
+				 * ora_internal_yylex() above moved *llocp to the third
+				 * token; restore it to '(' so this token is reported at the
+				 * right position (matching the matched and unmatched cases).
+				 */
+				*llocp = cur_yylloc;
+			}
+			break;
 	}
 
-	return cur_token;
+	return insert_target_token(yyextra, cur_token, lvalp);
 }
 
 /*

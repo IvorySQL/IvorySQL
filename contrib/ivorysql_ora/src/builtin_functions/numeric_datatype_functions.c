@@ -28,7 +28,9 @@
  */
 
 #include "postgres.h"
+#include <math.h>
 #include "fmgr.h"
+#include "varatt.h"
 #include "utils/builtins.h"
 #include "utils/formatting.h"
 #include "utils/numeric.h"
@@ -41,8 +43,96 @@ extern Datum number_binary_double(PG_FUNCTION_ARGS);
 
 PG_FUNCTION_INFO_V1(number_bitand);
 PG_FUNCTION_INFO_V1(ora_to_number);
+PG_FUNCTION_INFO_V1(number_nanvl);
+PG_FUNCTION_INFO_V1(binary_float_nanvl);
+PG_FUNCTION_INFO_V1(binary_double_nanvl);
 PG_FUNCTION_INFO_V1(ora_to_binary_float);
 PG_FUNCTION_INFO_V1(ora_to_binary_double);
+
+static int ora_to_number_hex_width(text *fmt);
+static Numeric ora_to_number_hex(text *value, int width);
+
+/*
+ * Recognize the hexadecimal number format separately from the shared decimal
+ * formatter, which has no X token.  Other format models retain their existing
+ * parsing, including quoted literals containing X.
+ */
+static int
+ora_to_number_hex_width(text *fmt)
+{
+	const char *p = VARDATA_ANY(fmt);
+	const char *end = p + VARSIZE_ANY_EXHDR(fmt);
+	const char *first_x;
+	int			width = 0;
+
+	if (end - p >= 2 && pg_strncasecmp(p, "FM", 2) == 0)
+		p += 2;
+	if (p < end && *p == '0')
+	{
+		width++;
+		p++;
+	}
+	first_x = p;
+	while (p < end && (*p == 'X' || *p == 'x'))
+	{
+		width++;
+		p++;
+	}
+
+	if (p != end || p == first_x)
+		return 0;
+	return width;
+}
+
+static Numeric
+ora_to_number_hex(text *value, int width)
+{
+	const char *start = VARDATA_ANY(value);
+	const char *end = start + VARSIZE_ANY_EXHDR(value);
+	int			len;
+	int			i;
+	char	   *hexstr;
+	Numeric		result;
+
+	/* Ignore surrounding blanks, including padding from CHAR inputs. */
+	while (start < end && *start == ' ')
+		start++;
+	while (end > start && end[-1] == ' ')
+		end--;
+	len = end - start;
+
+	if (len == 0 || len > width)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+				 errmsg("invalid number")));
+
+	/* Reject signs, prefixes, separators, and non-ASCII hexadecimal digits. */
+	for (i = 0; i < len; i++)
+	{
+		unsigned char c = start[i];
+
+		if (!((c >= '0' && c <= '9') ||
+			  (c >= 'A' && c <= 'F') ||
+			  (c >= 'a' && c <= 'f')))
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+					 errmsg("invalid number")));
+	}
+
+	/* numeric_in handles base-16 integers without int64 or float overflow. */
+	hexstr = palloc(len + 3);
+	hexstr[0] = '0';
+	hexstr[1] = 'x';
+	memcpy(hexstr + 2, start, len);
+	hexstr[len + 2] = '\0';
+	result = DatumGetNumeric(DirectFunctionCall3(numeric_in,
+											   CStringGetDatum(hexstr),
+											   ObjectIdGetDatum(InvalidOid),
+											   Int32GetDatum(-1)));
+	pfree(hexstr);
+
+	return result;
+}
 
 
 Datum
@@ -63,18 +153,106 @@ ora_to_number(PG_FUNCTION_ARGS)
 {
 	text	   *value = PG_GETARG_TEXT_P(0);
 	text	   *fmt = NULL;
-	Numeric	result;
-	int num = PG_NARGS();
+	Numeric		result;
+	int			num = PG_NARGS();
+	int			hex_width = 0;
 
-	if(num > 1)
+	if (num > 1)
+	{
 		fmt = PG_GETARG_TEXT_P(1);
+		hex_width = ora_to_number_hex_width(fmt);
+	}
 
-	result = ora_to_number_internal(value, fmt);
+	if (hex_width > 0)
+		result = ora_to_number_hex(value, hex_width);
+	else
+		result = ora_to_number_internal(value, fmt);
 
-	if(result == NULL)
+	if (result == NULL)
 		PG_RETURN_NULL();
 	else
 		PG_RETURN_NUMERIC(result);
+}
+
+/*
+ * number_nanvl
+ * Oracle NANVL(expr1, expr2) for NUMBER: returns expr2 when expr1
+ * is NaN, otherwise returns expr1. PostgreSQL's numeric type (unlike
+ * Oracle's NUMBER) can hold a NaN value, so this reuses the existing
+ * numeric_is_nan() rather than assuming expr1 is never NaN.
+ *
+ * Oracle only inspects expr1: expr2 is evaluated (and thus only
+ * matters) when expr1 is NaN, so this function cannot be STRICT --
+ * a NULL expr2 must not force a NULL result when expr1 is a normal
+ * (non-NaN) value.
+ */
+Datum
+number_nanvl(PG_FUNCTION_ARGS)
+{
+	Numeric		arg1;
+
+	if (PG_ARGISNULL(0))
+		PG_RETURN_NULL();
+
+	arg1 = PG_GETARG_NUMERIC(0);
+
+	if (!numeric_is_nan(arg1))
+		PG_RETURN_NUMERIC(arg1);
+
+	if (PG_ARGISNULL(1))
+		PG_RETURN_NULL();
+
+	PG_RETURN_NUMERIC(PG_GETARG_NUMERIC(1));
+}
+
+/*
+ * binary_float_nanvl
+ * Oracle NANVL(expr1, expr2) for BINARY_FLOAT: returns expr2 when
+ * expr1 is NaN, otherwise returns expr1. See number_nanvl() for why
+ * this cannot be STRICT.
+ */
+Datum
+binary_float_nanvl(PG_FUNCTION_ARGS)
+{
+	float4		arg1;
+
+	if (PG_ARGISNULL(0))
+		PG_RETURN_NULL();
+
+	arg1 = PG_GETARG_FLOAT4(0);
+
+	if (!isnan(arg1))
+		PG_RETURN_FLOAT4(arg1);
+
+	if (PG_ARGISNULL(1))
+		PG_RETURN_NULL();
+
+	PG_RETURN_FLOAT4(PG_GETARG_FLOAT4(1));
+}
+
+/*
+ * binary_double_nanvl
+ * Oracle NANVL(expr1, expr2) for BINARY_DOUBLE: returns expr2 when
+ * expr1 is NaN, otherwise returns expr1. See number_nanvl() for why
+ * this cannot be STRICT.
+ */
+Datum
+binary_double_nanvl(PG_FUNCTION_ARGS)
+{
+	float8		arg1;
+
+	if (PG_ARGISNULL(0))
+		PG_RETURN_NULL();
+
+	arg1 = PG_GETARG_FLOAT8(0);
+
+	if (!isnan(arg1))
+		PG_RETURN_FLOAT8(arg1);
+
+	if (PG_ARGISNULL(1))
+		PG_RETURN_NULL();
+
+	PG_RETURN_FLOAT8(PG_GETARG_FLOAT8(1));
 }
 
 /*

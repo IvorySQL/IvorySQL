@@ -39,6 +39,7 @@
 #include "libpq/pqformat.h"
 #include "miscadmin.h"
 #include "utils/array.h"
+#include "utils/builtins.h"
 #include "utils/float.h"
 #include "utils/fmgrprotos.h"
 #include "utils/sortsupport.h"
@@ -47,9 +48,11 @@
 #include "utils/guc.h"
 #include "utils/ora_compatible.h"
 
+#include "../include/common_datatypes.h"
 
 PG_FUNCTION_INFO_V1(binary_float_in);
 PG_FUNCTION_INFO_V1(binary_float_out);
+PG_FUNCTION_INFO_V1(binary_float_to_char);
 PG_FUNCTION_INFO_V1(binary_float_recv);
 PG_FUNCTION_INFO_V1(binary_float_send);
 PG_FUNCTION_INFO_V1(number_binary_float);
@@ -568,23 +571,33 @@ Datum
 binary_float_out(PG_FUNCTION_ARGS)
 {
 	float4		num = PG_GETARG_FLOAT4(0);
-	char	   *ascii = (char *) palloc(32);
+	char	   *ascii;
 	int			ndig = FLT_DIG + extra_float_digits;
 
+	if (ORA_PARSER == compatible_db)
+		PG_RETURN_CSTRING(ora_binary_float_to_cstring(num,
+													ORACLE_BINARY_FLOAT_DIGITS));
+
+	ascii = palloc(32);
 	if (extra_float_digits > 0)
 	{
-		if (ORA_PARSER == compatible_db)
-			binary_float_to_shortest_decimal_buf(num, ascii);
-		else
-			float_to_shortest_decimal_buf(num, ascii);
+		float_to_shortest_decimal_buf(num, ascii);
 		PG_RETURN_CSTRING(ascii);
 	}
 
-	if (ORA_PARSER == compatible_db)
-		(void) ivy_strfromd(ascii, 32, ndig, num);
-	else
-		(void) pg_strfromd(ascii, 32, ndig, num);
+	(void) pg_strfromd(ascii, 32, ndig, num);
 	PG_RETURN_CSTRING(ascii);
+}
+
+Datum
+binary_float_to_char(PG_FUNCTION_ARGS)
+{
+	char	   *ascii = ora_binary_float_to_cstring(PG_GETARG_FLOAT4(0),
+													 ORACLE_BINARY_FLOAT_DIGITS);
+	text	   *result = cstring_to_text(ascii);
+
+	pfree(ascii);
+	PG_RETURN_TEXT_P(result);
 }
 
 /*
@@ -669,4 +682,70 @@ number_binary_double(PG_FUNCTION_ARGS)
 	pfree(tmp);
 
 	PG_RETURN_DATUM(result);
+}
+
+/* ---------------------------------------------------------------------------
+ * Oracle BINARY_FLOAT arithmetic
+ *
+ * Oracle's BINARY_FLOAT is IEEE 754 binary32 and honours IEEE exception
+ * semantics.  PostgreSQL's float4_pl() and friends deliberately diverge from
+ * IEEE -- they raise rather than produce Infinity or zero -- so the core
+ * float4pl/mi/mul/div functions cannot be reused for this type.
+ *
+ * Measured against Oracle Database 21c Express Edition:
+ *
+ *		3.4e38f * 10	-> inf		PostgreSQL: ERROR 22003 overflow
+ *		1e-45f / 1e10	-> 0		PostgreSQL: ERROR 22003 underflow
+ *		1f / 0f			-> inf		PostgreSQL: ERROR 22012 division by zero
+ *		0f / 0f			-> nan		PostgreSQL: ERROR 22012 division by zero
+ *
+ * These wrappers return the IEEE result directly, except that a zero result
+ * always carries a positive sign, because Oracle keeps a single zero (see
+ * ora_binary_float_result below).  The functions are declared STRICT in SQL,
+ * so NULL operands never reach here.
+ * ------------------------------------------------------------------------- */
+
+/*
+ * Oracle keeps a single zero.  IEEE 754 produces -0 from the underflow of a
+ * negative value and from multiplying zero by a negative, but Oracle returns
+ * +0 for every such case -- measured on 21c by dividing one by the result,
+ * which yields Inf, never -Inf.  Normalise the sign so the exception values
+ * match Oracle exactly.  This is the one place these wrappers depart from
+ * IEEE, and they depart to follow Oracle.
+ */
+static inline float4
+ora_binary_float_result(float4 result)
+{
+	if (result == 0.0f)
+		result = 0.0f;
+	return result;
+}
+
+PG_FUNCTION_INFO_V1(ora_binary_float_pl);
+PG_FUNCTION_INFO_V1(ora_binary_float_mi);
+PG_FUNCTION_INFO_V1(ora_binary_float_mul);
+PG_FUNCTION_INFO_V1(ora_binary_float_div);
+
+Datum
+ora_binary_float_pl(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT4(ora_binary_float_result(PG_GETARG_FLOAT4(0) + PG_GETARG_FLOAT4(1)));
+}
+
+Datum
+ora_binary_float_mi(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT4(ora_binary_float_result(PG_GETARG_FLOAT4(0) - PG_GETARG_FLOAT4(1)));
+}
+
+Datum
+ora_binary_float_mul(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT4(ora_binary_float_result(PG_GETARG_FLOAT4(0) * PG_GETARG_FLOAT4(1)));
+}
+
+Datum
+ora_binary_float_div(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT4(ora_binary_float_result(PG_GETARG_FLOAT4(0) / PG_GETARG_FLOAT4(1)));
 }

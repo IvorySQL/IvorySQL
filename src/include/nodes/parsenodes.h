@@ -111,10 +111,13 @@ typedef uint64 AclMode;			/* a bitmask of privilege bits */
  *	  Planning converts a Query tree into a Plan tree headed by a PlannedStmt
  *	  node --- the Query structure is not used by the executor.
  *
- *	  All the fields ignored for the query jumbling are not semantically
- *	  significant (such as alias names), as is ignored anything that can
- *	  be deduced from child nodes (else we'd just be double-hashing that
- *	  piece of information).
+ *	  We ignore fields for query jumbling if they are not semantically
+ *	  significant (such as alias names).  We also ignore anything that can
+ *	  be deduced from other fields or child nodes, else we'd just be
+ *	  double-hashing that piece of information.  In some places query jumbling
+ *	  deliberately ignores fields that are semantically significant, such as
+ *	  Const values, because we have made a policy decision to combine queries
+ *	  that differ only in those respects.
  */
 typedef struct Query
 {
@@ -127,8 +130,8 @@ typedef struct Query
 
 	/*
 	 * query identifier (can be set by plugins); ignored for equal, as it
-	 * might not be set; also not stored.  This is the result of the query
-	 * jumble, hence ignored.
+	 * might not be set; also not stored.  This is the output of query
+	 * jumbling, hence it must be ignored as an input.
 	 *
 	 * We store this as a signed value as this is the form it's displayed to
 	 * users in places such as EXPLAIN and pg_stat_statements.  Primarily this
@@ -144,8 +147,7 @@ typedef struct Query
 
 	/*
 	 * rtable index of target relation for INSERT/UPDATE/DELETE/MERGE; 0 for
-	 * SELECT.  This is ignored in the query jumble as unrelated to the
-	 * compilation of the query ID.
+	 * SELECT.
 	 */
 	int			resultRelation pg_node_attr(query_jumble_ignore);
 
@@ -297,6 +299,7 @@ typedef struct TypeName
 	bool		pct_type;		/* %TYPE specified? */
 	bool		row_type;		/* %ROWTYPE specified? */
 	List	   *typmods;		/* type modifier expression(s) */
+	struct TypeName *refTypeName; /* target of Oracle REF target-type syntax */
 	int32		typemod;		/* prespecified type modifier */
 	List	   *arrayBounds;	/* array bounds */
 	ParseLoc	location;		/* token location, or -1 if unknown */
@@ -320,6 +323,7 @@ typedef struct ColumnRef
 	NodeTag		type;
 	List	   *fields;			/* field names (String nodes) or A_Star */
 	ParseLoc	location;		/* token location, or -1 if unknown */
+	bool		ora_join_op_exists;	/* If Oracle Join operator was used (+) */
 } ColumnRef;
 
 /*
@@ -1448,8 +1452,6 @@ typedef struct RTEPermissionInfo
  * time.  We do however remember how many columns we thought the type had
  * (including dropped columns!), so that we can successfully ignore any
  * columns added after the query was parsed.
- *
- * The query jumbling only needs to track the function expression.
  */
 typedef struct RangeTblFunction
 {
@@ -1668,9 +1670,6 @@ typedef struct GroupingSet
  * When refname isn't null, the partitionClause is always copied from there;
  * the orderClause might or might not be copied (see copiedOrder); the framing
  * options are never copied, per spec.
- *
- * The information relevant for the query jumbling is the partition clause
- * type and its bounds.
  */
 typedef struct WindowClause
 {
@@ -1874,7 +1873,7 @@ typedef struct CommonTableExpr
 
 	/*
 	 * Number of RTEs referencing this CTE (excluding internal
-	 * self-references), irrelevant for query jumbling.
+	 * self-references).
 	 */
 	int			cterefcount pg_node_attr(query_jumble_ignore);
 	/* list of output column names */
@@ -2387,6 +2386,8 @@ typedef struct SelectStmt
 	struct SelectStmt *larg;	/* left child */
 	struct SelectStmt *rarg;	/* right child */
 	/* Eventually add fields for CORRESPONDING spec here */
+
+	bool		ora_join_op_exists;
 } SelectStmt;
 
 
@@ -2418,7 +2419,7 @@ typedef struct SetOperationStmt
 	Node	   *rarg;			/* right child */
 	/* Eventually add fields for CORRESPONDING spec here */
 
-	/* Fields derived during parse analysis (irrelevant for query jumbling): */
+	/* Fields derived during parse analysis: */
 	/* OID list of output column type OIDs */
 	List	   *colTypes pg_node_attr(query_jumble_ignore);
 	/* integer list of output column typmods */
@@ -2934,6 +2935,7 @@ typedef struct CreateStmt
 	char	   *accessMethod;	/* table access method */
 	bool		if_not_exists;	/* just do nothing if it already exists? */
 	bool		with_rowid_seq;
+	bool		is_object;		/* internal: Oracle object type relation */
 } CreateStmt;
 
 /* ----------
@@ -3812,8 +3814,6 @@ typedef struct InlineCodeBlock
  * list contains copies of the expressions for all output arguments, in the
  * order of the procedure's declared arguments.  (outargs is never evaluated,
  * but is useful to the caller as a reference for what to assign to.)
- * The transformed call state is not relevant in the query jumbling, only the
- * function call is.
  * ----------------------
  */
 typedef struct CallStmt
@@ -4006,7 +4006,47 @@ typedef struct CompositeTypeStmt
 	NodeTag		type;
 	RangeVar   *typevar;		/* the composite type to be created */
 	List	   *coldeflist;		/* list of ColumnDef nodes */
+	bool		is_object;		/* Oracle CREATE TYPE ... AS OBJECT */
+	bool		replace;		/* Oracle CREATE OR REPLACE TYPE */
+	bool		instantiable;	/* Oracle INSTANTIABLE property */
+	bool		final;			/* Oracle FINAL property */
+	List	   *methods;		/* list of ObjectTypeMethod nodes */
 } CompositeTypeStmt;
+
+typedef enum ObjectTypeMethodKind
+{
+	OBJECT_METHOD_NONE = -1,
+	OBJECT_METHOD_MEMBER_FUNCTION = 0,
+	OBJECT_METHOD_MEMBER_PROCEDURE,
+	OBJECT_METHOD_STATIC_FUNCTION,
+	OBJECT_METHOD_STATIC_PROCEDURE,
+	OBJECT_METHOD_CONSTRUCTOR,
+	OBJECT_METHOD_MAP,
+	OBJECT_METHOD_ORDER
+} ObjectTypeMethodKind;
+
+/* A routine declaration embedded in an Oracle object type specification. */
+typedef struct ObjectTypeMethod
+{
+	NodeTag		type;
+	ObjectTypeMethodKind kind;
+	char	   *name;
+	List	   *parameters;		/* list of FunctionParameter nodes */
+	TypeName   *returnType;		/* NULL for a procedure */
+	bool		deterministic;
+	ParseLoc	location;
+	ParseLoc	end_location;	/* first byte after the declaration */
+	char	   *source;			/* original declaration text */
+} ObjectTypeMethod;
+
+/* CREATE [OR REPLACE] TYPE name BODY AS ... END */
+typedef struct CreateTypeBodyStmt
+{
+	NodeTag		type;
+	bool		replace;
+	List	   *typeName;
+	char	   *body;
+} CreateTypeBodyStmt;
 
 /* ----------------------
  *		Create Type Statement, enum types
@@ -4779,13 +4819,19 @@ typedef struct CreatePackageStmt
 	char		*pkgsrc;
 } CreatePackageStmt;
 
+typedef enum PackageBodyEdition
+{
+	PACKAGE_BODY_EDITION_INHERIT,
+	PACKAGE_BODY_EDITIONABLE,
+	PACKAGE_BODY_NONEDITIONABLE
+} PackageBodyEdition;
 
 typedef struct CreatePackageBodyStmt
 {
 	NodeTag		type;
 	bool		replace;
 	List		*pkgname;
-	bool		editable;
+	PackageBodyEdition edition;
 	char		*bodysrc;
 } CreatePackageBodyStmt;
 
