@@ -117,6 +117,14 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'BYHOUR=9;FREQ=DAILY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'INTERVAL=2;FREQ=DAILY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  ' byhour = 9 ; freq = daily ', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;FREQ=HOURLY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=FORTNIGHTLY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=DAILY;INTERVAL=0', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
