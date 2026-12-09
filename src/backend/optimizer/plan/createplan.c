@@ -2374,7 +2374,21 @@ create_agg_plan(PlannerInfo *root, AggPath *best_path)
 								  new_resno,
 								  NULL,
 								  false);
-		subplan->targetlist = lappend(subplan->targetlist, new_tle);
+
+		/*
+		 * A subplan that cannot project (Append for a partitioned table or a
+		 * UNION ALL, MergeAppend, ...) only passes its children's tuples
+		 * through, so an entry appended to its target list would not exist
+		 * in the tuples it returns.  Compute ROWNUM in a Result node on top
+		 * of it instead (unless the subplan already returns ROWNUM).
+		 */
+		if (is_projection_capable_plan(subplan))
+			subplan->targetlist = lappend(subplan->targetlist, new_tle);
+		else if (!tlist_member((Expr *) rownum_expr, subplan->targetlist))
+			subplan = inject_projection_plan(subplan,
+											 lappend(list_copy(subplan->targetlist),
+													 new_tle),
+											 false);
 	}
 
 	quals = order_qual_clauses(root, best_path->qual);
