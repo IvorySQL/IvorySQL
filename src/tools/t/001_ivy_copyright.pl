@@ -42,6 +42,16 @@ my %files = (
 	  "const char *s = \"Copyright $past IvorySQL Global Development Team\";\n",
 	'future.h' =>
 	  "Copyright " . ($year + 1) . " IvorySQL Global Development Team\n",
+	'current_equal_range.h' =>
+	  "Copyright $year-$year IvorySQL Global Development Team\n"
+	  . "Copyright (c) $year-$year, IvorySQL Global Development Team\n",
+	'future_equal_range.h' =>
+	  "Copyright "
+	  . ($year + 1) . "-" . ($year + 1)
+	  . " IvorySQL Global Development Team\n"
+	  . "Copyright (c) "
+	  . ($year + 1) . "-" . ($year + 1)
+	  . ", IvorySQL Global Development Team\n",
 	'mixed.h' =>
 	  "Copyright (c) $past IvorySQL Global Development Team\n"
 	  . "Copyright $past, IvorySQL Global Development Team\n"
@@ -117,6 +127,10 @@ is(slurp('embedded.c'),
 	'embedded Apache-style notice updated');
 is(slurp('future.h'), $files{'future.h'},
 	'future-year notice unchanged');
+is(slurp('current_equal_range.h'), $files{'current_equal_range.h'},
+	'explicit current-year equal-endpoint range preserved verbatim');
+is(slurp('future_equal_range.h'), $files{'future_equal_range.h'},
+	'explicit future-year equal-endpoint range preserved verbatim');
 is(slurp('mixed.h'),
 	"Copyright (c) $past-$year IvorySQL Global Development Team\n"
 	  . "Copyright $past-$year, IvorySQL Global Development Team\n"

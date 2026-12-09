@@ -63,15 +63,17 @@ sub wanted
 		# year) are left alone, which also keeps the update
 		# idempotent and avoids producing "$year-$year".
 		my $updated = $line;
-		$updated =~ s/$notice/
-			my ($prefix, $first, $last, $sep, $owner) =
-			  ($1, $2, $3, $4, $5);
+		$updated =~ s/($notice)/
+			my ($whole, $prefix, $first, $last, $sep, $owner) =
+			  ($1, $2, $3, $4, $5, $6);
 			$last = $first if !defined $last;
+
+			# Ending in the current or a future year: return the
+			# original match verbatim, so an explicit equal-endpoint
+			# range ("$year-$year") is preserved, not collapsed.
 			$last < $year
 			  ? "$prefix$first-$year$sep$owner"
-			  : "$prefix$first"
-			  . ($last eq $first ? "" : "-$last")
-			  . "$sep$owner";
+			  : $whole;
 		/ge;
 
 		# Avoid rewriting files whose notices are already current.
