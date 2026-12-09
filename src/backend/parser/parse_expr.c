@@ -650,6 +650,7 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 		CRERR_TOO_MANY
 	}			crerr = CRERR_NO_COLUMN;
 	const char *err;
+	bool		default_seq_pseudocol = false;
 
 	/*
 	 * Check to see if the column reference is in an invalid place within the
@@ -714,7 +715,9 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 			 * Oracle allows the sequence pseudocolumns sequence.NEXTVAL and
 			 * sequence.CURRVAL in a column DEFAULT.  They are not column
 			 * references; they are turned into nextval()/currval() calls
-			 * below.
+			 * below.  If the reference turns out to name a column after all
+			 * (for example DEFAULT t.nextval where table t has a column
+			 * "nextval"), it is rejected after the name has been resolved.
 			 */
 			if (compatible_db == ORA_PARSER &&
 				list_length(cref->fields) >= 2 &&
@@ -722,7 +725,10 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 				IsA(llast(cref->fields), String) &&
 				(pg_strcasecmp(strVal(llast(cref->fields)), "nextval") == 0 ||
 				 pg_strcasecmp(strVal(llast(cref->fields)), "currval") == 0))
+			{
+				default_seq_pseudocol = true;
 				break;
+			}
 			err = _("cannot use column reference in DEFAULT expression");
 			break;
 		case EXPR_KIND_PARTITION_BOUND:
@@ -1070,6 +1076,18 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 			crerr = CRERR_TOO_MANY; /* too many dotted names */
 			break;
 	}
+
+	/*
+	 * A sequence pseudocolumn admitted into a column DEFAULT above has been
+	 * returned as a nextval()/currval() call already.  If we get here, the
+	 * name matched a relation in the default's namespace (the table itself),
+	 * so it is a column or whole-row reference, which a DEFAULT cannot use.
+	 */
+	if (default_seq_pseudocol && node != NULL)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("cannot use column reference in DEFAULT expression"),
+				 parser_errposition(pstate, cref->location)));
 
 	/*
 	 * Now give the PostParseColumnRefHook, if any, a chance.  We pass the

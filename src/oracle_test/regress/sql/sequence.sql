@@ -512,6 +512,14 @@ select id, mid, k from seq_default_d order by k;
 create table seq_default_bad(a int, b int default a);
 create table seq_default_bad(a int default seq_default_t.id);
 create table seq_default_bad(a int default no_such_seq.nextval);
+-- still rejected: the table's own column named nextval/currval
+create table seq_default_bad(nextval int, b int default seq_default_bad.nextval);
+create table seq_default_bad(currval int, b int default seq_default_bad.CURRVAL);
+create table seq_default_bad(a int default seq_default_bad.nextval);
+create table seq_default_cols(a int, nextval int);
+alter table seq_default_cols add (b int default seq_default_cols.nextval);
+alter table seq_default_cols alter column a set default seq_default_cols.nextval;
+drop table seq_default_cols;
 drop table seq_default_t;
 drop table seq_default_d;
 drop sequence seq_default1;
