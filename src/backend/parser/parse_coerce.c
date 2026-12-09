@@ -3617,11 +3617,20 @@ find_coercion_pathway(Oid targetTypeId, Oid sourceTypeId,
 			{
 				CoercionPathType elempathtype;
 				Oid			elemfuncid;
+				bool		save_ora_coercion = ora_numeric_integer_arg_coercion;
 
+				/*
+				 * The Oracle NUMBER -> integer relaxation is for scalar
+				 * arguments only: ParseFuncOrColumn() truncates those, but
+				 * not the elements of an array argument, so don't let it
+				 * make numeric[] -> int4[] and the like implicit.
+				 */
+				ora_numeric_integer_arg_coercion = false;
 				elempathtype = find_coercion_pathway(targetElem,
 													 sourceElem,
 													 ccontext,
 													 &elemfuncid);
+				ora_numeric_integer_arg_coercion = save_ora_coercion;
 				if (elempathtype != COERCION_PATH_NONE)
 				{
 					result = COERCION_PATH_ARRAYCOERCE;

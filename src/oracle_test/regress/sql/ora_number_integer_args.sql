@@ -60,6 +60,9 @@ SELECT chr(65.6::number), chr(66.9), chr(67.5::binary_double) FROM dual;
 SELECT regexp_substr('abcdef', '.', 2.6), regexp_instr('abcabc', 'b', 1, 2.9) FROM dual;
 SELECT x, lag(x, 1.9) OVER (ORDER BY x)
 FROM (SELECT 1 x FROM dual UNION ALL SELECT 2 FROM dual) s ORDER BY x;
+SELECT pg_catalog.left('abcdef', 2.9::number), pg_catalog.right('abcdef', 2.9::number),
+       pg_catalog.repeat('ab', 2.9::number) FROM dual;
+SELECT pg_catalog.left('abcdef', -2.9::number), pg_catalog.right('abcdef', -2.9::number) FROM dual;
 
 -- out of range for the integer parameter
 SELECT chr(1e20::number) FROM dual;
@@ -71,6 +74,10 @@ SELECT lpad('a', 3::number, 'x'), substr('abcdef', 2::number, 3::number) FROM du
 -- still an error: no function takes these arguments at all
 SELECT chr(65::number, 66::number) FROM dual;
 SELECT regexp_substr('abc', 'b', 'x'::varchar2, 1::number) FROM dual;
+-- the conversion is for scalar arguments only, not for array elements (they
+-- would be rounded, not truncated)
+SELECT pg_catalog.array_fill(1::number, ARRAY[2.9]::pg_catalog.numeric[]) FROM dual;
+SELECT pg_catalog.array_fill(1::number, ARRAY[2], ARRAY[1.6]::pg_catalog.numeric[]) FROM dual;
 
 -- only built-in functions get the conversion; user-defined ones keep the
 -- usual resolution rules

@@ -156,6 +156,19 @@ FROM (SELECT 1 x FROM dual UNION ALL SELECT 2 FROM dual) s ORDER BY x;
  2 |   1
 (2 rows)
 
+SELECT pg_catalog.left('abcdef', 2.9::number), pg_catalog.right('abcdef', 2.9::number),
+       pg_catalog.repeat('ab', 2.9::number) FROM dual;
+ left | right | repeat 
+------+-------+--------
+ ab   | ef    | abab
+(1 row)
+
+SELECT pg_catalog.left('abcdef', -2.9::number), pg_catalog.right('abcdef', -2.9::number) FROM dual;
+ left | right 
+------+-------
+ abcd | cdef
+(1 row)
+
 -- out of range for the integer parameter
 SELECT chr(1e20::number) FROM dual;
 ERROR:  integer out of range
@@ -181,6 +194,20 @@ DETAIL:  No function of that name accepts the given number of arguments.
 SELECT regexp_substr('abc', 'b', 'x'::varchar2, 1::number) FROM dual;
 ERROR:  function regexp_substr(unknown, unknown, varchar2, number) does not exist
 LINE 1: SELECT regexp_substr('abc', 'b', 'x'::varchar2, 1::number) F...
+               ^
+DETAIL:  No function of that name accepts the given argument types.
+HINT:  You might need to add explicit type casts.
+-- the conversion is for scalar arguments only, not for array elements (they
+-- would be rounded, not truncated)
+SELECT pg_catalog.array_fill(1::number, ARRAY[2.9]::pg_catalog.numeric[]) FROM dual;
+ERROR:  function pg_catalog.array_fill(number, pg_catalog.numeric[]) does not exist
+LINE 1: SELECT pg_catalog.array_fill(1::number, ARRAY[2.9]::pg_catal...
+               ^
+DETAIL:  No function of that name accepts the given argument types.
+HINT:  You might need to add explicit type casts.
+SELECT pg_catalog.array_fill(1::number, ARRAY[2], ARRAY[1.6]::pg_catalog.numeric[]) FROM dual;
+ERROR:  function pg_catalog.array_fill(number, pg_catalog.int4[], pg_catalog.numeric[]) does not exist
+LINE 1: SELECT pg_catalog.array_fill(1::number, ARRAY[2], ARRAY[1.6]...
                ^
 DETAIL:  No function of that name accepts the given argument types.
 HINT:  You might need to add explicit type casts.
