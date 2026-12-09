@@ -14,6 +14,19 @@ test: case_conversion
 # required setup steps
 test: test_setup
 
+# Changes to extension objects must not overlap other tests.  All changes made
+# by this test are rolled back before the parallel groups start.
+test: oracle_builtin_oid
+
+# ----------
+# Oracle TO_CHAR(datetime) format elements
+# ----------
+test: ora_to_char_datetime
+# ----------
+# Oracle TO_CHAR(number) overflow handling (#3349)
+# ----------
+test: ora_to_char_number
+
 # ----------
 # The first group of parallel tests
 # ----------

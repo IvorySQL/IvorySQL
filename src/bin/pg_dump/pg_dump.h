@@ -243,7 +243,7 @@ typedef struct _shellTypeInfo
 typedef struct _pkgInfo
 {
 	DumpableObject dobj;
-	char		*rolname;		/* name of owner, or empty string */
+	const char *rolname;		/* name of owner */
 	char		*pkgacl;
 	char		*rpkgacl;
 	char		*initpkgacl;
@@ -339,6 +339,7 @@ typedef struct _tableInfo
 	bool		forcerowsec;	/* is row security forced? */
 	bool		hasoids;		/* does it have OIDs? */
 	bool		relhasrowid;
+	char		forceview_case; /* identifier case of invalid FORCE VIEW, or zero */
 	uint32		frozenxid;		/* table's relfrozenxid */
 	uint32		minmxid;		/* table's relminmxid */
 	Oid			toast_oid;		/* toast table's OID, or 0 if none */
