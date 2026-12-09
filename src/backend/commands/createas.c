@@ -58,6 +58,7 @@
 #include "utils/rel.h"
 #include "utils/relcache.h"
 #include "utils/syscache.h"
+#include "utils/plancache.h"
 
 typedef struct
 {
@@ -78,7 +79,9 @@ static ObjectAddress create_ctas_internal(List *attrList, IntoClause *into);
 static ObjectAddress create_ctas_nodata(List *tlist, IntoClause *into,
 										List *notnull_cols);
 static List *ctas_inherited_notnull_cols(Query *query);
-static bool ctas_source_column_is_notnull(Oid relid, AttrNumber attnum);
+static List *ctas_execute_notnull_cols(ExecuteStmt *estmt);
+static bool ctas_source_column_is_notnull(Oid relid, AttrNumber attnum,
+										  bool inh);
 
 /* DestReceiver routines for collecting data */
 static void intorel_startup(DestReceiver *self, int operation, TupleDesc typeinfo);
@@ -280,6 +283,7 @@ ExecCreateTableAs(ParseState *pstate, CreateTableAsStmt *stmt,
 		ExecuteStmt *estmt = castNode(ExecuteStmt, query->utilityStmt);
 
 		Assert(!is_matview);	/* excluded by syntax */
+		((DR_intorel *) dest)->notnull_cols = ctas_execute_notnull_cols(estmt);
 		ExecuteQuery(pstate, estmt, into, params, dest, qc);
 
 		/* get object address that intorel_startup saved for us */
@@ -519,7 +523,7 @@ ctas_inherited_notnull_cols(Query *query)
 			 rte->relkind != RELKIND_PARTITIONED_TABLE))
 			continue;
 
-		if (ctas_source_column_is_notnull(rte->relid, var->varattno))
+		if (ctas_source_column_is_notnull(rte->relid, var->varattno, rte->inh))
 			result = lappend_int(result, colno);
 	}
 
@@ -527,11 +531,49 @@ ctas_inherited_notnull_cols(Query *query)
 }
 
 /*
+ * ctas_execute_notnull_cols
+ *
+ * Same as ctas_inherited_notnull_cols, for CREATE TABLE ... AS EXECUTE: look
+ * at the prepared statement's query.  ExecuteQuery reports a missing or
+ * unsuitable prepared statement.
+ */
+static List *
+ctas_execute_notnull_cols(ExecuteStmt *estmt)
+{
+	PreparedStatement *entry;
+	CachedPlanSource *plansource;
+	ListCell   *lc;
+
+	if (compatible_db != ORA_PARSER)
+		return NIL;
+
+	entry = FetchPreparedStatement(estmt->name, false);
+	if (entry == NULL)
+		return NIL;
+	plansource = entry->plansource;
+
+	/* Make sure the query list is up to date (this revalidates it) */
+	if (CachedPlanGetTargetList(plansource, NULL) == NIL)
+		return NIL;
+
+	foreach(lc, plansource->query_list)
+	{
+		Query	   *q = lfirst_node(Query, lc);
+
+		if (q->canSetTag)
+			return ctas_inherited_notnull_cols(q);
+	}
+	return NIL;
+}
+
+/*
  * Does the given table column have a validated NOT NULL constraint that was
- * not implied by a primary key or an identity specification?
+ * not implied by a primary key or an identity specification?  If the scan
+ * includes inheritance children (inh), a NO INHERIT constraint does not
+ * cover their rows and does not count.
  */
 static bool
-ctas_source_column_is_notnull(Oid relid, AttrNumber attnum)
+ctas_source_column_is_notnull(Oid relid, AttrNumber attnum, bool inh)
 {
 	HeapTuple	atttup;
 	Form_pg_attribute att;
@@ -554,7 +596,8 @@ ctas_source_column_is_notnull(Oid relid, AttrNumber attnum)
 	contup = findNotNullConstraintAttnum(relid, attnum);
 	if (!HeapTupleIsValid(contup))
 		return false;
-	result = ((Form_pg_constraint) GETSTRUCT(contup))->convalidated;
+	result = ((Form_pg_constraint) GETSTRUCT(contup))->convalidated &&
+		!(inh && ((Form_pg_constraint) GETSTRUCT(contup))->connoinherit);
 	heap_freetuple(contup);
 	if (!result)
 		return false;

@@ -168,3 +168,31 @@ SELECT * FROM ctas_nn4;
 INSERT INTO ctas_nn1 (a, b, f) VALUES (NULL, 'z', 1); -- error
 INSERT INTO ctas_nn1 (a, b, d, f) VALUES (2, 'z', NULL, 1); -- ok
 DROP TABLE ctas_nn1, ctas_nn2, ctas_nn3, ctas_nn4, ctas_nn5, ctas_nn6, ctas_nn_src;
+
+-- A NO INHERIT NOT NULL constraint does not cover the rows of child tables,
+-- so it is carried over only when the parent is read alone (ONLY).  An
+-- inheritable one is.
+CREATE TABLE ctas_nn_p (a int NOT NULL NO INHERIT, b int NOT NULL);
+CREATE TABLE ctas_nn_c () INHERITS (ctas_nn_p);
+INSERT INTO ctas_nn_p VALUES (1, 1);
+INSERT INTO ctas_nn_c VALUES (NULL, 2);
+CREATE TABLE ctas_nn7 AS SELECT a, b FROM ctas_nn_p;
+CREATE TABLE ctas_nn8 AS SELECT a, b FROM ONLY ctas_nn_p;
+CREATE TABLE ctas_nn9 AS SELECT a, b FROM ctas_nn_p WITH NO DATA;
+-- CREATE TABLE AS EXECUTE carries them over like the direct statement
+CREATE TABLE ctas_nn_s (a int NOT NULL, c int);
+INSERT INTO ctas_nn_s VALUES (1, NULL);
+PREPARE ctas_nn_q AS SELECT a, c FROM ctas_nn_s;
+CREATE TABLE ctas_nn10 AS EXECUTE ctas_nn_q;
+CREATE TABLE ctas_nn11 AS EXECUTE ctas_nn_q WITH NO DATA;
+SELECT attrelid::regclass AS tab, attname, attnotnull
+  FROM pg_attribute
+ WHERE attrelid IN ('ctas_nn7'::regclass, 'ctas_nn8'::regclass,
+                    'ctas_nn9'::regclass, 'ctas_nn10'::regclass,
+                    'ctas_nn11'::regclass)
+   AND attnum > 0
+ ORDER BY attrelid::regclass::text, attnum;
+SELECT * FROM ctas_nn7 ORDER BY b;
+DEALLOCATE ctas_nn_q;
+DROP TABLE ctas_nn7, ctas_nn8, ctas_nn9, ctas_nn10, ctas_nn11, ctas_nn_s;
+DROP TABLE ctas_nn_c, ctas_nn_p;
