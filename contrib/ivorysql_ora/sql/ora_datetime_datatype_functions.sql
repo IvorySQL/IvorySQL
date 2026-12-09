@@ -839,3 +839,31 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- Non-finite and boundary range handling for LAST_DAY, NEXT_DAY, NEW_TIME, and FROM_TZ.
+SET TIME ZONE 'UTC';
+SELECT LAST_DAY('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate)::sys.oratimestamp::pg_catalog.timestamp,
+       LAST_DAY('-infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate)::sys.oratimestamp::pg_catalog.timestamp;
+SELECT NEXT_DAY('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'MONDAY')::sys.oratimestamp::pg_catalog.timestamp,
+       NEXT_DAY('-infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'MONDAY')::sys.oratimestamp::pg_catalog.timestamp;
+SELECT NEXT_DAY('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 1)::sys.oratimestamp::pg_catalog.timestamp,
+       NEXT_DAY('-infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 7)::sys.oratimestamp::pg_catalog.timestamp;
+SELECT NEW_TIME('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'GMT', 'PST')::sys.oratimestamp::pg_catalog.timestamp,
+       NEW_TIME('-infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'GMT', 'PST')::sys.oratimestamp::pg_catalog.timestamp;
+SELECT FROM_TZ('infinity'::pg_catalog.timestamp::sys.oratimestamp, '+00:00')::pg_catalog.timestamptz,
+       FROM_TZ('-infinity'::pg_catalog.timestamp::sys.oratimestamp, '-08:00')::pg_catalog.timestamptz;
+SELECT NEXT_DAY('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'NOTADAY');
+SELECT NEXT_DAY('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 8);
+SELECT NEW_TIME('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'NOZONE', 'GMT');
+SELECT NEW_TIME('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'GMT', 'NOZONE');
+SELECT FROM_TZ('infinity'::pg_catalog.timestamp::sys.oratimestamp, 'NOTAZONE');
+SELECT NEXT_DAY('294276-12-31 00:00:00'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'MONDAY');
+SELECT NEXT_DAY('294276-12-31 00:00:00'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 1);
+SELECT NEW_TIME('294276-12-31 23:00:00'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'PST', 'GMT');
+SELECT NEW_TIME('4714-11-24 01:00:00 BC'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'GMT', 'PST');
+SELECT FROM_TZ('294276-12-31 23:00:00'::pg_catalog.timestamp::sys.oratimestamp, '-08:00');
+SELECT FROM_TZ('4714-11-24 01:00:00 BC'::pg_catalog.timestamp::sys.oratimestamp, '+08:00');
+SELECT LAST_DAY('294276-12-01 12:34:56'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate)::sys.oratimestamp::pg_catalog.timestamp;
+SELECT LAST_DAY('4714-11-24 00:00:00 BC'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate)::sys.oratimestamp::pg_catalog.timestamp;
+SELECT NEXT_DAY('294276-12-24 00:00:00'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 1)::sys.oratimestamp::pg_catalog.timestamp;
+RESET TIME ZONE;
