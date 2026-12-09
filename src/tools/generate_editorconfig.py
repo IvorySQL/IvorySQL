@@ -19,6 +19,63 @@ space_based_indent_sizes = {
 }
 
 
+def split_pattern_and_attrs(line):
+    """Split a .gitattributes line into its pattern and attributes.
+
+    A pattern beginning with a double quote is quoted in C style
+    (see gitattributes(5)), so it may contain spaces and escapes;
+    unquote it before scanning the remaining attributes.  Anything
+    else (including a malformed quoted pattern, which git likewise
+    falls back on) is split on whitespace as before.
+    """
+    if not line.startswith('"'):
+        name, *attrs = line.split()
+        return name, attrs
+
+    escapes = {
+        "a": b"\a",
+        "b": b"\b",
+        "f": b"\f",
+        "n": b"\n",
+        "r": b"\r",
+        "t": b"\t",
+        "v": b"\v",
+        "\\": b"\\",
+        '"': b'"',
+    }
+    pattern = bytearray()
+    i = 1
+    while i < len(line):
+        char = line[i]
+        if char == '"':
+            name = pattern.decode("utf-8", "surrogateescape")
+            return name, line[i + 1 :].split()
+        if char != "\\":
+            pattern += char.encode("utf-8", "surrogateescape")
+            i += 1
+            continue
+        # C-style escape sequence.
+        i += 1
+        if i >= len(line):
+            break
+        char = line[i]
+        if char in escapes:
+            pattern += escapes[char]
+            i += 1
+        elif char in "01234567":
+            octal = line[i : i + 3]
+            if len(octal) != 3 or not all(c in "01234567" for c in octal):
+                break
+            pattern.append(int(octal, 8) & 0xFF)
+            i += 3
+        else:
+            break
+
+    # Malformed quoted pattern: fall back to plain splitting.
+    name, *attrs = line.split()
+    return name, attrs
+
+
 def main():
     cd_to_repo_root()
 
@@ -39,11 +96,13 @@ indent_size = tab
         # attributes (e.g. "*.py text whitespace=tab-in-indent"), so
         # pick the whitespace attribute out of the list instead of
         # assuming it is the only one.
-        name, *attrs = line.split()
+        name, attrs = split_pattern_and_attrs(line)
+        # If a line assigns the whitespace attribute more than once,
+        # git uses the final assignment, so scan from the end.
         git_rules = next(
             (
                 attr
-                for attr in attrs
+                for attr in reversed(attrs)
                 if attr == "-whitespace" or attr.startswith("whitespace=")
             ),
             None,

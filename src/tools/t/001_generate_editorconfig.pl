@@ -34,6 +34,10 @@ my $gitattributes = <<'EOF';
 README conflict-marker-size=48
 *.png binary
 *.pl whitespace=space-before-tab,trailing-space,tabwidth=4
+*.rb whitespace=tab-in-indent -whitespace
+*.go -whitespace whitespace=trailing-space,tab-in-indent
+"docs/my file.md" text whitespace=tab-in-indent
+"docs/quo\"ted file.md" whitespace=trailing-space
 orphan-pattern
 EOF
 open(my $fh, '>', File::Spec->catfile($dir, '.gitattributes')) or die $!;
@@ -65,5 +69,13 @@ like($editorconfig, qr/^\[\*\.pl\]\ntrim_trailing_whitespace = true\ninsert_fina
 	'classic single-attribute line unchanged');
 unlike($editorconfig, qr/orphan-pattern/,
 	'pattern-only line skipped without crashing');
+like($editorconfig, qr/^\[\*\.rb\]\nindent_style = unset\nindent_size = unset\ntrim_trailing_whitespace = unset\ninsert_final_newline = unset$/m,
+	'final -whitespace assignment wins over earlier whitespace=');
+like($editorconfig, qr/^\[\*\.go\]\ntrim_trailing_whitespace = true\ninsert_final_newline = true\nindent_style = space\ntab_width = unset$/m,
+	'final whitespace= assignment wins over earlier -whitespace');
+like($editorconfig, qr/^\[docs\/my file\.md\]\ntrim_trailing_whitespace = true\ninsert_final_newline = true\nindent_style = space\ntab_width = unset$/m,
+	'C-style quoted pattern with a space kept whole');
+like($editorconfig, qr/^\[docs\/quo"ted file\.md\]$/m,
+	'escaped quote in C-style quoted pattern unquoted');
 
 done_testing();
