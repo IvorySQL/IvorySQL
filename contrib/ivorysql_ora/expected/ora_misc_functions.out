@@ -394,6 +394,35 @@ SELECT NVL(CAST(NULL AS text), 'abc');
  abc
 (1 row)
 
+SELECT NVL(CAST(NULL AS text), date'2018-08-01') AS r,
+       pg_typeof(NVL(CAST(NULL AS text), date'2018-08-01')) AS t;
+            r             |  t   
+--------------------------+------
+ Wed Aug 01 00:00:00 2018 | text
+(1 row)
+
+SELECT NVL(CAST(NULL AS text), timestamp'2018-08-01 12:34:56') AS r,
+       pg_typeof(NVL(CAST(NULL AS text), timestamp'2018-08-01 12:34:56')) AS t;
+            r             |  t   
+--------------------------+------
+ Wed Aug 01 12:34:56 2018 | text
+(1 row)
+
+SELECT NVL(CAST(NULL AS text), 0) AS r,
+       pg_typeof(NVL(CAST(NULL AS text), 0)) AS t;
+ r |  t   
+---+------
+ 0 | text
+(1 row)
+
+--COALESCE shares this conversion in Oracle mode
+SELECT COALESCE(CAST(NULL AS text), 0) AS r,
+       pg_typeof(COALESCE(CAST(NULL AS text), 0)) AS t;
+ r |  t   
+---+------
+ 0 | text
+(1 row)
+
 --参数expr1为任意数据类型
 --数值类型
 --1.smallint:
