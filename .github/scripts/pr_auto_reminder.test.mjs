@@ -17,7 +17,9 @@ const code = yml
   .split('\n')
   .map((l) => l.replace(/^ {12}/, ''))
   .join('\n');
-const findWaitingThread = new Function(`${code}; return findWaitingThread;`)();
+const { findWaitingThread, latestAuthorCommentMs } = new Function(
+  `${code}; return { findWaitingThread, latestAuthorCommentMs };`
+)();
 
 const DAY = 24 * 60 * 60 * 1000;
 const now = Date.UTC(2026, 11, 8);
@@ -94,4 +96,20 @@ const AUTHOR = 'alice';
   );
 }
 
-console.log('pr_auto_reminder: all 5 rounds passed');
+// Round 6 (CodeRabbit): a null-user ("ghost") REST review comment
+// between two author replies must not throw, and the collector must
+// still return the later author reply.
+{
+  const comments = [
+    { user: { login: 'alice' }, created_at: ago(30) },
+    { user: null, created_at: ago(20) },
+    { user: { login: 'alice' }, created_at: ago(10) }
+  ];
+  assert.equal(latestAuthorCommentMs(comments, AUTHOR), now - 10 * DAY);
+  assert.equal(
+    latestAuthorCommentMs([{ user: null, created_at: ago(1) }], AUTHOR),
+    null
+  );
+}
+
+console.log('pr_auto_reminder: all 6 rounds passed');
