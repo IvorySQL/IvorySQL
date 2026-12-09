@@ -170,6 +170,7 @@ static	PLiSQL_expr		*build_call_expr(int firsttoken, int location, YYSTYPE *yylv
 			int  lineno;
 			PLiSQL_datum   *scalar;
 			PLiSQL_datum   *row;
+			bool			outer_name;	/* names an outer declared-type record */
 		}						forvariable;
 		struct
 		{
@@ -2503,7 +2504,30 @@ for_control		: for_variable K_IN
 								new = palloc0_object(PLiSQL_stmt_fors);
 								new->cmd_type = PLISQL_STMT_FORS;
 								new->stmtid = ++plisql_curr_compile->nstatements;
-								if ($1.row)
+								if ($1.outer_name)
+								{
+									/*
+									 * Oracle compatibility: the loop index of a
+									 * query FOR loop is implicitly declared as a
+									 * record local to the loop, and that declaration
+									 * overrides any variable of the same name
+									 * declared outside the loop.  So don't fetch the
+									 * rows into an outer %ROWTYPE or TYPE ... IS
+									 * RECORD variable (which would assign the columns
+									 * by position and clobber it); create the loop's
+									 * private record, as the undeclared-name case and
+									 * the cursor FOR loop already do.  The query was
+									 * read before this record exists, so it still
+									 * sees the outer variable.
+									 */
+									new->var = (PLiSQL_variable *)
+										plisql_build_record($1.name,
+															 $1.lineno,
+															 NULL,
+															 RECORDOID,
+															 true);
+								}
+								else if ($1.row)
 								{
 									new->var = (PLiSQL_variable *) $1.row;
 									check_assignable($1.row, @1, yyscanner);
@@ -2553,10 +2577,39 @@ for_variable	: T_DATUM
 					{
 						$$.name = NameOfDatum(&($1));
 						$$.lineno = plisql_location_to_lineno(@1, yyscanner);
+						$$.outer_name = false;
 						if (is_row_record_datum($1.datum)) 
 						{
+							PLiSQL_datum *d = $1.datum;
+
 							$$.scalar = NULL;
 							$$.row = $1.datum;
+
+							/*
+							 * A record variable with a declared row type
+							 * (%ROWTYPE, TYPE ... IS RECORD) named by a simple
+							 * identifier: a query FOR loop must not fetch into
+							 * it; see for_control.  Generic RECORD variables and
+							 * scalars keep the PL/pgSQL behavior.
+							 */
+							if (d->dtype == PLISQL_DTYPE_PACKAGE_DATUM)
+								d = ((PLiSQL_pkg_datum *) d)->pkgvar;
+							if ($1.ident != NULL && d->dtype == PLISQL_DTYPE_REC)
+							{
+								PLiSQL_rec *rec = (PLiSQL_rec *) d;
+
+								/*
+								 * TYPE ... IS RECORD is RECORDOID plus a blessed
+								 * typmod.  Domains over composite types (no Oracle
+								 * counterpart) are fetched into on purpose, to get
+								 * their constraints checked, so leave them alone.
+								 */
+								if (rec->rectypeid == RECORDOID ?
+									(rec->datatype != NULL &&
+									 rec->datatype->atttypmod >= 0) :
+									get_typtype(rec->rectypeid) != TYPTYPE_DOMAIN)
+									$$.outer_name = true;
+							}
 						}
 						else
 						{
@@ -2568,10 +2621,13 @@ for_variable	: T_DATUM
 							tok = yylex(&yylval, &yylloc, yyscanner);
 							plisql_push_back_token(tok, &yylval, &yylloc, yyscanner);
 							if (tok == ',')
+							{
 								$$.row = (PLiSQL_datum *)
 									read_into_scalar_list($$.name,
 														  $$.scalar,
 														  @1, &yylval, &yylloc, yyscanner);
+								$$.outer_name = false;
+							}
 						}
 					}
 				| T_WORD
@@ -2581,6 +2637,7 @@ for_variable	: T_DATUM
 						$$.name = $1.ident;
 						$$.lineno = plisql_location_to_lineno(@1, yyscanner);
 						$$.scalar = NULL;
+						$$.outer_name = false;
 						/* check for comma-separated list */
 						tok = yylex(&yylval, &yylloc, yyscanner);
 						plisql_push_back_token(tok, &yylval, &yylloc, yyscanner);
