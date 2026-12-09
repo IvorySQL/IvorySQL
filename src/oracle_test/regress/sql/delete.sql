@@ -23,3 +23,14 @@ DELETE FROM delete_test WHERE a > 25;
 SELECT id, a, char_length(b) FROM delete_test;
 
 DROP TABLE delete_test;
+
+-- Oracle: the FROM keyword of DELETE is optional
+CREATE TABLE delete_nofrom (a int, b varchar2(10));
+INSERT INTO delete_nofrom VALUES (1, 'one'), (2, 'two'), (3, 'three'), (4, 'four');
+DELETE delete_nofrom WHERE a = 1;
+DELETE delete_nofrom t WHERE t.a = 2;
+DELETE delete_nofrom WHERE a = 3 RETURNING b;
+SELECT * FROM delete_nofrom;
+DELETE delete_nofrom;
+SELECT count(*) FROM delete_nofrom;
+DROP TABLE delete_nofrom;
