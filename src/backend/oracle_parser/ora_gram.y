@@ -4573,16 +4573,26 @@ columnOptions:	ColId ColQualVisList
 		;
 
 /*
- * Oracle puts VISIBLE | INVISIBLE before DEFAULT and the inline constraints
+ * Oracle puts VISIBLE | INVISIBLE right after the data type (and COLLATE),
+ * before DEFAULT, the identity clause and the inline constraints
  * ("col type INVISIBLE DEFAULT 1 NOT NULL"), while IvorySQL has historically
- * accepted it after them ("col type DEFAULT 1 NOT NULL INVISIBLE").  Accept
- * the keyword anywhere among the column qualifiers; ExtractColumnVisibility()
- * removes it again before SplitColQualList() sees the list.
+ * accepted it as the last element ("col type DEFAULT 1 NOT NULL INVISIBLE").
+ * The grammar collects the keyword among the column qualifiers;
+ * ExtractColumnVisibility() accepts only those two positions and removes it
+ * again before SplitColQualList() sees the list.
  */
 ColQualVisList:
 			ColQualVisList ColConstraint			{ $$ = lappend($1, $2); }
-			| ColQualVisList INVISIBLE				{ $$ = lappend($1, makeBoolean(true)); }
-			| ColQualVisList VISIBLE				{ $$ = lappend($1, makeBoolean(false)); }
+			| ColQualVisList INVISIBLE
+				{
+					$$ = lappend($1, makeDefElem("visibility",
+												 (Node *) makeBoolean(true), @2));
+				}
+			| ColQualVisList VISIBLE
+				{
+					$$ = lappend($1, makeDefElem("visibility",
+												 (Node *) makeBoolean(false), @2));
+				}
 			| /*EMPTY*/								{ $$ = NIL; }
 		;
 
@@ -24006,8 +24016,14 @@ makeRangeVarFromQualifiedName(char *name, List *namelist, int location,
 }
 
 /*
- * Remove the VISIBLE / INVISIBLE markers that ColQualVisList put into a column
+ * Remove the VISIBLE / INVISIBLE marker that ColQualVisList put into a column
  * qualifier list, and return whether the column is invisible.
+ *
+ * The marker is accepted where Oracle documents it, i.e. before DEFAULT, the
+ * identity clause and the inline constraints (only COLLATE may precede it),
+ * and as the last element of the list, which IvorySQL has always accepted.
+ * Anywhere else (e.g. "DEFAULT 1 INVISIBLE NOT NULL") is an error, as it is
+ * in Oracle.
  */
 static bool
 ExtractColumnVisibility(List **qualList, ora_core_yyscan_t yyscanner)
@@ -24016,22 +24032,36 @@ ExtractColumnVisibility(List **qualList, ora_core_yyscan_t yyscanner)
 	ListCell   *cell;
 	bool		seen = false;
 	bool		invisible = false;
+	bool		only_collate_before = true;
 
 	foreach(cell, *qualList)
 	{
 		Node	   *n = (Node *) lfirst(cell);
 
-		if (IsA(n, Boolean))
+		if (IsA(n, DefElem) &&
+			strcmp(((DefElem *) n)->defname, "visibility") == 0)
 		{
+			DefElem    *d = (DefElem *) n;
+
 			if (seen)
 				ereport(ERROR,
 						(errcode(ERRCODE_SYNTAX_ERROR),
-						 errmsg("multiple VISIBLE/INVISIBLE clauses specified for a column")));
+						 errmsg("multiple VISIBLE/INVISIBLE clauses specified for a column"),
+						 parser_errposition(d->location)));
+			if (!only_collate_before && lnext(*qualList, cell) != NULL)
+				ereport(ERROR,
+						(errcode(ERRCODE_SYNTAX_ERROR),
+						 errmsg("VISIBLE/INVISIBLE must follow the data type or end the column definition"),
+						 parser_errposition(d->location)));
 			seen = true;
-			invisible = boolVal(n);
+			invisible = boolVal(d->arg);
 		}
 		else
+		{
+			if (!IsA(n, CollateClause))
+				only_collate_before = false;
 			result = lappend(result, n);
+		}
 	}
 	*qualList = result;
 	return invisible;

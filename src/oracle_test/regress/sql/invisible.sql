@@ -287,12 +287,11 @@ SELECT attname, attisinvisible FROM pg_attribute
   WHERE attrelid = 'htest_ord2'::regclass AND attnum > 0 ORDER BY attnum;
 -- Only one visibility clause per column.
 CREATE TABLE htest_ord3 (a int, b int INVISIBLE DEFAULT 1 VISIBLE);
--- Visibility before an identity clause and before an inline REFERENCES
--- constraint (Oracle's documented order), and between DEFAULT and NOT NULL,
--- which is also accepted since the trailing form already was.
+-- Visibility before DEFAULT plus NOT NULL, before an identity clause and
+-- before an inline REFERENCES constraint (Oracle's documented order).
 CREATE TABLE htest_ord4 (
     a int PRIMARY KEY,
-    b int DEFAULT 5 INVISIBLE NOT NULL,
+    b int INVISIBLE DEFAULT 5 NOT NULL,
     c int INVISIBLE GENERATED ALWAYS AS IDENTITY,
     d int INVISIBLE REFERENCES htest_ord (d)
 );
@@ -306,6 +305,16 @@ INSERT INTO htest_ord4 (a, b) VALUES (3, NULL); -- error: not null
 INSERT INTO htest_ord4 (a, c) VALUES (4, 100); -- error: identity always
 INSERT INTO htest_ord4 (a, d) VALUES (5, 99); -- error: foreign key
 DROP TABLE htest_ord4;
+-- COLLATE may precede the visibility clause, as in Oracle.
+CREATE TABLE htest_ord5 (a int, b varchar2(10) COLLATE "C" INVISIBLE DEFAULT 'x');
+SELECT attname, attisinvisible FROM pg_attribute
+  WHERE attrelid = 'htest_ord5'::regclass AND attnum > 0 ORDER BY attnum;
+DROP TABLE htest_ord5;
+-- Oracle rejects the visibility clause between other column qualifiers;
+-- only its documented position and the trailing form are accepted.
+CREATE TABLE htest_ord6 (a int, b int DEFAULT 5 INVISIBLE NOT NULL);
+CREATE TABLE htest_ord6 (a int, b int GENERATED ALWAYS AS IDENTITY INVISIBLE NOT NULL);
+CREATE TABLE htest_ord6 (a int, b int NOT NULL VISIBLE DEFAULT 5);
 DROP TABLE htest_ord, htest_ord2;
 
 
