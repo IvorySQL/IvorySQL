@@ -75,6 +75,7 @@
 #include "port/pg_bswap.h"
 #include "port/simd.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "utils/rel.h"
 #include "utils/wait_event.h"
 
@@ -903,7 +904,18 @@ NextCopyFrom(CopyFromState cstate, ExprContext *econtext,
 	MemSet(cstate->defaults, false, num_phys_attrs * sizeof(bool));
 
 	/* Get one row from source */
-	if (!cstate->routine->CopyFromOneRow(cstate, econtext, values, nulls))
+	if (cstate->lossless_nls)
+	{
+		int			nestlevel = UseLosslessNlsFormats();
+		bool		found;
+
+		found = cstate->routine->CopyFromOneRow(cstate, econtext, values,
+												nulls);
+		AtEOXact_GUC(true, nestlevel);
+		if (!found)
+			return false;
+	}
+	else if (!cstate->routine->CopyFromOneRow(cstate, econtext, values, nulls))
 		return false;
 
 	/*

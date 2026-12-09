@@ -1026,8 +1026,15 @@ slot_store_data(TupleTableSlot *slot, LogicalRepRelMapEntry *rel,
 {
 	int			natts = slot->tts_tupleDescriptor->natts;
 	int			i;
+	int			nestlevel;
 
 	ExecClearTuple(slot);
+
+	/*
+	 * The publisher prints Oracle-compatible datetime values in lossless NLS
+	 * formats (see libpqrcv_connect()); read them back the same way.
+	 */
+	nestlevel = UseLosslessNlsFormats();
 
 	/* Call the "in" function for each non-dropped, non-null attribute */
 	Assert(natts == rel->attrmap->maplen);
@@ -1112,6 +1119,8 @@ slot_store_data(TupleTableSlot *slot, LogicalRepRelMapEntry *rel,
 		}
 	}
 
+	AtEOXact_GUC(true, nestlevel);
+
 	ExecStoreVirtualTuple(slot);
 }
 
@@ -1134,6 +1143,7 @@ slot_modify_data(TupleTableSlot *slot, TupleTableSlot *srcslot,
 {
 	int			natts = slot->tts_tupleDescriptor->natts;
 	int			i;
+	int			nestlevel;
 
 	/* We'll fill "slot" with a virtual tuple, so we must start with ... */
 	ExecClearTuple(slot);
@@ -1146,6 +1156,9 @@ slot_modify_data(TupleTableSlot *slot, TupleTableSlot *srcslot,
 	slot_getallattrs(srcslot);
 	memcpy(slot->tts_values, srcslot->tts_values, natts * sizeof(Datum));
 	memcpy(slot->tts_isnull, srcslot->tts_isnull, natts * sizeof(bool));
+
+	/* See slot_store_data() */
+	nestlevel = UseLosslessNlsFormats();
 
 	/* Call the "in" function for each replaced attribute */
 	Assert(natts == rel->attrmap->maplen);
@@ -1216,6 +1229,8 @@ slot_modify_data(TupleTableSlot *slot, TupleTableSlot *srcslot,
 			apply_error_callback_arg.remote_attnum = -1;
 		}
 	}
+
+	AtEOXact_GUC(true, nestlevel);
 
 	/* And finally, declare that "slot" contains a valid virtual tuple */
 	ExecStoreVirtualTuple(slot);

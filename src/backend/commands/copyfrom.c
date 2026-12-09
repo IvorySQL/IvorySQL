@@ -1932,6 +1932,18 @@ BeginCopyFrom(ParseState *pstate,
 }
 
 /*
+ * IvorySQL: read the input's Oracle-compatible datetime values with the
+ * lossless NLS formats (IVY_LOSSLESS_NLS_*_FORMAT) instead of the session's.
+ * Only the input functions see these formats; triggers, defaults and
+ * constraints keep seeing the session's own settings.
+ */
+void
+CopyFromUseLosslessNls(CopyFromState cstate)
+{
+	cstate->lossless_nls = true;
+}
+
+/*
  * Clean up storage and release resources for COPY FROM.
  */
 void
