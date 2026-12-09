@@ -229,6 +229,10 @@ extern void plisql_init_subprocfunc_globalvar(PLiSQL_execstate *estate,
 
 extern void plisql_assign_out_subprocfunc_globalvar(PLiSQL_execstate *estate,
 							FunctionCallInfo fcinfo);
+extern void plisql_assign_out_subprocfunc_globalvar_on_error(PLiSQL_execstate * estate,
+														 FunctionCallInfo fcinfo,
+														 int spi_level,
+														 MemoryContext cxt);
 extern int plisql_subprocfunc_ref(ParseState *pstate, List *funcname,
 				List **fargs,	/* return value */
 				List *fargnames,

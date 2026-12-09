@@ -134,6 +134,9 @@ static void plsql_init_glovalvar_from_stack(PLiSQL_execstate * estate, int dno,
 static void plsql_assign_out_glovalvar_from_stack(PLiSQL_execstate * estate,
 												  int dno, int *start_level);
 static bool is_subprocfunc_argnum(PLiSQL_function * pfunc, int dno);
+static void assign_out_subprocfunc_globalvar(PLiSQL_execstate * estate,
+											 FunctionCallInfo fcinfo,
+											 int spi_level);
 static bool is_object_constructor_subproc(PLiSQL_function *pfunc,
 										  PLiSQL_nsitem *nse,
 										  const char *funcname);
@@ -1419,6 +1422,52 @@ void
 plisql_assign_out_subprocfunc_globalvar(PLiSQL_execstate * estate,
 										FunctionCallInfo fcinfo)
 {
+	assign_out_subprocfunc_globalvar(estate, fcinfo, SPI_get_connected());
+}
+
+/*
+ * Called when a nested subprogram is left by an error.
+ *
+ * PL/SQL never undoes assignments to variables, so the changes a nested
+ * subprogram made to the variables of its enclosing blocks before the error
+ * must still be seen by an exception handler of the caller.  Copy them out
+ * the same way a normal return does, then rethrow the original error.
+ *
+ * spi_level is the SPI level of the subprogram's own invocation.  SPI levels
+ * above it may still be counted as connected after an error, so the level
+ * cannot be taken from SPI_get_connected() here.  An error raised while
+ * copying out is discarded in favor of the original one.
+ */
+void
+plisql_assign_out_subprocfunc_globalvar_on_error(PLiSQL_execstate * estate,
+												 FunctionCallInfo fcinfo,
+												 int spi_level,
+												 MemoryContext cxt)
+{
+	ErrorData  *edata;
+
+	MemoryContextSwitchTo(cxt);
+	edata = CopyErrorData();
+	FlushErrorState();
+
+	PG_TRY();
+	{
+		assign_out_subprocfunc_globalvar(estate, fcinfo, spi_level);
+	}
+	PG_CATCH();
+	{
+		MemoryContextSwitchTo(cxt);
+		FlushErrorState();
+	}
+	PG_END_TRY();
+
+	ReThrowError(edata);
+}
+
+static void
+assign_out_subprocfunc_globalvar(PLiSQL_execstate * estate,
+								 FunctionCallInfo fcinfo, int spi_level)
+{
 	PLiSQL_function *pfunc;
 	PLiSQL_execstate *parestate;
 	PLiSQL_subproc_function *subprocfunc;
@@ -1465,11 +1514,11 @@ plisql_assign_out_subprocfunc_globalvar(PLiSQL_execstate * estate,
 			continue;
 
 		if (i < parestate->ndatums)
-			plisql_assign_out_global_var(estate, parestate, i, SPI_get_connected() - 1);
+			plisql_assign_out_global_var(estate, parestate, i, spi_level - 1);
 		else
 		{
 			if (start_level == -1)
-				start_level = SPI_get_connected() - 1;
+				start_level = spi_level - 1;
 			plsql_assign_out_glovalvar_from_stack(estate, i, &start_level);
 		}
 	}
