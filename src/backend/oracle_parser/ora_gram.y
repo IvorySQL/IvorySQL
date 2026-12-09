@@ -213,6 +213,9 @@ static void preprocess_pubobj_list(List *pubobjspec_list,
 								   ora_core_yyscan_t yyscanner);
 static Node *makeRecursiveViewSelect(char *relname, List *aliases, Node *query);
 static void determineLanguage(List *options);
+static AlterTableCmd *makeModifyColumnTypeCmd(char *colname, TypeName *typeName,
+											 int location);
+static AlterTableCmd *makeModifyColumnDefaultCmd(char *colname, Node *expr);
 static AlterTableCmd *makeModifyColumnTypeOrVisibilityCmd(char *colname,
 												  TypeName *typeName,
 												  int location);
@@ -3751,6 +3754,36 @@ modify_column_item:
 					n->subtype = $2 ? AT_SetNotNull : AT_DropNotNull;
 					n->name = $1;
 					$$ = list_make1(n);
+				}
+			/* MODIFY <colname> DEFAULT <expr> */
+			| ColId DEFAULT b_expr
+				{
+					$$ = list_make1(makeModifyColumnDefaultCmd($1, $3));
+				}
+			/* MODIFY <colname> DEFAULT <expr> {NOT NULL | NULL} */
+			| ColId DEFAULT b_expr modify_column_null
+				{
+					AlterTableCmd *n = makeNode(AlterTableCmd);
+
+					n->subtype = $4 ? AT_SetNotNull : AT_DropNotNull;
+					n->name = $1;
+					$$ = list_make2(makeModifyColumnDefaultCmd($1, $3), n);
+				}
+			/* MODIFY <colname> <typename> DEFAULT <expr> */
+			| ColId Typename DEFAULT b_expr
+				{
+					$$ = list_make2(makeModifyColumnTypeCmd($1, $2, @1),
+									makeModifyColumnDefaultCmd($1, $4));
+				}
+			/* MODIFY <colname> <typename> DEFAULT <expr> {NOT NULL | NULL} */
+			| ColId Typename DEFAULT b_expr modify_column_null
+				{
+					AlterTableCmd *n = makeNode(AlterTableCmd);
+
+					n->subtype = $5 ? AT_SetNotNull : AT_DropNotNull;
+					n->name = $1;
+					$$ = list_make3(makeModifyColumnTypeCmd($1, $2, @1),
+									makeModifyColumnDefaultCmd($1, $4), n);
 				}
 			/* MODIFY <colname> [<typename>] GENERATED ... AS IDENTITY [(...)] */
 			| ColId Typename GENERATED generated_when AS IDENTITY_P OptParenthesizedSeqOptList
@@ -23282,6 +23315,39 @@ makeColumnRef(char *colname, List *indirection,
 	/* No subscripting, so all indirection gets added to field list */
 	c->fields = lcons(makeString(colname), indirection);
 	return (Node *) c;
+}
+
+/*
+ * Build the type-change command of an Oracle MODIFY item.
+ */
+static AlterTableCmd *
+makeModifyColumnTypeCmd(char *colname, TypeName *typeName, int location)
+{
+	AlterTableCmd *n = makeNode(AlterTableCmd);
+	ColumnDef  *def = makeNode(ColumnDef);
+
+	n->subtype = AT_AlterColumnType;
+	n->name = colname;
+	n->def = (Node *) def;
+	/* We only use these fields of the ColumnDef node */
+	def->typeName = typeName;
+	def->location = location;
+	return n;
+}
+
+/*
+ * Build the default-change command of an Oracle MODIFY item
+ * (MODIFY col DEFAULT expr).
+ */
+static AlterTableCmd *
+makeModifyColumnDefaultCmd(char *colname, Node *expr)
+{
+	AlterTableCmd *n = makeNode(AlterTableCmd);
+
+	n->subtype = AT_ColumnDefault;
+	n->name = colname;
+	n->def = expr;
+	return n;
 }
 
 /*
