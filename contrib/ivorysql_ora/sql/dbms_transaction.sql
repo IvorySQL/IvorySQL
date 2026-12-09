@@ -435,4 +435,50 @@ reset session authorization;
 drop table regress_dbms_tx_other_user_t;
 drop role regress_dbms_tx_other_user;
 
+--
+-- Direct invocation of internal savepoint C helpers outside top-level
+-- CALL DBMS_TRANSACTION.{SAVEPOINT,ROLLBACK_SAVEPOINT} must fail cleanly
+-- with an ordinary ERROR rather than pushing a deferred TBLOCK_SUBBEGIN
+-- mid-statement and crashing with FATAL or Assert(IsTransactionState()).
+--
+begin;
+select sys.ora_dbms_transaction_savepoint('sp1'),
+       sys.ora_dbms_transaction_savepoint('sp2') from dual;
+rollback;
+
+begin;
+select sys.ora_dbms_transaction_savepoint('sp1') from generate_series(1, 2);
+rollback;
+
+begin;
+select sys.ora_dbms_transaction_savepoint('sp1'),
+       pg_relation_size('pg_class') from dual;
+rollback;
+
+begin;
+call dbms_transaction.savepoint('sp_direct_rb');
+select sys.ora_dbms_transaction_rollback_savepoint('sp_direct_rb'),
+       pg_relation_size('pg_class') from dual;
+rollback;
+
+begin;
+do $$
+begin
+    perform sys.ora_dbms_transaction_savepoint('sp_do');
+    call dbms_output.put_line('should not run');
+end;
+$$;
+rollback;
+
+create or replace procedure dbms_tx_direct_helper_proc() as
+begin
+    perform sys.ora_dbms_transaction_savepoint('sp_proc');
+    call dbms_output.put_line('should not run');
+end;
+/
+begin;
+call dbms_tx_direct_helper_proc();
+rollback;
+drop procedure dbms_tx_direct_helper_proc();
+
 drop table dbms_tx_t;

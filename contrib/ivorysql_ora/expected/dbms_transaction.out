@@ -526,4 +526,60 @@ select * from regress_dbms_tx_other_user_t order by id;
 reset session authorization;
 drop table regress_dbms_tx_other_user_t;
 drop role regress_dbms_tx_other_user;
+--
+-- Direct invocation of internal savepoint C helpers outside top-level
+-- CALL DBMS_TRANSACTION.{SAVEPOINT,ROLLBACK_SAVEPOINT} must fail cleanly
+-- with an ordinary ERROR rather than pushing a deferred TBLOCK_SUBBEGIN
+-- mid-statement and crashing with FATAL or Assert(IsTransactionState()).
+--
+begin;
+select sys.ora_dbms_transaction_savepoint('sp1'),
+       sys.ora_dbms_transaction_savepoint('sp2') from dual;
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+rollback;
+begin;
+select sys.ora_dbms_transaction_savepoint('sp1') from generate_series(1, 2);
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+rollback;
+begin;
+select sys.ora_dbms_transaction_savepoint('sp1'),
+       pg_relation_size('pg_class') from dual;
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+rollback;
+begin;
+call dbms_transaction.savepoint('sp_direct_rb');
+select sys.ora_dbms_transaction_rollback_savepoint('sp_direct_rb'),
+       pg_relation_size('pg_class') from dual;
+ERROR:  DBMS_TRANSACTION.ROLLBACK_SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.ROLLBACK_SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+rollback;
+begin;
+do $$
+begin
+    perform sys.ora_dbms_transaction_savepoint('sp_do');
+    call dbms_output.put_line('should not run');
+end;
+$$;
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_savepoint('sp_do')"
+PL/iSQL function inline_code_block line 3 at PERFORM
+rollback;
+create or replace procedure dbms_tx_direct_helper_proc() as
+begin
+    perform sys.ora_dbms_transaction_savepoint('sp_proc');
+    call dbms_output.put_line('should not run');
+end;
+/
+begin;
+call dbms_tx_direct_helper_proc();
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be invoked via a top-level CALL DBMS_TRANSACTION.SAVEPOINT statement
+DETAIL:  The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.
+CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_savepoint('sp_proc')"
+PL/iSQL function dbms_tx_direct_helper_proc() line 2 at PERFORM
+rollback;
+drop procedure dbms_tx_direct_helper_proc();
 drop table dbms_tx_t;

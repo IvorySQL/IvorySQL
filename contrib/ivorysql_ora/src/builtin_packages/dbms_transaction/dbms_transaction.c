@@ -96,9 +96,18 @@
  */
 #include "postgres.h"
 #include "access/xact.h"
+#include "catalog/pg_package.h"
 #include "executor/spi.h"
 #include "fmgr.h"
+#include "nodes/parsenodes.h"
+#include "nodes/plannodes.h"
+#include "nodes/primnodes.h"
+#include "tcop/cmdtag.h"
+#include "tcop/pquery.h"
 #include "utils/builtins.h"
+#include "utils/lsyscache.h"
+#include "utils/portal.h"
+#include "utils/syscache.h"
 
 /*
  * Oracle limits a savepoint identifier to 30 bytes; we are more generous but
@@ -150,8 +159,23 @@ get_savepoint_name(FunctionCallInfo fcinfo)
  * CommitTransactionCommand()) once we're done.
  */
 static void
-check_not_nested_in_pl_call(const char *stmtType)
+check_not_nested_in_pl_call(FunctionCallInfo fcinfo,
+							const char *stmtType,
+							const char *expected_subproc)
 {
+	bool		valid = false;
+
+	/*
+	 * Refuse to enter DefineSavepoint()/RollbackToSavepoint() if a deferred
+	 * subtransaction state transition (e.g. TBLOCK_SUBBEGIN) is already
+	 * pending; xact.c would otherwise terminate the backend with FATAL.
+	 */
+	if (!IsTransactionState())
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TRANSACTION_STATE),
+				 errmsg("DBMS_TRANSACTION.%s cannot be called while a transaction state change is pending",
+						stmtType)));
+
 	if (SPI_get_connected() > 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_TRANSACTION_STATE),
@@ -161,6 +185,62 @@ check_not_nested_in_pl_call(const char *stmtType)
 						   "SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement."),
 				 errhint("Move the call to DBMS_TRANSACTION.%s out to its own top-level CALL statement.",
 						 stmtType)));
+
+	/*
+	 * Ensure the C bridge is only invoked through a top-level CALL
+	 * DBMS_TRANSACTION.<expected_subproc>(...).  Direct calls from SQL
+	 * (SELECT sys.ora_dbms_transaction_savepoint(...)), anonymous DO blocks,
+	 * or user-defined procedures run with SPI_get_connected() <= 0, yet may
+	 * evaluate further expressions or catalog lookups before
+	 * CommitTransactionCommand() completes the deferred subtransaction
+	 * handoff -- triggering FATAL in xact.c or Assert(IsTransactionState())
+	 * SIGABRT in relcache.c.
+	 */
+	if (SPI_get_connected() == 0 &&
+		ActivePortal != NULL &&
+		ActivePortal->commandTag == CMDTAG_CALL &&
+		list_length(ActivePortal->stmts) == 1)
+	{
+		PlannedStmt *pstmt = linitial_node(PlannedStmt, ActivePortal->stmts);
+
+		if (pstmt->commandType == CMD_UTILITY &&
+			pstmt->utilityStmt != NULL &&
+			IsA(pstmt->utilityStmt, CallStmt))
+		{
+			CallStmt   *callstmt = (CallStmt *) pstmt->utilityStmt;
+			FuncExpr   *fexpr = callstmt->funcexpr;
+
+			if (fexpr != NULL &&
+				FUNC_EXPR_FROM_PACKAGE(fexpr->function_from) &&
+				OidIsValid(fexpr->pkgoid) &&
+				callstmt->funccall != NULL &&
+				callstmt->funccall->funcname != NIL)
+			{
+				const char *subproc_name = strVal(llast(callstmt->funccall->funcname));
+				Oid			fn_nsp = get_func_namespace(fcinfo->flinfo->fn_oid);
+				HeapTuple	tp = SearchSysCache1(PKGOID,
+												 ObjectIdGetDatum(fexpr->pkgoid));
+
+				if (HeapTupleIsValid(tp))
+				{
+					Form_pg_package pkg = (Form_pg_package) GETSTRUCT(tp);
+
+					if (pkg->pkgnamespace == fn_nsp &&
+						pg_strcasecmp(NameStr(pkg->pkgname), "dbms_transaction") == 0 &&
+						pg_strcasecmp(subproc_name, expected_subproc) == 0)
+						valid = true;
+					ReleaseSysCache(tp);
+				}
+			}
+		}
+	}
+
+	if (!valid)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TRANSACTION_STATE),
+				 errmsg("DBMS_TRANSACTION.%s must be invoked via a top-level CALL DBMS_TRANSACTION.%s statement",
+						stmtType, stmtType),
+				 errdetail("The internal savepoint helper cannot be called directly from SQL, DO blocks, or other routines because the subtransaction transition is deferred until the top-level CALL completes.")));
 }
 
 /*
@@ -177,7 +257,7 @@ ora_dbms_transaction_savepoint(PG_FUNCTION_ARGS)
 	char	   *name = get_savepoint_name(fcinfo);
 
 	RequireTransactionBlock(true, "SAVEPOINT");
-	check_not_nested_in_pl_call("SAVEPOINT");
+	check_not_nested_in_pl_call(fcinfo, "SAVEPOINT", "savepoint");
 	DefineSavepoint(name);
 
 	PG_RETURN_VOID();
@@ -202,7 +282,7 @@ ora_dbms_transaction_rollback_savepoint(PG_FUNCTION_ARGS)
 	char	   *name = get_savepoint_name(fcinfo);
 
 	RequireTransactionBlock(true, "ROLLBACK TO SAVEPOINT");
-	check_not_nested_in_pl_call("ROLLBACK_SAVEPOINT");
+	check_not_nested_in_pl_call(fcinfo, "ROLLBACK_SAVEPOINT", "rollback_savepoint");
 	RollbackToSavepoint(name);
 
 	PG_RETURN_VOID();
