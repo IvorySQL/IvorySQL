@@ -2288,6 +2288,9 @@ ExecInitExprRec(Expr *node, ExprState *state,
 				FmgrInfo   *finfo;
 				FunctionCallInfo fcinfo;
 				ListCell   *lc;
+				List	   *null_jumps = NIL;
+				bool		is_oracle = minmaxexpr->op == IS_ORACLE_GREATEST ||
+					minmaxexpr->op == IS_ORACLE_LEAST;
 				int			off;
 
 				/* Look up the btree comparison function for the datatype */
@@ -2333,11 +2336,39 @@ ExecInitExprRec(Expr *node, ExprState *state,
 					ExecInitExprRec(e, state,
 									&scratch.d.minmax.values[off],
 									&scratch.d.minmax.nulls[off]);
+					if (is_oracle)
+					{
+						ExprEvalStep nullcheck = scratch;
+
+						/* Oracle stops evaluating arguments at the first NULL. */
+						nullcheck.opcode = EEOP_JUMP_IF_NULL;
+						nullcheck.resnull = &scratch.d.minmax.nulls[off];
+						nullcheck.d.jump.jumpdone = -1;
+						null_jumps = lappend_int(null_jumps, state->steps_len);
+						ExprEvalPushStep(state, &nullcheck);
+					}
 					off++;
 				}
 
 				/* and push the final comparison */
 				ExprEvalPushStep(state, &scratch);
+				if (is_oracle)
+				{
+					int			endjump;
+
+					/* The normal result skips the NULL-result step. */
+					scratch.opcode = EEOP_JUMP;
+					scratch.d.jump.jumpdone = -1;
+					endjump = state->steps_len;
+					ExprEvalPushStep(state, &scratch);
+					foreach(lc, null_jumps)
+						state->steps[lfirst_int(lc)].d.jump.jumpdone = state->steps_len;
+					scratch.opcode = EEOP_CONST;
+					scratch.d.constval.value = (Datum) 0;
+					scratch.d.constval.isnull = true;
+					ExprEvalPushStep(state, &scratch);
+					state->steps[endjump].d.jump.jumpdone = state->steps_len;
+				}
 				break;
 			}
 
@@ -3334,7 +3365,7 @@ ExecInitWholeRowVar(ExprEvalStep *scratch, Var *variable, ExprState *state)
 			if (junk_filter_needed)
 			{
 				scratch->d.wholerow.junkFilter =
-					ExecInitJunkFilter(subplan->plan->targetlist,
+					ExecInitJunkFilterWithRowId(subplan->plan->targetlist,
 									   ExecGetResultType(subplan)->tdhasrowid,
 									   ExecInitExtraTupleSlot(parent->state, NULL,
 															  &TTSOpsVirtual));
@@ -4388,25 +4419,27 @@ ExecBuildHash32FromAttrs(TupleDesc desc, const TupleTableSlotOps *ops,
  * 'hash_exprs'.  When multiple expressions are present, the hash values
  * returned by each hash function are combined to produce a single hash value.
  *
+ * If any hash_expr yields NULL and the corresponding hash operator is strict,
+ * the created ExprState will return NULL.  (If the operator is not strict,
+ * we treat NULL values as having a hash value of zero.  The hash functions
+ * themselves are always treated as strict.)
+ *
  * desc: tuple descriptor for the to-be-hashed expressions
  * ops: TupleTableSlotOps for the TupleDesc
  * hashfunc_oids: Oid for each hash function to call, one for each 'hash_expr'
- * collations: collation to use when calling the hash function.
- * hash_expr: list of expressions to hash the value of
- * opstrict: array corresponding to the 'hashfunc_oids' to store op_strict()
+ * collations: collation to use when calling the hash function
+ * hash_exprs: list of expressions to hash the value of
+ * opstrict: strictness flag for each hash function's comparison operator
  * parent: PlanState node that the 'hash_exprs' will be evaluated at
  * init_value: Normally 0, but can be set to other values to seed the hash
  * with some other value.  Using non-zero is slightly less efficient but can
  * be useful.
- * keep_nulls: if true, evaluation of the returned ExprState will abort early
- * returning NULL if the given hash function is strict and the Datum to hash
- * is null.  When set to false, any NULL input Datums are skipped.
  */
 ExprState *
 ExecBuildHash32Expr(TupleDesc desc, const TupleTableSlotOps *ops,
 					const Oid *hashfunc_oids, const List *collations,
 					const List *hash_exprs, const bool *opstrict,
-					PlanState *parent, uint32 init_value, bool keep_nulls)
+					PlanState *parent, uint32 init_value)
 {
 	ExprState  *state = makeNode(ExprState);
 	ExprEvalStep scratch = {0};
@@ -4483,8 +4516,8 @@ ExecBuildHash32Expr(TupleDesc desc, const TupleTableSlotOps *ops,
 		fmgr_info(funcid, finfo);
 
 		/*
-		 * Build the steps to evaluate the hash function's argument have it so
-		 * the value of that is stored in the 0th argument of the hash func.
+		 * Build the steps to evaluate the hash function's argument, placing
+		 * the value in the 0th argument of the hash func.
 		 */
 		ExecInitExprRec(expr,
 						state,
@@ -4519,7 +4552,7 @@ ExecBuildHash32Expr(TupleDesc desc, const TupleTableSlotOps *ops,
 		scratch.d.hashdatum.fcinfo_data = fcinfo;
 		scratch.d.hashdatum.fn_addr = finfo->fn_addr;
 
-		scratch.opcode = opstrict[i] && !keep_nulls ? strict_opcode : opcode;
+		scratch.opcode = opstrict[i] ? strict_opcode : opcode;
 		scratch.d.hashdatum.jumpdone = -1;
 
 		ExprEvalPushStep(state, &scratch);
@@ -5173,7 +5206,7 @@ ExecInitJsonCoercion(ExprState *state, JsonReturning *returning,
 	scratch.d.jsonexpr_coercion.exists_cast_to_int = exists_coerce &&
 		getBaseType(returning->typid) == INT4OID;
 	scratch.d.jsonexpr_coercion.exists_check_domain = exists_coerce &&
-		DomainHasConstraints(returning->typid);
+		DomainHasConstraints(returning->typid, NULL);
 	ExprEvalPushStep(state, &scratch);
 }
 

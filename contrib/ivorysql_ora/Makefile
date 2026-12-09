@@ -18,6 +18,7 @@ OBJS = \
 	src/datatype/dsinterval.o \
 	src/datatype/compatible_oracle_precedence.o \
 	src/datatype/common_datatypes.o \
+	src/datatype/number.o \
 	src/datatype/raw_long.o \
 	src/datatype/binary_float.o \
 	src/datatype/binary_double.o \
@@ -33,22 +34,28 @@ OBJS = \
 	src/builtin_packages/dbms_utility/dbms_utility.o \
 	src/builtin_packages/dbms_lock/dbms_lock.o \
 	src/builtin_packages/utl_encode/utl_encode.o \
-	src/builtin_packages/dbms_session/dbms_session.o
+	src/builtin_packages/utl_url/utl_url.o \
+	src/builtin_packages/dbms_session/dbms_session.o \
+	src/builtin_packages/dbms_transaction/dbms_transaction.o \
+	src/builtin_packages/dbms_random/dbms_random.o \
+	src/builtin_packages/utl_match/utl_match.o \
+	src/builtin_packages/dbms_scheduler/dbms_scheduler.o \
+	src/builtin_packages/dbms_scheduler/scheduler_calendar.o \
+	src/builtin_packages/dbms_scheduler/scheduler_launcher.o \
+	src/builtin_packages/dbms_scheduler/scheduler_worker.o
 
 EXTENSION = ivorysql_ora
 
 # SQL(s) which need to be generated only if which is specified here.
-DATA = ivorysql_ora--1.0.sql
-
-all: gensql
+DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql
 
 install: install-data
 
 clean: cleansql
 
 # SQL(s) merge using perl
-gensql: gensql.pl
-	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %, $(DATA))
+$(DATA_built): gensql.pl
+	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
 install-data:
@@ -56,25 +63,43 @@ install-data:
 
 # Clean the generated SQL(s).
 cleansql:
-	rm -f $(DATA)
+	rm -f $(DATA_built)
 
 # REGRESS_OPTS mainly used for installcheck or debug.
 #REGRESS_OPTS = --port=1521
+# The utl_url regression tests exercise multibyte input and charset
+# conversions, so pin the test database to UTF8 instead of relying on
+# whatever encoding initdb derives from the invoking environment's locale.
+ENCODING = UTF8
+
 ORA_REGRESS = \
 	ora_character \
 	ora_datetime \
 	ora_interval \
 	ora_number \
+	ora_number_output \
+	ora_to_number_hex \
 	ora_binary_float \
 	ora_binary_double \
+	ora_nanvl \
+	ora_binary_float_format \
 	ora_raw_long \
 	ora_character_datatype_functions \
+	ora_regexp_like \
+	ora_regexp_instr \
+	ora_replace \
+	ora_minmax \
+	ora_substr \
 	ora_datetime_datatype_functions \
 	ora_misc_functions \
+	ora_vsize \
 	ora_merge \
 	datatype_and_func_bugs \
 	ora_sysview \
+	ora_arguments \
 	ora_like_operator \
+	ora_like_char \
+	ora_like_bigint \
 	ora_xml_functions \
 	dbms_utility \
 	ora_dbms_output \
@@ -82,13 +107,17 @@ ORA_REGRESS = \
 	ora_stragg \
 	dbms_lock \
 	utl_file \
+	utl_file_putf \
 	utl_raw \
 	utl_encode \
-	dbms_session
+	utl_url \
+	dbms_session \
+	dbms_transaction \
+	dbms_random \
+	utl_match \
+	dbms_scheduler
 
-ifeq ($(with_libxml),yes) 
-SHLIB_LINK += -lxml2
-endif
+TAP_TESTS = 1
 
 # Include path for plisql.h (needed by dbms_utility)
 PG_CPPFLAGS += -I$(top_srcdir)/src/pl/plisql/src
@@ -104,5 +133,7 @@ include $(top_builddir)/src/Makefile.global
 include $(top_srcdir)/contrib/contrib-global.mk
 endif
 
-
+ifeq ($(with_libxml),yes)
+SHLIB_LINK += -lxml2
+endif
 

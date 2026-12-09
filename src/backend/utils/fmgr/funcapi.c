@@ -81,7 +81,7 @@ static void resolve_anymultirange_from_others(polymorphic_actuals *actuals);
  * RECORD datatype.
  */
 void
-InitMaterializedSRF(FunctionCallInfo fcinfo, bits32 flags)
+InitMaterializedSRF(FunctionCallInfo fcinfo, uint32 flags)
 {
 	bool		random_access;
 	ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
@@ -348,6 +348,8 @@ get_expr_result_type(Node *expr,
 										exprCollation(col));
 			i++;
 		}
+		TupleDescFinalize(tupdesc);
+
 		if (resultTypeId)
 			*resultTypeId = rexpr->row_typeid;
 		if (resultTupleDesc)
@@ -1071,6 +1073,7 @@ resolve_polymorphic_tupdesc(TupleDesc tupdesc, oidvector *declared_args,
 		}
 	}
 
+	TupleDescFinalize(tupdesc);
 	return true;
 }
 
@@ -1393,18 +1396,34 @@ get_type_func_class(Oid typid, Oid *base_typeid)
 /*
  * get_func_arg_info
  *
+ * Fetch the argument information and resolve stored type references.
+ */
+int
+get_func_arg_info(HeapTuple procTup,
+				  Oid **p_argtypes, char ***p_argnames, char **p_argmodes)
+{
+	int			numargs;
+
+	numargs = get_func_arg_info_raw(procTup, p_argtypes, p_argnames, p_argmodes);
+	repl_func_real_argtype(procTup, *p_argtypes, numargs);
+	return numargs;
+}
+
+/*
+ * get_func_arg_info_raw
+ *
  * Fetch info about the argument types, names, and IN/OUT modes from the
  * pg_proc tuple.  Return value is the total number of arguments.
  * Other results are palloc'd.  *p_argtypes is always filled in, but
  * *p_argnames and *p_argmodes will be set NULL in the default cases
  * (no names, and all IN arguments, respectively).
  *
- * Note that this function simply fetches what is in the pg_proc tuple;
- * it doesn't do any interpretation of polymorphic types.
+ * This function returns the stored OIDs without resolving type references
+ * such as %ROWTYPE or interpreting polymorphic types.
  */
 int
-get_func_arg_info(HeapTuple procTup,
-				  Oid **p_argtypes, char ***p_argnames, char **p_argmodes)
+get_func_arg_info_raw(HeapTuple procTup,
+					  Oid **p_argtypes, char ***p_argnames, char **p_argmodes)
 {
 	Form_pg_proc procStruct = (Form_pg_proc) GETSTRUCT(procTup);
 	Datum		proallargtypes;
@@ -1487,9 +1506,6 @@ get_func_arg_info(HeapTuple procTup,
 		memcpy(*p_argmodes, ARR_DATA_PTR(arr),
 			   numargs * sizeof(char));
 	}
-
-	/* maybe argtype from a package */
-	repl_func_real_argtype(procTup, *p_argtypes, numargs);
 
 	return numargs;
 }
@@ -2169,6 +2185,8 @@ build_function_result_tupdesc_d(char prokind,
 						   0);
 	}
 
+	TupleDescFinalize(desc);
+
 	return desc;
 }
 
@@ -2514,6 +2532,7 @@ TypeGetTupleDesc(Oid typeoid, List *colaliases)
 						   typeoid,
 						   -1,
 						   0);
+		TupleDescFinalize(tupdesc);
 	}
 	else if (functypclass == TYPEFUNC_RECORD)
 	{

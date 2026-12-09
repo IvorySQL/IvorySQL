@@ -50,14 +50,14 @@ amcheck_index_mainfork_expected(Relation rel)
 }
 
 /*
-* Amcheck main workhorse.
-* Given index relation OID, lock relation.
-* Next, take a number of standard actions:
-* 1) Make sure the index can be checked
-* 2) change the context of the user,
-* 3) keep track of GUCs modified via index functions
-* 4) execute callback function to verify integrity.
-*/
+ * Amcheck main workhorse.
+ * Given index relation OID, lock relation.
+ * Next, take a number of standard actions:
+ * 1) Make sure the index can be checked
+ * 2) change the context of the user,
+ * 3) keep track of GUCs modified via index functions
+ * 4) execute callback function to verify integrity.
+ */
 void
 amcheck_lock_relation_and_check(Oid indrelid,
 								Oid am_id,
@@ -186,6 +186,19 @@ index_checkable(Relation rel, Oid am_id)
 				 errmsg("cannot check index \"%s\"",
 						RelationGetRelationName(rel)),
 				 errdetail("Index is not valid.")));
+
+	/*
+	 * An index manually disabled via the Oracle-compatible ALTER INDEX ...
+	 * UNUSABLE is expected to have drifted from the heap by design (DML no
+	 * longer maintains it); checking it would produce false-positive
+	 * corruption reports rather than a meaningful result.
+	 */
+	if (rel->rd_index->indisunusable)
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("cannot check index \"%s\"",
+						RelationGetRelationName(rel)),
+				 errdetail("Index is unusable.")));
 
 	return amcheck_index_mainfork_expected(rel);
 }

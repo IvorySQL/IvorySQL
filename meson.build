@@ -9,7 +9,7 @@
 
 project('postgresql',
   ['c'],
-  version: '19devel',
+  version: '19beta1',
   license: 'PostgreSQL',
 
   # We want < 0.62 for python 3.6 compatibility on old platforms.
@@ -329,6 +329,7 @@ elif host_system == 'openbsd'
 
 elif host_system == 'sunos'
   portname = 'solaris'
+  sema_kind = 'unnamed_posix'
   export_fmt = '-Wl,-M@0@'
   # We need these #defines to get POSIX-conforming versions
   # of many interfaces (sigwait, getpwuid_r, shmdt, ...).
@@ -765,9 +766,7 @@ if not gssapiopt.disabled()
   gssapi = dependency('krb5-gssapi', required: false)
   have_gssapi = gssapi.found()
 
-  if have_gssapi
-      gssapi_deps = [gssapi]
-  elif not have_gssapi
+  if not have_gssapi
     # Hardcoded lookup for gssapi. This is necessary as gssapi on windows does
     # not install neither pkg-config nor cmake dependency information.
     if host_system == 'windows'
@@ -791,18 +790,15 @@ if not gssapiopt.disabled()
     endforeach
 
     if have_gssapi
-      # Meson before 0.57.0 did not support using check_header() etc with
-      # declare_dependency(). Thus the tests below use the library looked up
-      # above.  Once we require a newer meson version, we can simplify.
       gssapi = declare_dependency(dependencies: gssapi_deps)
     endif
   endif
 
   if not have_gssapi
-  elif cc.check_header('gssapi/gssapi.h', dependencies: gssapi_deps, required: false,
+  elif cc.check_header('gssapi/gssapi.h', dependencies: [gssapi], required: false,
       args: test_c_args, include_directories: postgres_inc)
     cdata.set('HAVE_GSSAPI_GSSAPI_H', 1)
-  elif cc.check_header('gssapi.h', dependencies: gssapi_deps, required: gssapiopt,
+  elif cc.check_header('gssapi.h', dependencies: [gssapi], required: gssapiopt,
       args: test_c_args, include_directories: postgres_inc)
     cdata.set('HAVE_GSSAPI_H', 1)
   else
@@ -810,10 +806,10 @@ if not gssapiopt.disabled()
   endif
 
   if not have_gssapi
-  elif cc.check_header('gssapi/gssapi_ext.h', dependencies: gssapi_deps, required: false,
+  elif cc.check_header('gssapi/gssapi_ext.h', dependencies: [gssapi], required: false,
       args: test_c_args, include_directories: postgres_inc)
     cdata.set('HAVE_GSSAPI_GSSAPI_EXT_H', 1)
-  elif cc.check_header('gssapi_ext.h', dependencies: gssapi_deps, required: gssapiopt,
+  elif cc.check_header('gssapi_ext.h', dependencies: [gssapi], required: gssapiopt,
       args: test_c_args, include_directories: postgres_inc)
     cdata.set('HAVE_GSSAPI_EXT_H', 1)
   else
@@ -821,7 +817,7 @@ if not gssapiopt.disabled()
   endif
 
   if not have_gssapi
-  elif cc.has_function('gss_store_cred_into', dependencies: gssapi_deps,
+  elif cc.has_function('gss_store_cred_into', dependencies: [gssapi],
       args: test_c_args, include_directories: postgres_inc)
     cdata.set('ENABLE_GSS', 1)
 
@@ -1281,6 +1277,7 @@ endif
 
 perlopt = get_option('plperl')
 perl_dep = not_found_dep
+perl_includespec = ''
 perlversion = ''
 if not perlopt.disabled()
   perl_may_work = true
@@ -1305,6 +1302,7 @@ if not perlopt.disabled()
     useshrplib = run_command(perl_conf_cmd, 'useshrplib', check: true).stdout()
 
     perl_inc_dir = '@0@/CORE'.format(archlibexp)
+    perl_includespec = '-I@0@'.format(perl_inc_dir)
 
     if perlversion.version_compare('< 5.14')
       perl_may_work = false
@@ -1323,6 +1321,7 @@ if not perlopt.disabled()
     if not fs.is_file('@0@/perl.h'.format(perl_inc_dir)) and \
        fs.is_file('@0@@1@/perl.h'.format(pg_sysroot, perl_inc_dir))
       perl_ccflags = ['-iwithsysroot', perl_inc_dir]
+      perl_includespec = '-iwithsysroot @0@/CORE'.format(archlibexp)
     endif
 
     # check compiler finds header
@@ -1427,6 +1426,7 @@ endif
 
 pyopt = get_option('plpython')
 python3_dep = not_found_dep
+python_includespec = ''
 if not pyopt.disabled()
   pm = import('python')
   python3_inst = pm.find_installation(python.full_path(), required: pyopt)
@@ -1455,6 +1455,11 @@ if not pyopt.disabled()
     if not cc.check_header('Python.h', args: python3_header_check_args, dependencies: python3_dep, required: pyopt, include_directories: postgres_inc)
       python3_dep = not_found_dep
     endif
+  endif
+
+  if python3_dep.found()
+    command = [python, '-c', 'import sysconfig; print("-I" + sysconfig.get_config_var("INCLUDEPY"))']
+    python_includespec = run_command(command, check: true).stdout().strip()
   endif
 endif
 
@@ -1561,17 +1566,6 @@ Use -Dreadline=disabled to disable readline support.'''.format(readline_dep))
       'rl_filename_quoting_function',
     ]
 
-    foreach var : check_vars
-      cdata.set('HAVE_' + var.to_upper(),
-        cc.has_header_symbol(readline_h, var,
-          args: test_c_args, include_directories: postgres_inc,
-          prefix: '#include <stdio.h>',
-          dependencies: [readline]) ? 1 : false)
-    endforeach
-
-    # If found via cc.find_library() ensure headers are found when using the
-    # dependency. On meson < 0.57 one cannot do compiler checks using the
-    # dependency returned by declare_dependency(), so we can't do this above.
     if readline.type_name() == 'library'
       readline = declare_dependency(dependencies: readline,
         include_directories: postgres_inc)
@@ -1583,6 +1577,14 @@ Use -Dreadline=disabled to disable readline support.'''.format(readline_dep))
       readline = declare_dependency(dependencies: readline,
         link_args: '-Wl,--enable-auto-import')
     endif
+
+    foreach var : check_vars
+      cdata.set('HAVE_' + var.to_upper(),
+        cc.has_header_symbol(readline_h, var,
+          args: test_c_args, include_directories: postgres_inc,
+          prefix: '#include <stdio.h>',
+          dependencies: [readline]) ? 1 : false)
+    endforeach
   endif
 
   # XXX: Figure out whether to implement mingw warning equivalent
@@ -1682,6 +1684,7 @@ if sslopt in ['auto', 'openssl']
       ['X509_get_signature_info'],
       ['SSL_CTX_set_num_tickets'],
       ['SSL_CTX_set_keylog_callback'],
+      ['SSL_CTX_set_client_hello_cb'],
     ]
 
     are_openssl_funcs_complete = true
@@ -1998,19 +2001,6 @@ if cc.compiles('''
 endif
 
 
-# Check if the C compiler supports GCC-style statement expressions.
-if cc.compiles('''
-    int main(int arg, char **argv)
-    {
-        ({ _Static_assert(1, "foo"); });
-    }
-    ''',
-    name: 'statement expressions',
-    args: test_c_args)
-  cdata.set('HAVE_STATEMENT_EXPRESSIONS', 1)
-endif
-
-
 # Select the format archetype to be used to check printf-type functions.
 #
 # Need to check a call with %m because netbsd supports gnu_printf but emits a
@@ -2142,7 +2132,7 @@ elif cc.links('''
 endif
 
 
-# Check for __get_cpuid_count() and __cpuidex() in a similar fashion.
+# Check for __get_cpuid_count()
 if cc.links('''
     #include <cpuid.h>
     int main(int arg, char **argv)
@@ -2153,12 +2143,19 @@ if cc.links('''
     ''', name: '__get_cpuid_count',
     args: test_c_args)
   cdata.set('HAVE__GET_CPUID_COUNT', 1)
-elif cc.links('''
+endif
+
+# Check for __cpuidex()
+if cc.links('''
+    #ifdef _MSC_VER
     #include <intrin.h>
+    #else
+    #include <cpuid.h>
+    #endif
     int main(int arg, char **argv)
     {
         unsigned int exx[4] = {0, 0, 0, 0};
-        __cpuidex(exx, 7, 0);
+        __cpuidex((int *) exx, 7, 0);
     }
     ''', name: '__cpuidex',
     args: test_c_args)
@@ -2186,6 +2183,20 @@ choke me
 endif
 
 
+# Check whether the C++ compiler supports designated initializers.
+# These are used by PG_MODULE_MAGIC, and we use the result of this
+# test to decide whether to enable the test_cplusplusext test module.
+# Designated initializers only got standardized in C++20.  In GCC and
+# Clang they also work when using earlier C++ versions, but MSVC
+# really only supports them when its configured to be in C++20 mode or
+# higher.
+if have_cxx
+  have_cxx_desinit = cxx.compiles('struct S { int x; } s = { .x = 1 };', name: 'C++ designated initializers')
+else
+  have_cxx_desinit = false
+endif
+
+
 
 ###############################################################
 # Compiler flags
@@ -2208,13 +2219,11 @@ vectorize_cflags = cc.get_supported_arguments(['-ftree-vectorize'])
 unroll_loops_cflags = cc.get_supported_arguments(['-funroll-loops'])
 
 common_warning_flags = [
-  '-Wmissing-prototypes',
   '-Wpointer-arith',
   # Really don't want VLAs to be used in our dialect of C
   '-Werror=vla',
   # On macOS, complain about usage of symbols newer than the deployment target
   '-Werror=unguarded-availability-new',
-  '-Wendif-labels',
   '-Wmissing-format-attribute',
   '-Wcast-function-type',
   '-Wshadow=compatible-local',
@@ -2222,7 +2231,15 @@ common_warning_flags = [
   '-Wformat-security',
 ]
 
-cflags_warn += cc.get_supported_arguments(common_warning_flags)
+# C-only warnings
+c_warning_flags = [
+  '-Wmissing-prototypes',
+  '-Wold-style-declaration',
+  '-Wold-style-definition',
+  '-Wstrict-prototypes',
+]
+
+cflags_warn += cc.get_supported_arguments(common_warning_flags, c_warning_flags)
 if have_cxx
   cxxflags_warn += cxx.get_supported_arguments(common_warning_flags)
 endif
@@ -2263,7 +2280,6 @@ if cc.has_argument('-Wmissing-variable-declarations')
   cflags_no_missing_var_decls += '-Wno-missing-variable-declarations'
 endif
 
-
 # The following tests want to suppress various unhelpful warnings by adding
 # -Wno-foo switches.  But gcc won't complain about unrecognized -Wno-foo
 # switches, so we have to test for the positive form and if that works,
@@ -2302,22 +2318,51 @@ endforeach
 
 
 if cc.get_id() == 'msvc'
-  cflags_warn += [
+  msvc_common_warning_flags = [
+    # Disable warnings in system headers
+    '/external:anglebrackets',
+    '/external:W0',
+
+    # Warnings to disable:
+    # from /W2:
+    '/wd4244', # conversion from 'type1' to 'type2', possible loss of data
+
+    # Additional warnings to enable:
+    '/w24062', # enumerator 'identifier' in switch of enum 'enumeration' is not handled [like -Wswitch]
+    '/w24102', # unreferenced label [like -Wunused-label]
+
+    # This one doesn't match a gcc warning, but it can help catch
+    # issues related to 4-byte long on Windows.
+    '/w24334', # 'operator': result of 32-bit shift implicitly converted to 64 bits (was 64-bit shift intended?)
+
+    # Turn this into an error, to match other compilers (as of C99)
+    '/we4013', # 'function' undefined; assuming extern returning int' [like -Wimplicit-function-declaration]
+  ]
+
+  msvc_c_warning_flags = [
     # Warnings to disable:
     # from /W1:
     '/wd4090', # different 'modifier' qualifiers
-    # from /W2:
-    '/wd4244', # conversion from 'type1' to 'type2', possible loss of data
     # from /W3:
     '/wd4018', # signed/unsigned mismatch
     '/wd4101', # unreferenced local variable [like -Wunused-variable, but there is no "unused" attribute, so too noisy]
     '/wd4267', # conversion from 'size_t' to 'type', possible loss of data
 
     # Additional warnings to enable:
-    '/w24062', # enumerator 'identifier' in switch of enum 'enumeration' is not handled [like -Wswitch]
-    '/w24102', # unreferenced label [like -Wunused-label]
-    '/w24777', # 'function' : format string 'string' requires an argument of type 'type1', but variadic argument number has type 'type2' [like -Wformat]
+    '/w24255', # 'function' : no function prototype given: converting '()' to '(void)' [like -Wstrict-prototypes]
   ]
+
+  msvc_cxx_warning_flags = [
+    # Warnings to disable:
+    # from /W2:
+    '/wd4200', # nonstandard extension used: zero-sized array in struct/union [widely used in PostgreSQL C headers]
+  ]
+
+  cflags_warn += msvc_common_warning_flags
+  cflags_warn += msvc_c_warning_flags
+
+  cxxflags_warn += msvc_common_warning_flags
+  cxxflags_warn += msvc_cxx_warning_flags
 
   cppflags += [
     '/DWIN32',
@@ -2451,6 +2496,33 @@ int main(void)
 
   if cc.links(prog, name: 'XSAVE intrinsics', args: test_c_args)
     cdata.set('HAVE_XSAVE_INTRINSICS', 1)
+  endif
+
+endif
+
+
+###############################################################
+# Check if the compiler supports AVX2 as a target
+# There is deliberately not a guard for __has_attribute here
+###############################################################
+
+if host_cpu == 'x86_64'
+
+  prog = '''
+__attribute__((target("avx2")))
+static int avx2_test(void)
+{
+    return 0;
+}
+
+int main(void)
+{
+    return avx2_test();
+}
+'''
+
+  if cc.links(prog, name: 'AVX2 support', args: test_c_args)
+    cdata.set('USE_AVX2_WITH_RUNTIME_CHECK', 1)
   endif
 
 endif
@@ -2682,6 +2754,39 @@ int main(void)
     have_optimized_crc = true
   endif
 
+    # Check if the compiler supports Arm CRYPTO PMULL (carryless multiplication)
+    # instructions used for vectorized CRC.
+    prog = '''
+#include <arm_acle.h>
+#include <arm_neon.h>
+uint64x2_t	a;
+uint64x2_t	b;
+uint64x2_t	c;
+
+#if defined(__has_attribute) && __has_attribute (target)
+__attribute__((target("+crypto")))
+#endif
+int main(void)
+{
+    uint64x2_t	r1;
+    uint64x2_t	r2;
+
+	__asm("pmull  %0.1q, %2.1d, %3.1d\neor %0.16b, %0.16b, %1.16b\n":"=w"(r1), "+w"(c):"w"(a), "w"(b));
+	__asm("pmull2 %0.1q, %2.2d, %3.2d\neor %0.16b, %0.16b, %1.16b\n":"=w"(r2), "+w"(c):"w"(a), "w"(b));
+
+	r1 = veorq_u64(r1, r2);
+	/* return computed value, to prevent the above being optimized away */
+	return (int) vgetq_lane_u64(r1, 0);
+}
+'''
+
+  if cc.links(prog,
+      name: 'CRYPTO CRC32C',
+      args: test_c_args)
+    # Use ARM CRYPTO Extension, with runtime check
+    cdata.set('USE_PMULL_CRC32C_WITH_RUNTIME_CHECK', 1)
+  endif
+
 elif host_cpu == 'loongarch64'
 
   prog = '''
@@ -2887,6 +2992,10 @@ if cc.has_member('struct sockaddr', 'sa_len',
   cdata.set('HAVE_STRUCT_SOCKADDR_SA_LEN', 1)
 endif
 
+if cc.has_header_symbol('signal.h', 'SA_SIGINFO')
+  cdata.set('HAVE_SA_SIGINFO', 1)
+endif
+
 if cc.has_member('struct tm', 'tm_zone',
     args: test_c_args, include_directories: postgres_inc,
     prefix: '''
@@ -2961,6 +3070,89 @@ int main(void)
   endif
 endforeach
 
+# Check if the C++ compiler understands typeof or a variant.
+if have_cxx
+  foreach kw : ['typeof', '__typeof__']
+    if cxx.compiles('''
+int main(void)
+{
+    int x = 0;
+    @0@(x) y;
+    y = x;
+    return y;
+}
+'''.format(kw),
+      name: 'C++ ' + kw,
+      args: test_c_args, include_directories: postgres_inc)
+
+      cdata.set('HAVE_CXX_TYPEOF', 1)
+      if kw != 'typeof'
+        cdata.set('pg_cxx_typeof', kw)
+      endif
+
+      break
+    endif
+  endforeach
+endif
+
+# Check if the C compiler understands typeof_unqual or a variant.  Define
+# HAVE_TYPEOF_UNQUAL if so, and define 'typeof_unqual' to the actual key word.
+#
+# Test with a void pointer, because MSVC doesn't handle that, and we
+# need that for copyObject().
+foreach kw : ['typeof_unqual', '__typeof_unqual__']
+  if cc.compiles('''
+int main(void)
+{
+    int x = 0;
+    @0@(x) y;
+    const void *a;
+    void *b;
+    y = x;
+    b = (@0@(*a) *) a;
+    return y;
+}
+'''.format(kw),
+    name: kw,
+    args: test_c_args, include_directories: postgres_inc)
+
+    cdata.set('HAVE_TYPEOF_UNQUAL', 1)
+    if kw != 'typeof_unqual'
+      cdata.set('typeof_unqual', kw)
+    endif
+
+    break
+  endif
+endforeach
+
+# Check if the C++ compiler understands typeof_unqual or a variant.
+if have_cxx
+  foreach kw : ['typeof_unqual', '__typeof_unqual__']
+    if cxx.compiles('''
+int main(void)
+{
+    int x = 0;
+    @0@(x) y;
+    const void *a;
+    void *b;
+    y = x;
+    b = (@0@(*a) *) a;
+    return y;
+}
+'''.format(kw),
+      name: 'C++ ' + kw,
+      args: test_c_args, include_directories: postgres_inc)
+
+      cdata.set('HAVE_CXX_TYPEOF_UNQUAL', 1)
+      if kw != 'typeof_unqual'
+        cdata.set('pg_cxx_typeof_unqual', kw)
+      endif
+
+      break
+    endif
+  endforeach
+endif
+
 
 # MSVC doesn't cope well with defining restrict to __restrict, the
 # spelling it understands, because it conflicts with
@@ -3023,6 +3215,7 @@ func_checks = [
   ['dlsym', {'dependencies': [dl_dep], 'define': false}],
   ['elf_aux_info'],
   ['explicit_bzero'],
+  ['explicit_memset'],
   ['getauxval'],
   ['getifaddrs'],
   ['getopt', {'dependencies': [getopt_dep, gnugetopt_dep], 'skip': always_replace_getopt}],
@@ -3034,6 +3227,7 @@ func_checks = [
   ['kqueue'],
   ['localeconv_l'],
   ['mbstowcs_l'],
+  ['memset_explicit'],
   ['mkdtemp'],
   ['posix_fadvise'],
   ['posix_fallocate'],
@@ -3188,6 +3382,7 @@ pl_targets = []
 contrib_targets = []
 testprep_targets = []
 nls_targets = []
+update_unicode_targets = []
 
 
 # Define the tests to distribute them to the correct test styles later
@@ -3516,13 +3711,29 @@ subdir('contrib')
 subdir('src/test')
 subdir('src/interfaces/ecpg/test')
 
+postgres_test_install_data = test_install_data
+postgres_test_install_libs = test_install_libs
+postgres_testprep_targets = testprep_targets
+test_install_data = []
+test_install_libs = []
+testprep_targets = []
+subdir('src/oracle_test')
+oracle_test_install_data = test_install_data
+oracle_test_install_libs = test_install_libs
+oracle_testprep_targets = testprep_targets
+test_install_data = postgres_test_install_data
+test_install_libs = postgres_test_install_libs
+testprep_targets = postgres_testprep_targets
+
 subdir('doc/src/sgml')
 
 generated_sources_ac += {'': ['GNUmakefile']}
 
-# After processing src/test, add test_install_libs to the testprep_targets
-# to build them
-testprep_targets += test_install_libs
+# After processing the test trees, add their libraries to the corresponding
+# testprep targets, then retain the combined list for the all/testprep targets.
+postgres_testprep_targets += test_install_libs
+oracle_testprep_targets += oracle_test_install_libs
+testprep_targets = postgres_testprep_targets + oracle_testprep_targets
 
 
 # If there are any files in the source directory that we also generate in the
@@ -3561,7 +3772,7 @@ endforeach
 # find and report conflicting files
 foreach build_path : potentially_conflicting_files
   build_path = host_system == 'windows' ? fs.as_posix(build_path) : build_path
-  # str.replace is in 0.56
+  # str.replace is in meson 0.58.0.
   src_path = meson.current_source_dir() / build_path.split(meson.current_build_dir() / '')[1]
   if fs.exists(src_path) or fs.is_symlink(src_path)
     conflicting_files += src_path
@@ -3640,9 +3851,19 @@ install_test_files_args = [
   '--install', contrib_data_dir, test_install_data,
   '--install', dir_lib_pkg, test_install_libs,
 ]
+oracle_install_test_files_args = [
+  install_files,
+  '--prefix', dir_prefix,
+  '--install', contrib_data_dir, oracle_test_install_data,
+  '--install', dir_lib_pkg, oracle_test_install_libs,
+]
 run_target('install-test-files',
   command: [python] + install_test_files_args,
-  depends: testprep_targets,
+  depends: postgres_testprep_targets,
+)
+run_target('install-oracle-test-files',
+  command: [python] + oracle_install_test_files_args,
+  depends: oracle_testprep_targets,
 )
 
 
@@ -3653,6 +3874,7 @@ run_target('install-test-files',
 
 # DESTDIR for the installation we'll run tests in
 test_install_destdir = meson.project_build_root() / 'tmp_install/'
+oracle_test_install_destdir = meson.project_build_root() / 'tmp_install_oracle/'
 
 # DESTDIR + prefix appropriately munged
 if build_system != 'windows'
@@ -3660,6 +3882,10 @@ if build_system != 'windows'
   assert(dir_prefix.startswith('/')) # enforced by meson
   temp_install_bindir = '@0@@1@'.format(test_install_destdir, dir_prefix / dir_bin)
   temp_install_libdir = '@0@@1@'.format(test_install_destdir, dir_prefix / dir_lib)
+  oracle_temp_install_bindir = '@0@@1@'.format(
+    oracle_test_install_destdir, dir_prefix / dir_bin)
+  oracle_temp_install_libdir = '@0@@1@'.format(
+    oracle_test_install_destdir, dir_prefix / dir_lib)
 else
   # drives, drive-relative paths, etc make this complicated on windows, call
   # into a copy of meson's logic for it
@@ -3669,6 +3895,15 @@ else
     test_install_destdir]
   temp_install_bindir = run_command(command, dir_prefix / dir_bin, check: true).stdout().strip()
   temp_install_libdir = run_command(command, dir_prefix / dir_lib, check: true).stdout().strip()
+
+  command = [
+    python, '-c',
+    'import sys; from pathlib import PurePath; d1=sys.argv[1]; d2=sys.argv[2]; print(str(PurePath(d1, *PurePath(d2).parts[1:])))',
+    oracle_test_install_destdir]
+  oracle_temp_install_bindir = run_command(
+    command, dir_prefix / dir_bin, check: true).stdout().strip()
+  oracle_temp_install_libdir = run_command(
+    command, dir_prefix / dir_lib, check: true).stdout().strip()
 endif
 
 meson_install_args = meson_args + ['install'] + {
@@ -3695,6 +3930,24 @@ test('install_test_files',
     is_parallel: false,
     suite: ['setup'])
 
+test('oracle_tmp_install',
+    meson_bin, args: meson_install_args ,
+    env: {'DESTDIR': oracle_test_install_destdir},
+    priority: setup_tests_priority,
+    timeout: 300,
+    is_parallel: false,
+    depends: installed_targets,
+    suite: ['oracle_setup'])
+
+test('oracle_install_test_files',
+    python,
+    args: oracle_install_test_files_args + [
+      '--destdir', oracle_test_install_destdir,
+    ],
+    priority: setup_tests_priority,
+    is_parallel: false,
+    suite: ['oracle_setup'])
+
 test_result_dir = meson.project_build_root() / 'testrun'
 
 
@@ -3705,19 +3958,28 @@ test_result_dir = meson.project_build_root() / 'testrun'
 testport = 40000
 
 test_env = environment()
+oracle_test_env = environment()
 
 test_initdb_template = meson.project_build_root() / 'tmp_install' / 'initdb-template'
+oracle_test_initdb_template = (
+  meson.project_build_root() / 'tmp_install_oracle' / 'initdb-template'
+)
 test_env.set('PG_REGRESS', pg_regress.full_path())
 test_env.set('REGRESS_SHLIB', regress_module.full_path())
 test_env.set('INITDB_TEMPLATE', test_initdb_template)
+oracle_test_env.set('PG_REGRESS', oracle_pg_regress.full_path())
+oracle_test_env.set('REGRESS_SHLIB', oracle_regress_module.full_path())
+oracle_test_env.set('INITDB_TEMPLATE', oracle_test_initdb_template)
 # for Cluster.pm's portlock logic
 test_env.set('top_builddir', meson.project_build_root())
+oracle_test_env.set('top_builddir', meson.project_build_root())
 
 # Add the temporary installation to the library search path on platforms where
 # that works (everything but windows, basically). On windows everything
 # library-like gets installed into bindir, solving that issue.
 if library_path_var != ''
   test_env.prepend(library_path_var, temp_install_libdir)
+  oracle_test_env.prepend(library_path_var, oracle_temp_install_libdir)
 endif
 
 
@@ -3750,6 +4012,30 @@ sys.exit(sp.returncode)
      env: test_env,
      suite: ['setup'])
 
+test('oracle_initdb_cache',
+     python,
+     args: [
+       '-c', '''
+import shutil
+import sys
+import subprocess
+
+shutil.rmtree(sys.argv[1], ignore_errors=True)
+sp = subprocess.run(sys.argv[2:] + [sys.argv[1]])
+sys.exit(sp.returncode)
+''',
+       oracle_test_initdb_template,
+       oracle_temp_install_bindir / 'initdb',
+       '-m', 'oracle', '-C', 'normal',
+       '--auth', 'trust', '--no-sync', '--no-instructions', '--lc-messages=C',
+       '--no-clean'
+     ],
+     priority: setup_tests_priority - 1,
+     timeout: 300,
+     is_parallel: false,
+     env: oracle_test_env,
+     suite: ['oracle_setup'])
+
 
 
 ###############################################################
@@ -3762,11 +4048,30 @@ sys.exit(sp.returncode)
 # (which don't support running against a running server).
 
 running_suites = []
+oracle_running_suites = []
 install_suites = []
+postgres_install_suites = []
 
 testwrap = files('src/tools/testwrap')
 
 foreach test_dir : tests
+  is_oracle_test = test_dir['sd'].startswith(
+    meson.project_source_root() / 'src/oracle_test/')
+  test_group = test_dir['name']
+  if is_oracle_test
+    test_group = 'oracle_' + test_group
+  endif
+  test_suites = [test_group]
+  if is_oracle_test
+    test_suites += 'oracle'
+  endif
+  test_bindir = (
+    is_oracle_test ? oracle_temp_install_bindir : temp_install_bindir
+  )
+  test_destdir = (
+    is_oracle_test ? oracle_test_install_destdir : test_install_destdir
+  )
+
   testwrap_base = [
     testwrap,
     '--basedir', meson.project_build_root(),
@@ -3787,18 +4092,19 @@ foreach test_dir : tests
 
     if kind in ['regress', 'isolation', 'ecpg']
       if kind == 'regress'
-        runner = pg_regress
+        runner = is_oracle_test ? oracle_pg_regress : pg_regress
         fallback_dbname = 'regression_@0@'
       elif kind == 'isolation'
-        runner = pg_isolation_regress
+        runner = (
+          is_oracle_test ? oracle_pg_isolation_regress : pg_isolation_regress
+        )
         fallback_dbname = 'isolation_regression_@0@'
       elif kind == 'ecpg'
         runner = pg_regress_ecpg
         fallback_dbname = 'ecpg_regression_@0@'
       endif
 
-      test_group = test_dir['name']
-      test_group_running = test_dir['name'] + '-running'
+      test_group_running = test_group + '-running'
 
       test_output = test_result_dir / test_group / kind
       test_output_running = test_result_dir / test_group_running/ kind
@@ -3806,7 +4112,7 @@ foreach test_dir : tests
       # Unless specified by the test, choose a non-conflicting database name,
       # to avoid conflicts when running against existing server.
       dbname = t.get('dbname',
-        fallback_dbname.format(test_dir['name']))
+        fallback_dbname.format(test_group))
 
       test_command_base = [
         runner.full_path(),
@@ -3827,8 +4133,8 @@ foreach test_dir : tests
         test_selection += t.get('sql', [])
       endif
 
-      env = test_env
-      env.prepend('PATH', temp_install_bindir, test_dir['bd'])
+      env = is_oracle_test ? oracle_test_env : test_env
+      env.prepend('PATH', test_bindir, test_dir['bd'])
 
       test_kwargs = {
         'protocol': 'tap',
@@ -3852,10 +4158,13 @@ foreach test_dir : tests
           '--temp-instance', test_output / 'tmp_check',
           '--port', testport.to_string(),
         ],
-        suite: test_group,
+        suite: test_suites,
         kwargs: test_kwargs,
       )
       install_suites += test_group
+      if not is_oracle_test
+        postgres_install_suites += test_group
+      endif
 
       # some tests can't support running against running DB
       if t.get('runningcheck', true)
@@ -3876,36 +4185,44 @@ foreach test_dir : tests
           kwargs: test_kwargs,
         )
         running_suites += test_group_running
+        if is_oracle_test
+          oracle_running_suites += test_group_running
+        endif
       endif
 
-      testport += 1
+      testport += is_oracle_test ? 2 : 1
     elif kind == 'tap'
       testwrap_tap = testwrap_base
       if not tap_tests_enabled
         testwrap_tap += ['--skip', 'TAP tests not enabled']
       endif
 
-      test_command = [
-        perl.full_path(),
+      test_command = [perl.full_path()]
+      if is_oracle_test
+        test_command += [
+          '-I', meson.project_source_root() / 'src/oracle_test/perl',
+        ]
+      endif
+      test_command += [
         '-I', meson.project_source_root() / 'src/test/perl',
         '-I', test_dir['sd'],
       ]
 
       # Add temporary install, the build directory for non-installed binaries and
       # also test/ for non-installed test binaries built separately.
-      env = test_env
-      env.prepend('PATH', temp_install_bindir, test_dir['bd'], test_dir['bd'] / 'test')
-      temp_install_datadir = '@0@@1@'.format(test_install_destdir, dir_prefix / dir_data)
+      env = is_oracle_test ? oracle_test_env : test_env
+      env.prepend('PATH', test_bindir, test_dir['bd'], test_dir['bd'] / 'test')
+      temp_install_datadir = '@0@@1@'.format(
+        test_destdir, dir_prefix / dir_data)
       env.set('share_contrib_dir', temp_install_datadir / 'contrib')
 
       foreach name, value : t.get('env', {})
         env.set(name, value)
       endforeach
 
-      test_group = test_dir['name']
       test_kwargs = {
         'protocol': 'tap',
-        'suite': test_group,
+        'suite': test_suites,
         'timeout': 1000,
         'depends': test_deps + t.get('deps', []),
         'env': env,
@@ -3921,11 +4238,11 @@ foreach test_dir : tests
           onetap_p = fs.stem(onetap_p)
         endif
 
-        test(test_dir['name'] / onetap_p,
+        test(test_group / onetap_p,
           python,
           kwargs: test_kwargs,
           args: testwrap_tap + [
-            '--testgroup', test_dir['name'],
+            '--testgroup', test_group,
             '--testname', onetap_p,
             '--', test_command,
             test_dir['sd'] / onetap,
@@ -3933,6 +4250,9 @@ foreach test_dir : tests
         )
       endforeach
       install_suites += test_group
+      if not is_oracle_test
+        postgres_install_suites += test_group
+      endif
     else
       error('unknown kind @0@ of test in @1@'.format(kind, test_dir['sd']))
     endif
@@ -3944,9 +4264,28 @@ endforeach # directories with tests
 # repeat condition so meson realizes version dependency
 add_test_setup('tmp_install',
   is_default: true,
-  exclude_suites: running_suites)
+  exclude_suites: running_suites + ['oracle', 'oracle_setup'])
+add_test_setup('oracle',
+  exclude_suites: running_suites + postgres_install_suites + ['setup'])
 add_test_setup('running',
-  exclude_suites: ['setup'] + install_suites)
+  exclude_suites: (
+    ['setup', 'oracle_setup'] + install_suites + oracle_running_suites
+  ))
+
+
+
+###############################################################
+# headerscheck
+###############################################################
+
+headerscheck = files('src/tools/pginclude/headerscheck')
+run_target('headerscheck',
+  command: [headerscheck, meson.project_source_root(), meson.project_build_root()]
+)
+
+run_target('cpluspluscheck',
+  command: [headerscheck, '--cplusplus', meson.project_source_root(), meson.project_build_root()]
+)
 
 
 
@@ -3962,6 +4301,10 @@ alias_target('testprep', testprep_targets)
 
 alias_target('world', all_built, docs)
 alias_target('install-world', install_quiet, installdocs)
+
+if update_unicode_targets.length() > 0
+  alias_target('update-unicode', update_unicode_targets)
+endif
 
 run_target('help',
   command: [

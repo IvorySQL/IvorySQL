@@ -107,347 +107,19 @@ static bool nls_length_check(char **newval, void **extra, GucSource source);
 static bool nls_territory_check(char **newval, void **extra, GucSource source);
 #endif
 
-#if 0
-static struct config_bool Ivy_ConfigureNamesBool[] =
-{
-#endif
-#ifdef IVY_GUC_BOOL_PARAMS
-
-	{
-		/* Not for general use --- used by pg_dump */
-		{"ivorysql.identifier_case_from_pg_dump", PGC_USERSET, UNGROUPED,
-			gettext_noop("Shows whether the identifier with quotes is from pg dump."),
-			NULL,
-			GUC_REPORT | GUC_NO_SHOW_ALL | GUC_NO_RESET_ALL | GUC_NOT_IN_SAMPLE | GUC_DISALLOW_IN_FILE
-		},
-		&identifier_case_from_pg_dump,
-		false,
-		NULL, NULL, NULL
-	},
-	{
-		{"ivorysql.enable_case_switch", PGC_USERSET, CLIENT_CONN_STATEMENT,
-			gettext_noop("whether enable case conversion feature in oracle compatible mode."),
-			NULL,
-			GUC_NO_SHOW_ALL | GUC_NOT_IN_SAMPLE | GUC_DISALLOW_IN_FILE
-		},
-		&enable_case_switch,
-		true,
-		NULL, NULL, NULL
-	},
-
-	{
-		{"ivorysql.enable_emptystring_to_NULL", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("whether convert empty string to NULL."),
-			NULL
-		},
-		&enable_emptystring_to_NULL,
-		false,
-		NULL, NULL, NULL
-	},
-
-	/*
-	 * if ivorysql.allow_out_parameter_const is false, out parameter must be a
-	 * var. if ivorysql.allow_out_parameter_const is true, out parameter can
-	 * be a constant value
-	 */
-	{
-		{"ivorysql.allow_out_parameter_const", PGC_USERSET, DEVELOPER_OPTIONS,
-			gettext_noop("plisql function out parameter can be a constant value."),
-			NULL,
-			GUC_NO_SHOW_ALL | GUC_NOT_IN_SAMPLE
-		},
-		&allow_out_parameter_const,
-		false,
-		NULL, NULL, NULL
-	},
-
-	{
-		{"ivorysql.out_parameter_column_position", PGC_USERSET, DEVELOPER_OPTIONS,
-			gettext_noop("plisql function construct out parameter column by its position."),
-			NULL,
-			GUC_NO_SHOW_ALL | GUC_NOT_IN_SAMPLE
-		},
-		&out_parameter_column_position,
-		false,
-		NULL, NULL, NULL
-	},
-
-	{
-		{"ivorysql.enable_seq_scale_fixed", PGC_USERSET, DEVELOPER_OPTIONS,
-			gettext_noop("Sequence scale value switch."),
-			NULL,
-			GUC_NO_SHOW_ALL | GUC_NOT_IN_SAMPLE
-		},
-		&seq_scale_fixed,
-		false,
-		NULL, NULL, NULL
-	},
-
-	/*
-	 * ivorysql.default_with_rowids
-	 *
-	 * When enabled, all newly created tables will automatically include
-	 * an Oracle-compatible ROWID pseudo-column. This provides compatibility
-	 * with Oracle applications that rely on ROWID for row identification.
-	 *
-	 * Default: off
-	 * Context: USERSET (can be changed by any user)
-	 */
-	{
-		{"ivorysql.default_with_rowids", PGC_USERSET, DEVELOPER_OPTIONS,
-			gettext_noop("Automatically add rowid column when creating new tables."),
-			NULL,
-			GUC_NO_SHOW_ALL | GUC_NOT_IN_SAMPLE
-		},
-		&default_with_rowids,
-		false,
-		NULL, NULL, NULL
-	},
-
-	{
-		{"ivorysql.enable_internal_warning", PGC_USERSET, DEVELOPER_OPTIONS,
-			gettext_noop("Whether to print internal warning information."),
-			NULL,
-			GUC_NO_SHOW_ALL | GUC_NOT_IN_SAMPLE
-		},
-		&internal_warning,
-		false,
-		NULL, NULL, NULL
-	},
-
-
-#endif
-#if 0
-	/* End-of-list marker */
-	{
-		{NULL, 0, 0, NULL, NULL}, NULL, false, NULL, NULL, NULL
-	}
-};
-#endif
-
-#if 0
-static struct config_int Ivy_ConfigureNamesInt[] =
-{
-#endif
-#ifdef IVY_GUC_INT_PARAMS
-
-	{
-		{"ivorysql.port", PGC_POSTMASTER, CONN_AUTH_SETTINGS,
-			gettext_noop("Sets the Oracle TCP port the server listens on."),
-			NULL
-		},
-		&OraPortNumber,
-		1521, 1, 65535,
-		NULL, NULL, NULL
-	},
-
-
-
-	{
-		{"ivorysql.datetime_ignore_nls_mask", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("Sets the datetime type input is not controlled by the NLS parameter."),
-			NULL,
-			GUC_NOT_IN_SAMPLE
-		},
-		&datetime_ignore_nls_mask,
-		0, 0, 15,
-		NULL, NULL, NULL
-	},
-
-	{
-		{"ivorysql.rowid_seq_cache", PGC_USERSET, DEVELOPER_OPTIONS,
-			gettext_noop("Sets rowid Sequence cache number."),
-			NULL,
-			GUC_NO_SHOW_ALL | GUC_NOT_IN_SAMPLE
-		},
-		&rowid_seq_cache,
-		20, 1, 60000,
-		NULL, NULL, NULL
-	},
-
-#endif
-#if 0
-	/* End-of-list marker */
-	{
-		{NULL, 0, 0, NULL, NULL}, NULL, 0, 0, 0, NULL, NULL, NULL
-	}
-};
-#endif
-
-#if 0
-static struct config_string Ivy_ConfigureNamesString[] =
-{
-#endif
-#ifdef IVY_GUC_STRING_PARAMS
-
-	{
-		{"ivorysql.listen_addresses", PGC_POSTMASTER, CONN_AUTH_SETTINGS,
-			gettext_noop("Sets oracle host name or IP address(es) to listen to."),
-			NULL,
-			GUC_LIST_INPUT
-		},
-		&OraListenAddresses,
-		"localhost",
-		NULL, NULL, NULL
-	},
-
-	{
-		{"nls_date_format", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("Compatible Oracle NLS parameter for date type."),
-			NULL,
-			GUC_NOT_IN_SAMPLE
-		},
-		&nls_date_format,
-		"YYYY-MM-DD",
-		NULL, NULL, NULL
-	},
-
-	{
-		{"nls_timestamp_format", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("Compatible Oracle NLS parameter for timestamp type."),
-			NULL,
-			GUC_NOT_IN_SAMPLE
-		},
-		&nls_timestamp_format,
-		"YYYY-MM-DD HH24:MI:SS.FF6",
-		NULL, NULL, NULL
-	},
-
-	{
-		{"nls_timestamp_tz_format", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("Compatible Oracle NLS parameter for timestamp with time zone type."),
-			NULL,
-			GUC_NOT_IN_SAMPLE
-		},
-		&nls_timestamp_tz_format,
-		"YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM",
-		NULL, NULL, NULL
-	},
-	{
-		{"nls_territory", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("Compatible Oracle NLS parameter for NLS_TERRITORY."),
-			NULL,
-			GUC_NOT_IN_SAMPLE
-		},
-		&nls_territory,
-		"AMERICA",
-		nls_territory_check, NULL, NULL
-	},
-
-	{
-		{"nls_currency", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("Compatible Oracle NLS parameter for NLS_CURRENCY."),
-			NULL,
-			GUC_NOT_IN_SAMPLE
-		},
-		&nls_currency,
-		"$",
-		nls_length_check, NULL, NULL
-	},
-
-	{
-		{"nls_iso_currency", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("Compatible Oracle NLS parameter for NLS_ISO_CURRENCY."),
-			NULL,
-			GUC_NOT_IN_SAMPLE
-		},
-		&nls_iso_currency,
-		"AMERICA",
-		nls_territory_check, NULL, NULL
-	},
-#endif
-#if 0
-	/* End-of-list marker */
-	{
-		{NULL, 0, 0, NULL, NULL}, NULL, NULL, NULL, NULL, NULL
-	}
-};
-#endif
-
-#if 0
-static struct config_real Ivy_ConfigureNamesReal[] =
-{
-#endif
-#ifdef IVY_GUC_REAL_PARAMS
-	/* Add real guc param at here */
-
-#endif
-#if 0
-	/* End-of-list marker */
-	{
-		{NULL, 0, 0, NULL, NULL}, NULL, 0.0, 0.0, 0.0, NULL, NULL, NULL
-	}
-};
-#endif
-
-#if 0
-static struct config_enum Ivy_ConfigureNamesEnum[] =
-{
-#endif
-#ifdef IVY_GUC_ENUM_PARAMS
-
-	{
-		{"ivorysql.database_mode", PGC_INTERNAL, PRESET_OPTIONS,
-			gettext_noop("Set database mode"),
-			NULL,
-			GUC_NOT_IN_SAMPLE | GUC_DISALLOW_IN_FILE
-		},
-		&database_mode,
-		DB_PG, db_mode_options,
-		check_database_mode, NULL, NULL
-	},
-
-	{
-		{"ivorysql.compatible_mode", PGC_USERSET, CLIENT_CONN_STATEMENT,
-			gettext_noop("Set default sql parser compatibility mode"),
-			NULL,
-			GUC_REPORT | GUC_NOT_IN_SAMPLE | GUC_DISALLOW_IN_FILE | GUC_DISALLOW_IN_DB_ROLE_SETTING
-		},
-		&compatible_db,
-		PG_PARSER, db_parser_options,
-		check_compatible_mode, assign_compatible_mode, NULL
-	},
-
-	{
-		{"ivorysql.identifier_case_switch", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("Set character case conversion mode."),
-			NULL
-		},
-		&identifier_case_switch,
-		INTERCHANGE, case_conversion_mode,
-		NULL, NULL, NULL
-	},
-
-	{
-		{"nls_length_semantics", PGC_USERSET, COMPAT_ORACLE_OPTIONS,
-			gettext_noop("Compatible Oracle NLS parameter for character data type."),
-			gettext_noop("Valid values are CHAR, BYTE."),
-			GUC_IS_NAME | GUC_NOT_IN_SAMPLE
-		},
-		&nls_length_semantics,
-		NLS_LENGTH_BYTE, nls_length_options,
-		check_nls_length_semantics, NULL, NULL
-	},
-
-#endif
-#if 0
-	/* End-of-list marker */
-	{
-		{NULL, 0, 0, NULL, NULL}, NULL, 0, NULL, NULL, NULL, NULL
-	}
-};
-#endif
 
 #ifdef IVY_GUC_FUNC_DEFINE
 
 static bool
 check_nls_length_semantics(int *newval, void **extra, GucSource source)
 {
-	if (IsUnderPostmaster && DB_PG == database_mode)
-		ereport(WARNING,
-				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-				 errmsg("Do not use this GUC variable in the current cluster (PG).")));
-
+	if (source >= PGC_S_INTERACTIVE &&
+		IsUnderPostmaster && DB_PG == database_mode)
+	{
+		GUC_check_errcode(ERRCODE_FEATURE_NOT_SUPPORTED);
+		GUC_check_errmsg("Do not use this GUC variable in the current cluster (PG).");
+		return false;
+	}
 
 	return true;
 }
@@ -459,9 +131,11 @@ check_compatible_mode(int *newval, void **extra, GucSource source)
 	int			newmode = *newval;
 
 	if (DB_PG == database_mode && newmode == ORA_PARSER)
-		ereport(ERROR,
-				(errcode(ERRCODE_CANT_CHANGE_RUNTIME_PARAM),
-				 errmsg("parameter ivorysql.compatible_mode cannot be changed in native PG mode.")));
+	{
+		GUC_check_errcode(ERRCODE_CANT_CHANGE_RUNTIME_PARAM);
+		GUC_check_errmsg("parameter ivorysql.compatible_mode cannot be changed in native PG mode.");
+		return false;
+	}
 
 	if (DB_ORACLE == database_mode
 		&& (IsNormalProcessingMode() || (IsUnderPostmaster && MyProcPort)))
@@ -469,15 +143,19 @@ check_compatible_mode(int *newval, void **extra, GucSource source)
 		if (newmode == ORA_PARSER)
 		{
 			if (ora_raw_parser == NULL)
-				ereport(ERROR,
-						(errcode(ERRCODE_SYSTEM_ERROR),
-						 errmsg("liboracle_parser not found!"),
-						 errhint("You must load liboracle_parser to use oracle parser.")));
+			{
+				GUC_check_errcode(ERRCODE_SYSTEM_ERROR);
+				GUC_check_errmsg("liboracle_parser not found!");
+				GUC_check_errhint("You must load liboracle_parser to use oracle parser.");
+				return false;
+			}
 			if (!ISLOADIVORYSQL_ORA)
-				ereport(ERROR,
-						(errcode(ERRCODE_SYSTEM_ERROR),
-						 errmsg("IVORYSQL_ORA library not found!"),
-						 errhint("You must load IVORYSQL_ORA to use oracle parser.")));
+			{
+				GUC_check_errcode(ERRCODE_SYSTEM_ERROR);
+				GUC_check_errmsg("IVORYSQL_ORA library not found!");
+				GUC_check_errhint("You must load IVORYSQL_ORA to use oracle parser.");
+				return false;
+			}
 		}
 	}
 	return true;
@@ -488,10 +166,13 @@ check_database_mode(int *newval, void **extra, GucSource source)
 {
 	int			newmode = *newval;
 
-	if (DB_PG == database_mode && DB_ORACLE == newmode)
-		ereport(NOTICE,
-				(errcode(ERRCODE_CANT_CHANGE_RUNTIME_PARAM),
-				 errmsg("parameter ivorysql.database_mode cannot be changed")));
+	if (source >= PGC_S_INTERACTIVE &&
+		DB_PG == database_mode && DB_ORACLE == newmode)
+	{
+		GUC_check_errcode(ERRCODE_CANT_CHANGE_RUNTIME_PARAM);
+		GUC_check_errmsg("parameter ivorysql.database_mode cannot be changed");
+		return false;
+	}
 
 	return true;
 }
@@ -581,14 +262,18 @@ nls_length_check(char **newval, void **extra, GucSource source)
 		&& (IsNormalProcessingMode() || (IsUnderPostmaster && MyProcPort)))
 	{
 		if (strlen(*newval) > 255)
-			ereport(ERROR,
-					(errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
-					 errmsg("parameter value longer than 255 characters")));
+		{
+			GUC_check_errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION);
+			GUC_check_errmsg("parameter value longer than 255 characters");
+			return false;
+		}
 		else if (isdigit(**newval))
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-					 errmsg("Cannot access NLS data files "
-							"or invalid environment specified")));
+		{
+			GUC_check_errcode(ERRCODE_INVALID_PARAMETER_VALUE);
+			GUC_check_errmsg("Cannot access NLS data files "
+							 "or invalid environment specified");
+			return false;
+		}
 		else if (identifier_case_switch == INTERCHANGE)
 			nls_case_conversion(newval, 'b');
 	}
@@ -607,10 +292,12 @@ nls_territory_check(char **newval, void **extra, GucSource source)
 		else if (pg_strcasecmp(*newval, "AMERICA") == 0)
 			memcpy(*newval, "AMERICA", 7);
 		else
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-					 errmsg("Cannot access NLS data files "
-							"or invalid environment specified")));
+		{
+			GUC_check_errcode(ERRCODE_INVALID_PARAMETER_VALUE);
+			GUC_check_errmsg("Cannot access NLS data files "
+							 "or invalid environment specified");
+			return false;
+		}
 	}
 
 	return true;

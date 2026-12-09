@@ -75,6 +75,7 @@
 #include "utils/ora_compatible.h"
 #include "utils/snapmgr.h"
 #include "utils/syscache.h"
+#include "utils/tuplestore.h"
 #include "utils/typcache.h"
 #include "parser/parse_param.h"
 #include "access/printtup.h"
@@ -1418,6 +1419,32 @@ CreateFunction(ParseState *pstate, CreateFunctionStmt *stmt)
 	if (aclresult != ACLCHECK_OK)
 		aclcheck_error(aclresult, OBJECT_SCHEMA,
 					   get_namespace_name(namespaceId));
+
+	/*
+	 * Oracle keeps standalone routines and object types in the same schema
+	 * namespace.  In particular, a function cannot shadow the system-defined
+	 * constructor of an existing object type.
+	 */
+	if (ORA_PARSER == compatible_db)
+	{
+		HeapTuple	typeTuple;
+
+		typeTuple = SearchSysCache2(TYPENAMENSP,
+								 CStringGetDatum(funcname),
+								 ObjectIdGetDatum(namespaceId));
+		if (HeapTupleIsValid(typeTuple))
+		{
+			Form_pg_type typeForm = (Form_pg_type) GETSTRUCT(typeTuple);
+			bool		isObjectType = typeForm->typisobject;
+
+			ReleaseSysCache(typeTuple);
+			if (isObjectType)
+				ereport(ERROR,
+						(errcode(ERRCODE_DUPLICATE_OBJECT),
+						 errmsg("name \"%s\" is already used by an object type",
+								funcname)));
+		}
+	}
 
 	/* Set default attributes */
 	as_clause = NIL;
@@ -3069,6 +3096,8 @@ ExecuteCallStmt(CallStmt *stmt, ParamListInfo params, bool atomic, DestReceiver 
 	HeapTuple	tp;
 	PgStat_FunctionCallUsage fcusage;
 	Datum		retval;
+	Oid			userid;
+	int			sec_context;
 
 	fexpr = stmt->funcexpr;
 	Assert(fexpr);
@@ -3104,13 +3133,25 @@ ExecuteCallStmt(CallStmt *stmt, ParamListInfo params, bool atomic, DestReceiver 
 		callcontext->atomic = true;
 
 	/*
-	 * In security definer procedures, we can't allow transaction commands.
-	 * StartTransaction() insists that the security context stack is empty,
-	 * and AbortTransaction() resets the security context.  This could be
-	 * reorganized, but right now it doesn't work.
+	 * In security definer procedures, we normally can't allow transaction
+	 * commands because StartTransaction() insists that the security context
+	 * stack is empty.  PL/iSQL handles the local user-ID change around a
+	 * transaction boundary in Oracle mode, where procedures are security
+	 * definer by default.  Other security restrictions must still make the
+	 * call atomic.
 	 */
 	if (((Form_pg_proc) GETSTRUCT(tp))->prosecdef)
-		callcontext->atomic = true;
+	{
+		if (compatible_db != ORA_PARSER ||
+			((Form_pg_proc) GETSTRUCT(tp))->prolang != LANG_PLISQL_OID)
+			callcontext->atomic = true;
+		else
+		{
+			GetUserIdAndSecContext(&userid, &sec_context);
+			if ((sec_context & ~SECURITY_LOCAL_USERID_CHANGE) != 0)
+				callcontext->atomic = true;
+		}
+	}
 
 	ReleaseSysCache(tp);
 
@@ -3295,6 +3336,7 @@ CallStmtResultDesc(CallStmt *stmt)
 							   -1,
 							   0);
 		}
+		TupleDescFinalize(tupdesc);
 	}
 
 	return tupdesc;

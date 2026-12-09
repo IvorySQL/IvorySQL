@@ -769,6 +769,69 @@ end;
 
 drop package pkg;
 
+-- A package body without an edition clause uses the specification's property.
+CREATE NONEDITIONABLE PACKAGE regress_pkg_body_edition IS
+  FUNCTION f RETURN integer;
+END;
+/
+CREATE PACKAGE BODY regress_pkg_body_edition IS
+  FUNCTION f RETURN integer IS BEGIN RETURN 1; END;
+END;
+/
+CREATE OR REPLACE PACKAGE BODY regress_pkg_body_edition IS
+  FUNCTION f RETURN integer IS BEGIN RETURN 2; END;
+END;
+/
+CREATE OR REPLACE EDITIONABLE PACKAGE BODY regress_pkg_body_edition IS
+  FUNCTION f RETURN integer IS BEGIN RETURN 3; END;
+END;
+/
+BEGIN
+  RAISE NOTICE 'package function = %', regress_pkg_body_edition.f();
+END;
+/
+DROP PACKAGE regress_pkg_body_edition;
+
+-- Oracle-style explicit cursor definitions in package specifications and bodies.
+CREATE PACKAGE regress_cursor_prefix IS
+  CURSOR c IS SELECT 18 AS n FROM dual;
+  CURSOR c_arg(p_n integer) IS SELECT p_n AS n FROM dual;
+  FUNCTION fetch_private RETURN integer;
+END;
+/
+CREATE PACKAGE BODY regress_cursor_prefix IS
+  CURSOR c_private(p_n integer) IS SELECT p_n + 1 AS n FROM dual;
+  FUNCTION fetch_private RETURN integer IS
+    cursor varchar(20) := 'unchanged';
+    n integer;
+  BEGIN
+    OPEN c_private(length(cursor));
+    FETCH c_private INTO n;
+    CLOSE c_private;
+    RETURN n;
+  END;
+END;
+/
+DECLARE
+  n integer;
+BEGIN
+  OPEN regress_cursor_prefix.c;
+  FETCH regress_cursor_prefix.c INTO n;
+  CLOSE regress_cursor_prefix.c;
+  RAISE NOTICE 'public cursor = %', n;
+  OPEN regress_cursor_prefix.c_arg(25);
+  FETCH regress_cursor_prefix.c_arg INTO n;
+  CLOSE regress_cursor_prefix.c_arg;
+  RAISE NOTICE 'public cursor with argument = %', n;
+  OPEN regress_cursor_prefix.c_arg(26);
+  FETCH regress_cursor_prefix.c_arg INTO n;
+  CLOSE regress_cursor_prefix.c_arg;
+  RAISE NOTICE 'public cursor reopened = %', n;
+  RAISE NOTICE 'private cursor = %', regress_cursor_prefix.fetch_private();
+END;
+/
+DROP PACKAGE regress_cursor_prefix;
+
 --test pg cursor
 insert into mds values(1,'xiexie');
 insert into mds values(2,'welcome to be');
@@ -852,7 +915,8 @@ begin
   fetch pkg.c1 into r;
   raise info '%',r.name;
   call pkg.test_close();
-  --raise syntax error
+  -- typo aside, c2 is body-private to pkg and must be rejected before
+  -- this is even parseable as a FETCH
   fetchs pkg.c2 INTO r;
 end;
 /
@@ -4606,6 +4670,53 @@ end;
 
 drop package pkg1;
 
+-- body-only declarations (no top-level BEGIN block in the body) must stay
+-- private to the package even after the body has been compiled/cached by
+-- an earlier call (github issue #1725)
+CREATE OR REPLACE PACKAGE pkg_priv_novisibility AS
+    FUNCTION pub_fn RETURN integer;
+END pkg_priv_novisibility;
+/
+
+CREATE OR REPLACE PACKAGE BODY pkg_priv_novisibility AS
+    priv_var integer := 1;
+
+    FUNCTION priv_fn RETURN integer IS
+    BEGIN
+        RETURN priv_var;
+    END;
+
+    FUNCTION pub_fn RETURN integer IS
+    BEGIN
+        RETURN priv_fn();
+    END;
+END pkg_priv_novisibility;
+/
+
+-- before the body is compiled: correctly rejected
+SELECT pkg_priv_novisibility.priv_fn();
+
+-- force body compile
+SELECT pkg_priv_novisibility.pub_fn();
+
+-- after body compile: must still be rejected
+SELECT pkg_priv_novisibility.priv_fn();
+begin
+  raise info '%', pkg_priv_novisibility.priv_var;
+end;
+/
+
+-- %TYPE against a body-private var (PACKAGE_PARSE_TYPE, not just
+-- PACKAGE_PARSE_VAR/ENTRY above) must also stay rejected
+declare
+  v pkg_priv_novisibility.priv_var%TYPE;
+begin
+  raise info '%', v;
+end;
+/
+
+drop package pkg_priv_novisibility;
+
 --test pg array and object  type
 create type complex1 as (r float8, i float8);
 create type quadarray as (c1 complex1[], c2 complex1);
@@ -6187,9 +6298,32 @@ $$;
 
 DROP PACKAGE pkg_const_repeat_test;
 
+CREATE SCHEMA shared_ns;
+CREATE ROLE role_owner LOGIN;
+CREATE ROLE role_attacker LOGIN;
+GRANT CREATE, USAGE ON SCHEMA shared_ns TO role_owner, role_attacker;
+
+SET ROLE role_owner;
+CREATE PACKAGE shared_ns.victim_pkg IS
+  FUNCTION get_secret RETURN INTEGER;
+END victim_pkg;
+/
+
+SET ROLE role_attacker;
+CREATE PACKAGE BODY shared_ns.victim_pkg IS
+  FUNCTION get_secret RETURN INTEGER IS
+  BEGIN
+    RETURN 1337;
+  END;
+END victim_pkg;
+/
+
+RESET ROLE;
 --clean data
 RESET ivorysql.allow_out_parameter_const;
 DROP FUNCTION test_event_trigger;
 DROP TABLE mds;
 DROP TABLE mdss;
-
+DROP SCHEMA shared_ns cascade;
+DROP ROLE role_owner;
+DROP ROLE role_attacker;

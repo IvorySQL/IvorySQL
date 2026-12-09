@@ -17,7 +17,9 @@
 #include "postgres.h"
 
 #include "access/htup_details.h"
+#include "catalog/namespace.h"
 #include "catalog/pg_aggregate.h"
+#include "catalog/pg_class.h"
 #include "catalog/pg_type.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
@@ -30,6 +32,7 @@
 #include "parser/parse_collate.h"
 #include "parser/parse_expr.h"
 #include "parser/parse_func.h"
+#include "parser/parse_graphtable.h"
 #include "parser/parse_oper.h"
 #include "parser/parse_relation.h"
 #include "parser/parse_target.h"
@@ -42,6 +45,7 @@
 #include "utils/lsyscache.h"
 #include "utils/timestamp.h"
 #include "utils/ora_compatible.h"
+#include "utils/syscache.h"
 #include "utils/typcache.h"
 #include "utils/xml.h"
 
@@ -53,6 +57,7 @@ bool		Transform_null_equals = false;
 static Node *transformExprRecurse(ParseState *pstate, Node *expr);
 static Node *transformParamRef(ParseState *pstate, ParamRef *pref);
 static Node *transformOraParamRef(ParseState *pstate, OraParamRef *pref);
+static Node *relabelOracleLikeChar(Node *arg);
 static Node *transformAExprOp(ParseState *pstate, A_Expr *a);
 static Node *transformAExprOpAny(ParseState *pstate, A_Expr *a);
 static Node *transformAExprOpAll(ParseState *pstate, A_Expr *a);
@@ -72,6 +77,11 @@ static Node *transformArrayExpr(ParseState *pstate, A_ArrayExpr *a,
 static Node *transformRowExpr(ParseState *pstate, RowExpr *r, bool allowDefault);
 static Node *transformCoalesceExpr(ParseState *pstate, CoalesceExpr *c);
 static Node *transformMinMaxExpr(ParseState *pstate, MinMaxExpr *m);
+static Oid oracleMinMaxNumericType(Oid type);
+static Oid selectOracleMinMaxType(ParseState *pstate, List *args,
+								 const char *funcname);
+static Node *coerceOracleMinMaxArg(ParseState *pstate, Node *arg,
+								  Oid target, const char *funcname);
 static Node *transformSQLValueFunction(ParseState *pstate,
 									   SQLValueFunction *svf);
 static Node *transformXmlExpr(ParseState *pstate, XmlExpr *x);
@@ -116,6 +126,82 @@ static Expr *make_distinct_op(ParseState *pstate, List *opname,
 static Node *make_nulltest_from_distinct(ParseState *pstate,
 										 A_Expr *distincta, Node *arg);
 static Node *transformColumnRefOrFunCall(ParseState *pstate, ColumnRefOrFuncCall *cref_func);
+
+/*
+ * record_orajoin_operand
+ *		Bookkeeping for the Oracle outer-join operator (+), called from
+ *		transformColumnRefInternal() for every column reference.
+ *
+ *		While transformOraJoinClause() probes a WHERE predicate it sets
+ *		pstate->p_orajoin_state; in that case we stash the resolved Var (and
+ *		its ColumnRef) so extractOraJoins() can tell which relation each side
+ *		of the predicate belongs to.  Only a plain Var can act as a join
+ *		operand -- anything else (a whole-row reference, a function call)
+ *		leaves ojs->var NULL and extractOraJoins() then leaves the predicate
+ *		alone.  "node" can legitimately be NULL here (an unresolved column
+ *		about to raise "column does not exist"), so it must be checked before
+ *		IsA().
+ *		An outer join cannot be specified on a correlation column (a
+ *		column belonging to an enclosing query, varlevelsup > 0), matching
+ *		Oracle's ORA-01705 restriction.
+ *
+ *		A ColumnRef that still carries the (+) marker at this point, with
+ *		p_orajoin_state unset, is in a place the operator is not allowed:
+ *		transformOraJoinClause() strips the marker from every predicate it
+ *		keeps (whether it became a JOIN ON clause or stayed in WHERE), so the
+ *		only way to get here still marked is a context that is never routed
+ *		through it -- a target list, GROUP BY/HAVING, ORDER BY, or the WHERE
+ *		clause of an UPDATE/DELETE.  Oracle rejects those too.
+ */
+static void
+record_orajoin_operand(ParseState *pstate, Node *node, ColumnRef *cref)
+{
+	if (cref->ora_join_op_exists && node != NULL && IsA(node, Var) &&
+		((Var *) node)->varlevelsup > 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("an outer join cannot be specified on a correlation column"),
+				 errdetail("*Cause: An outer join was specified on a correlation column in a subquery. "
+						   "*Action: Remove the outer join specification from the correlation column.")));
+
+	if (cref->ora_join_op_exists && pstate->p_orajoin_state == NULL)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				  errmsg("outer join operator (+) is not allowed here"),
+				  errdetail("*Cause: An attempt was made to reference (+) in either the select-list, "
+							"CONNECT BY clause, START WITH clause, or ORDER BY clause. "
+							"*Action: Do not use the operator in the select-list, CONNECT BY clause, "
+							"START WITH clause, or ORDER BY clause.")));
+
+	if (pstate->p_orajoin_state != NULL && node != NULL && IsA(node, Var))
+	{
+		OraJoinState *ojs = (OraJoinState *) pstate->p_orajoin_state;
+
+		/*
+		 * If a marked (+) column was already recorded for this operand,
+		 * an unmarked column in the same expression must not overwrite it.
+		 * Conversely, a marked (+) column always takes precedence over an
+		 * earlier unmarked column.
+		 */
+		if (cref->ora_join_op_exists)
+		{
+			if (ojs->cref != NULL && ojs->cref->ora_join_op_exists &&
+				ojs->var != NULL && ojs->var->varno != ((Var *) node)->varno)
+			{
+				ereport(ERROR,
+						(errcode(ERRCODE_SYNTAX_ERROR),
+						 errmsg("a predicate may reference only one outer-joined table")));
+			}
+			ojs->var = (Var *) node;
+			ojs->cref = cref;
+		}
+		else if (ojs->cref == NULL || !ojs->cref->ora_join_op_exists)
+		{
+			ojs->var = (Var *) node;
+			ojs->cref = cref;
+		}
+	}
+}
 
 static inline void
 set_merge_on_attrno(ParseState *pstate, char *colname)
@@ -618,6 +704,7 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 		case EXPR_KIND_COPY_WHERE:
 		case EXPR_KIND_GENERATED_COLUMN:
 		case EXPR_KIND_CYCLE_MARK:
+		case EXPR_KIND_PROPGRAPH_PROPERTY:
 			/* okay */
 			break;
 
@@ -626,6 +713,9 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 			break;
 		case EXPR_KIND_PARTITION_BOUND:
 			err = _("cannot use column reference in partition bound expression");
+			break;
+		case EXPR_KIND_FOR_PORTION:
+			err = _("cannot use column reference in FOR PORTION OF expression");
 			break;
 
 			/*
@@ -652,6 +742,16 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 		if (node != NULL)
 			return node;
 	}
+
+	/*
+	 * Element pattern variables in a GRAPH_TABLE clause form the innermost
+	 * namespace since we do not allow subqueries in GRAPH_TABLE patterns. Try
+	 * to resolve the column reference as a graph table property reference
+	 * before trying to resolve it as a regular column reference.
+	 */
+	node = transformGraphTablePropertyRef(pstate, cref);
+	if (node != NULL)
+		return node;
 
 	/*----------
 	 * The allowed syntaxes are:
@@ -724,6 +824,9 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 						node = transformWholeRowRef(pstate, nsitem, levels_up,
 													cref->location);
 				}
+
+				record_orajoin_operand(pstate, node, cref);
+
 				break;
 			}
 		case 2:
@@ -790,6 +893,9 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 											 false,
 											 cref->location);
 				}
+
+				record_orajoin_operand(pstate, node, cref);
+
 				break;
 			}
 		case 3:
@@ -858,6 +964,9 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 											 false,
 											 cref->location);
 				}
+
+				record_orajoin_operand(pstate, node, cref);
+
 				break;
 			}
 		case 4:
@@ -938,6 +1047,9 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 											 false,
 											 cref->location);
 				}
+
+				record_orajoin_operand(pstate, node, cref);
+
 				break;
 			}
 		default:
@@ -1018,6 +1130,26 @@ transformColumnRef(ParseState *pstate, ColumnRef *cref)
 	return transformColumnRefInternal(pstate, cref, false);
 }
 
+/*
+ * Resolve the object expression preceding a member-method name.  Unlike an
+ * ordinary ColumnRef, a miss is not immediately an error because the same
+ * dotted name may still be diagnosed as a function or package reference by
+ * ParseFuncOrColumn.
+ */
+Node *
+transformColumnRefForObjectMethod(ParseState *pstate, ColumnRef *cref)
+{
+	Node	   *result;
+	ParseExprKind saved_kind = pstate->p_expr_kind;
+
+	/* Package bodies can analyze CALL expressions without an outer kind. */
+	if (pstate->p_expr_kind == EXPR_KIND_NONE)
+		pstate->p_expr_kind = EXPR_KIND_OTHER;
+	result = transformColumnRefInternal(pstate, cref, true);
+	pstate->p_expr_kind = saved_kind;
+	return result;
+}
+
 static Node *
 transformParamRef(ParseState *pstate, ParamRef *pref)
 {
@@ -1079,6 +1211,111 @@ exprIsNullConstant(Node *arg)
 			return true;
 	}
 	return false;
+}
+
+/*
+ * Oracle LIKE treats CHAR padding as part of the value and pattern.  The
+ * normal CHAR-to-text cast trims it, so use the binary cast to PG bpchar.
+ * That cast also survives deparsing, unlike a direct relabel to text.
+ * An explicit text cast already present in arg keeps its normal semantics.
+ */
+static Node *
+relabelOracleLikeChar(Node *arg)
+{
+	Oid			typeid = getBaseType(exprType(arg));
+
+	if (typeid == ORACHARBYTEOID || typeid == ORACHARCHAROID)
+		return (Node *) makeRelabelType((Expr *) arg, BPCHAROID, -1,
+									   exprCollation(arg), COERCE_IMPLICIT_CAST);
+
+	return arg;
+}
+
+/*
+ * Oracle source views accept either spelling of a package name, while keeping
+ * the catalog spelling in NAME. Apply this matching only to a direct NAME
+ * equality against a literal or parameter. Other identifiers, comparisons,
+ * and data types retain their normal semantics.
+ */
+static Node *
+transformOracleSourceNameMatch(ParseState *pstate, OpExpr *exact,
+							   Node *left, Node *right)
+{
+	bool		nameOnLeft = IsA(left, Var);
+	Node	   *name = nameOnLeft ? left : right;
+	Node	   *requested = nameOnLeft ? right : left;
+	Var		   *nameVar;
+	RangeTblEntry *rte;
+	const char *viewName;
+	AttrNumber	typeAttno;
+	Oid			typeOid;
+	int32		typeTypmod;
+	Oid			typeCollation;
+	Var		   *typeVar;
+	Oid			funcid;
+	Oid			argTypes[] = {TEXTOID, TEXTOID, TEXTOID};
+	Oid			leftType;
+	Oid			rightType;
+	List	   *args;
+
+	if (!IsA(name, Var) || !(IsA(requested, Const) || IsA(requested, Param)))
+		return (Node *) exact;
+
+	nameVar = castNode(Var, name);
+	if (nameVar->vartype != ORAVARCHARBYTEOID && nameVar->vartype != ORAVARCHARCHAROID)
+		return (Node *) exact;
+
+	rte = GetRTEByRangeTablePosn(pstate, nameVar->varno, nameVar->varlevelsup);
+	if (rte->rtekind != RTE_RELATION || rte->relkind != RELKIND_VIEW)
+		return (Node *) exact;
+
+	viewName = get_rel_name(rte->relid);
+	if (viewName == NULL ||
+		(strcmp(viewName, "all_source") != 0 &&
+		 strcmp(viewName, "dba_source") != 0 &&
+		 strcmp(viewName, "user_source") != 0))
+		return (Node *) exact;
+	if (get_rel_namespace(rte->relid) != get_namespace_oid("sys", true) ||
+		nameVar->varattno != get_attnum(rte->relid, "name"))
+		return (Node *) exact;
+
+	requested = nameOnLeft ? lsecond(exact->args) : linitial(exact->args);
+	if (!IsBinaryCoercible(exprType(requested), TEXTOID))
+		return (Node *) exact;
+
+	leftType = exprType(linitial(exact->args));
+	rightType = exprType(lsecond(exact->args));
+	/* An explicitly selected or user-defined equality keeps its own semantics. */
+	if (exact->opno != OpernameGetOprid(list_make2(makeString("sys"), makeString("=")),
+									   leftType, rightType) &&
+		exact->opno != OpernameGetOprid(list_make2(makeString("pg_catalog"), makeString("=")),
+									   TEXTOID, TEXTOID))
+		return (Node *) exact;
+
+	funcid = LookupFuncName(list_make2(makeString("sys"),
+									  makeString("_ora_source_package_name_matches")),
+							lengthof(argTypes), argTypes, true);
+	if (!OidIsValid(funcid))
+		return (Node *) exact;
+
+	typeAttno = get_attnum(rte->relid, "type");
+	if (typeAttno == InvalidAttrNumber)
+		return (Node *) exact;
+	get_atttypetypmodcoll(rte->relid, typeAttno, &typeOid, &typeTypmod, &typeCollation);
+	if (!IsBinaryCoercible(typeOid, TEXTOID))
+		return (Node *) exact;
+
+	typeVar = makeVar(nameVar->varno, typeAttno, typeOid, typeTypmod,
+					  typeCollation, nameVar->varlevelsup);
+	typeVar->varnullingrels = bms_copy(nameVar->varnullingrels);
+	args = list_make3(makeRelabelType((Expr *) copyObject(nameVar),
+									TEXTOID, -1, nameVar->varcollid, COERCE_IMPLICIT_CAST),
+					  makeRelabelType((Expr *) copyObject(requested),
+									TEXTOID, -1, exprCollation(requested), COERCE_IMPLICIT_CAST),
+					  makeRelabelType((Expr *) typeVar,
+									TEXTOID, -1, typeCollation, COERCE_IMPLICIT_CAST));
+	return (Node *) makeFuncExpr(funcid, BOOLOID, args, InvalidOid, InvalidOid,
+								 COERCE_EXPLICIT_CALL);
 }
 
 static Node *
@@ -1164,12 +1401,22 @@ transformAExprOp(ParseState *pstate, A_Expr *a)
 		else
 			rexpr = transformExprRecurse(pstate, rexpr);
 
+		if (compatible_db == ORA_PARSER && a->kind == AEXPR_LIKE)
+		{
+			lexpr = relabelOracleLikeChar(lexpr);
+			rexpr = relabelOracleLikeChar(rexpr);
+		}
+
 		result = (Node *) make_op(pstate,
 								  a->name,
 								  lexpr,
 								  rexpr,
 								  last_srf,
 								  a->location);
+		if (compatible_db == ORA_PARSER && a->kind == AEXPR_OP &&
+			list_length(a->name) == 1 && strcmp(strVal(linitial(a->name)), "=") == 0)
+			result = transformOracleSourceNameMatch(pstate, castNode(OpExpr, result),
+												  lexpr, rexpr);
 	}
 
 	return result;
@@ -1627,13 +1874,122 @@ transformFuncCall(ParseState *pstate, FuncCall *fn)
 	Node	   *last_srf = pstate->p_last_srf;
 	List	   *targs;
 	ListCell   *args;
+	bool		oracle_like_escape;
+
+	/* Preserve padding before LIKE's pattern/escape conversion, too. */
+	oracle_like_escape = compatible_db == ORA_PARSER &&
+		list_length(fn->funcname) == 2 &&
+		strcmp(strVal(linitial(fn->funcname)), "sys") == 0 &&
+		strcmp(strVal(lsecond(fn->funcname)), "like_escape") == 0;
+
+	if (compatible_db == ORA_PARSER &&
+		list_length(fn->funcname) == 1 &&
+		strcmp(strVal(linitial(fn->funcname)), "ref") == 0)
+	{
+		ColumnRef  *arg;
+		Node	   *rawArg;
+		ParseNamespaceItem *nsitem;
+		HeapTuple	reltup;
+		Form_pg_class relform;
+		ColumnRef  *rowid;
+		Node	   *rowidExpr;
+		Node	   *baseRef;
+		Node	   *typedRef;
+		Oid			objectType;
+		Oid			refDomain;
+		int			levels_up;
+		char	   *alias;
+
+		rawArg = list_length(fn->args) == 1 ? linitial(fn->args) : NULL;
+		if (rawArg && IsA(rawArg, ColumnRefOrFuncCall))
+			rawArg = (Node *) ((ColumnRefOrFuncCall *) rawArg)->cref;
+		if (rawArg == NULL || !IsA(rawArg, ColumnRef) ||
+			list_length(((ColumnRef *) rawArg)->fields) != 1)
+			ereport(ERROR,
+					(errcode(ERRCODE_SYNTAX_ERROR),
+					 errmsg("REF requires an object-table alias"),
+					 parser_errposition(pstate, fn->location)));
+		arg = castNode(ColumnRef, rawArg);
+		alias = strVal(linitial(arg->fields));
+		nsitem = refnameNamespaceItem(pstate, NULL, alias,
+									fn->location, &levels_up);
+		if (nsitem == NULL || nsitem->p_rte->rtekind != RTE_RELATION)
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("REF requires an object table"),
+					 parser_errposition(pstate, fn->location)));
+		reltup = SearchSysCache1(RELOID, ObjectIdGetDatum(nsitem->p_rte->relid));
+		if (!HeapTupleIsValid(reltup))
+			elog(ERROR, "cache lookup failed for relation %u", nsitem->p_rte->relid);
+		relform = (Form_pg_class) GETSTRUCT(reltup);
+		if (relform->relkind == RELKIND_PARTITIONED_TABLE)
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("partitioned object tables are not supported"),
+					 parser_errposition(pstate, fn->location)));
+		objectType = relform->reloftype;
+		if (!OidIsValid(objectType) || !get_typisobject(objectType) ||
+			!relform->relhasrowid)
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("REF requires an object table with ROWID"),
+					 parser_errposition(pstate, fn->location)));
+		ReleaseSysCache(reltup);
+		refDomain = get_object_ref_domain_oid(objectType, false);
+
+		rowid = makeNode(ColumnRef);
+		rowid->fields = list_make2(makeString(alias), makeString("rowid"));
+		rowid->location = fn->location;
+		rowidExpr = transformExprRecurse(pstate, (Node *) rowid);
+		baseRef = ParseFuncOrColumn(pstate,
+									list_make2(makeString("sys"),
+												makeString("make_object_ref")),
+									list_make1(rowidExpr), last_srf,
+									fn, false, fn->location);
+		typedRef = coerce_to_target_type(pstate, baseRef,
+										exprType(baseRef), refDomain, -1,
+										COERCION_EXPLICIT, COERCE_EXPLICIT_CAST,
+										fn->location);
+		if (typedRef == NULL)
+			elog(ERROR, "could not coerce object reference to its REF type");
+		return typedRef;
+	}
 
 	/* Transform the list of arguments ... */
 	targs = NIL;
 	foreach(args, fn->args)
 	{
-		targs = lappend(targs, transformExprRecurse(pstate,
-													(Node *) lfirst(args)));
+		Node	   *arg = transformExprRecurse(pstate, (Node *) lfirst(args));
+
+		if (oracle_like_escape)
+			arg = relabelOracleLikeChar(arg);
+		targs = lappend(targs, arg);
+	}
+
+	if (compatible_db == ORA_PARSER &&
+		list_length(fn->funcname) == 1 &&
+		strcmp(strVal(linitial(fn->funcname)), "deref") == 0)
+	{
+		Oid			objectType;
+		Node	   *ref;
+
+		if (list_length(targs) != 1)
+			ereport(ERROR,
+					(errcode(ERRCODE_SYNTAX_ERROR),
+					 errmsg("DEREF requires one REF argument")));
+		ref = linitial(targs);
+		objectType = get_typrefbase(exprType(ref));
+		if (!OidIsValid(objectType))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATATYPE_MISMATCH),
+					 errmsg("DEREF requires a typed REF value"),
+					 parser_errposition(pstate, fn->location)));
+		return ParseFuncOrColumn(pstate,
+									list_make2(makeString("sys"),
+												makeString("ora_deref_internal")),
+									list_make2(ref, makeNullConst(objectType, -1,
+															 InvalidOid)),
+									last_srf, fn, false, fn->location);
 	}
 
 	/*
@@ -2458,6 +2814,12 @@ transformSubLink(ParseState *pstate, SubLink *sublink)
 		case EXPR_KIND_GENERATED_COLUMN:
 			err = _("cannot use subquery in column generation expression");
 			break;
+		case EXPR_KIND_PROPGRAPH_PROPERTY:
+			err = _("cannot use subquery in property definition expression");
+			break;
+		case EXPR_KIND_FOR_PORTION:
+			err = _("cannot use subquery in FOR PORTION OF expression");
+			break;
 
 			/*
 			 * There is intentionally no default: case here, so that the
@@ -2862,16 +3224,124 @@ transformCoalesceExpr(ParseState *pstate, CoalesceExpr *c)
 	return (Node *) newc;
 }
 
+/* Normalize the native numeric types accepted by the Oracle parser. */
+static Oid
+oracleMinMaxNumericType(Oid type)
+{
+	switch (getBaseType(type))
+	{
+		case INT2OID:
+		case INT4OID:
+		case INT8OID:
+		case NUMERICOID:
+		case NUMBEROID:
+			return NUMBEROID;
+		case FLOAT4OID:
+		case BINARY_FLOATOID:
+			return BINARY_FLOATOID;
+		case FLOAT8OID:
+		case BINARY_DOUBLEOID:
+			return BINARY_DOUBLEOID;
+		default:
+			return InvalidOid;
+	}
+}
+
+static Oid
+selectOracleMinMaxType(ParseState *pstate, List *args, const char *funcname)
+{
+	Oid			first = getBaseType(exprType(linitial(args)));
+	Oid			result = oracleMinMaxNumericType(first);
+	ListCell   *lc;
+
+	if (OidIsValid(result))
+	{
+		/* Only numeric arguments affect NUMBER < BINARY_FLOAT < BINARY_DOUBLE. */
+		foreach(lc, args)
+		{
+			Oid type = oracleMinMaxNumericType(exprType(lfirst(lc)));
+
+			if (type == BINARY_DOUBLEOID ||
+				(type == BINARY_FLOATOID && result == NUMBEROID))
+				result = type;
+		}
+		return result;
+	}
+
+	/* Character comparisons are nonpadded and return VARCHAR2. */
+	switch (first)
+	{
+		case ORACHARBYTEOID:
+		case ORAVARCHARBYTEOID:
+			return ORAVARCHARBYTEOID;
+		case ORACHARCHAROID:
+		case ORAVARCHARCHAROID:
+			return ORAVARCHARCHAROID;
+		case UNKNOWNOID:
+		case TEXTOID:
+		case VARCHAROID:
+		case BPCHAROID:
+			return nls_length_semantics == NLS_LENGTH_CHAR ?
+				ORAVARCHARCHAROID : ORAVARCHARBYTEOID;
+		case ORADATEOID:
+		case ORATIMESTAMPOID:
+		case ORATIMESTAMPTZOID:
+		case ORATIMESTAMPLTZOID:
+		case YMINTERVALOID:
+		case DSINTERVALOID:
+			return first;
+		default:
+			/* Retain support for PostgreSQL-only types in Oracle sessions. */
+			return select_common_type(pstate, args, funcname, NULL);
+	}
+}
+
+static Node *
+coerceOracleMinMaxArg(ParseState *pstate, Node *arg,
+					 Oid target, const char *funcname)
+{
+	Oid			source = getBaseType(exprType(arg));
+
+	if ((target == ORAVARCHARBYTEOID || target == ORAVARCHARCHAROID) &&
+		(source == ORACHARBYTEOID || source == ORACHARCHAROID ||
+		 source == BPCHAROID))
+	{
+		/* A normal CHAR-to-VARCHAR2 cast would discard significant padding. */
+		return (Node *) makeRelabelType((Expr *) arg, target, -1,
+									   exprCollation(arg), COERCE_IMPLICIT_CAST);
+	}
+
+	if (OidIsValid(oracleMinMaxNumericType(target)) &&
+		(source == UNKNOWNOID || TypeCategory(source) == TYPCATEGORY_STRING))
+	{
+		/*
+		 * Resolve strings as VARCHAR2 before using its numeric I/O cast.  Do
+		 * not parse an unknown numeric string eagerly: an earlier NULL may
+		 * make that conversion unreachable.
+		 */
+		Oid varchar_type = nls_length_semantics == NLS_LENGTH_CHAR ?
+			ORAVARCHARCHAROID : ORAVARCHARBYTEOID;
+
+		arg = coerce_to_common_type(pstate, arg, varchar_type, funcname);
+	}
+
+	return coerce_to_common_type(pstate, arg, target, funcname);
+}
+
 static Node *
 transformMinMaxExpr(ParseState *pstate, MinMaxExpr *m)
 {
 	MinMaxExpr *newm = makeNode(MinMaxExpr);
 	List	   *newargs = NIL;
 	List	   *newcoercedargs = NIL;
-	const char *funcname = (m->op == IS_GREATEST) ? "GREATEST" : "LEAST";
+	bool		is_greatest = m->op == IS_GREATEST ||
+		m->op == IS_ORACLE_GREATEST;
+	bool		is_oracle = compatible_db == ORA_PARSER;
+	const char *funcname = is_greatest ? "GREATEST" : "LEAST";
 	ListCell   *args;
 
-	newm->op = m->op;
+	newm->op = is_oracle ?
+		(is_greatest ? IS_ORACLE_GREATEST : IS_ORACLE_LEAST) : m->op;
 	foreach(args, m->args)
 	{
 		Node	   *e = (Node *) lfirst(args);
@@ -2881,7 +3351,9 @@ transformMinMaxExpr(ParseState *pstate, MinMaxExpr *m)
 		newargs = lappend(newargs, newe);
 	}
 
-	newm->minmaxtype = select_common_type(pstate, newargs, funcname, NULL);
+	newm->minmaxtype = is_oracle ?
+		selectOracleMinMaxType(pstate, newargs, funcname) :
+		select_common_type(pstate, newargs, funcname, NULL);
 	/* minmaxcollid and inputcollid will be set by parse_collate.c */
 
 	/* Convert arguments if necessary */
@@ -2890,9 +3362,10 @@ transformMinMaxExpr(ParseState *pstate, MinMaxExpr *m)
 		Node	   *e = (Node *) lfirst(args);
 		Node	   *newe;
 
-		newe = coerce_to_common_type(pstate, e,
-									 newm->minmaxtype,
-									 funcname);
+		if (is_oracle)
+			newe = coerceOracleMinMaxArg(pstate, e, newm->minmaxtype, funcname);
+		else
+			newe = coerce_to_common_type(pstate, e, newm->minmaxtype, funcname);
 		newcoercedargs = lappend(newcoercedargs, newe);
 	}
 
@@ -3826,6 +4299,10 @@ ParseExprKindName(ParseExprKind exprKind)
 			return "GENERATED AS";
 		case EXPR_KIND_CYCLE_MARK:
 			return "CYCLE";
+		case EXPR_KIND_PROPGRAPH_PROPERTY:
+			return "property definition expression";
+		case EXPR_KIND_FOR_PORTION:
+			return "FOR PORTION OF";
 
 			/*
 			 * There is intentionally no default: case here, so that the
@@ -4363,24 +4840,54 @@ transformJsonObjectConstructor(ParseState *pstate, JsonObjectConstructor *ctor)
 }
 
 /*
- * Transform JSON_ARRAY(query [FORMAT] [RETURNING] [ON NULL]) into
- *  (SELECT  JSON_ARRAYAGG(a  [FORMAT] [RETURNING] [ON NULL]) FROM (query) q(a))
+ * Transform JSON_ARRAY(subquery) constructor.
+ *
+ * JSON_ARRAY(subquery) is transformed into a JsonConstructorExpr node of type
+ * JSCTOR_JSON_ARRAY_QUERY.  The node carries:
+ *
+ *  - func: the executable form, which is a COALESCE expression wrapping a
+ *    JSON_ARRAYAGG subquery:
+ *
+ *        COALESCE((SELECT JSON_ARRAYAGG(a) FROM (subquery) q(a)), '[]')
+ *
+ *    The COALESCE ensures that an empty result set produces '[]' rather than
+ *    NULL, per the SQL/JSON standard.
+ *
+ *  - orig_query: the transformed Query of the user's original subquery, so
+ *    that ruleutils.c can deparse the original JSON_ARRAY(SELECT ...) syntax
+ *    for view definitions.
  */
 static Node *
 transformJsonArrayQueryConstructor(ParseState *pstate,
 								   JsonArrayQueryConstructor *ctor)
 {
-	SubLink    *sublink = makeNode(SubLink);
-	SelectStmt *select = makeNode(SelectStmt);
-	RangeSubselect *range = makeNode(RangeSubselect);
-	Alias	   *alias = makeNode(Alias);
-	ResTarget  *target = makeNode(ResTarget);
-	JsonArrayAgg *agg = makeNode(JsonArrayAgg);
-	ColumnRef  *colref = makeNode(ColumnRef);
 	Query	   *query;
 	ParseState *qpstate;
+	SubLink    *sublink;
+	SelectStmt *select;
+	RangeSubselect *range;
+	Alias	   *alias;
+	ResTarget  *target;
+	JsonArrayAgg *agg;
+	ColumnRef  *colref;
+	Node	   *exec_expr;
+	CoalesceExpr *coalesce;
+	Const	   *empty_const;
+	Oid			result_type;
+	int32		result_typmod;
+	Oid			typinput;
+	Oid			typioparam;
+	int16		typlen;
+	bool		typbyval;
+	JsonReturning *returning;
+	List	   *args;
+	Node	   *result;
 
-	/* Transform query only for counting target list entries. */
+	/*
+	 * Transform a copy of the subquery to validate the single-column
+	 * constraint and to obtain the transformed Query for deparsing.  This
+	 * uses a private ParseState so it doesn't affect the main parse context.
+	 */
 	qpstate = make_parsestate(pstate);
 
 	query = transformStmt(qpstate, copyObject(ctor->query));
@@ -4393,14 +4900,20 @@ transformJsonArrayQueryConstructor(ParseState *pstate,
 
 	free_parsestate(qpstate);
 
+	/*
+	 * Build the executable form by constructing query:
+	 *
+	 * (SELECT JSON_ARRAYAGG(a [FORMAT] [RETURNING]) FROM (subquery) q(a))
+	 *
+	 * ... using raw parse tree nodes, then transforming via
+	 * transformExprRecurse.
+	 */
+	colref = makeNode(ColumnRef);
 	colref->fields = list_make2(makeString(pstrdup("q")),
 								makeString(pstrdup("a")));
 	colref->location = ctor->location;
 
-	/*
-	 * No formatting necessary, so set formatted_expr to be the same as
-	 * raw_expr.
-	 */
+	agg = makeNode(JsonArrayAgg);
 	agg->arg = makeJsonValueExpr((Expr *) colref, (Expr *) colref,
 								 ctor->format);
 	agg->absent_on_null = ctor->absent_on_null;
@@ -4409,21 +4922,26 @@ transformJsonArrayQueryConstructor(ParseState *pstate,
 	agg->constructor->output = ctor->output;
 	agg->constructor->location = ctor->location;
 
+	target = makeNode(ResTarget);
 	target->name = NULL;
 	target->indirection = NIL;
 	target->val = (Node *) agg;
 	target->location = ctor->location;
 
+	alias = makeNode(Alias);
 	alias->aliasname = pstrdup("q");
 	alias->colnames = list_make1(makeString(pstrdup("a")));
 
+	range = makeNode(RangeSubselect);
 	range->lateral = false;
 	range->subquery = ctor->query;
 	range->alias = alias;
 
+	select = makeNode(SelectStmt);
 	select->targetList = list_make1(target);
 	select->fromClause = list_make1(range);
 
+	sublink = makeNode(SubLink);
 	sublink->subLinkType = EXPR_SUBLINK;
 	sublink->subLinkId = 0;
 	sublink->testexpr = NULL;
@@ -4431,7 +4949,51 @@ transformJsonArrayQueryConstructor(ParseState *pstate,
 	sublink->subselect = (Node *) select;
 	sublink->location = ctor->location;
 
-	return transformExprRecurse(pstate, (Node *) sublink);
+	exec_expr = transformExprRecurse(pstate, (Node *) sublink);
+
+	/*
+	 * Wrap in COALESCE so that an empty result set produces '[]' rather than
+	 * NULL.  The empty-array constant is created in the output type and
+	 * typmod, so that the COALESCE arguments have consistent types and any
+	 * length restriction from the RETURNING clause is enforced uniformly
+	 * across the empty and non-empty paths.
+	 */
+	result_type = exprType(exec_expr);
+	result_typmod = exprTypmod(exec_expr);
+	getTypeInputInfo(result_type, &typinput, &typioparam);
+	get_typlenbyval(result_type, &typlen, &typbyval);
+
+	empty_const = makeConst(result_type,
+							result_typmod,
+							exprCollation(exec_expr),
+							(int) typlen,
+							OidInputFunctionCall(typinput, "[]",
+												 typioparam, result_typmod),
+							false,
+							typbyval);
+
+	coalesce = makeNode(CoalesceExpr);
+	coalesce->coalescetype = result_type;
+	coalesce->coalescecollid = exprCollation(exec_expr);
+	coalesce->args = list_make2(exec_expr, empty_const);
+	coalesce->location = ctor->location;
+
+	/*
+	 * Build the JSCTOR_JSON_ARRAY_QUERY node.  The COALESCE goes in func as
+	 * the executable form; during planning, eval_const_expressions replaces
+	 * the entire node with func.  The transformed Query is stored in
+	 * orig_query so that ruleutils.c can deparse the original syntax.
+	 */
+	args = list_make1(linitial_node(TargetEntry, query->targetList)->expr);
+	returning = transformJsonConstructorOutput(pstate, ctor->output, args);
+
+	result = makeJsonConstructorExpr(pstate, JSCTOR_JSON_ARRAY_QUERY,
+									 NIL, (Expr *) coalesce, returning,
+									 false, ctor->absent_on_null,
+									 ctor->location);
+	((JsonConstructorExpr *) result)->orig_query = (Node *) query;
+
+	return result;
 }
 
 /*
@@ -4662,7 +5224,7 @@ transformJsonParseArg(ParseState *pstate, Node *jsexpr, JsonFormat *format,
 	Node	   *raw_expr = transformExprRecurse(pstate, jsexpr);
 	Node	   *expr = raw_expr;
 
-	*exprtype = exprType(expr);
+	*exprtype = getBaseType(exprType(expr));
 
 	/* prepare input document */
 	if (*exprtype == BYTEAOID)
@@ -4685,10 +5247,20 @@ transformJsonParseArg(ParseState *pstate, Node *jsexpr, JsonFormat *format,
 
 		if (*exprtype == UNKNOWNOID || typcategory == TYPCATEGORY_STRING)
 		{
+			int			location = exprLocation(expr);
+
 			expr = coerce_to_target_type(pstate, expr, *exprtype,
 										 TEXTOID, -1,
 										 COERCION_IMPLICIT,
 										 COERCE_IMPLICIT_CAST, -1);
+			if (expr == NULL)
+				ereport(ERROR,
+						errcode(ERRCODE_CANNOT_COERCE),
+						errmsg("cannot cast type %s to %s",
+							   format_type_be(*exprtype),
+							   format_type_be(TEXTOID)),
+						parser_errposition(pstate, location));
+
 			*exprtype = TEXTOID;
 		}
 
@@ -4715,13 +5287,14 @@ transformJsonIsPredicate(ParseState *pstate, JsonIsPredicate *pred)
 	/* make resulting expression */
 	if (exprtype != TEXTOID && exprtype != JSONOID && exprtype != JSONBOID)
 		ereport(ERROR,
-				(errcode(ERRCODE_DATATYPE_MISMATCH),
-				 errmsg("cannot use type %s in IS JSON predicate",
-						format_type_be(exprtype))));
+				errcode(ERRCODE_DATATYPE_MISMATCH),
+				errmsg("cannot use type %s in IS JSON predicate",
+					   format_type_be(exprType(expr))),
+				parser_errposition(pstate, exprLocation(expr)));
 
 	/* This intentionally(?) drops the format clause. */
 	return makeJsonIsPredicate(expr, NULL, pred->item_type,
-							   pred->unique_keys, pred->location);
+							   pred->unique_keys, exprtype, pred->location);
 }
 
 /*
@@ -5224,7 +5797,7 @@ transformJsonFuncExpr(ParseState *pstate, JsonFuncExpr *func)
 			if (jsexpr->returning->typid != TEXTOID)
 			{
 				if (get_typtype(jsexpr->returning->typid) == TYPTYPE_DOMAIN &&
-					DomainHasConstraints(jsexpr->returning->typid))
+					DomainHasConstraints(jsexpr->returning->typid, NULL))
 					jsexpr->use_json_coercion = true;
 				else
 					jsexpr->use_io_coercion = true;

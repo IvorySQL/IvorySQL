@@ -1006,17 +1006,12 @@ begin
 raise notice 'protest';
 end;
 / 
-CALL protest;  -- should failed 
-ERROR:  syntax error at or near ";"
-LINE 1: CALL protest;
-                    ^
+CALL protest;
+NOTICE:  protest
 CALL protest();
 NOTICE:  protest
-exec protest;      
-ERROR:  syntax error at end of input
-LINE 1: BEGIN protest;      ; END
-                          ^
-QUERY:  BEGIN protest;      ; END
+exec protest;
+NOTICE:  protest
 exec protest();
 NOTICE:  protest
 drop  procedure protest ;
@@ -1038,16 +1033,9 @@ BEGIN
     NULL;
 END;
 /
-CALL test_proc1;  -- should failed 
-ERROR:  syntax error at or near ";"
-LINE 1: CALL test_proc1;
-                       ^
+CALL test_proc1;
 CALL test_proc1();
-EXEC test_proc1;   
-ERROR:  syntax error at end of input
-LINE 1: BEGIN test_proc1;   ; END
-                             ^
-QUERY:  BEGIN test_proc1;   ; END
+EXEC test_proc1;
 EXEC test_proc1();
 DROP PROCEDURE test_proc1;
 CREATE TABLE test1 (a int);
@@ -1282,11 +1270,9 @@ begin
 raise notice 'this procedure without args';
 end;
 /
--- fail
+-- ok
 call p_noarg;
-ERROR:  syntax error at or near ";"
-LINE 1: call p_noarg;
-                    ^
+NOTICE:  this procedure without args
 --ok
 call p_noarg();
 NOTICE:  this procedure without args
@@ -1299,11 +1285,9 @@ return 999;
 end;
 /
 variable x number;
--- fail
+-- ok
 call f_noarg into :x;
-ERROR:  syntax error at or near "into"
-LINE 1: select * from get_parameter_description('call f_noarg into :...
-                     ^
+NOTICE:  this function without args
 --ok
 call f_noarg() into :x;
 NOTICE:  this function without args
@@ -1319,11 +1303,9 @@ begin
 raise notice '%', a;
 end;
 /
--- fail
+-- ok
 call p_defs;
-ERROR:  syntax error at or near ";"
-LINE 1: call p_defs;
-                   ^
+NOTICE:  i am a default string
 -- ok
 call p_defs();
 NOTICE:  i am a default string
@@ -1339,11 +1321,9 @@ return a;
 end;
 /
 variable x number
---fail
+-- ok
 call f_defs into :x;
-ERROR:  syntax error at or near "into"
-LINE 1: select * from get_parameter_description('call f_defs into :x...
-                    ^
+NOTICE:  1314
 --ok
 call f_defs() into :x;
 NOTICE:  1314
@@ -1863,3 +1843,95 @@ NOTICE:  Parameter value: world
 NOTICE:  Named param return: 23
 -- Cleanup (may fail if function wasn't created)
 DROP FUNCTION IF EXISTS test_rownum_param;
+-- Preserve comments between IS or AS and the first token in the routine body.
+\pset format unaligned
+CREATE PROCEDURE proc_leading_comment(result OUT NUMBER)
+IS
+  /* before the first declaration */
+  value_to_return NUMBER := 11;
+BEGIN
+  result := value_to_return;
+END;
+/
+CALL proc_leading_comment(NULL);
+result
+11
+(1 row)
+SELECT strpos(prosrc, '/* before the first declaration */') = 1 AS keeps_comment,
+       strpos(pg_get_functiondef(oid), '/* before the first declaration */') > 0 AS shows_comment
+FROM pg_proc WHERE oid = 'proc_leading_comment'::regproc;
+keeps_comment|shows_comment
+t|t
+(1 row)
+CREATE OR REPLACE PROCEDURE proc_leading_comment(result OUT NUMBER)
+AS /* before BEGIN */
+-- another leading comment
+BEGIN
+  result := 12;
+END;
+/
+CALL proc_leading_comment(NULL);
+result
+12
+(1 row)
+SELECT strpos(prosrc, '/* before BEGIN */') = 1 AS keeps_block_comment,
+       strpos(prosrc, '-- another leading comment') > 0 AS keeps_line_comment
+FROM pg_proc WHERE oid = 'proc_leading_comment'::regproc;
+keeps_block_comment|keeps_line_comment
+t|t
+(1 row)
+DROP PROCEDURE proc_leading_comment;
+\pset format aligned
+-- Replace an Oracle procedure with its first OUT parameter.
+\pset format unaligned
+CREATE ROLE regress_proc_out_exec;
+CREATE PROCEDURE p_nout(arg1 number) IS
+BEGIN
+  NULL;
+END;
+/
+REVOKE EXECUTE ON PROCEDURE p_nout(number) FROM PUBLIC;
+GRANT EXECUTE ON PROCEDURE p_nout(number) TO regress_proc_out_exec;
+SELECT 'p_nout'::regproc::oid AS p_nout_oid \gset
+CREATE PROCEDURE p_nout_caller(arg1 number) IS
+BEGIN
+  CALL p_nout(arg1);
+END;
+/
+CALL p_nout_caller(1);
+CREATE OR REPLACE PROCEDURE p_nout(arg1 number, arg2 OUT number) IS
+BEGIN
+  arg2 := arg1 + 10;
+END;
+/
+SELECT 'p_nout'::regproc::oid = :'p_nout_oid'::oid AS same_oid,
+       has_function_privilege('regress_proc_out_exec', :'p_nout_oid'::oid, 'EXECUTE') AS keeps_grant;
+same_oid|keeps_grant
+t|t
+(1 row)
+SET ROLE regress_proc_out_exec;
+CALL p_nout(1, NULL);
+arg2
+11
+(1 row)
+RESET ROLE;
+CALL p_nout_caller(1); -- error, the call is missing the new OUT argument
+ERROR:  procedure p_nout(number) does not exist
+LINE 1: CALL p_nout(arg1)
+             ^
+DETAIL:  No procedure of that name accepts the given number of arguments.
+QUERY:  CALL p_nout(arg1)
+CONTEXT:  PL/iSQL function p_nout_caller(number) line 2 at CALL
+CREATE OR REPLACE PROCEDURE p_nout_caller(arg1 number) IS
+  result number;
+BEGIN
+  CALL p_nout(arg1, result);
+  RAISE NOTICE 'result=%', result;
+END;
+/
+CALL p_nout_caller(1);
+NOTICE:  result=11
+DROP PROCEDURE p_nout_caller(number);
+DROP PROCEDURE p_nout(number, number);
+DROP ROLE regress_proc_out_exec;
+\pset format aligned

@@ -85,7 +85,7 @@ static void run_stmt(Ivyconn *tconn,IvyPreparedStatement *stmt, Ivyargmode *argm
 
 
 static void
-exit_nicely()
+exit_nicely(void)
 {
 	Ivyfinish(thread_data.tconn1);
 	Ivyfinish(thread_data.tconn3);
@@ -139,7 +139,7 @@ init_data(Ivyconn *conn)
 	{
 		fprintf(stderr, "plsql_function_out Ivyexec failed\n");
 		Ivyclear(res);
-		exit_nicely(conn);
+		exit_nicely();
 	}
 	Ivyclear(res);
 
@@ -188,7 +188,10 @@ main()
 	Ivyconn    *conn1;
 	Ivyconn    *conn3;
 
-	const char *conninfo="user=system dbname=postgres port=1521";
+	const char *pgport = getenv("PGPORT");
+	const char *conninfo = (pgport && pgport[0]) ?
+		"user=system dbname=postgres" :
+		"user=system dbname=postgres port=1521";
 
 	/* make a connection to the database */
 	conn1 = Ivyconnectdb(conninfo);

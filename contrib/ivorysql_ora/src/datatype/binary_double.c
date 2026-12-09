@@ -39,6 +39,7 @@
 #include "libpq/pqformat.h"
 #include "miscadmin.h"
 #include "utils/array.h"
+#include "utils/builtins.h"
 #include "utils/float.h"
 #include "utils/fmgrprotos.h"
 #include "utils/sortsupport.h"
@@ -47,9 +48,11 @@
 #include "utils/guc.h"
 #include "utils/ora_compatible.h"
 
+#include "../include/common_datatypes.h"
 
 PG_FUNCTION_INFO_V1(binary_double_in);
 PG_FUNCTION_INFO_V1(binary_double_out);
+PG_FUNCTION_INFO_V1(binary_double_to_char);
 PG_FUNCTION_INFO_V1(binary_double_send);
 PG_FUNCTION_INFO_V1(binary_double_recv);
 
@@ -285,23 +288,32 @@ binary_double_out(PG_FUNCTION_ARGS)
 static char *
 binary_double_out_internal(double num)
 {
-	char	   *ascii = (char *) palloc(32);
+	char	   *ascii;
 	int			ndig = DBL_DIG + extra_float_digits;
 
+	if (ORA_PARSER == compatible_db)
+		return ora_binary_float_to_cstring(num, ORACLE_BINARY_DOUBLE_DIGITS);
+
+	ascii = palloc(32);
 	if (extra_float_digits > 0)
 	{
-		if (ORA_PARSER == compatible_db)
-			binary_double_to_shortest_decimal_buf(num, ascii);
-		else
-			double_to_shortest_decimal_buf(num, ascii);
+		double_to_shortest_decimal_buf(num, ascii);
 		return ascii;
 	}
 
-	if (ORA_PARSER == compatible_db)
-		(void) ivy_strfromd(ascii, 32, ndig, num);
-	else
-		(void) pg_strfromd(ascii, 32, ndig, num);
+	(void) pg_strfromd(ascii, 32, ndig, num);
 	return ascii;
+}
+
+Datum
+binary_double_to_char(PG_FUNCTION_ARGS)
+{
+	char	   *ascii = ora_binary_float_to_cstring(PG_GETARG_FLOAT8(0),
+													 ORACLE_BINARY_DOUBLE_DIGITS);
+	text	   *result = cstring_to_text(ascii);
+
+	pfree(ascii);
+	PG_RETURN_TEXT_P(result);
 }
 
 /*
@@ -329,3 +341,125 @@ binary_double_send(PG_FUNCTION_ARGS)
 	PG_RETURN_BYTEA_P(pq_endtypsend(&buf));
 }
 
+
+/* ---------------------------------------------------------------------------
+ * Oracle BINARY_DOUBLE arithmetic
+ *
+ * See the corresponding comment in binary_float.c.  BINARY_DOUBLE is IEEE 754
+ * binary64 and honours IEEE exception semantics, where PostgreSQL's core
+ * float8 operators deliberately raise instead.
+ *
+ * Measured against Oracle Database 21c Express Edition:
+ *
+ *		1e308d * 10		-> inf		PostgreSQL: ERROR 22003 overflow
+ *		1e-320d / 1e10	-> 0		PostgreSQL: ERROR 22003 underflow
+ *		1d / 0d			-> inf		PostgreSQL: ERROR 22012 division by zero
+ *		-1d / 0d		-> -inf
+ *		0d / 0d			-> nan
+ *		(0d - 1e-320d) / 1e10	-> 0	a positive zero: Oracle keeps no -0
+ *		1e-200d * 1e-200d	-> 0
+ *
+ * The mixed-precision variants promote to binary64 before operating, matching
+ * Oracle's numeric conversion precedence: BINARY_DOUBLE outranks BINARY_FLOAT.
+ * ------------------------------------------------------------------------- */
+
+/*
+ * Zero-sign normalisation, as in binary_float.c: Oracle keeps a single zero,
+ * so an arithmetic result of -0 becomes +0.
+ */
+static inline float8
+ora_binary_double_result(float8 result)
+{
+	if (result == 0.0)
+		result = 0.0;
+	return result;
+}
+
+PG_FUNCTION_INFO_V1(ora_binary_double_pl);
+PG_FUNCTION_INFO_V1(ora_binary_double_mi);
+PG_FUNCTION_INFO_V1(ora_binary_double_mul);
+PG_FUNCTION_INFO_V1(ora_binary_double_div);
+PG_FUNCTION_INFO_V1(ora_binary_float_double_pl);
+PG_FUNCTION_INFO_V1(ora_binary_float_double_mi);
+PG_FUNCTION_INFO_V1(ora_binary_float_double_mul);
+PG_FUNCTION_INFO_V1(ora_binary_float_double_div);
+PG_FUNCTION_INFO_V1(ora_binary_double_float_pl);
+PG_FUNCTION_INFO_V1(ora_binary_double_float_mi);
+PG_FUNCTION_INFO_V1(ora_binary_double_float_mul);
+PG_FUNCTION_INFO_V1(ora_binary_double_float_div);
+
+Datum
+ora_binary_double_pl(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0) + PG_GETARG_FLOAT8(1)));
+}
+
+Datum
+ora_binary_double_mi(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0) - PG_GETARG_FLOAT8(1)));
+}
+
+Datum
+ora_binary_double_mul(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0) * PG_GETARG_FLOAT8(1)));
+}
+
+Datum
+ora_binary_double_div(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0) / PG_GETARG_FLOAT8(1)));
+}
+
+/* binary_float OP binary_double -> binary_double */
+
+Datum
+ora_binary_float_double_pl(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result((float8) PG_GETARG_FLOAT4(0) + PG_GETARG_FLOAT8(1)));
+}
+
+Datum
+ora_binary_float_double_mi(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result((float8) PG_GETARG_FLOAT4(0) - PG_GETARG_FLOAT8(1)));
+}
+
+Datum
+ora_binary_float_double_mul(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result((float8) PG_GETARG_FLOAT4(0) * PG_GETARG_FLOAT8(1)));
+}
+
+Datum
+ora_binary_float_double_div(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result((float8) PG_GETARG_FLOAT4(0) / PG_GETARG_FLOAT8(1)));
+}
+
+/* binary_double OP binary_float -> binary_double */
+
+Datum
+ora_binary_double_float_pl(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0) + (float8) PG_GETARG_FLOAT4(1)));
+}
+
+Datum
+ora_binary_double_float_mi(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0) - (float8) PG_GETARG_FLOAT4(1)));
+}
+
+Datum
+ora_binary_double_float_mul(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0) * (float8) PG_GETARG_FLOAT4(1)));
+}
+
+Datum
+ora_binary_double_float_div(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0) / (float8) PG_GETARG_FLOAT4(1)));
+}

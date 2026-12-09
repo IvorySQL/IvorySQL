@@ -24,6 +24,7 @@
 #include "access/htup_details.h"
 #include "access/transam.h"
 #include "access/tupconvert.h"
+#include "catalog/pg_package.h"
 #include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
 #include "commands/defrem.h"
@@ -53,6 +54,7 @@
 #include "utils/builtins.h"
 #include "utils/datum.h"
 #include "utils/fmgroids.h"
+#include "utils/hsearch.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/ora_compatible.h"
@@ -288,6 +290,7 @@ typedef struct count_param_references_context
 static void coerce_function_result_tuple(PLiSQL_execstate * estate,
 										 TupleDesc tupdesc);
 static void plisql_exec_error_callback(void *arg);
+static void plisql_execsql_error_callback(void *arg);
 static void copy_plisql_datums(PLiSQL_execstate * estate,
 							   PLiSQL_function * func);
 static void plisql_fulfill_promise(PLiSQL_execstate * estate,
@@ -354,6 +357,7 @@ static int	exec_stmt_commit(PLiSQL_execstate * estate,
 							 PLiSQL_stmt_commit * stmt);
 static int	exec_stmt_rollback(PLiSQL_execstate * estate,
 							   PLiSQL_stmt_rollback * stmt);
+static void exec_transaction(bool is_commit, bool chain);
 
 static void plisql_estate_setup(PLiSQL_execstate * estate,
 								PLiSQL_function * func,
@@ -410,6 +414,8 @@ static int	exec_for_query(PLiSQL_execstate * estate, PLiSQL_stmt_forq * stmt,
 						   Portal portal, bool prefetch_ok);
 static ParamListInfo setup_param_list(PLiSQL_execstate * estate,
 									  PLiSQL_expr * expr);
+static Portal exec_open_cursor_query(PLiSQL_execstate *estate, PLiSQL_expr *query,
+									 const char *name, int options);
 static ParamExternData *plisql_param_fetch(ParamListInfo params,
 										   int paramid, bool speculative,
 										   ParamExternData *prm);
@@ -1415,6 +1421,61 @@ plisql_exec_event_trigger(PLiSQL_function * func, EventTriggerData *trigdata)
 }
 
 /*
+ * If func belongs to a package, return its package-qualified name for use in
+ * error context messages.  Package members are rendered as
+ * "schema"."package".funcname, while the package initialization block is
+ * rendered as just "schema"."package".  Otherwise return NULL.
+ *
+ * A package member's fn_signature is only ever the bare routine name (see
+ * quote_qualified_identifier(NULL, funcname) in
+ * plisql_build_subproc_function_internal()), because nothing else about the
+ * package is known at parse time of that string. But the compiler already
+ * resolved and attached the owning package's PackageCacheItem to the
+ * function (func->item, set in pl_subproc_function.c), so we can look the
+ * package up by oid here instead of ever needing to search package body
+ * source text for a matching declaration. Callers that walk
+ * PG_EXCEPTION_CONTEXT (e.g. contrib/pg_owa_util's who_called_me) benefit
+ * directly: the package identity is now in the text they already parse.
+ */
+static char *
+plisql_package_qualified_signature(PLiSQL_function *func)
+{
+	HeapTuple	pkgTup;
+	Form_pg_package pkgStruct;
+	char	   *nspname;
+	char	   *pkgqual;
+	char	   *result;
+
+	if (func->item == NULL)
+		return NULL;
+
+	pkgTup = SearchSysCache1(PKGOID, ObjectIdGetDatum(func->item->pkey));
+	if (!HeapTupleIsValid(pkgTup))
+		return NULL;			/* package concurrently dropped; fall back */
+
+	pkgStruct = (Form_pg_package) GETSTRUCT(pkgTup);
+	nspname = get_namespace_name(pkgStruct->pkgnamespace);
+	if (nspname == NULL)
+	{
+		ReleaseSysCache(pkgTup);
+		return NULL;			/* namespace concurrently dropped */
+	}
+
+	pkgqual = quote_qualified_identifier(nspname, NameStr(pkgStruct->pkgname));
+	ReleaseSysCache(pkgTup);
+	pfree(nspname);
+
+	/* The package initialization block is represented by package->source. */
+	if (func == &((PLiSQL_package *) func->item->source)->source)
+		result = pstrdup(pkgqual);
+	else
+		result = psprintf("%s.%s", pkgqual, func->fn_signature);
+	pfree(pkgqual);
+
+	return result;
+}
+
+/*
  * error context callback to let us supply a call-stack traceback
  */
 static void
@@ -1422,6 +1483,8 @@ plisql_exec_error_callback(void *arg)
 {
 	PLiSQL_execstate *estate = (PLiSQL_execstate *) arg;
 	int			err_lineno;
+	char	   *funcname;
+	char	   *qualified_funcname;
 
 	/*
 	 * If err_var is set, report the variable's declaration line number.
@@ -1435,6 +1498,14 @@ plisql_exec_error_callback(void *arg)
 		err_lineno = estate->err_stmt->lineno;
 	else
 		err_lineno = 0;
+
+	/*
+	 * qualified_funcname, when non-NULL, is a fresh palloc'd string we own
+	 * and must free below; the fn_signature fallback is borrowed from the
+	 * long-lived function cache and must never be freed.
+	 */
+	qualified_funcname = plisql_package_qualified_signature(estate->func);
+	funcname = qualified_funcname != NULL ? qualified_funcname : estate->func->fn_signature;
 
 	if (estate->err_text != NULL)
 	{
@@ -1456,7 +1527,7 @@ plisql_exec_error_callback(void *arg)
 			 * local variable initialization"
 			 */
 			errcontext("PL/iSQL function %s line %d %s",
-					   estate->func->fn_signature,
+					   funcname,
 					   err_lineno,
 					   _(estate->err_text));
 		}
@@ -1467,7 +1538,7 @@ plisql_exec_error_callback(void *arg)
 			 * arguments into local variables"
 			 */
 			errcontext("PL/iSQL function %s %s",
-					   estate->func->fn_signature,
+					   funcname,
 					   _(estate->err_text));
 		}
 	}
@@ -1475,13 +1546,47 @@ plisql_exec_error_callback(void *arg)
 	{
 		/* translator: last %s is a plisql statement type name */
 		errcontext("PL/iSQL function %s line %d at %s",
-				   estate->func->fn_signature,
+				   funcname,
 				   err_lineno,
 				   plisql_stmt_typename(estate->err_stmt));
 	}
 	else
 		errcontext("PL/iSQL function %s",
-				   estate->func->fn_signature);
+				   funcname);
+
+	if (qualified_funcname != NULL)
+		pfree(qualified_funcname);
+}
+
+/*
+ * error context callback used for "SELECT simple-expr INTO var"
+ *
+ * This should match the behavior of spi.c's _SPI_error_callback(),
+ * so that the construct still reports errors the same as it did
+ * before we optimized it with the simple-expression code path.
+ */
+static void
+plisql_execsql_error_callback(void *arg)
+{
+	PLiSQL_expr *expr = (PLiSQL_expr *) arg;
+	const char *query = expr->query;
+	int			syntaxerrposition;
+
+	/*
+	 * If there is a syntax error position, convert to internal syntax error;
+	 * otherwise treat the query as an item of context stack
+	 */
+	syntaxerrposition = geterrposition();
+	if (syntaxerrposition > 0)
+	{
+		errposition(0);
+		internalerrposition(syntaxerrposition);
+		internalerrquery(query);
+	}
+	else
+	{
+		errcontext("SQL statement \"%s\"", query);
+	}
 }
 
 
@@ -3138,8 +3243,6 @@ exec_stmt_forc(PLiSQL_execstate * estate, PLiSQL_stmt_forc * stmt)
 	PLiSQL_var *curvar;
 	MemoryContext stmt_mcontext = NULL;
 	char	   *curname = NULL;
-	PLiSQL_expr *query;
-	ParamListInfo paramLI;
 	Portal		portal;
 	int			rc;
 
@@ -3212,26 +3315,8 @@ exec_stmt_forc(PLiSQL_execstate * estate, PLiSQL_stmt_forc * stmt)
 					 errmsg("arguments required for cursor")));
 	}
 
-	query = curvar->cursor_explicit_expr;
-	Assert(query);
-
-	if (query->plan == NULL)
-		exec_prepare_plan(estate, query, curvar->cursor_options);
-
-	/*
-	 * Set up ParamListInfo for this query
-	 */
-	paramLI = setup_param_list(estate, query);
-
-	/*
-	 * Open the cursor (the paramlist will get copied into the portal)
-	 */
-	portal = SPI_cursor_open_with_paramlist(curname, query->plan,
-											paramLI,
-											estate->readonly_func);
-	if (portal == NULL)
-		elog(ERROR, "could not open cursor: %s",
-			 SPI_result_code_string(SPI_result));
+	portal = exec_open_cursor_query(estate, curvar->cursor_explicit_expr,
+									curname, curvar->cursor_options);
 
 	/*
 	 * If cursor variable was NULL, store the generated portal name in it
@@ -3706,7 +3791,7 @@ exec_stmt_return_next(PLiSQL_execstate * estate,
 					PLiSQL_var *var = (PLiSQL_var *) retvar;
 					Datum		retval = var->value;
 					bool		isNull = var->isnull;
-					Form_pg_attribute attr = TupleDescAttr(tupdesc, 0);
+					Form_pg_attribute attr;
 
 					if (natts != 1)
 						ereport(ERROR,
@@ -3719,6 +3804,7 @@ exec_stmt_return_next(PLiSQL_execstate * estate,
 														var->datatype->typlen);
 
 					/* coerce type if needed */
+					attr = TupleDescAttr(tupdesc, 0);
 					retval = exec_cast_value(estate,
 											 retval,
 											 &isNull,
@@ -3849,7 +3935,7 @@ exec_stmt_return_next(PLiSQL_execstate * estate,
 		}
 		else
 		{
-			Form_pg_attribute attr = TupleDescAttr(tupdesc, 0);
+			Form_pg_attribute attr;
 
 			/* Simple scalar result */
 			if (natts != 1)
@@ -3858,6 +3944,7 @@ exec_stmt_return_next(PLiSQL_execstate * estate,
 						 errmsg("wrong result type supplied in RETURN NEXT")));
 
 			/* coerce type if needed */
+			attr = TupleDescAttr(tupdesc, 0);
 			retval = exec_cast_value(estate,
 									 retval,
 									 &isNull,
@@ -4584,6 +4671,9 @@ exec_stmt_execsql(PLiSQL_execstate * estate,
 	int			rc;
 	PLiSQL_expr *expr = stmt->sqlstmt;
 	int			too_many_rows_level = 0;
+	bool		package_arg_row = stmt->into &&
+		stmt->target->dtype == PLISQL_DTYPE_ROW &&
+		OidIsValid(stmt->target->pkgoid);
 
 	if (plisql_extra_errors & PLISQL_XCHECK_TOOMANYROWS)
 		too_many_rows_level = ERROR;
@@ -4624,6 +4714,75 @@ exec_stmt_execsql(PLiSQL_execstate * estate,
 			}
 		}
 		stmt->mod_stmt_set = true;
+	}
+
+	/*
+	 * Some users write "SELECT expr INTO var" instead of "var := expr".  If
+	 * the expression is simple and the INTO target is a single variable, we
+	 * can bypass SPI and call ExecEvalExpr() directly.  (exec_eval_expr would
+	 * actually work for non-simple expressions too, but such an expression
+	 * might return more or less than one row, complicating matters greatly.
+	 * The potential performance win is small if it's non-simple, and any
+	 * errors we might issue would likely look different, so avoid using this
+	 * code path for non-simple cases.)  A package cursor's argument row
+	 * uses the package's datum indexes, so it also needs the general path.
+	 */
+	if (expr->expr_simple_expr && stmt->into && !package_arg_row)
+	{
+		PLiSQL_datum *target = estate->datums[stmt->target->dno];
+
+		if (target->dtype == PLISQL_DTYPE_ROW)
+		{
+			PLiSQL_row *row = (PLiSQL_row *) target;
+
+			if (row->nfields == 1)
+			{
+				ErrorContextCallback plerrcontext;
+				Datum		value;
+				bool		isnull;
+				Oid			valtype;
+				int32		valtypmod;
+
+				/*
+				 * Setup error traceback support for ereport().  This is so
+				 * that error reports for the expression will look similar
+				 * whether or not we take this code path.
+				 */
+				plerrcontext.callback = plisql_execsql_error_callback;
+				plerrcontext.arg = expr;
+				plerrcontext.previous = error_context_stack;
+				error_context_stack = &plerrcontext;
+
+				/* If first time through, create a plan for this expression */
+				if (expr->plan == NULL)
+					exec_prepare_plan(estate, expr, 0);
+
+				/* And evaluate the expression */
+				value = exec_eval_expr(estate, expr,
+									   &isnull, &valtype, &valtypmod);
+
+				/*
+				 * Pop the error context stack: the code below would not use
+				 * SPI's error handling during the assignment step.
+				 */
+				error_context_stack = plerrcontext.previous;
+
+				/* Assign the result to the INTO target */
+				exec_assign_value(estate, estate->datums[row->varnos[0]],
+								  value, isnull, valtype, valtypmod);
+				exec_eval_cleanup(estate);
+
+				/*
+				 * We must duplicate the other effects of the code below, as
+				 * well.  We know that exactly one row was returned, so it
+				 * doesn't matter whether the INTO was STRICT or not.
+				 */
+				exec_set_found(estate, true);
+				estate->eval_processed = 1;
+
+				return PLISQL_RC_OK;
+			}
+		}
 	}
 
 	/*
@@ -4734,8 +4893,11 @@ exec_stmt_execsql(PLiSQL_execstate * estate,
 					(errcode(ERRCODE_SYNTAX_ERROR),
 					 errmsg("INTO used with a command that cannot return data")));
 
-		/* Fetch target's datum entry */
-		target = (PLiSQL_variable *) plisql_get_datum(estate, estate->datums[stmt->target->dno]);
+		/* A package cursor's argument row has already been resolved by OPEN. */
+		if (package_arg_row)
+			target = stmt->target;
+		else
+			target = (PLiSQL_variable *) plisql_get_datum(estate, estate->datums[stmt->target->dno]);
 
 		/*
 		 * If SELECT ... INTO specified STRICT, and the query didn't find
@@ -5044,7 +5206,7 @@ exec_stmt_open(PLiSQL_execstate * estate, PLiSQL_stmt_open * stmt)
 	char	   *curname = NULL;
 	PLiSQL_expr *query;
 	Portal		portal;
-	ParamListInfo paramLI;
+	int			cursor_options;
 
 	/* ----------
 	 * Get the cursor variable and if it has an assigned name, check
@@ -5082,8 +5244,7 @@ exec_stmt_open(PLiSQL_execstate * estate, PLiSQL_stmt_open * stmt)
 		 * ----------
 		 */
 		query = stmt->query;
-		if (query->plan == NULL)
-			exec_prepare_plan(estate, query, stmt->cursor_options);
+		cursor_options = stmt->cursor_options;
 	}
 	else if (stmt->dynquery != NULL)
 	{
@@ -5164,24 +5325,10 @@ exec_stmt_open(PLiSQL_execstate * estate, PLiSQL_stmt_open * stmt)
 		}
 
 		query = curvar->cursor_explicit_expr;
-		if (query->plan == NULL)
-			exec_prepare_plan(estate, query, curvar->cursor_options);
+		cursor_options = curvar->cursor_options;
 	}
 
-	/*
-	 * Set up ParamListInfo for this query
-	 */
-	paramLI = setup_param_list(estate, query);
-
-	/*
-	 * Open the cursor (the paramlist will get copied into the portal)
-	 */
-	portal = SPI_cursor_open_with_paramlist(curname, query->plan,
-											paramLI,
-											estate->readonly_func);
-	if (portal == NULL)
-		elog(ERROR, "could not open cursor: %s",
-			 SPI_result_code_string(SPI_result));
+	portal = exec_open_cursor_query(estate, query, curname, cursor_options);
 
 	/*
 	 * If cursor variable was NULL, store the generated portal name in it,
@@ -5205,6 +5352,57 @@ exec_stmt_open(PLiSQL_execstate * estate, PLiSQL_stmt_open * stmt)
 		MemoryContextReset(stmt_mcontext);
 
 	return PLISQL_RC_OK;
+}
+
+
+/* Plan and bind a cursor query in the scope where it was declared. */
+static Portal
+exec_open_cursor_query(PLiSQL_execstate *estate, PLiSQL_expr *query,
+					   const char *name, int options)
+{
+	PLiSQL_function *func = query->func;
+	PLiSQL_execstate *saved_estate = func->cur_estate;
+	PLiSQL_execstate package_estate;
+	ParamListInfoData package_params;
+	bool		package_cursor = func != estate->func && func->item != NULL;
+	Portal		portal;
+
+	if (package_cursor)
+	{
+		package_estate = *estate;
+		package_estate.func = func;
+		package_estate.datums = func->datums;
+		package_estate.ndatums = func->ndatums;
+		package_params = *estate->paramLI;
+		package_params.paramFetchArg = &package_estate;
+		package_params.numParams = package_estate.ndatums;
+		package_estate.paramLI = &package_params;
+		estate = &package_estate;
+		func->cur_estate = estate;
+	}
+
+	PG_TRY();
+	{
+		ParamListInfo paramLI;
+
+		if (query->plan == NULL)
+			exec_prepare_plan(estate, query, options);
+		paramLI = setup_param_list(estate, query);
+		/* SPI copies the argument values into the new portal. */
+		portal = SPI_cursor_open_with_paramlist(name, query->plan, paramLI,
+											   estate->readonly_func);
+	}
+	PG_FINALLY();
+	{
+		if (package_cursor)
+			func->cur_estate = saved_estate;
+	}
+	PG_END_TRY();
+
+	if (portal == NULL)
+		elog(ERROR, "could not open cursor: %s",
+			 SPI_result_code_string(SPI_result));
+	return portal;
 }
 
 
@@ -5355,10 +5553,7 @@ exec_stmt_close(PLiSQL_execstate * estate, PLiSQL_stmt_close * stmt)
 static int
 exec_stmt_commit(PLiSQL_execstate * estate, PLiSQL_stmt_commit * stmt)
 {
-	if (stmt->chain)
-		SPI_commit_and_chain();
-	else
-		SPI_commit();
+	exec_transaction(true, stmt->chain);
 
 	/*
 	 * We need to build new simple-expression infrastructure, since the old
@@ -5379,10 +5574,7 @@ exec_stmt_commit(PLiSQL_execstate * estate, PLiSQL_stmt_commit * stmt)
 static int
 exec_stmt_rollback(PLiSQL_execstate * estate, PLiSQL_stmt_rollback * stmt)
 {
-	if (stmt->chain)
-		SPI_rollback_and_chain();
-	else
-		SPI_rollback();
+	exec_transaction(false, stmt->chain);
 
 	/*
 	 * We need to build new simple-expression infrastructure, since the old
@@ -5393,6 +5585,63 @@ exec_stmt_rollback(PLiSQL_execstate * estate, PLiSQL_stmt_rollback * stmt)
 	plisql_create_econtext(estate);
 
 	return PLISQL_RC_OK;
+}
+
+/*
+ * End the current transaction while preserving an Oracle security-definer
+ * procedure's effective user.  A transaction must start with an empty
+ * security context, so temporarily restore the outer user and then reinstate
+ * the procedure owner after SPI has started the next transaction.
+ *
+ * We decide whether to save/restore the user from the security context flag
+ * alone.  Checking compatible_db here would be unsafe: it is a GUC that can
+ * be changed inside the procedure (for example by EXECUTE 'SET
+ * ivorysql.compatible_mode = ...'), so a transaction control statement that
+ * runs after such a change would skip the restore and commit with a non-empty
+ * security context, crashing the backend.  SECURITY_LOCAL_USERID_CHANGE is
+ * stable for the whole call, exactly matching how definer procedures are
+ * entered (see SetUserIdAndSecContext in pl_package.c and friends).
+ */
+static void
+exec_transaction(bool is_commit, bool chain)
+{
+	Oid			save_userid;
+	int			save_sec_context;
+	bool		restore_user;
+
+	GetUserIdAndSecContext(&save_userid, &save_sec_context);
+	restore_user = (save_sec_context & SECURITY_LOCAL_USERID_CHANGE) != 0;
+
+	if (restore_user)
+		SetUserIdAndSecContext(GetOuterUserId(), 0);
+
+	PG_TRY();
+	{
+		if (is_commit)
+		{
+			if (chain)
+				SPI_commit_and_chain();
+			else
+				SPI_commit();
+		}
+		else
+		{
+			if (chain)
+				SPI_rollback_and_chain();
+			else
+				SPI_rollback();
+		}
+	}
+	PG_CATCH();
+	{
+		if (restore_user)
+			SetUserIdAndSecContext(save_userid, save_sec_context);
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
+
+	if (restore_user)
+		SetUserIdAndSecContext(save_userid, save_sec_context);
 }
 
 /* ----------
@@ -8146,7 +8395,11 @@ exec_move_row_from_fields(PLiSQL_execstate * estate,
 			Oid			valtype;
 			int32		valtypmod;
 
-			var = (PLiSQL_var *) (estate->datums[row->varnos[fnum]]);
+			if (OidIsValid(row->pkgoid))
+				var = (PLiSQL_var *) get_package_datum_bydno(estate, row->pkgoid,
+																   row->varnos[fnum]);
+			else
+				var = (PLiSQL_var *) estate->datums[row->varnos[fnum]];
 
 			while (anum < td_natts &&
 				   TupleDescAttr(tupdesc, anum)->attisdropped)
@@ -8589,12 +8842,34 @@ instantiate_empty_record_variable(PLiSQL_execstate * estate, PLiSQL_rec * rec)
 
 	Assert(rec->erh == NULL);	/* else caller error */
 
-	/* If declared type is RECORD, we can't instantiate */
+	/* If declared type is RECORD, check for a known structure via typmod */
 	if (rec->rectypeid == RECORDOID)
+	{
+		if (rec->datatype != NULL && rec->datatype->atttypmod >= 0)
+		{
+			/*
+			 * This record was declared as a package-defined record type whose
+			 * structure was registered via BlessTupleDesc.  Look up the
+			 * TupleDesc by typmod and use it to create the expanded record.
+			 */
+			TupleDesc	tupdesc;
+
+			tupdesc = lookup_rowtype_tupdesc_noerror(RECORDOID,
+													 rec->datatype->atttypmod,
+													 true);
+			if (tupdesc != NULL)
+			{
+				mc = plisql_get_relevantContext(rec->pkgoid, estate->datum_context);
+				rec->erh = make_expanded_record_from_tupdesc(tupdesc, mc);
+				ReleaseTupleDesc(tupdesc);
+				return;
+			}
+		}
 		ereport(ERROR,
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 				 errmsg("record \"%s\" is not assigned yet", rec->refname),
 				 errdetail("The tuple structure of a not-yet-assigned record is indeterminate.")));
+	}
 
 	/* Make sure rec->rectypeid is up-to-date before using it */
 	revalidate_rectypeid(rec);
@@ -10146,8 +10421,15 @@ plisql_get_current_exception_sqlerrcode(void)
 /*
  * plisql_get_call_stack
  *
- * Returns the current PL/iSQL call stack as a formatted string.
- * This walks the error_context_stack looking for PL/iSQL function contexts.
+ * Returns the current PL/iSQL call stack as a formatted string, one frame
+ * per line as "handle\tlineno\tsignature". Package members' signature is
+ * schema/package-qualified (see plisql_package_qualified_signature()), not
+ * just the bare routine name.
+ *
+ * This walks the error_context_stack looking for PL/iSQL function contexts,
+ * silently skipping any interleaved non-PL/iSQL (e.g. PL/pgSQL) frames --
+ * callers that need every frame in true call order regardless of language
+ * cannot use this function for that purpose.
  * Used by DBMS_UTILITY.FORMAT_CALL_STACK.
  *
  * Returns NULL if not inside any PL/iSQL function.
@@ -10170,12 +10452,28 @@ plisql_get_call_stack(void)
 		{
 			PLiSQL_execstate *estate = (PLiSQL_execstate *) context->arg;
 			int lineno = 0;
+			char *signature;
+			char *qualified_signature;
 
 			/* Get current line number */
-			if (estate->err_stmt != NULL)
-				lineno = estate->err_stmt->lineno;
-			else if (estate->err_var != NULL)
+			if (estate->err_var != NULL)
 				lineno = estate->err_var->lineno;
+			else if (estate->err_stmt != NULL)
+				lineno = estate->err_stmt->lineno;
+
+			/*
+			 * Package members' fn_signature is only ever the bare routine
+			 * name (see plisql_build_subproc_function_internal()); qualify
+			 * it with the owning package's schema/name, same as the
+			 * error-context callback above, so callers of this function
+			 * don't have to re-derive package identity themselves.
+			 *
+			 * qualified_signature, when non-NULL, is a fresh palloc'd
+			 * string we own and must free below; the fn_signature fallback
+			 * is borrowed from the long-lived function cache.
+			 */
+			qualified_signature = plisql_package_qualified_signature(estate->func);
+			signature = qualified_signature != NULL ? qualified_signature : estate->func->fn_signature;
 
 			/* Add to stack output */
 			if (found_any)
@@ -10184,8 +10482,11 @@ plisql_get_call_stack(void)
 			appendStringInfo(&buf, "%p\t%d\t%s",
 							 (void *) estate->func,
 							 lineno,
-							 estate->func->fn_signature);
+							 signature);
 			found_any = true;
+
+			if (qualified_signature != NULL)
+				pfree(qualified_signature);
 		}
 	}
 

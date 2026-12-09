@@ -885,15 +885,11 @@ SELECT regexp_like('Steven', '^Ste(v|ph)en$');
 SELECT regexp_like('a'||CHR(10)||'d', 'a.d', 'n');
  regexp_like 
 -------------
- f
-(1 row)
-
-SELECT regexp_like('a'||CHR(10)||'d', 'a.d', 's');
- regexp_like 
--------------
  t
 (1 row)
 
+SELECT regexp_like('a'||CHR(10)||'d', 'a.d', 's');
+ERROR:  illegal argument for function
 SELECT regexp_like('abc', ' a . c ', 'x');
  regexp_like 
 -------------
@@ -901,7 +897,7 @@ SELECT regexp_like('abc', ' a . c ', 'x');
 (1 row)
 
 SELECT regexp_like('abc', 'a.c', 'g');  -- error
-ERROR:  regexp_like() does not support the "global" option
+ERROR:  illegal argument for function
 -- regexp_instr tests
 SELECT regexp_instr('abcdefghi', 'd.f');
  regexp_instr 
@@ -990,25 +986,25 @@ SELECT regexp_instr('1234567890', '(123)(4(56)(78))', 1, 1, 1, 'i', 0);
 SELECT regexp_instr('1234567890', '(123)(4(56)(78))', 1, 1, 1, 'i', 1);
  regexp_instr 
 --------------
- 5
+ 4
 (1 row)
 
 SELECT regexp_instr('1234567890', '(123)(4(56)(78))', 1, 1, 1, 'i', 2);
  regexp_instr 
 --------------
- 10
+ 9
 (1 row)
 
 SELECT regexp_instr('1234567890', '(123)(4(56)(78))', 1, 1, 1, 'i', 3);
  regexp_instr 
 --------------
- 8
+ 7
 (1 row)
 
 SELECT regexp_instr('1234567890', '(123)(4(56)(78))', 1, 1, 1, 'i', 4);
  regexp_instr 
 --------------
- 10
+ 9
 (1 row)
 
 SELECT regexp_instr('1234567890', '(123)(4(56)(78))', 1, 1, 1, 'i', 5);
@@ -1769,54 +1765,22 @@ SELECT 'a_c'::bytea NOT LIKE 'a$__'::bytea ESCAPE '$'::bytea AS "false";
 (1 row)
 
 -- escape character same as pattern character
-SELECT 'maca' LIKE 'm%aca' ESCAPE '%' AS "true";
- true 
-------
- t
-(1 row)
-
-SELECT 'maca' NOT LIKE 'm%aca' ESCAPE '%' AS "false";
- false 
--------
- f
-(1 row)
-
-SELECT 'ma%a' LIKE 'm%a%%a' ESCAPE '%' AS "true";
- true 
-------
- t
-(1 row)
-
-SELECT 'ma%a' NOT LIKE 'm%a%%a' ESCAPE '%' AS "false";
- false 
--------
- f
-(1 row)
-
-SELECT 'bear' LIKE 'b_ear' ESCAPE '_' AS "true";
- true 
-------
- t
-(1 row)
-
-SELECT 'bear' NOT LIKE 'b_ear' ESCAPE '_' AS "false";
- false 
--------
- f
-(1 row)
-
-SELECT 'be_r' LIKE 'b_e__r' ESCAPE '_' AS "true";
- true 
-------
- t
-(1 row)
-
-SELECT 'be_r' NOT LIKE 'b_e__r' ESCAPE '_' AS "false";
- false 
--------
- f
-(1 row)
-
+SELECT 'maca' LIKE 'm%aca' ESCAPE '%' AS "error";
+ERROR:  missing or illegal character following the escape character
+SELECT 'maca' NOT LIKE 'm%aca' ESCAPE '%' AS "error";
+ERROR:  missing or illegal character following the escape character
+SELECT 'ma%a' LIKE 'm%a%%a' ESCAPE '%' AS "error";
+ERROR:  missing or illegal character following the escape character
+SELECT 'ma%a' NOT LIKE 'm%a%%a' ESCAPE '%' AS "error";
+ERROR:  missing or illegal character following the escape character
+SELECT 'bear' LIKE 'b_ear' ESCAPE '_' AS "error";
+ERROR:  missing or illegal character following the escape character
+SELECT 'bear' NOT LIKE 'b_ear' ESCAPE '_' AS "error";
+ERROR:  missing or illegal character following the escape character
+SELECT 'be_r' LIKE 'b_e__r' ESCAPE '_' AS "error";
+ERROR:  missing or illegal character following the escape character
+SELECT 'be_r' NOT LIKE 'b_e__r' ESCAPE '_' AS "error";
+ERROR:  missing or illegal character following the escape character
 SELECT 'be_r' LIKE '__e__r' ESCAPE '_' AS "false";
  false 
 -------
@@ -1978,6 +1942,7 @@ SELECT text 'text' || varchar ' and varchar' AS "Concat text to varchar";
 
 --
 -- test substr with toasted text values
+-- Exercise PostgreSQL substring semantics explicitly in Oracle mode.
 --
 CREATE TABLE toasttest(f1 text);
 insert into toasttest values(repeat('1234567890',10000));
@@ -1991,7 +1956,7 @@ insert into toasttest values(repeat('1234567890',10000));
 insert into toasttest values(repeat('1234567890',10000));
 -- If the starting position is zero or less, then return from the start of the string
 -- adjusting the length to be consistent with the "negative start" per SQL.
-SELECT substr(f1, -1, 5) from toasttest;
+SELECT pg_catalog.substr(f1, -1, 5) from toasttest;
  substr 
 --------
  123
@@ -2001,11 +1966,11 @@ SELECT substr(f1, -1, 5) from toasttest;
 (4 rows)
 
 -- If the length is less than zero, an ERROR is thrown.
-SELECT substr(f1, 5, -1) from toasttest;
+SELECT pg_catalog.substr(f1, 5, -1) from toasttest;
 ERROR:  negative substring length not allowed
 -- If no third argument (length) is provided, the length to the end of the
 -- string is assumed.
-SELECT substr(f1, 99995) from toasttest;
+SELECT pg_catalog.substr(f1, 99995) from toasttest;
  substr 
 --------
  567890
@@ -2016,7 +1981,7 @@ SELECT substr(f1, 99995) from toasttest;
 
 -- If start plus length is > string length, the result is truncated to
 -- string length
-SELECT substr(f1, 99995, 10) from toasttest;
+SELECT pg_catalog.substr(f1, 99995, 10) from toasttest;
  substr 
 --------
  567890
@@ -2601,14 +2566,171 @@ SELECT decode(encode('\x1234567890abcdef00', 'escape'), 'escape');
 -- report an error with a hint listing valid encodings when an invalid encoding is specified
 SELECT encode('\x01'::bytea, 'invalid');  -- error
 ERROR:  unrecognized encoding: "invalid"
-HINT:  Valid encodings are "base64", "base64url", "escape", and "hex".
+HINT:  Valid encodings are "base32hex", "base64", "base64url", "escape", and "hex".
 SELECT decode('00', 'invalid');           -- error
 ERROR:  unrecognized encoding: "invalid"
-HINT:  Valid encodings are "base64", "base64url", "escape", and "hex".
+HINT:  Valid encodings are "base32hex", "base64", "base64url", "escape", and "hex".
+--
+-- base32hex encoding/decoding
+--
+SET bytea_output TO hex;
+SELECT encode('', 'base32hex');  -- ''
+ encode 
+--------
+ 
+(1 row)
+
+SELECT encode('\x11', 'base32hex');  -- '24======'
+  encode  
+----------
+ 24======
+(1 row)
+
+SELECT encode('\x1122', 'base32hex');  -- '24H0===='
+  encode  
+----------
+ 24H0====
+(1 row)
+
+SELECT encode('\x112233', 'base32hex');  -- '24H36==='
+  encode  
+----------
+ 24H36===
+(1 row)
+
+SELECT encode('\x11223344', 'base32hex');  -- '24H36H0='
+  encode  
+----------
+ 24H36H0=
+(1 row)
+
+SELECT encode('\x1122334455', 'base32hex');  -- '24H36H2L'
+  encode  
+----------
+ 24H36H2L
+(1 row)
+
+SELECT encode('\x112233445566', 'base32hex');  -- '24H36H2LCO======'
+      encode      
+------------------
+ 24H36H2LCO======
+(1 row)
+
+SELECT decode('', 'base32hex');  -- ''
+ decode 
+--------
+ \x
+(1 row)
+
+SELECT decode('24======', 'base32hex');  -- \x11
+ decode 
+--------
+ \x11
+(1 row)
+
+SELECT decode('24H0====', 'base32hex');  -- \x1122
+ decode 
+--------
+ \x1122
+(1 row)
+
+SELECT decode('24H36===', 'base32hex');  -- \x112233
+  decode  
+----------
+ \x112233
+(1 row)
+
+SELECT decode('24H36H0=', 'base32hex');  -- \x11223344
+   decode   
+------------
+ \x11223344
+(1 row)
+
+SELECT decode('24H36H2L', 'base32hex');  -- \x1122334455
+    decode    
+--------------
+ \x1122334455
+(1 row)
+
+SELECT decode('24H36H2LCO======', 'base32hex');  -- \x112233445566
+     decode     
+----------------
+ \x112233445566
+(1 row)
+
+SELECT decode('24h36h2lco', 'base32hex');  -- OK, the encoding is case-insensitive
+     decode     
+----------------
+ \x112233445566
+(1 row)
+
+-- Tests for decoding unpadded base32hex strings. Padding '=' are optional.
+SELECT decode('24', 'base32hex');
+ decode 
+--------
+ \x11
+(1 row)
+
+SELECT decode('24H', 'base32hex');
+ decode 
+--------
+ \x11
+(1 row)
+
+SELECT decode('24H36', 'base32hex');
+  decode  
+----------
+ \x112233
+(1 row)
+
+SELECT decode('24H36H0', 'base32hex');
+   decode   
+------------
+ \x11223344
+(1 row)
+
+SELECT decode('2', 'base32hex'); -- \x, 5 bits isn't enough for a byte, so nothing is emitted
+ decode 
+--------
+ \x
+(1 row)
+
+SELECT decode('11=', 'base32hex');  -- OK, non-zero padding bits are accepted (consistent with base64)
+ decode 
+--------
+ \x08
+(1 row)
+
+SELECT decode('2=', 'base32hex'); -- error
+ERROR:  unexpected "=" while decoding base32hex sequence
+SELECT decode('=', 'base32hex');  -- error
+ERROR:  unexpected "=" while decoding base32hex sequence
+SELECT decode('W', 'base32hex');  -- error
+ERROR:  invalid symbol "W" found while decoding base32hex sequence
+SELECT decode('24H36H0=24', 'base32hex'); -- error
+ERROR:  invalid symbol "2" found while decoding base32hex sequence
+-- Check round-trip capability of base32hex encoding for multiple random UUIDs.
+DO $$
+DECLARE
+  v1 uuid;
+  v2 uuid;
+BEGIN
+  FOR i IN 1..10 LOOP
+    v1 := gen_random_uuid();
+    v2 := decode(encode(v1::bytea, 'base32hex'), 'base32hex')::uuid;
+
+    IF v1 != v2 THEN
+      RAISE EXCEPTION 'base32hex encoding round-trip failed, expected % got %', v1, v2;
+    END IF;
+  END LOOP;
+  RAISE NOTICE 'OK';
+END;
+$$;
+NOTICE:  OK
+/
 --
 -- base64url encoding/decoding
 --
-SET bytea_output TO hex;
 -- Simple encoding/decoding
 SELECT encode('\x69b73eff', 'base64url');  -- abc-_w
  encode 

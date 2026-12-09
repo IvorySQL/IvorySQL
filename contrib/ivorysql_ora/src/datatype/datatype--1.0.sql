@@ -9326,8 +9326,8 @@ CREATE OPERATOR <= (
 
 CREATE FUNCTION sys.binary_float_pl(sys.binary_float, sys.binary_float)
 RETURNS sys.binary_float
-AS 'float4pl'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_float_pl'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9341,8 +9341,8 @@ CREATE OPERATOR + (
 
 CREATE FUNCTION sys.binary_float_mi(sys.binary_float, sys.binary_float)
 RETURNS sys.binary_float
-AS 'float4mi'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_float_mi'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9355,8 +9355,8 @@ CREATE OPERATOR - (
 
 CREATE FUNCTION sys.binary_float_mul(sys.binary_float, sys.binary_float)
 RETURNS sys.binary_float
-AS 'float4mul'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_float_mul'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9370,8 +9370,8 @@ CREATE OPERATOR * (
 
 CREATE FUNCTION sys.binary_float_div(sys.binary_float, sys.binary_float)
 RETURNS sys.binary_float
-AS 'float4div'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_float_div'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9742,8 +9742,8 @@ CREATE OPERATOR <= (
 
 CREATE FUNCTION sys.binary_double_pl(sys.binary_double, sys.binary_double)
 RETURNS sys.binary_double
-AS 'float8pl'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_double_pl'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9757,8 +9757,8 @@ CREATE OPERATOR + (
 
 CREATE FUNCTION sys.binary_double_mi(sys.binary_double, sys.binary_double)
 RETURNS sys.binary_double
-AS 'float8mi'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_double_mi'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9771,8 +9771,8 @@ CREATE OPERATOR - (
 
 CREATE FUNCTION sys.binary_double_mul(sys.binary_double, sys.binary_double)
 RETURNS sys.binary_double
-AS 'float8mul'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_double_mul'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9786,8 +9786,8 @@ CREATE OPERATOR * (
 
 CREATE FUNCTION sys.binary_double_div(sys.binary_double, sys.binary_double)
 RETURNS sys.binary_double
-AS 'float8div'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_double_div'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9927,8 +9927,8 @@ CREATE OPERATOR <= (
 
 CREATE FUNCTION sys.binary_float_pl_binary_double(sys.binary_float, sys.binary_double)
 RETURNS sys.binary_double
-AS 'float48pl'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_float_double_pl'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9942,8 +9942,8 @@ CREATE OPERATOR + (
 
 CREATE FUNCTION sys.binary_float_mi_binary_double(sys.binary_float, sys.binary_double)
 RETURNS sys.binary_double
-AS 'float48mi'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_float_double_mi'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9956,8 +9956,8 @@ CREATE OPERATOR - (
 
 CREATE FUNCTION sys.binary_float_mul_binary_double(sys.binary_float, sys.binary_double)
 RETURNS sys.binary_double
-AS 'float48mul'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_float_double_mul'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -9971,8 +9971,8 @@ CREATE OPERATOR * (
 
 CREATE FUNCTION sys.binary_float_div_binary_double(sys.binary_float, sys.binary_double)
 RETURNS sys.binary_double
-AS 'float48div'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_float_double_div'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -10099,8 +10099,8 @@ CREATE OPERATOR <= (
 
 CREATE FUNCTION sys.binary_double_pl_binary_float(sys.binary_double, sys.binary_float)
 RETURNS sys.binary_double
-AS 'float84pl'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_double_float_pl'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -10114,8 +10114,8 @@ CREATE OPERATOR + (
 
 CREATE FUNCTION sys.binary_double_mi_binary_float(sys.binary_double, sys.binary_float)
 RETURNS sys.binary_double
-AS 'float84mi'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_double_float_mi'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -10128,8 +10128,8 @@ CREATE OPERATOR - (
 
 CREATE FUNCTION sys.binary_double_mul_binary_float(sys.binary_double, sys.binary_float)
 RETURNS sys.binary_double
-AS 'float84mul'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_double_float_mul'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -10143,8 +10143,8 @@ CREATE OPERATOR * (
 
 CREATE FUNCTION sys.binary_double_div_binary_float(sys.binary_double, sys.binary_float)
 RETURNS sys.binary_double
-AS 'float84div'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_binary_double_float_div'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
@@ -10657,13 +10657,56 @@ PARALLEL SAFE
 STRICT
 IMMUTABLE;
 
+/* Convert Oracle LIKE patterns to the shared matcher's escape convention. */
+CREATE FUNCTION sys.like_escape(text)
+RETURNS text
+AS 'MODULE_PATHNAME','ora_like_escape_noescape'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.like_escape(text, text)
+RETURNS text
+AS 'MODULE_PATHNAME','ora_like_escape'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+/* bytea is a PostgreSQL extension; retain its binary LIKE escape rules. */
+CREATE FUNCTION sys.like_escape(bytea)
+RETURNS bytea AS $$ SELECT $1; $$
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION sys.like_escape(bytea, bytea)
+RETURNS bytea
+AS 'like_escape_bytea'
+LANGUAGE internal IMMUTABLE STRICT PARALLEL SAFE;
+
+/*
+ * Use the operator form so inlining preserves index support.  OPERATOR also
+ * bypasses Oracle LIKE syntax: the parser has already normalized the pattern.
+ */
 CREATE  OR REPLACE FUNCTION sys.varchar2like(varchar2, varchar2)
 RETURNS bool AS $$
-SELECT $1::text like $2::text;
+SELECT $1::text OPERATOR(pg_catalog.~~) $2::text;
 $$ LANGUAGE SQL IMMUTABLE STRICT;
 
 CREATE OPERATOR ~~ (
 PROCEDURE = sys.varchar2like,
+LEFTARG   = varchar2,
+RIGHTARG  = varchar2
+);
+
+/* Match LIKE's Oracle implicit conversions for NOT LIKE as well. */
+CREATE FUNCTION sys.varchar2notlike(varchar2, varchar2)
+RETURNS bool AS $$
+SELECT $1::text OPERATOR(pg_catalog.!~~) $2::text;
+$$ LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE OPERATOR !~~ (
+PROCEDURE = sys.varchar2notlike,
 LEFTARG   = varchar2,
 RIGHTARG  = varchar2
 );

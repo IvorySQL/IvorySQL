@@ -32,11 +32,14 @@
 #include "varatt.h"
 
 #include "access/detoast.h"
+#include "common/unicode_norm.h"
 #include "lib/stringinfo.h"
 #include "mb/pg_wchar.h"
 #include "miscadmin.h"
 #include "regex/regex.h"
 #include "utils/builtins.h"
+#include "utils/fmgrprotos.h"
+#include "utils/memutils.h"
 #include "utils/numeric.h"
 
 
@@ -52,6 +55,8 @@ PG_FUNCTION_INFO_V1(oracharlen);
 PG_FUNCTION_INFO_V1(oracharoctetlen);
 PG_FUNCTION_INFO_V1(oravarcharlen);
 PG_FUNCTION_INFO_V1(oravarcharoctetlen);
+PG_FUNCTION_INFO_V1(ora_lengthc);
+PG_FUNCTION_INFO_V1(ora_lengthc_unsupported);
 PG_FUNCTION_INFO_V1(rtrim1);
 PG_FUNCTION_INFO_V1(rtrim2);
 PG_FUNCTION_INFO_V1(ltrim1);
@@ -64,6 +69,8 @@ PG_FUNCTION_INFO_V1(ora_regexp_instr);
 PG_FUNCTION_INFO_V1(ora_regexp_like);
 PG_FUNCTION_INFO_V1(ora_regexp_like_no_flags);
 PG_FUNCTION_INFO_V1(ora_regexp_count);
+PG_FUNCTION_INFO_V1(ora_substr_no_length);
+PG_FUNCTION_INFO_V1(ora_substr);
 PG_FUNCTION_INFO_V1(ora_substrb_no_length);
 PG_FUNCTION_INFO_V1(ora_substrb);
 PG_FUNCTION_INFO_V1(ora_replace);
@@ -76,6 +83,8 @@ PG_FUNCTION_INFO_V1(ora_to_multi_byte);
 PG_FUNCTION_INFO_V1(ora_to_single_byte);
 PG_FUNCTION_INFO_V1(ora_ascii);
 PG_FUNCTION_INFO_V1(ora_listagg_check);
+PG_FUNCTION_INFO_V1(ora_like_escape_noescape);
+PG_FUNCTION_INFO_V1(ora_like_escape);
 
 #define PG_STR_GET_TEXT(str_) \
 	DatumGetTextP(DirectFunctionCall1(textin, CStringGetDatum(str_)))
@@ -94,14 +103,73 @@ typedef struct
 	int			 skiptable[256]; /* skip distance for given mismatched char */
 } TextPositionState;
 
+static text *ora_substr_internal(Datum str, int32 start, int32 length, bool length_not_specified);
 static text *text_substring_byte(Datum str, int32 start, int32 length, bool length_not_specified);
 static void text_position_setup(text *t1, text *t2, TextPositionState *state, bool isbyte);
 static void text_position_cleanup(TextPositionState *state);
 static int	text_position_next(int start_pos, TextPositionState *state);
 static int text_instring(text *str, text *search_str, int32 position, int32 occurrence, bool isByte);
 static int	text_position_prev(int start_pos, TextPositionState *state);
-static void appendStringInfoText(StringInfo str, const text *t);
 static int getindex(const char **map, char *mbchar, int mblen);
+
+/*
+ * Oracle LIKE has no default escape character.  Let the PostgreSQL pattern
+ * converter quote backslashes for the shared matcher.  Construct the empty
+ * escape string here so Oracle's empty-string-to-NULL conversion cannot
+ * turn an omitted ESCAPE clause into a NULL result.
+ */
+Datum
+ora_like_escape_noescape(PG_FUNCTION_ARGS)
+{
+	text	   *esc = cstring_to_text("");
+	Datum		result;
+
+	result = DirectFunctionCall2(like_escape,
+								 PG_GETARG_DATUM(0), PointerGetDatum(esc));
+	pfree(esc);
+
+	PG_RETURN_DATUM(result);
+}
+
+/* Validate Oracle escape sequences before converting the pattern. */
+Datum
+ora_like_escape(PG_FUNCTION_ARGS)
+{
+	text	   *pat = PG_GETARG_TEXT_PP(0);
+	text	   *esc = PG_GETARG_TEXT_PP(1);
+	const char *p = VARDATA_ANY(pat);
+	const char *e = VARDATA_ANY(esc);
+	int			plen = VARSIZE_ANY_EXHDR(pat);
+	int			elen = VARSIZE_ANY_EXHDR(esc);
+
+	if (elen == 0 || pg_mblen_with_len(e, elen) != elen)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_ESCAPE_SEQUENCE),
+				 errmsg("escape character must be a character string of length 1")));
+
+	while (plen > 0)
+	{
+		int			clen = pg_mblen_with_len(p, plen);
+
+		if (clen == elen && memcmp(p, e, elen) == 0)
+		{
+			p += clen;
+			plen -= clen;
+			if (plen == 0 ||
+				!(*p == '%' || *p == '_' ||
+				  (plen >= elen && memcmp(p, e, elen) == 0)))
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_ESCAPE_SEQUENCE),
+						 errmsg("missing or illegal character following the escape character")));
+			clen = pg_mblen_with_len(p, plen);
+		}
+		p += clen;
+		plen -= clen;
+	}
+
+	PG_RETURN_DATUM(DirectFunctionCall2(like_escape,
+										  PointerGetDatum(pat), PointerGetDatum(esc)));
+}
 
 /*
  * length/lengthb function for 'oracharchar' and 'oracharbyte' type.
@@ -157,6 +225,178 @@ oravarcharoctetlen(PG_FUNCTION_ARGS)
 
 	/* We need not detoast the input at all */
 	PG_RETURN_INT32(toast_raw_datum_size(str) - VARHDRSZ);
+}
+
+/*
+ * lengthc() --- Oracle's LENGTHC.
+ *
+ * Returns the number of complete Unicode characters, that is, the number of
+ * code points the string has *after* NFC normalization.  A base character
+ * followed by a combining mark counts as one, so LENGTHC('e' || chr(769)) is
+ * 1 where LENGTH() is 2 and LENGTHB() is 3.  Conversely NFC can also lengthen
+ * a string -- composition exclusions such as U+0958, whose NFC form is the
+ * two code points U+0915 U+093C -- so the result is neither an upper nor a
+ * lower bound of LENGTH().
+ *
+ * One C symbol serves text, sys.oracharchar, sys.oracharbyte,
+ * sys.oravarcharchar and sys.oravarcharbyte: all of them are plain varlena
+ * strings, and PG_GETARG_TEXT_PP copes with any of them, TOASTed and
+ * short-header values included.
+ *
+ * NB: we deliberately do NOT strip trailing blanks.  Oracle's CHAR is
+ * blank-padded and LENGTHC(CAST('ab' AS CHAR(5))) is 5; this matches
+ * oracharlen() above, which likewise skips bcTruelen().  Do not "simplify"
+ * the CHAR variants into a SQL wrapper casting to text or oravarcharchar --
+ * both of those casts are implemented by rtrim() and would silently destroy
+ * the padding semantics.
+ *
+ * NB: like pg_catalog.normalize(), the result depends on the Unicode tables
+ * compiled into the server (PG_UNICODE_VERSION), so a major upgrade that
+ * brings in new tables could in principle invalidate an expression index on
+ * lengthc().  That is an accepted, pre-existing exposure -- do not downgrade
+ * this function to STABLE on account of it, or lengthc() would become less
+ * usable than length().
+ */
+Datum
+ora_lengthc(PG_FUNCTION_ARGS)
+{
+	text	   *arg = PG_GETARG_TEXT_PP(0);
+	const unsigned char *str = (const unsigned char *) VARDATA_ANY(arg);
+	int			nbytes = VARSIZE_ANY_EXHDR(arg);
+	int			nchars;
+	int			result;
+	char32_t   *input_chars;
+	char32_t   *output_chars;
+	const unsigned char *p;
+	int			i;
+
+	/*
+	 * Single-byte server encodings: one byte is one character, and a
+	 * decomposed sequence is not even representable, so every string is
+	 * already in NFC and LENGTHC == LENGTH == LENGTHB.
+	 */
+	if (pg_database_encoding_max_length() == 1)
+		PG_RETURN_INT32(nbytes);
+
+	/*
+	 * Canonical composition is only defined for Unicode.  The legacy
+	 * multibyte server encodings (EUC_*, MULE_INTERNAL) have no standalone
+	 * combining marks in their repertoire, so again every string is already
+	 * in NFC and the plain character count is the right answer.
+	 *
+	 * Note we intentionally do not raise an error the way
+	 * pg_catalog.normalize() does: Oracle's LENGTHC is perfectly usable in a
+	 * non-Unicode database character set, where it simply behaves like
+	 * LENGTH, and failing here would make the function unusable on such
+	 * clusters -- including the SQL_ASCII cluster that "make oracle-check"
+	 * produces under LANG=C.
+	 */
+	if (GetDatabaseEncoding() != PG_UTF8)
+		PG_RETURN_INT32(pg_mbstrlen_with_len((const char *) str, nbytes));
+
+	/*
+	 * Fast path: a pure ASCII string needs no work at all.  Every ASCII code
+	 * point is a starter whose NFC_QuickCheck value is Yes, and no canonical
+	 * composition has an ASCII character as its second element, so such a
+	 * string is NFC-invariant and contributes one character per byte.  This
+	 * also covers the empty string.
+	 */
+	for (i = 0; i < nbytes; i++)
+	{
+		if (str[i] >= 0x80)
+			break;
+	}
+	if (i == nbytes)
+		PG_RETURN_INT32(nbytes);
+
+	nchars = pg_mbstrlen_with_len((const char *) str, nbytes);
+
+	/*
+	 * Guard the 4x expansion of the code point array so that huge values get
+	 * a comprehensible error instead of palloc's "invalid memory alloc
+	 * request size".  Only reachable for inputs of a few hundred MB.
+	 */
+	if ((Size) nchars + 1 > MaxAllocSize / sizeof(char32_t))
+		ereport(ERROR,
+				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+				 errmsg("string is too long for lengthc()"),
+				 errdetail("lengthc() can normalize at most %zu characters.",
+						   MaxAllocSize / sizeof(char32_t) - 1)));
+
+	/* convert to char32_t, same as unicode_normalize_func() does */
+	input_chars = (char32_t *) palloc((nchars + 1) * sizeof(char32_t));
+	p = str;
+	for (i = 0; i < nchars; i++)
+	{
+		input_chars[i] = utf8_to_unicode(p);
+		p += pg_utf_mblen(p);
+	}
+	input_chars[i] = (char32_t) '\0';
+	Assert((const char *) p == (const char *) str + nbytes);
+
+	/*
+	 * The UAX #15 quick check: text that is already in NFC -- all precomposed
+	 * Latin, all CJK, all precomposed Hangul syllables -- needs no
+	 * normalization, and then the code point count is the answer.  This skips
+	 * the two further arrays unicode_normalize() would allocate.
+	 */
+	if (unicode_is_normalized_quickcheck(UNICODE_NFC, input_chars) == UNICODE_NORM_QC_YES)
+	{
+		pfree(input_chars);
+		PG_RETURN_INT32(nchars);
+	}
+
+	output_chars = unicode_normalize(UNICODE_NFC, input_chars);
+	pfree(input_chars);
+
+	result = 0;
+	for (char32_t *wp = output_chars; *wp; wp++)
+		result++;
+
+	pfree(output_chars);
+
+	PG_RETURN_INT32(result);
+}
+
+/*
+ * ora_lengthc_unsupported --- reject the LOB types Oracle's LENGTHC rejects.
+ *
+ * Oracle documents LENGTHC as accepting only CHAR, VARCHAR2, NCHAR and
+ * NVARCHAR2, and names CLOB and NCLOB as excluded; a real instance answers
+ * LENGTHC(TO_CLOB('abc')), LENGTHC(TO_NCLOB('abc')) and
+ * LENGTHC(TO_BLOB(...)) with ORA-00932.  Non-LOB types are a different
+ * story: DATE, TIMESTAMP, NUMBER and RAW all reach LENGTHC through the
+ * generic implicit argument conversion there and are answered normally, so
+ * they keep their working overloads.
+ *
+ * Simply not declaring an overload would reject nothing.  sys.clob and
+ * sys.nclob are domains over text and sys.blob is a domain over bytea, so
+ * plain resolution folds them onto lengthc(text) and
+ * lengthc(sys.oravarcharchar).  An exact-match overload is what stops them,
+ * because func_get_detail() prefers an exact match over both domain folding
+ * and implicit coercion.
+ *
+ * Deliberately not STRICT: Oracle rejects the type while parsing, so a NULL
+ * of a rejected type has to error out too rather than quietly return NULL.
+ */
+Datum
+ora_lengthc_unsupported(PG_FUNCTION_ARGS)
+{
+	Oid			argtype = get_fn_expr_argtype(fcinfo->flinfo, 0);
+
+	if (OidIsValid(argtype))
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("inconsistent datatypes: lengthc() does not accept %s",
+						format_type_be(argtype)),
+				 errdetail("Oracle's LENGTHC accepts only CHAR, VARCHAR2, NCHAR and NVARCHAR2.")));
+	else
+		ereport(ERROR,
+				(errcode(ERRCODE_DATATYPE_MISMATCH),
+				 errmsg("inconsistent datatypes: lengthc() does not accept this data type"),
+				 errdetail("Oracle's LENGTHC accepts only CHAR, VARCHAR2, NCHAR and NVARCHAR2.")));
+
+	PG_RETURN_NULL();			/* keep the compiler quiet */
 }
 
 Datum
@@ -591,113 +831,63 @@ ora_regexp_instr(PG_FUNCTION_ARGS)
 
 /*
  * ora_regexp_like()
- * if source string matched by a regular expression return true or return false;
+ * Test for a match using Oracle match_param semantics.  A NULL match_param
+ * means the default options, whereas a NULL source or pattern is unknown.
  */
 Datum
 ora_regexp_like(PG_FUNCTION_ARGS)
 {
-	text		*s = PG_ARGISNULL(0) ? NULL :PG_GETARG_TEXT_P(0);
-	text		*p = PG_ARGISNULL(1) ? NULL :PG_GETARG_TEXT_P(1);
-	text		*in_flag = PG_ARGISNULL(2) ? PG_STR_GET_TEXT("") : PG_GETARG_TEXT_P(2);
-	char		*in_flag_p = NULL;
-	int			in_flag_len, i, out_flag;
+	text	   *s;
+	text	   *p;
+	text	   *in_flag = NULL;
+	pg_re_flags flags;
 	bool		match;
-	regmatch_t	pmatch[2];
 
-	if ((NULL == s) || (NULL == p))
+	if (PG_NARGS() > 2 && !PG_ARGISNULL(2))
+		in_flag = PG_GETARG_TEXT_PP(2);
+
+	/* Reject PostgreSQL-only options before entering the shared parser. */
+	if (in_flag != NULL)
 	{
-		PG_RETURN_BOOL(false);
-	}
+		const char *opt_p = VARDATA_ANY(in_flag);
+		int			opt_len = VARSIZE_ANY_EXHDR(in_flag);
 
-	in_flag_p = VARDATA(in_flag);
-	in_flag_len = (VARSIZE(in_flag) - VARHDRSZ);
-
-	/* parse flag options */
-	out_flag = REG_ADVANCED;
-	for (i = 0; i <in_flag_len; i++)
-	{
-		switch (in_flag_p[i])
+		for (int i = 0; i < opt_len; i++)
 		{
-			case 'i':
-				out_flag  |=  REG_ICASE;
-				break;
-			case 'n':
-				out_flag |= REG_NEWLINE;
-				break;
-			case 'c':
-				out_flag  &=  ~REG_ICASE;
-				break;
-			case 'x':
-				out_flag |= REG_EXPANDED;
-				break;
-			default:
+			if (!MATCHPARAM(opt_p[i]))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-						 errmsg("invalid option of regexp_like: %c",
-						 in_flag_p[i])));
-				break;
+						 errmsg("illegal argument for function")));
 		}
 	}
 
-	/*
-	 * We pass two regmatch_t structs to get info about the overall match and
-	 * the match for the first parenthesized subexpression (if any). If there
-	 * is a parenthesized subexpression, we return what it matched; else
-	 * return what the whole regexp matched.
-	 */
-	match = RE_compile_and_execute(p,
-								VARDATA(s),
-								VARSIZE(s) - VARHDRSZ,
-								out_flag,
-								PG_GET_COLLATION(),
-								2, pmatch);
+	if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+		PG_RETURN_NULL();
 
-	/* match? then return the substring matching the pattern */
-	if (match)
-		PG_RETURN_BOOL(true);
-	else
-		PG_RETURN_BOOL(false);
+	s = PG_GETARG_TEXT_PP(0);
+	p = PG_GETARG_TEXT_PP(1);
+
+	/* This helper implements independent Oracle m/n options and defaults. */
+	ora_parse_re_flags(&flags, in_flag);
+	match = RE_compile_and_execute(p,
+								   VARDATA_ANY(s),
+								   VARSIZE_ANY_EXHDR(s),
+								   flags.cflags,
+								   PG_GET_COLLATION(),
+								   0, NULL);
+
+	PG_FREE_IF_COPY(s, 0);
+	PG_FREE_IF_COPY(p, 1);
+	if (in_flag != NULL)
+		PG_FREE_IF_COPY(in_flag, 2);
+	PG_RETURN_BOOL(match);
 }
 
-/*
- * ora_regexp_like_no_flag()
- * if source string matched by a regular expression return true or return false;
- * the flag default is PATTERN_FLAG;
- */
+/* Keep the two-argument entry point on the same default-options path. */
 Datum
 ora_regexp_like_no_flags(PG_FUNCTION_ARGS)
 {
-	text		*s = PG_ARGISNULL(0) ? NULL :PG_GETARG_TEXT_P(0);
-	text		*p = PG_ARGISNULL(1) ? NULL :PG_GETARG_TEXT_P(1);
-	int			out_flag;
-	bool		match;
-	regmatch_t	pmatch[2];
-
-	if ((NULL == s) || (NULL == p) )
-	{
-		PG_RETURN_BOOL(false);
-	}
-	/* parse flag options */
-	out_flag = REG_ADVANCED;
-
-	/*
-	 * We pass two regmatch_t structs to get info about the overall match and
-	 * the match for the first parenthesized subexpression (if any). If there
-	 * is a parenthesized subexpression, we return what it matched; else
-	 * return what the whole regexp matched.
-	 */
-	match = RE_compile_and_execute(p,
-								VARDATA(s),
-								VARSIZE(s) - VARHDRSZ,
-								out_flag,
-								PG_GET_COLLATION(),
-								2, pmatch);
-
-	/* match? then return the substring matching the pattern */
-	if (match)
-		PG_RETURN_BOOL(true);
-	else
-		PG_RETURN_BOOL(false);
+	return ora_regexp_like(fcinfo);
 }
 
 /********************************************************************
@@ -722,8 +912,7 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 	pg_wchar   *data;
 	size_t		data_len;
 	pg_re_flags flags;
-	int			num = 0;
-	bool		flag = false;
+	bool		last_match_empty_at_end = false;
 	
 	if (PG_ARGISNULL(2))
 		PG_RETURN_NULL();
@@ -745,6 +934,7 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 	else
 	{
 		char	*paramstr = NULL;
+
 		match_param = PG_GETARG_TEXT_PP(3);
 		paramstr = text_to_cstring(match_param);
 		if (paramstr && paramstr[0] != '\0')
@@ -755,8 +945,9 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 							 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 								 errmsg("the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.")));
 		}
-		ora_parse_re_flags(&flags, match_param);
 	}
+
+	ora_parse_re_flags(&flags, match_param);
 
 	if (PG_ARGISNULL(0) || 
 		PG_ARGISNULL(1))
@@ -765,23 +956,7 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 	s = PG_GETARG_TEXT_PP(0);
 	p = PG_GETARG_TEXT_PP(1);
 	src_text_len = VARSIZE_ANY_EXHDR(s);
-	
-	if (PG_NARGS() == 4)
-	{
-		char	*str = text_to_cstring(s);
-		int 	 len = strlen(str);
-		int 	 i = 0;
-		if (len > 0) 
-		{
-			for (i = 0;i < len; i++)
-			{
-				if (str[i] == '\n')
-					num++;
-			}
-			if (str[len - 1] == '\n')
-				flag = true;
-		}
-	}
+
 	/* Compile RE */
 	re = RE_compile_and_cache(p, flags.cflags, PG_GET_COLLATION());
 
@@ -821,6 +996,9 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 
 		/* Count the number of matches */
 		occurrence_cnt++;
+		last_match_empty_at_end =
+			pmatch[0].rm_so == pmatch[0].rm_eo &&
+			pmatch[0].rm_eo == (pg_regoff_t) data_len;
 
 		/*
 		 * Advance search position.  Normally we start the next search at the
@@ -833,26 +1011,89 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 			search_start++;
 	}
 
-	if (flags.cflags == (REG_ICASE | REG_ADVANCED) || (flags.cflags == REG_ADVANCED))
-	{
-		if (!strncmp(p->vl_dat ,".",1))
-			occurrence_cnt -= num;
-	}	
-	if (flags.cflags == (REG_NEWLINE | REG_ADVANCED) && !strncmp(p->vl_dat ,".",1))
-		occurrence_cnt += num;
-	if (flags.cflags == (REG_NEWLINE | REG_ADVANCED) && !strncmp(p->vl_dat ,"^",1))
-	{
-		if (num)
-			occurrence_cnt = num;
-	}
-	if (flags.cflags ==  REG_ADVANCED && !strncmp(p->vl_dat ,"^",1) && flag)
-	{
-		if (num > 1)
-			occurrence_cnt += 1;
-	}
+	/* Do not count the empty line after a trailing newline for a bare ^. */
+	if ((flags.cflags & REG_NLANCH) != 0 &&
+		VARSIZE_ANY_EXHDR(p) == 1 &&
+		*VARDATA_ANY(p) == '^' &&
+		data_len > 0 && data[data_len - 1] == '\n' &&
+		last_match_empty_at_end &&
+		occurrence_cnt > 0)
+		occurrence_cnt--;
+
 	pfree(data);
 
 	PG_RETURN_INT32(occurrence_cnt);
+}
+
+/*
+ * Oracle SUBSTR counts negative positions from the end of the string, treats
+ * zero as one, and returns NULL for an empty result or a nonpositive length.
+ * Normalize the position here so the shared PostgreSQL substring routines
+ * retain their existing semantics for other callers.
+ */
+static text *
+ora_substr_internal(Datum str, int32 start, int32 length,
+					bool length_not_specified)
+{
+	text	   *result;
+
+	if (!length_not_specified && length < 1)
+		return NULL;
+
+	if (start < 0)
+	{
+		int32		nchars;
+
+		/* Count characters, not bytes, including for toasted input. */
+		nchars = DatumGetInt32(DirectFunctionCall1(textlen, str));
+		start = start + nchars + 1;
+		if (start < 1)
+			return NULL;
+	}
+	else if (start == 0)
+		start = 1;
+
+	if (length_not_specified)
+		result = DatumGetTextP(DirectFunctionCall2(text_substr_no_len,
+												 str, Int32GetDatum(start)));
+	else
+		result = DatumGetTextP(DirectFunctionCall3(text_substr,
+													 str, Int32GetDatum(start),
+													 Int32GetDatum(length)));
+
+	if (VARSIZE_ANY_EXHDR(result) == 0)
+	{
+		pfree(result);
+		return NULL;
+	}
+
+	return result;
+}
+
+Datum
+ora_substr(PG_FUNCTION_ARGS)
+{
+	text	   *result;
+
+	result = ora_substr_internal(PG_GETARG_DATUM(0), PG_GETARG_INT32(1),
+								PG_GETARG_INT32(2), false);
+	if (result == NULL)
+		PG_RETURN_NULL();
+
+	PG_RETURN_TEXT_P(result);
+}
+
+Datum
+ora_substr_no_length(PG_FUNCTION_ARGS)
+{
+	text	   *result;
+
+	result = ora_substr_internal(PG_GETARG_DATUM(0), PG_GETARG_INT32(1),
+								0, true);
+	if (result == NULL)
+		PG_RETURN_NULL();
+
+	PG_RETURN_TEXT_P(result);
 }
 
 /***********************************************************************
@@ -913,7 +1154,7 @@ ora_substrb_no_length(PG_FUNCTION_ARGS)
  *
  * Purpose:
  *	 Replace all occurrences of 'from_sub_text' in 'src_text' with
- *	 'to_sub_text'.
+ *	 'to_sub_text', using PostgreSQL's collation-aware implementation.
  *
  * Modify:
  * 	1. Change the 'strict' property of the function from 'true' to
@@ -921,99 +1162,48 @@ ora_substrb_no_length(PG_FUNCTION_ARGS)
  *	2. Returns 'src_text' if 'from_sub_text' == NULL or 'src_text' == NULL.
  *	3. If 'to_sub_text' is omitted or null, then all occurrences of 
  *	   'from_sub_text' are removed.
+ *	4. Empty source and result strings are returned as NULL.
  *
  ********************************************************************/
 Datum
 ora_replace(PG_FUNCTION_ARGS)
 {
-	text	   *src_text = NULL;
-	text	   *from_sub_text = NULL;
-	text	   *to_sub_text = NULL;
-	int			src_text_len;
-	int			from_sub_text_len;
-	TextPositionState state;
-	text	   *ret_text;
-	int			start_posn;
-	int			curr_posn;
-	int			chunk_len;
-	char	   *start_ptr;
-	StringInfoData str;
+	text	   *src_text;
+	text	   *from_sub_text;
+	text	   *to_sub_text;
+	text	   *result;
 
-	/*
-	 * Compatible with oracle, if arg1 or agr2 is null return 'src_text'.
-	 * if arg3 is null, then all occurrences of arg2 are removed.
-	 */
+	/* A NULL search leaves the source unchanged; a NULL replacement deletes. */
 	if (PG_ARGISNULL(0))
 		PG_RETURN_NULL();
-	else if (PG_ARGISNULL(1))
-		PG_RETURN_TEXT_P(PG_GETARG_TEXT_PP(0));
-	
+
 	src_text = PG_GETARG_TEXT_PP(0);
+	if (VARSIZE_ANY_EXHDR(src_text) == 0)
+		PG_RETURN_NULL();
+	if (PG_ARGISNULL(1))
+		PG_RETURN_TEXT_P(src_text);
+
 	from_sub_text = PG_GETARG_TEXT_PP(1);
-	if (!PG_ARGISNULL(2))
+	if (PG_ARGISNULL(2))
+		to_sub_text = cstring_to_text("");
+	else
 		to_sub_text = PG_GETARG_TEXT_PP(2);
 
-	text_position_setup(src_text, from_sub_text, &state, false);
+	/* Retain PostgreSQL's handling of deterministic and ICU collations. */
+	result = DatumGetTextP(DirectFunctionCall3Coll(replace_text,
+												PG_GET_COLLATION(),
+												PointerGetDatum(src_text),
+												PointerGetDatum(from_sub_text),
+												PointerGetDatum(to_sub_text)));
 
-	/*
-	 * Note: we check the converted string length, not the original, because
-	 * they could be different if the input contained invalid encoding.
-	 */
-	src_text_len = state.len1;
-	from_sub_text_len = state.len2;
-
-	/* Return unmodified source string if empty source or pattern */
-	if (src_text_len < 1 || from_sub_text_len < 1)
+	/* Deleting the entire source produces Oracle's NULL string. */
+	if (VARSIZE_ANY_EXHDR(result) == 0)
 	{
-		text_position_cleanup(&state);
-		PG_RETURN_TEXT_P(src_text);
+		pfree(result);
+		PG_RETURN_NULL();
 	}
 
-	start_posn = 1;
-	curr_posn = text_position_next(1, &state);
-
-	/* When the from_sub_text is not found, there is nothing to do. */
-	if (curr_posn == 0)
-	{
-		text_position_cleanup(&state);
-		PG_RETURN_TEXT_P(src_text);
-	}
-
-	/* start_ptr points to the start_posn'th character of src_text */
-	start_ptr = VARDATA_ANY(src_text);
-
-	initStringInfo(&str);
-
-	do
-	{
-		CHECK_FOR_INTERRUPTS();
-
-		/* copy the data skipped over by last text_position_next() */
-		chunk_len = charlen_to_bytelen(start_ptr, curr_posn - start_posn);
-		appendBinaryStringInfo(&str, start_ptr, chunk_len);
-
-		if (to_sub_text != NULL)
-			appendStringInfoText(&str, to_sub_text);
-
-		start_posn = curr_posn;
-		start_ptr += chunk_len;
-		start_posn += from_sub_text_len;
-		start_ptr += charlen_to_bytelen(start_ptr, from_sub_text_len);
-
-		curr_posn = text_position_next(start_posn, &state);
-	}
-	while (curr_posn > 0);
-
-	/* copy trailing data */
-	chunk_len = ((char *) src_text + VARSIZE_ANY(src_text)) - start_ptr;
-	appendBinaryStringInfo(&str, start_ptr, chunk_len);
-
-	text_position_cleanup(&state);
-
-	ret_text = cstring_to_text_with_len(str.data, str.len);
-	pfree(str.data);
-
-	PG_RETURN_TEXT_P(ret_text);
+	PG_RETURN_TEXT_P(result);
 }
 
 /**********************************************************************
@@ -1533,7 +1723,7 @@ text_instring(text *str, text *search_str, int32 position, int32 occurrence, boo
 	int32	src_text_len;	/* length of src text */
 	int32	sub_text_len;	/* length of search_str text */
 	int32	result;
-	TextPositionState	state;
+	TextPositionState	state = {0};
 
 	text_position_setup(str, search_str, &state, isByte);
 
@@ -1599,18 +1789,6 @@ text_instring(text *str, text *search_str, int32 position, int32 occurrence, boo
 	text_position_cleanup(&state);
 
 	return result;
-}
-
-/*
- * appendStringInfoText
- *
- * Append a text to str.
- * Like appendStringInfoString(str, text_to_cstring(t)) but faster.
- */
-static void
-appendStringInfoText(StringInfo str, const text *t)
-{
-	appendBinaryStringInfo(str, VARDATA_ANY(t), VARSIZE_ANY_EXHDR(t));
 }
 
 /*
@@ -1724,14 +1902,24 @@ text_position_prev(int start_pos, TextPositionState *state)
 /*
  *	appendUTF16Escape
  *
- *	Converts a UTF-16 code unit to a Unicode escape sequence (\xxxx) 
- * 	and appends it to the output string.
+ *	Converts a UTF-16 code unit to a Unicode escape sequence (\xxxx)
+ *	and appends it to the output string.
  */
-static void 
-appendUTF16Escape(StringInfoData* outputString, uint16_t codePoint) {
-    char buffer[10];
-    snprintf(buffer, sizeof(buffer), "\\%04X", codePoint);
-    appendStringInfoString(outputString, buffer);
+static void
+appendUTF16Escape(StringInfoData *outputString, uint16_t codePoint)
+{
+	static const char hexdigits[] = "0123456789ABCDEF";
+	char	   *destination;
+
+	enlargeStringInfo(outputString, 5);
+	destination = outputString->data + outputString->len;
+	destination[0] = '\\';
+	destination[1] = hexdigits[(codePoint >> 12) & 0x0F];
+	destination[2] = hexdigits[(codePoint >> 8) & 0x0F];
+	destination[3] = hexdigits[(codePoint >> 4) & 0x0F];
+	destination[4] = hexdigits[codePoint & 0x0F];
+	outputString->len += 5;
+	outputString->data[outputString->len] = '\0';
 }
 
 /****************************************************************

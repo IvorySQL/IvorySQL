@@ -187,7 +187,7 @@ static void doNegateFloat(Float *v);
 static Node *makeAndExpr(Node *lexpr, Node *rexpr, int location);
 static Node *makeOrExpr(Node *lexpr, Node *rexpr, int location);
 static Node *makeNotExpr(Node *expr, int location);
-static Node *makeAArrayExpr(List *elements, int location, int end_location);
+static Node *makeAArrayExpr(List *elements, int location, int location_end);
 static Node *makeSQLValueFunction(SQLValueFunctionOp op, int32 typmod,
 								  int location);
 static Node *makeXmlExpr(XmlExprOp op, char *name, List *named_args,
@@ -204,10 +204,19 @@ static void processCASbits(int cas_bits, int location, const char *constrType,
 			   bool *deferrable, bool *initdeferred, bool *is_enforced,
 			   bool *not_valid, bool *no_inherit, ora_core_yyscan_t yyscanner);
 static PartitionStrategy parsePartitionStrategy(char *strategy);
+static void preprocess_pub_all_objtype_list(List *all_objects_list,
+											List **pubobjects,
+											bool *all_tables,
+											bool *all_sequences,
+											ora_core_yyscan_t yyscanner);
 static void preprocess_pubobj_list(List *pubobjspec_list,
 								   ora_core_yyscan_t yyscanner);
 static Node *makeRecursiveViewSelect(char *relname, List *aliases, Node *query);
 static void determineLanguage(List *options);
+static AlterTableCmd *makeModifyColumnTypeOrVisibilityCmd(char *colname,
+												  TypeName *typeName,
+												  int location);
+static bool oracleJoinOpExists(const Node *expr);
 
 %}
 
@@ -261,8 +270,10 @@ static void determineLanguage(List *options);
 	PartitionElem *partelem;
 	PartitionSpec *partspec;
 	PartitionBoundSpec *partboundspec;
+	SinglePartitionSpec *singlepartspec;
 	RoleSpec   *rolespec;
 	PublicationObjSpec *publicationobjectspec;
+	PublicationAllObjSpec *publicationallobjectspec;
 	struct SelectLimit *selectlimit;
 	SetQuantifier setquantifier;
 	struct GroupClause *groupclause;
@@ -285,13 +296,14 @@ static void determineLanguage(List *options);
 		AlterCompositeTypeStmt AlterUserMappingStmt
 		AlterRoleStmt AlterRoleSetStmt AlterPolicyStmt AlterStatsStmt
 		AlterDefaultPrivilegesStmt DefACLAction
-		AnalyzeStmt CallStmt ClosePortalStmt ClusterStmt CommentStmt
+		AnalyzeStmt CallStmt ClosePortalStmt CommentStmt
 		ConstraintsSetStmt CopyStmt CreateAsStmt CreateCastStmt
 		CreateDomainStmt CreateExtensionStmt CreateGroupStmt CreateOpClassStmt
 		CreateOpFamilyStmt AlterOpFamilyStmt CreatePLangStmt
 		CreateSchemaStmt CreateSeqStmt CreateStmt CreateStatsStmt CreateTableSpaceStmt
 		CreateFdwStmt CreateForeignServerStmt CreateForeignTableStmt
 		CreateAssertionStmt CreateTransformStmt CreateTrigStmt CreateEventTrigStmt
+		CreatePropGraphStmt AlterPropGraphStmt
 		CreateUserStmt CreateUserMappingStmt CreateRoleStmt CreatePolicyStmt
 		CreatedbStmt DeclareCursorStmt DefineStmt DeleteStmt DiscardStmt DoStmt
 		DropOpClassStmt DropOpFamilyStmt DropStmt
@@ -302,7 +314,7 @@ static void determineLanguage(List *options);
 		GrantStmt GrantRoleStmt ImportForeignSchemaStmt IndexStmt InsertStmt
 		ListenStmt LoadStmt LockStmt MergeStmt NotifyStmt ExplainableStmt PreparableStmt
 		CreateFunctionStmt AlterFunctionStmt ReindexStmt RemoveAggrStmt
-		RemoveFuncStmt RemoveOperStmt RenameStmt ReturnStmt RevokeStmt RevokeRoleStmt
+		RemoveFuncStmt RemoveOperStmt RenameStmt RepackStmt ReturnStmt RevokeStmt RevokeRoleStmt
 		RuleActionStmt RuleActionStmtOrEmpty RuleStmt
 		SecLabelStmt SelectStmt TransactionStmt TransactionStmtLegacy TruncateStmt
 		UnlistenStmt UpdateStmt VacuumStmt
@@ -321,7 +333,7 @@ static void determineLanguage(List *options);
 
 %type <str>			opt_single_name
 %type <list>		opt_qualified_name
-%type <boolean>		opt_concurrently
+%type <boolean>		opt_concurrently opt_usingindex
 %type <dbehavior>	opt_drop_behavior
 %type <list>		opt_utility_option_list
 %type <list>		opt_wait_with_clause
@@ -340,6 +352,7 @@ static void determineLanguage(List *options);
 %type <list>	create_index_opt_list
 %type <defelt>	create_index_opt
 %type <list>	alter_table_cmds alter_type_cmds
+%type <list>	alter_table_cmd_group table_constraint_list
 %type <list>    alter_identity_column_option_list
 %type <defelt>  alter_identity_column_option
 %type <node>	set_statistics_value
@@ -437,7 +450,7 @@ static void determineLanguage(List *options);
 				stats_params
 				opt_include opt_c_include index_including_params
 				name_list role_list from_clause from_list opt_array_bounds
-				qualified_name_list any_name any_name_list type_name_list
+				qualified_name_list any_name any_name_list type_name_list RefTypeName
 				any_operator expr_list xmlf_expr_list attrs
 				distinct_clause opt_distinct_clause
 				target_list opt_target_list insert_column_list set_target_list
@@ -456,7 +469,8 @@ static void determineLanguage(List *options);
 				transform_element_list transform_type_list
 				TriggerTransitions TriggerReferencing
 				vacuum_relation_list opt_vacuum_relation_list
-				drop_option_list pub_obj_list
+				drop_option_list pub_obj_list pub_all_obj_type_list
+				pub_except_obj_list opt_pub_except_clause
 				numeric_opt_type_modifiers
 
 %type <retclause> returning_clause
@@ -537,10 +551,11 @@ static void determineLanguage(List *options);
 				columnref having_clause func_table xmltable array_expr
 				OptWhereClause operator_def_arg
 %type <list>	rowsfrom_item rowsfrom_list opt_col_def_list
-%type <boolean> opt_ordinality
+%type <boolean> opt_ordinality opt_without_overlaps
 %type <list>	ExclusionConstraintList ExclusionConstraintElem
 %type <list>	func_arg_list func_arg_list_opt
 %type <node>	func_arg_expr
+%type <boolean> opt_listagg_distinct
 %type <list>	row explicit_row implicit_row type_list array_expr_list
 %type <node>	case_expr case_arg when_clause case_default
 %type <list>	when_clause_list
@@ -558,6 +573,8 @@ static void determineLanguage(List *options);
 %type <range>	relation_expr
 %type <range>	extended_relation_expr
 %type <range>	relation_expr_opt_alias
+%type <alias>	for_portion_of_opt_alias
+%type <node>	for_portion_of_clause
 %type <node>	tablesample_clause opt_repeatable_clause
 %type <target>	target_el set_target insert_column_item
 
@@ -597,6 +614,8 @@ static void determineLanguage(List *options);
 %type <node>	var_value zone_value
 %type <rolespec> auth_ident RoleSpec opt_granted_by
 %type <publicationobjectspec> PublicationObjSpec
+%type <publicationobjectspec> PublicationExceptObjSpec
+%type <publicationallobjectspec> PublicationAllObjSpec
 
 %type <keyword> unreserved_keyword type_func_name_keyword
 %type <keyword> col_name_keyword reserved_keyword
@@ -622,8 +641,8 @@ static void determineLanguage(List *options);
 
 %type <str>		opt_provider security_label
 
-%type <target>	xml_attribute_el
-%type <list>	xml_attribute_list xml_attributes
+%type <target>	labeled_expr
+%type <list>	labeled_expr_list xml_attributes
 %type <node>	xml_root_version opt_xml_root_standalone
 %type <node>	xmlexists_argument
 %type <ival>	document_or_content
@@ -656,6 +675,8 @@ static void determineLanguage(List *options);
 %type <partelem>	part_elem
 %type <list>		part_params
 %type <partboundspec> PartitionBoundSpec
+%type <singlepartspec> SinglePartitionSpec
+%type <list>		partitions_list
 %type <list>		hash_partbound
 %type <defelt>		hash_partbound_elem
 
@@ -666,7 +687,8 @@ static void determineLanguage(List *options);
 %type <node> param_mode
 %type <boolean>	opt_do_from_where
 
-%type <list>	identity_clause identity_options drop_identity
+%type <list>	modify_clause modify_column_list modify_column_item
+%type <ival>	modify_column_null
 %type <boolean>	opt_with opt_by
 
 %type <node>	json_format_clause
@@ -698,6 +720,36 @@ static void determineLanguage(List *options);
 %type <boolean>		json_key_uniqueness_constraint_opt
 					json_object_constructor_null_clause_opt
 					json_array_constructor_null_clause_opt
+
+%type <list>	vertex_tables_clause edge_tables_clause
+				opt_vertex_tables_clause opt_edge_tables_clause
+				vertex_table_list
+				opt_graph_table_key_clause
+				edge_table_list
+				source_vertex_table destination_vertex_table
+				opt_element_table_label_and_properties
+				label_and_properties_list
+				add_label_list
+%type <node>	vertex_table_definition edge_table_definition
+%type <alias>	opt_propgraph_table_alias
+%type <str>		element_table_label_clause
+%type <node>	label_and_properties element_table_properties
+				add_label
+%type <ival>	vertex_or_edge
+
+%type <list>	opt_graph_pattern_quantifier
+				path_pattern_list
+				path_pattern
+				path_pattern_expression
+				path_term
+%type <node>	graph_pattern
+				path_factor
+				path_primary
+				opt_is_label_expression
+				label_expression
+				label_disjunction
+				label_term
+%type <str>		opt_colid
 
 /*
  * Non-keyword token types.  These are hard-wired into the "flex" lexer.
@@ -738,30 +790,30 @@ static void determineLanguage(List *options);
 	CHARACTER CHARACTERISTICS CHECK CHECKPOINT CLASS CLOSE
 	CLUSTER COALESCE COLLATE COLLATION COLUMN COLUMNS COMMENT COMMENTS COMMIT
 	COMMITTED COMPRESSION CONCURRENTLY CONDITIONAL CONFIGURATION CONFLICT
-	CONNECTION CONSTRAINT CONSTRAINTS CONTENT_P CONTINUE_P CONVERSION_P COPY
+	CONNECTION CONSTRAINT CONSTRAINTS CONSTRUCTOR CONTENT_P CONTINUE_P CONVERSION_P COPY
 	COST CREATE CROSS CSV CUBE CURRENT_P
 	CURRENT_CATALOG CURRENT_DATE CURRENT_ROLE CURRENT_SCHEMA
 	CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURSOR CYCLE
 
 	DATA_P DATABASE DATE_P DAY_P DEALLOCATE DEC DECIMAL_P DECLARE DECODE DEFAULT DEFAULTS
-	DEFERRABLE DEFERRED DEFINER DELETE_P DELIMITER DELIMITERS DEPENDS DEPTH DESC
+	DEFERRABLE DEFERRED DEFINER DELETE_P DELIMITER DELIMITERS DEPENDS DEPTH DESC DESTINATION
 	DETACH DICTIONARY DISABLE_P DISCARD DISTINCT DO DOCUMENT_P DOMAIN_P
 	DOUBLE_P DROP
 
-	EACH ELSE EMPTY_P ENABLE_P ENCODING ENCRYPTED END_P ENFORCED ENUM_P ERROR_P ESCAPE
+	EACH EDGE ELSE EMPTY_P ENABLE_P ENCODING ENCRYPTED END_P ENFORCED ENUM_P ERROR_P ESCAPE
 	EVENT EXCEPT EXCLUDE EXCLUDING EXCLUSIVE EXEC EXECUTE EXISTS EXPLAIN EXPRESSION EXTEND
 	EXTENSION EXTERNAL
 
-	FALSE_P FAMILY FETCH FILTER FINALIZE FIRST_P FLOAT_P FOLLOWING FOR
+	FALSE_P FAMILY FETCH FILTER FINAL_P FINALIZE FIRST_P FLOAT_P FOLLOWING FOR
 	FORCE FOREIGN FORMAT FORWARD FREEZE FROM FULL FUNCTION FUNCTIONS
 
-	GENERATED GLOBAL GRANT GRANTED GREATEST GROUP_P GROUPING GROUPS
+	GENERATED GLOBAL GRANT GRANTED GRAPH GRAPH_TABLE GREATEST GROUP_P GROUPING GROUPS
 
 	HANDLER HAVING HEADER_P HOLD HOUR_P
 
 	IDENTITY_P IF_P IGNORE_P ILIKE IMMEDIATE IMMUTABLE IMPLICIT_P IMPORT_P IN_P INCLUDE
 	INCLUDING INCREMENT INDENT INDEX INDEXES INHERIT INHERITS INITIALLY INLINE_P
-	INNER_P INOUT INPUT_P INSENSITIVE INSERT INSTEAD INT_P INTEGER
+	INNER_P INOUT INPUT_P INSENSITIVE INSERT INSTANTIABLE INSTEAD INT_P INTEGER
 	INTERSECT INTERVAL INTO INVISIBLE INVOKER IS ISNULL ISOLATION
 
 	JOIN JSON JSON_ARRAY JSON_ARRAYAGG JSON_EXISTS JSON_OBJECT JSON_OBJECTAGG
@@ -773,12 +825,12 @@ static void determineLanguage(List *options);
 	LEADING LEAKPROOF LEAST LEFT LEVEL LIKE LIMIT LISTEN LOAD LOCAL
 	LOCALTIME LOCALTIMESTAMP LOCATION LOCK_P LOCKED LOGGED
 
-	MAPPING MATCH MATCHED MATERIALIZED MAXVALUE MERGE MERGE_ACTION METHOD
+	MAP_P MAPPING MATCH MATCHED MATERIALIZED MAXVALUE MEMBER MERGE MERGE_ACTION METHOD
 	MINUTE_P MINVALUE MODE MODIFY MONTH_P MOVE
 
-	NAME_P NAMES NATIONAL NATURAL NCHAR NESTED NEW NEXT NFC NFD NFKC NFKD NO NOCACHE NOCYCLE
+	NAME_P NAMES NATIONAL NATURAL NCHAR NESTED NEW NEXT NFC NFD NFKC NFKD NO NODE NOCACHE NOCYCLE
 	NOMAXVALUE NOMINVALUE NONE NOORDER NOPARALLEL
-	NOEXTEND NOKEEP NORMALIZE NORMALIZED NOSCALE NOSHARD
+	NOEXTEND NOFORCE NOKEEP NORMALIZE NORMALIZED NOSCALE NOSHARD
 	NOT NOTHING NOTIFY NOTNULL NOWAIT NULL_P NULLIF
 	NULLS_P NUMBER_P NUMERIC NVL NVL2
 
@@ -786,23 +838,23 @@ static void determineLanguage(List *options);
 	ORDER ORDINALITY OTHERS OUT_P OUTER_P
 	OVER OVERLAPS OVERLAY OVERRIDING OWNED OWNER PACKAGES
 
-	PARALLEL PARAMETER PARSER PARTIAL PARTITION PASSING PASSWORD PATH
-	EXTRACT PGEXTRACT PLACING PLAN PLANS POLICY
+	PARALLEL PARAMETER PARSER PARTIAL PARTITION PARTITIONS PASSING PASSWORD PATH
+	EXTRACT PGEXTRACT PLACING PLAN PLANS POLICY PORTION
 	POSITION PRECEDING PRECISION PRESERVE PREPARE PREPARED PRIMARY
-	PRIOR PRIVILEGES PROCEDURAL PROCEDURE PROCEDURES PROGRAM PUBLICATION
+	PRIOR PRIVILEGES PROCEDURAL PROCEDURE PROCEDURES PROGRAM PROPERTIES PROPERTY PUBLICATION
 
 	QUOTE QUOTES
 
 	RANGE READ REAL REASSIGN REBUILD RECHECK RECURSIVE REF_P REFERENCES REFERENCING
-	REFRESH REINDEX RELATIVE_P RELEASE RENAME REPEATABLE REPLACE REPLICA
-	RESET RESPECT_P RESTART RESTRICT RETURN RETURNING RETURNS REVOKE RIGHT ROLE ROLLBACK ROLLUP
+	REFRESH REINDEX RELATIONSHIP RELATIVE_P RELEASE RENAME REPACK REPEATABLE REPLACE REPLICA
+	RESET RESPECT_P RESTART RESTRICT RESULT_P RETURN RETURNING RETURNS REVOKE RIGHT ROLE ROLLBACK ROLLUP
 	ROUTINE ROUTINES ROW ROWID ROWNUM ROWS  ROWTYPE RULE
 
-	SAVEPOINT SCALAR SCALE SCHEMA SCHEMAS SCROLL SEARCH SECOND_P SECURITY SELECT
+	SAVEPOINT SCALAR SCALE SCHEMA SCHEMAS SCROLL SEARCH SECOND_P SECURITY SELECT SELF_P
 	SEQUENCE SEQUENCES
 	SERIALIZABLE SERVER SESSION SESSION_USER SET SETS SETOF SHARD SHARE SHOW
-	SIMILAR SIMPLE SKIP SMALLINT SNAPSHOT SOME SOURCE SPECIFICATION SQL_P STABLE STANDALONE_P
-	START STATEMENT STATISTICS STDIN STDOUT STORAGE STORED STRICT_P STRING_P STRIP_P
+	SIMILAR SIMPLE SKIP SMALLINT SNAPSHOT SOME SOURCE SPECIFICATION SPLIT SQL_P STABLE STANDALONE_P
+	START STATEMENT STATIC_P STATISTICS STDIN STDOUT STORAGE STORED STRICT_P STRING_P STRIP_P
 	SUBSCRIPTION SUBSTRING SUPPORT SYMMETRIC SYSDATE SYSID SYSTEM_P SYSTEM_USER SYSTIMESTAMP
 
 	TABLE TABLES TABLESAMPLE TABLESPACE TARGET TEMP TEMPLATE TEMPORARY TEXT_P THEN
@@ -811,10 +863,10 @@ static void determineLanguage(List *options);
 	TRUNCATE TRUSTED TYPE_P TYPES_P
 
 	UESCAPE UNBOUNDED UNCONDITIONAL UNCOMMITTED UNENCRYPTED UNION UNIQUE UNKNOWN
-	UNLISTEN UNLOGGED UNTIL UPDATE UPDATEXML USER USERENV USING
+	UNLISTEN UNLOGGED UNTIL UNUSABLE UPDATE UPDATEXML USER USERENV USING
 
 	VACUUM VALID VALIDATE VALIDATOR VALUE_P VALUES VARCHAR VARCHAR2 VARIADIC VARYING
-	VERBOSE VERSION_P VIEW VIEWS VIRTUAL VISIBLE VOLATILE
+	VERBOSE VERSION_P VERTEX VIEW VIEWS VIRTUAL VISIBLE VOLATILE
 
 	WAIT WHEN WHERE WHITESPACE_P WINDOW WITH WITHIN WITHOUT WORK WRAPPER WRITE
 
@@ -839,6 +891,7 @@ static void determineLanguage(List *options);
 %type <ival>	opt_unit_kind
 %type <str>	any_identifier
 %type <boolean> opt_ora_editioned ora_editioned
+%type <ival>	opt_package_body_edition
 
 %type <node>	ivy_routine_body accessor_item sql_macro_options implementation_package_type
 							ora_streaming_type opt_parallel_enable_partiton_clause
@@ -861,12 +914,18 @@ static void determineLanguage(List *options);
 
 %token <keyword> LISTAGG
 
-%type <node> CreatePackageStmt CreatePackageBodyStmt AlterPackageStmt
+%type <node> CreatePackageStmt CreatePackageBodyStmt AlterPackageStmt CreateTypeBodyStmt
 %type <node> package_proper_item
 %type <list> package_proper package_proper_list package_names package_names_list
 %type <str> package_src
 %type <objtype> package_type
 %type <boolean> package_is_or_as package_body_is_or_as
+
+%type <node> ObjectTypeElement ObjectTypeMethod
+%type <list> OptObjectTypeElementList ObjectTypeElementList
+%type <boolean> opt_object_method_deterministic type_body_is_or_as
+%type <boolean> type_body_create
+%type <ival> object_type_modifiers
 
 
 %type <boolean> OptViewForce
@@ -884,7 +943,8 @@ static void determineLanguage(List *options);
  * FORMAT_LA, NULLS_LA, WITH_LA, and WITHOUT_LA are needed to make the grammar
  * LALR(1).
  */
-%token		FORMAT_LA NOT_LA NULLS_LA WITH_LA WITHOUT_LA PACKAGE_BODY
+%token		CONSTRUCTOR_LA FORMAT_LA MEMBER_LA NOT_LA NULLS_LA REF_LA
+			STATIC_LA WITH_LA WITHOUT_LA PACKAGE_BODY TYPE_BODY
 
 /*
  * The grammar likewise thinks these tokens are keywords, but they are never
@@ -903,6 +963,7 @@ static void determineLanguage(List *options);
 %token          MODE_PLISQL_ASSIGN1
 %token          MODE_PLISQL_ASSIGN2
 %token          MODE_PLISQL_ASSIGN3
+%token <str>	INSERT_TARGET_ALIAS
 
 
 /* Precedence: lowest to highest */
@@ -959,13 +1020,16 @@ static void determineLanguage(List *options);
  * json_predicate_type_constraint and json_key_uniqueness_constraint_opt
  * productions (see comments there).
  *
+ * TO is assigned the same precedence as IDENT, to support the opt_interval
+ * production (see comment there).
+ *
  * Like the UNBOUNDED PRECEDING/FOLLOWING case, NESTED is assigned a lower
  * precedence than PATH to fix ambiguity in the json_table production.
  */
 %nonassoc	UNBOUNDED NESTED /* ideally would have same precedence as IDENT */
 %nonassoc	IDENT PARTITION RANGE ROWS GROUPS PRECEDING FOLLOWING CUBE ROLLUP
-			SET KEYS OBJECT_P SCALAR VALUE_P WITH WITHOUT PATH
-%left		Op OPERATOR		/* multi-character ops and user-defined operators */
+			SET KEYS OBJECT_P SCALAR TO USING VALUE_P WITH WITHOUT PATH
+%left		Op OPERATOR RIGHT_ARROW '|'		/* multi-character ops and user-defined operators */
 %left		'+' '-'
 %left		'*' '/' '%'
 %left		'^'
@@ -984,7 +1048,7 @@ static void determineLanguage(List *options);
  * They wouldn't be given a precedence at all, were it not that we need
  * left-associativity among the JOIN rules themselves.
  */
-%left		JOIN CROSS LEFT FULL RIGHT INNER_P NATURAL
+%left		JOIN CROSS LEFT FULL RIGHT INNER_P NATURAL ORAJOINOPR
 /*
  * Precedences used to resolve the shift/reduce conflicts that arise from
  * "WITH plsql_declarations" when followed by an unreserved DML keyword
@@ -1131,6 +1195,7 @@ stmt:
 			| AlterOperatorStmt
 			| AlterTypeStmt
 			| AlterPolicyStmt
+			| AlterPropGraphStmt
 			| AlterSeqStmt
 			| AlterSystemStmt
 			| AlterTableStmt
@@ -1148,7 +1213,6 @@ stmt:
 			| CallStmt
 			| CheckPointStmt
 			| ClosePortalStmt
-			| ClusterStmt
 			| CommentStmt
 			| ConstraintsSetStmt
 			| CopyStmt
@@ -1171,6 +1235,7 @@ stmt:
 			| AlterOpFamilyStmt
 			| CreatePolicyStmt
 			| CreatePLangStmt
+			| CreatePropGraphStmt
 			| CreateSchemaStmt
 			| CreateSeqStmt
 			| CreateStmt
@@ -1222,6 +1287,7 @@ stmt:
 			| RemoveFuncStmt
 			| RemoveOperStmt
 			| RenameStmt
+			| RepackStmt
 			| RevokeStmt
 			| RevokeRoleStmt
 			| RuleStmt
@@ -1239,6 +1305,7 @@ stmt:
 			| WaitStmt
 			| CreatePackageStmt
 			| CreatePackageBodyStmt
+			| CreateTypeBodyStmt
 			| AlterPackageStmt
 			| /*EMPTY*/
 				{ $$ = NULL; }
@@ -1260,6 +1327,11 @@ opt_qualified_name:
 opt_concurrently:
 			CONCURRENTLY					{ $$ = true; }
 			| /*EMPTY*/						{ $$ = false; }
+		;
+
+opt_usingindex:
+			USING INDEX						{ $$ = true; }
+			| /* EMPTY */					{ $$ = false; }
 		;
 
 opt_drop_behavior:
@@ -1308,14 +1380,14 @@ utility_option_arg:
  *
  *****************************************************************************/
 
-CallStmt:	CALL func_application
+CallStmt:	CALL exec_func_application
 				{
 					CallStmt   *n = makeNode(CallStmt);
 
 					n->funccall = castNode(FuncCall, $2);
 					$$ = (Node *) n;
 				}
-			| CALL func_application INTO ORAPARAM
+			| CALL exec_func_application INTO ORAPARAM
 				{
 					CallStmt *n = makeNode(CallStmt);
 					OraParamRef *hostvar = makeNode(OraParamRef);
@@ -1793,8 +1865,11 @@ OptSchemaEltList:
 schema_stmt:
 			CreateStmt
 			| IndexStmt
+			| CreateDomainStmt
+			| CreateFunctionStmt
 			| CreateSeqStmt
 			| CreateTrigStmt
+			| DefineStmt
 			| GrantStmt
 			| ViewStmt
 		;
@@ -2415,6 +2490,13 @@ AlterTableStmt:
 					n->options = $5;
 					$$ = (Node *) n;
 				}
+		|	ALTER INDEX qualified_name UNUSABLE
+				{
+					OraAlterIndexUnusableStmt *n = makeNode(OraAlterIndexUnusableStmt);
+
+					n->relation = $3;
+					$$ = (Node *) n;
+				}
 		|	ALTER INDEX ALL IN_P TABLESPACE name SET TABLESPACE name opt_nowait
 				{
 					AlterTableMoveAllStmt *n =
@@ -2555,9 +2637,43 @@ AlterTableStmt:
 		;
 
 alter_table_cmds:
+			alter_table_cmd_group					{ $$ = $1; }
+			| alter_table_cmds ',' alter_table_cmd_group
+													{ $$ = list_concat($1, $3); }
+			| MODIFY modify_clause				{ $$ = $2; }
+			| alter_table_cmds ',' MODIFY modify_clause
+											{ $$ = list_concat($1, $4); }
+		;
+
+/*
+ * A group is normally one command, but Oracle's ADD ( constraint [, ...] )
+ * expands into one AT_AddConstraint command per constraint so that
+ * AlterTableStmt.cmds stays a flat list of AlterTableCmd nodes.
+ */
+alter_table_cmd_group:
 			alter_table_cmd							{ $$ = list_make1($1); }
-			| alter_table_cmds ',' alter_table_cmd	{ $$ = lappend($1, $3); }
-			| MODIFY identity_clause				{ $$ = $2; }
+			/* ALTER TABLE <name> ADD ( <constraint> [, ...] ) */
+			| ADD_P '(' table_constraint_list ')'
+				{
+					List	   *cmds = NIL;
+					ListCell   *lc;
+
+					foreach(lc, $3)
+					{
+						AlterTableCmd *n = makeNode(AlterTableCmd);
+
+						n->subtype = AT_AddConstraint;
+						n->def = (Node *) lfirst(lc);
+						cmds = lappend(cmds, n);
+					}
+					$$ = cmds;
+				}
+		;
+
+table_constraint_list:
+			TableConstraint							{ $$ = list_make1($1); }
+			| table_constraint_list ',' TableConstraint
+													{ $$ = lappend($1, $3); }
 		;
 
 ora_alter_view_cmds:
@@ -2573,6 +2689,23 @@ ora_alter_view_cmd:
 				n->name = NULL;
 				$$ = (Node *)n;
 			}
+		;
+
+partitions_list:
+			SinglePartitionSpec							{ $$ = list_make1($1); }
+			| partitions_list ',' SinglePartitionSpec	{ $$ = lappend($1, $3); }
+		;
+
+SinglePartitionSpec:
+			PARTITION qualified_name PartitionBoundSpec
+				{
+					SinglePartitionSpec *n = makeNode(SinglePartitionSpec);
+
+					n->name = $2;
+					n->bound = $3;
+
+					$$ = n;
+				}
 		;
 
 partition_cmd:
@@ -2612,6 +2745,34 @@ partition_cmd:
 					n->subtype = AT_DetachPartitionFinalize;
 					cmd->name = $3;
 					cmd->bound = NULL;
+					cmd->concurrent = false;
+					n->def = (Node *) cmd;
+					$$ = (Node *) n;
+				}
+			/* ALTER TABLE <name> MERGE PARTITIONS () INTO <partition_name> */
+			| MERGE PARTITIONS '(' qualified_name_list ')' INTO qualified_name
+				{
+					AlterTableCmd *n = makeNode(AlterTableCmd);
+					PartitionCmd *cmd = makeNode(PartitionCmd);
+
+					n->subtype = AT_MergePartitions;
+					cmd->name = $7;
+					cmd->bound = NULL;
+					cmd->partlist = $4;
+					cmd->concurrent = false;
+					n->def = (Node *) cmd;
+					$$ = (Node *) n;
+				}
+			/* ALTER TABLE <name> SPLIT PARTITION <partition_name> INTO () */
+			| SPLIT PARTITION qualified_name INTO '(' partitions_list ')'
+				{
+					AlterTableCmd *n = makeNode(AlterTableCmd);
+					PartitionCmd *cmd = makeNode(PartitionCmd);
+
+					n->subtype = AT_SplitPartition;
+					cmd->name = $3;
+					cmd->bound = NULL;
+					cmd->partlist = $6;
 					cmd->concurrent = false;
 					n->def = (Node *) cmd;
 					$$ = (Node *) n;
@@ -2811,20 +2972,6 @@ alter_table_cmd:
 					AlterTableCmd *n = makeNode(AlterTableCmd);
 					n->subtype = AT_SetInvisible;
 					n->name = $3;
-					$$ = (Node *)n;
-				}
-			| MODIFY ColId INVISIBLE
-				{
-					AlterTableCmd *n = makeNode(AlterTableCmd);
-					n->subtype = AT_SetInvisible;
-					n->name = $2;
-					$$ = (Node *)n;
-				}
-			| MODIFY ColId VISIBLE
-				{
-					AlterTableCmd *n = makeNode(AlterTableCmd);
-					n->subtype = AT_DropInvisible;
-					n->name = $2;
 					$$ = (Node *)n;
 				}
 			/* ALTER TABLE <name> ALTER [COLUMN] <colname> DROP NOT NULL */
@@ -3049,15 +3196,6 @@ alter_table_cmd:
 
 					n->subtype = AT_AddConstraint;
 					n->def = $2;
-					$$ = (Node *) n;
-				}
-			/* ALTER TABLE <name> ADD (CONSTRAINT ...) */
-			| ADD_P '(' TableConstraint ')'
-				{
-					AlterTableCmd *n = makeNode(AlterTableCmd);
-
-					n->subtype = AT_AddConstraint;
-					n->def = $3;
 					$$ = (Node *) n;
 				}
 			/* ALTER TABLE <name> ALTER CONSTRAINT ... */
@@ -3558,19 +3696,69 @@ set_statistics_value:
 			| DEFAULT						{ $$ = NULL; }
 		;
 
-identity_clause:
-		'(' identity_options ')'		{ $$ = $2; }
-		| identity_options				{ $$ = $1; }
-		| '(' drop_identity ')' 		{ $$ = $2; }
-		| drop_identity 				{ $$ = $1; }
-	;
+/*
+ * Oracle-compatible ALTER TABLE ... MODIFY.
+ *
+ * Each item yields a List of AlterTableCmd, because a single Oracle MODIFY item
+ * can expand into more than one internal subcommand (for example a type change
+ * plus a NOT NULL constraint).
+ *
+ * VISIBLE and INVISIBLE are unreserved keywords and can therefore be parsed
+ * as type names.  makeModifyColumnTypeOrVisibilityCmd() resolves that case
+ * after parsing, preserving the existing visibility syntax while allowing a
+ * bare type change.
+ */
+modify_clause:
+			'(' modify_column_list ')'		{ $$ = $2; }
+			| modify_column_item			{ $$ = $1; }
+		;
 
-identity_options:
-			ColId Typename GENERATED generated_when AS IDENTITY_P OptParenthesizedSeqOptList
+modify_column_list:
+			modify_column_item								{ $$ = $1; }
+			| modify_column_list ',' modify_column_item		{ $$ = list_concat($1, $3); }
+		;
+
+modify_column_item:
+			/* MODIFY <colname> <typename> */
+			ColId Typename
+				{
+					$$ = list_make1(makeModifyColumnTypeOrVisibilityCmd($1, $2, @1));
+				}
+			/* MODIFY <colname> <typename> {NOT NULL | NULL} */
+			| ColId Typename modify_column_null
 				{
 					AlterTableCmd *m = makeNode(AlterTableCmd);
 					AlterTableCmd *n = makeNode(AlterTableCmd);
-					ColumnDef *def = makeNode(ColumnDef);
+					ColumnDef  *def = makeNode(ColumnDef);
+
+					m->subtype = AT_AlterColumnType;
+					m->name = $1;
+					m->def = (Node *) def;
+					/* We only use these fields of the ColumnDef node */
+					def->typeName = $2;
+					def->location = @1;
+
+					n->subtype = $3 ? AT_SetNotNull : AT_DropNotNull;
+					n->name = $1;
+
+					$$ = list_make2(m, n);
+				}
+			/* MODIFY <colname> {NOT NULL | NULL} */
+			| ColId modify_column_null
+				{
+					AlterTableCmd *n = makeNode(AlterTableCmd);
+
+					n->subtype = $2 ? AT_SetNotNull : AT_DropNotNull;
+					n->name = $1;
+					$$ = list_make1(n);
+				}
+			/* MODIFY <colname> [<typename>] GENERATED ... AS IDENTITY [(...)] */
+			| ColId Typename GENERATED generated_when AS IDENTITY_P OptParenthesizedSeqOptList
+				{
+					AlterTableCmd *m = makeNode(AlterTableCmd);
+					AlterTableCmd *n = makeNode(AlterTableCmd);
+					ColumnDef  *def = makeNode(ColumnDef);
+
 					m->subtype = AT_AlterColumnType;
 					m->name = $1;
 					m->def = (Node *) def;
@@ -3580,37 +3768,42 @@ identity_options:
 						$4 = ATTRIBUTE_ORA_IDENTITY_ALWAYS;
 					else if ($4 == ATTRIBUTE_IDENTITY_BY_DEFAULT)
 						$4 = ATTRIBUTE_ORA_IDENTITY_BY_DEFAULT;
-					n->def = (Node *)lcons(makeDefElem("generated", (Node *) makeInteger($4), @1), $7);
-
+					n->def = (Node *) lcons(makeDefElem("generated", (Node *) makeInteger($4), @1), $7);
 					n->subtype = AT_SetIdentity;
 					n->name = $1;
+
 					$$ = list_make2(m, n);
 				}
 			| ColId GENERATED generated_when AS IDENTITY_P OptParenthesizedSeqOptList
 				{
 					AlterTableCmd *n = makeNode(AlterTableCmd);
+
 					if ($3 == ATTRIBUTE_IDENTITY_ALWAYS)
 						$3 = ATTRIBUTE_ORA_IDENTITY_ALWAYS;
 					else if ($3 == ATTRIBUTE_IDENTITY_BY_DEFAULT)
 						$3 = ATTRIBUTE_ORA_IDENTITY_BY_DEFAULT;
-					n->def = (Node *)lcons(makeDefElem("generated", (Node *) makeInteger($3), @1), $6);
+					n->def = (Node *) lcons(makeDefElem("generated", (Node *) makeInteger($3), @1), $6);
+					n->subtype = AT_SetIdentity;
+					n->name = $1;
 
-				n->subtype = AT_SetIdentity;
-				n->name = $1;
+					$$ = list_make1(n);
+				}
+			/* MODIFY <colname> DROP IDENTITY */
+			| ColId DROP IDENTITY_P
+				{
+					AlterTableCmd *n = makeNode(AlterTableCmd);
 
-				$$ = list_make1(n);
-			}
+					n->subtype = AT_DropIdentity;
+					n->name = $1;
+					n->missing_ok = false;
+					$$ = list_make1(n);
+				}
+		;
 
-drop_identity:
-		ColId DROP IDENTITY_P
-			{
-				AlterTableCmd *n = makeNode(AlterTableCmd);
-				n->subtype = AT_DropIdentity;
-				n->name = $1;
-				n->missing_ok = false;
-				$$ = list_make1(n);
-			}
-	;
+modify_column_null:
+			NOT NULL_P						{ $$ = true; }
+			| NULL_P						{ $$ = false; }
+		;
 
 set_access_method_name:
 			ColId							{ $$ = $1; }
@@ -3966,6 +4159,10 @@ copy_opt_item:
 				{
 					$$ = makeDefElem("format", (Node *) makeString("csv"), @1);
 				}
+			| JSON
+				{
+					$$ = makeDefElem("format", (Node *) makeString("json"), @1);
+				}
 			| HEADER_P
 				{
 					$$ = makeDefElem("header", (Node *) makeBoolean(true), @1);
@@ -4047,6 +4244,10 @@ copy_generic_opt_elem:
 			ColLabel copy_generic_opt_arg
 				{
 					$$ = makeDefElem($1, $2, @1);
+				}
+			| FORMAT_LA copy_generic_opt_arg
+				{
+					$$ = makeDefElem("format", $2, @1);
 				}
 		;
 
@@ -4305,6 +4506,26 @@ columnDef:	ColId Typename opt_column_storage opt_column_compression create_gener
 					SplitColQualList($6, &n->constraints, &n->collClause,
 									 yyscanner);
 					n->is_invisible = $7;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| ColId REF_LA RefTypeName opt_column_storage opt_column_compression create_generic_options ColQualList column_invisible
+				{
+					ColumnDef *n = makeNode(ColumnDef);
+					TypeName *t = makeNode(TypeName);
+
+					t->refTypeName = makeTypeNameFromNameList($3);
+					t->location = @2;
+					n->colname = $1;
+					n->typeName = t;
+					n->storage_name = $4;
+					n->compression = $5;
+					n->is_local = true;
+					n->collOid = InvalidOid;
+					n->fdwoptions = $6;
+					SplitColQualList($7, &n->constraints, &n->collClause,
+									 yyscanner);
+					n->is_invisible = $8;
 					n->location = @1;
 					$$ = (Node *) n;
 				}
@@ -4716,7 +4937,7 @@ ConstraintElem:
 					n->initially_valid = !n->skip_validation;
 					$$ = (Node *) n;
 				}
-			| UNIQUE opt_unique_null_treatment '(' columnList ')' opt_c_include opt_definition OptConsTableSpace
+			| UNIQUE opt_unique_null_treatment '(' columnList opt_without_overlaps ')' opt_c_include opt_definition OptConsTableSpace
 				ConstraintAttributeSpec
 				{
 					Constraint *n = makeNode(Constraint);
@@ -4725,11 +4946,12 @@ ConstraintElem:
 					n->location = @1;
 					n->nulls_not_distinct = !$2;
 					n->keys = $4;
-					n->including = $6;
-					n->options = $7;
+					n->without_overlaps = $5;
+					n->including = $7;
+					n->options = $8;
 					n->indexname = NULL;
-					n->indexspace = $8;
-					processCASbits($9, @9, "UNIQUE",
+					n->indexspace = $9;
+					processCASbits($10, @10, "UNIQUE",
 								   &n->deferrable, &n->initdeferred, NULL,
 								   NULL, NULL, yyscanner);
 					$$ = (Node *) n;
@@ -4750,7 +4972,7 @@ ConstraintElem:
 								   NULL, NULL, yyscanner);
 					$$ = (Node *) n;
 				}
-			| PRIMARY KEY '(' columnList ')' opt_c_include opt_definition OptConsTableSpace
+			| PRIMARY KEY '(' columnList opt_without_overlaps ')' opt_c_include opt_definition OptConsTableSpace
 				ConstraintAttributeSpec
 				{
 					Constraint *n = makeNode(Constraint);
@@ -4758,11 +4980,12 @@ ConstraintElem:
 					n->contype = CONSTR_PRIMARY;
 					n->location = @1;
 					n->keys = $4;
-					n->including = $6;
-					n->options = $7;
+					n->without_overlaps = $5;
+					n->including = $7;
+					n->options = $8;
 					n->indexname = NULL;
-					n->indexspace = $8;
-					processCASbits($9, @9, "PRIMARY KEY",
+					n->indexspace = $9;
+					processCASbits($10, @10, "PRIMARY KEY",
 								   &n->deferrable, &n->initdeferred, NULL,
 								   NULL, NULL, yyscanner);
 					$$ = (Node *) n;
@@ -4884,6 +5107,11 @@ DomainConstraintElem:
 opt_no_inherit:	NO INHERIT							{  $$ = true; }
 			| /* EMPTY */							{  $$ = false; }
 		;
+
+opt_without_overlaps:
+			WITHOUT OVERLAPS							{ $$ = true; }
+			| /*EMPTY*/								{ $$ = false; }
+	;
 
 opt_column_list:
 			'(' columnList ')'						{ $$ = $2; }
@@ -5965,6 +6193,8 @@ fdw_option:
 			| NO HANDLER						{ $$ = makeDefElem("handler", NULL, @1); }
 			| VALIDATOR handler_name			{ $$ = makeDefElem("validator", (Node *) $2, @1); }
 			| NO VALIDATOR						{ $$ = makeDefElem("validator", NULL, @1); }
+			| CONNECTION handler_name			{ $$ = makeDefElem("connection", (Node *) $2, @1); }
+			| NO CONNECTION						{ $$ = makeDefElem("connection", NULL, @1); }
 		;
 
 fdw_options:
@@ -6939,6 +7169,73 @@ DefineStmt:
 					n->coldeflist = $6;
 					$$ = (Node *) n;
 				}
+			| CREATE TYPE_P any_name AS OBJECT_P
+			  '(' OptObjectTypeElementList ')' object_type_modifiers
+				{
+					CompositeTypeStmt *n = makeNode(CompositeTypeStmt);
+					ListCell   *lc;
+					const char *scanbuf = pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf;
+
+					/* can't use qualified_name, sigh */
+					if ($7 != NIL && IsA(llast($7), ObjectTypeMethod))
+						llast_node(ObjectTypeMethod, $7)->end_location = @8;
+					n->typevar = makeRangeVarFromAnyName($3, @3, yyscanner);
+					n->coldeflist = NIL;
+					n->methods = NIL;
+					foreach(lc, $7)
+					{
+						Node *element = lfirst(lc);
+
+						if (IsA(element, ColumnDef))
+							n->coldeflist = lappend(n->coldeflist, element);
+						else
+						{
+							ObjectTypeMethod *method = castNode(ObjectTypeMethod, element);
+
+							method->source = pnstrdup(scanbuf + method->location,
+														method->end_location - method->location);
+							n->methods = lappend(n->methods, element);
+						}
+					}
+					n->is_object = true;
+					n->replace = false;
+					n->instantiable = ($9 & 1) != 0;
+					n->final = ($9 & 2) != 0;
+					$$ = (Node *) n;
+				}
+			| CREATE OR REPLACE TYPE_P any_name AS OBJECT_P
+			  '(' OptObjectTypeElementList ')' object_type_modifiers
+				{
+					CompositeTypeStmt *n = makeNode(CompositeTypeStmt);
+					ListCell   *lc;
+					const char *scanbuf = pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf;
+
+					if ($9 != NIL && IsA(llast($9), ObjectTypeMethod))
+						llast_node(ObjectTypeMethod, $9)->end_location = @10;
+					n->typevar = makeRangeVarFromAnyName($5, @5, yyscanner);
+					n->coldeflist = NIL;
+					n->methods = NIL;
+					foreach(lc, $9)
+					{
+						Node *element = lfirst(lc);
+
+						if (IsA(element, ColumnDef))
+							n->coldeflist = lappend(n->coldeflist, element);
+						else
+						{
+							ObjectTypeMethod *method = castNode(ObjectTypeMethod, element);
+
+							method->source = pnstrdup(scanbuf + method->location,
+														method->end_location - method->location);
+							n->methods = lappend(n->methods, element);
+						}
+					}
+					n->is_object = true;
+					n->replace = true;
+					n->instantiable = ($11 & 1) != 0;
+					n->final = ($11 & 2) != 0;
+					$$ = (Node *) n;
+				}
 			| CREATE TYPE_P any_name AS ENUM_P '(' opt_enum_val_list ')'
 				{
 					CreateEnumStmt *n = makeNode(CreateEnumStmt);
@@ -7613,6 +7910,7 @@ object_type_any_name:
 			| MATERIALIZED VIEW						{ $$ = OBJECT_MATVIEW; }
 			| INDEX									{ $$ = OBJECT_INDEX; }
 			| FOREIGN TABLE							{ $$ = OBJECT_FOREIGN_TABLE; }
+			| PROPERTY GRAPH						{ $$ = OBJECT_PROPGRAPH; }
 			| COLLATION								{ $$ = OBJECT_COLLATION; }
 			| CONVERSION_P							{ $$ = OBJECT_CONVERSION; }
 			| STATISTICS							{ $$ = OBJECT_STATISTIC_EXT; }
@@ -7657,6 +7955,11 @@ object_type_name_on_any_name:
 any_name_list:
 			any_name								{ $$ = list_make1($1); }
 			| any_name_list ',' any_name			{ $$ = lappend($1, $3); }
+		;
+
+/* A REF target is an object type name, not a column-storage option. */
+RefTypeName: IDENT					{ $$ = list_make1(makeString($1)); }
+			| IDENT '.' IDENT			{ $$ = list_make2(makeString($1), makeString($3)); }
 		;
 
 any_name:	ColId						{ $$ = list_make1(makeString($1)); }
@@ -8515,6 +8818,15 @@ privilege_target:
 					n->targtype = ACL_TARGET_OBJECT;
 					n->objtype = OBJECT_PARAMETER_ACL;
 					n->objs = $2;
+					$$ = n;
+				}
+			| PROPERTY GRAPH qualified_name_list
+				{
+					PrivTarget *n = palloc_object(PrivTarget);
+
+					n->targtype = ACL_TARGET_OBJECT;
+					n->objtype = OBJECT_PROPGRAPH;
+					n->objs = $3;
 					$$ = n;
 				}
 			| SCHEMA name_list
@@ -9955,10 +10267,12 @@ ora_func_is_or_as:
 			IS
 				{
 					set_oracle_plsql_body(yyscanner, OraBody_FUNC);
+					set_oracle_plsql_bodystart(yyscanner, @1 + 2, 0);
 				}
 			| AS
 				{
 					set_oracle_plsql_body(yyscanner, OraBody_FUNC);
+					set_oracle_plsql_bodystart(yyscanner, @1 + 2, 0);
 				}
 		;
 
@@ -10474,21 +10788,48 @@ package_is_or_as:
 package_src:	Sconst	{ $$ = $1; }
 		;
 CreatePackageBodyStmt:
-			CREATE opt_or_replace opt_ora_editioned PACKAGE_BODY BODY package_names
+			CREATE opt_or_replace opt_package_body_edition PACKAGE_BODY BODY package_names
 			opt_ora_sharing_clause package_body_is_or_as package_src
 				{
 					CreatePackageBodyStmt *n = makeNode(CreatePackageBodyStmt);
 					n->replace = $2;
-					n->editable = $3;
+					n->edition = $3;
 					n->pkgname = $6;
 					n->bodysrc = $9;
 					$$ = (Node *)n;
 				}
 			;
+opt_package_body_edition:
+			ora_editioned		{ $$ = $1 ? PACKAGE_BODY_EDITIONABLE : PACKAGE_BODY_NONEDITIONABLE; }
+			| /* EMPTY */		{ $$ = PACKAGE_BODY_EDITION_INHERIT; }
+			;
 package_body_is_or_as:
 				IS	{ set_oracle_plsql_body(yyscanner, OraBody_PACKAGEBODY); }
 				|AS	{ set_oracle_plsql_body(yyscanner, OraBody_PACKAGEBODY); }
 				;
+
+CreateTypeBodyStmt:
+			type_body_create any_name type_body_is_or_as package_src
+				{
+					CreateTypeBodyStmt *n = makeNode(CreateTypeBodyStmt);
+
+					n->replace = $1;
+					n->typeName = $2;
+					n->body = $4;
+					$$ = (Node *) n;
+				}
+			;
+
+type_body_create:
+			CREATE TYPE_BODY BODY				{ $$ = false; }
+			| CREATE OR REPLACE TYPE_BODY BODY	{ $$ = true; }
+			;
+
+type_body_is_or_as:
+				IS	{ set_oracle_plsql_body(yyscanner, OraBody_TYPEBODY); }
+				|AS	{ set_oracle_plsql_body(yyscanner, OraBody_TYPEBODY); }
+				;
+
 AlterPackageStmt:
 			ALTER PACKAGE package_names ora_editioned
 				{
@@ -10702,6 +11043,370 @@ DropCastStmt: DROP CAST opt_if_exists '(' Typename AS Typename ')' opt_drop_beha
 
 opt_if_exists: IF_P EXISTS						{ $$ = true; }
 		| /*EMPTY*/								{ $$ = false; }
+		;
+
+
+/*****************************************************************************
+ *
+ *		CREATE PROPERTY GRAPH
+ *		ALTER PROPERTY GRAPH
+ *
+ *****************************************************************************/
+
+CreatePropGraphStmt: CREATE OptTemp PROPERTY GRAPH qualified_name opt_vertex_tables_clause opt_edge_tables_clause
+				{
+					CreatePropGraphStmt *n = makeNode(CreatePropGraphStmt);
+
+					n->pgname = $5;
+					n->pgname->relpersistence = $2;
+					n->vertex_tables = $6;
+					n->edge_tables = $7;
+
+					$$ = (Node *)n;
+				}
+		;
+
+opt_vertex_tables_clause:
+			vertex_tables_clause				{ $$ = $1; }
+			| /*EMPTY*/							{ $$ = NIL; }
+		;
+
+vertex_tables_clause:
+			vertex_synonym TABLES '(' vertex_table_list ')'	{ $$ = $4; }
+		;
+
+vertex_synonym: NODE | VERTEX
+		;
+
+vertex_table_list: vertex_table_definition						{ $$ = list_make1($1); }
+			| vertex_table_list ',' vertex_table_definition		{ $$ = lappend($1, $3); }
+		;
+
+vertex_table_definition: qualified_name opt_propgraph_table_alias opt_graph_table_key_clause
+				opt_element_table_label_and_properties
+				{
+					PropGraphVertex *n = makeNode(PropGraphVertex);
+
+					$1->alias = $2;
+					n->vtable = $1;
+					n->vkey = $3;
+					n->labels = $4;
+					n->location = @1;
+
+					$$ = (Node *) n;
+				}
+		;
+
+opt_propgraph_table_alias:
+			AS name
+				{
+					$$ = makeNode(Alias);
+					$$->aliasname = $2;
+				}
+			| /*EMPTY*/							{ $$ = NULL; }
+		;
+
+opt_graph_table_key_clause:
+			KEY '(' columnList ')'				{ $$ = $3; }
+			| /*EMPTY*/							{ $$ = NIL; }
+		;
+
+opt_edge_tables_clause:
+			edge_tables_clause					{ $$ = $1; }
+			| /*EMPTY*/							{ $$ = NIL; }
+		;
+
+edge_tables_clause:
+			edge_synonym TABLES '(' edge_table_list	')'			{ $$ = $4; }
+		;
+
+edge_synonym: EDGE | RELATIONSHIP
+		;
+
+edge_table_list: edge_table_definition						{ $$ = list_make1($1); }
+			| edge_table_list ',' edge_table_definition		{ $$ = lappend($1, $3); }
+		;
+
+edge_table_definition: qualified_name opt_propgraph_table_alias opt_graph_table_key_clause
+				source_vertex_table destination_vertex_table opt_element_table_label_and_properties
+				{
+					PropGraphEdge *n = makeNode(PropGraphEdge);
+
+					$1->alias = $2;
+					n->etable = $1;
+					n->ekey = $3;
+					n->esrckey = linitial($4);
+					n->esrcvertex = lsecond($4);
+					n->esrcvertexcols = lthird($4);
+					n->edestkey = linitial($5);
+					n->edestvertex = lsecond($5);
+					n->edestvertexcols = lthird($5);
+					n->labels = $6;
+					n->location = @1;
+
+					$$ = (Node *) n;
+				}
+		;
+
+source_vertex_table: SOURCE name
+				{
+					$$ = list_make3(NULL, $2, NULL);
+				}
+				| SOURCE KEY '(' columnList ')' REFERENCES name '(' columnList ')'
+				{
+					$$ = list_make3($4, $7, $9);
+				}
+		;
+
+destination_vertex_table: DESTINATION name
+				{
+					$$ = list_make3(NULL, $2, NULL);
+				}
+				| DESTINATION KEY '(' columnList ')' REFERENCES name '(' columnList ')'
+				{
+					$$ = list_make3($4, $7, $9);
+				}
+		;
+
+opt_element_table_label_and_properties:
+			element_table_properties
+				{
+					PropGraphLabelAndProperties *lp = makeNode(PropGraphLabelAndProperties);
+
+					lp->properties = (PropGraphProperties *) $1;
+					lp->location = @1;
+
+					$$ = list_make1(lp);
+				}
+			| label_and_properties_list
+				{
+					$$ = $1;
+				}
+			| /*EMPTY*/
+				{
+					PropGraphLabelAndProperties *lp = makeNode(PropGraphLabelAndProperties);
+					PropGraphProperties *pr = makeNode(PropGraphProperties);
+
+					pr->all = true;
+					pr->location = -1;
+					lp->properties = pr;
+					lp->location = -1;
+
+					$$ = list_make1(lp);
+				}
+		;
+
+element_table_properties:
+			NO PROPERTIES
+				{
+					PropGraphProperties *pr = makeNode(PropGraphProperties);
+
+					pr->properties = NIL;
+					pr->location = @1;
+
+					$$ = (Node *) pr;
+				}
+			| PROPERTIES ALL COLUMNS
+			/*
+			 * SQL standard also allows "PROPERTIES ARE ALL COLUMNS", but that
+			 * would require making ARE a keyword, which seems a bit much for
+			 * such a marginal use.  Could be added later if needed.
+			 */
+				{
+					PropGraphProperties *pr = makeNode(PropGraphProperties);
+
+					pr->all = true;
+					pr->location = @1;
+
+					$$ = (Node *) pr;
+				}
+			| PROPERTIES '(' labeled_expr_list ')'
+				{
+					PropGraphProperties *pr = makeNode(PropGraphProperties);
+
+					pr->properties = $3;
+					pr->location = @1;
+
+					$$ = (Node *) pr;
+				}
+		;
+
+label_and_properties_list:
+			label_and_properties
+				{
+					$$ = list_make1($1);
+				}
+			| label_and_properties_list label_and_properties
+				{
+					$$ = lappend($1, $2);
+				}
+		;
+
+label_and_properties:
+			element_table_label_clause
+				{
+					PropGraphLabelAndProperties *lp = makeNode(PropGraphLabelAndProperties);
+					PropGraphProperties *pr = makeNode(PropGraphProperties);
+
+					pr->all = true;
+					pr->location = -1;
+
+					lp->label = $1;
+					lp->properties = pr;
+					lp->location = @1;
+
+					$$ = (Node *) lp;
+				}
+			| element_table_label_clause element_table_properties
+				{
+					PropGraphLabelAndProperties *lp = makeNode(PropGraphLabelAndProperties);
+
+					lp->label = $1;
+					lp->properties = (PropGraphProperties *) $2;
+					lp->location = @1;
+
+					$$ = (Node *) lp;
+				}
+		;
+
+element_table_label_clause:
+			LABEL name
+				{
+					$$ = $2;
+				}
+			| DEFAULT LABEL
+				{
+					$$ = NULL;
+				}
+		;
+
+AlterPropGraphStmt:
+			ALTER PROPERTY GRAPH qualified_name ADD_P vertex_tables_clause
+				{
+					AlterPropGraphStmt *n = makeNode(AlterPropGraphStmt);
+
+					n->pgname = $4;
+					n->add_vertex_tables = $6;
+
+					$$ = (Node *) n;
+				}
+			| ALTER PROPERTY GRAPH qualified_name ADD_P vertex_tables_clause ADD_P edge_tables_clause
+				{
+					AlterPropGraphStmt *n = makeNode(AlterPropGraphStmt);
+
+					n->pgname = $4;
+					n->add_vertex_tables = $6;
+					n->add_edge_tables = $8;
+
+					$$ = (Node *) n;
+				}
+			| ALTER PROPERTY GRAPH qualified_name ADD_P edge_tables_clause
+				{
+					AlterPropGraphStmt *n = makeNode(AlterPropGraphStmt);
+
+					n->pgname = $4;
+					n->add_edge_tables = $6;
+
+					$$ = (Node *) n;
+				}
+			| ALTER PROPERTY GRAPH qualified_name DROP vertex_synonym TABLES '(' name_list ')' opt_drop_behavior
+				{
+					AlterPropGraphStmt *n = makeNode(AlterPropGraphStmt);
+
+					n->pgname = $4;
+					n->drop_vertex_tables = $9;
+					n->drop_behavior = $11;
+
+					$$ = (Node *) n;
+				}
+			| ALTER PROPERTY GRAPH qualified_name DROP edge_synonym TABLES '(' name_list ')' opt_drop_behavior
+				{
+					AlterPropGraphStmt *n = makeNode(AlterPropGraphStmt);
+
+					n->pgname = $4;
+					n->drop_edge_tables = $9;
+					n->drop_behavior = $11;
+
+					$$ = (Node *) n;
+				}
+			| ALTER PROPERTY GRAPH qualified_name ALTER vertex_or_edge TABLE name
+				add_label_list
+				{
+					AlterPropGraphStmt *n = makeNode(AlterPropGraphStmt);
+
+					n->pgname = $4;
+					n->element_kind = $6;
+					n->element_alias = $8;
+					n->add_labels = $9;
+
+					$$ = (Node *) n;
+				}
+			| ALTER PROPERTY GRAPH qualified_name ALTER vertex_or_edge TABLE name
+				DROP LABEL name opt_drop_behavior
+				{
+					AlterPropGraphStmt *n = makeNode(AlterPropGraphStmt);
+
+					n->pgname = $4;
+					n->element_kind = $6;
+					n->element_alias = $8;
+					n->drop_label = $11;
+					n->drop_behavior = $12;
+
+					$$ = (Node *) n;
+				}
+			| ALTER PROPERTY GRAPH qualified_name ALTER vertex_or_edge TABLE name
+				ALTER LABEL name ADD_P PROPERTIES '(' labeled_expr_list ')'
+				{
+					AlterPropGraphStmt *n = makeNode(AlterPropGraphStmt);
+					PropGraphProperties *pr = makeNode(PropGraphProperties);
+
+					n->pgname = $4;
+					n->element_kind = $6;
+					n->element_alias = $8;
+					n->alter_label = $11;
+
+					pr->properties = $15;
+					pr->location = @13;
+					n->add_properties = pr;
+
+					$$ = (Node *) n;
+				}
+			| ALTER PROPERTY GRAPH qualified_name ALTER vertex_or_edge TABLE name
+				ALTER LABEL name DROP PROPERTIES '(' name_list ')' opt_drop_behavior
+				{
+					AlterPropGraphStmt *n = makeNode(AlterPropGraphStmt);
+
+					n->pgname = $4;
+					n->element_kind = $6;
+					n->element_alias = $8;
+					n->alter_label = $11;
+					n->drop_properties = $15;
+					n->drop_behavior = $17;
+
+					$$ = (Node *) n;
+				}
+		;
+
+vertex_or_edge:
+			vertex_synonym						{ $$ = PROPGRAPH_ELEMENT_KIND_VERTEX; }
+			| edge_synonym						{ $$ = PROPGRAPH_ELEMENT_KIND_EDGE; }
+		;
+
+add_label_list:
+			add_label							{ $$ = list_make1($1); }
+			| add_label_list add_label			{ $$ = lappend($1, $2);	}
+		;
+
+add_label: ADD_P LABEL name element_table_properties
+				{
+					PropGraphLabelAndProperties *lp = makeNode(PropGraphLabelAndProperties);
+
+					lp->label = $3;
+					lp->properties = (PropGraphProperties *) $4;
+					lp->location = @1;
+
+					$$ = (Node *) lp;
+				}
 		;
 
 
@@ -11009,6 +11714,16 @@ RenameStmt: ALTER AGGREGATE aggregate_with_argtypes RENAME TO name
 					n->newname = $6;
 					n->missing_ok = false;
 					$$ = (Node *) n;
+				}
+			| ALTER PROPERTY GRAPH qualified_name RENAME TO name
+				{
+					RenameStmt *n = makeNode(RenameStmt);
+
+					n->renameType = OBJECT_PROPGRAPH;
+					n->relation = $4;
+					n->newname = $7;
+					n->missing_ok = false;
+					$$ = (Node *)n;
 				}
 			| ALTER PUBLICATION name RENAME TO name
 				{
@@ -11644,6 +12359,26 @@ AlterObjectSchemaStmt:
 					n->missing_ok = false;
 					$$ = (Node *) n;
 				}
+			| ALTER PROPERTY GRAPH qualified_name SET SCHEMA name
+				{
+					AlterObjectSchemaStmt *n = makeNode(AlterObjectSchemaStmt);
+
+					n->objectType = OBJECT_PROPGRAPH;
+					n->relation = $4;
+					n->newschema = $7;
+					n->missing_ok = false;
+					$$ = (Node *)n;
+				}
+			| ALTER PROPERTY GRAPH IF_P EXISTS qualified_name SET SCHEMA name
+				{
+					AlterObjectSchemaStmt *n = makeNode(AlterObjectSchemaStmt);
+
+					n->objectType = OBJECT_PROPGRAPH;
+					n->relation = $6;
+					n->newschema = $9;
+					n->missing_ok = true;
+					$$ = (Node *)n;
+				}
 			| ALTER ROUTINE function_with_argtypes SET SCHEMA name
 				{
 					AlterObjectSchemaStmt *n = makeNode(AlterObjectSchemaStmt);
@@ -11995,6 +12730,15 @@ AlterOwnerStmt: ALTER AGGREGATE aggregate_with_argtypes OWNER TO RoleSpec
 					n->newowner = $6;
 					$$ = (Node *) n;
 				}
+			| ALTER PROPERTY GRAPH qualified_name OWNER TO RoleSpec
+				{
+					AlterOwnerStmt *n = makeNode(AlterOwnerStmt);
+
+					n->objectType = OBJECT_PROPGRAPH;
+					n->relation = $4;
+					n->newowner = $7;
+					$$ = (Node *) n;
+				}
 			| ALTER ROUTINE function_with_argtypes OWNER TO RoleSpec
 				{
 					AlterOwnerStmt *n = makeNode(AlterOwnerStmt);
@@ -12110,7 +12854,12 @@ AlterOwnerStmt: ALTER AGGREGATE aggregate_with_argtypes OWNER TO RoleSpec
  *
  * CREATE PUBLICATION name [WITH options]
  *
- * CREATE PUBLICATION FOR ALL TABLES [WITH options]
+ * CREATE PUBLICATION FOR ALL pub_all_obj_type [, ...] [WITH options]
+ *
+ * pub_all_obj_type is one of:
+ *
+ *		TABLES [EXCEPT (TABLE table [, ...] )]
+ *		SEQUENCES
  *
  * CREATE PUBLICATION FOR pub_obj [, ...] [WITH options]
  *
@@ -12130,13 +12879,16 @@ CreatePublicationStmt:
 					n->options = $4;
 					$$ = (Node *) n;
 				}
-			| CREATE PUBLICATION name FOR ALL TABLES opt_definition
+			| CREATE PUBLICATION name FOR pub_all_obj_type_list opt_definition
 				{
 					CreatePublicationStmt *n = makeNode(CreatePublicationStmt);
 
 					n->pubname = $3;
-					n->options = $7;
-					n->for_all_tables = true;
+					preprocess_pub_all_objtype_list($5, &n->pubobjects,
+													&n->for_all_tables,
+													&n->for_all_sequences,
+													yyscanner);
+					n->options = $6;
 					$$ = (Node *) n;
 				}
 			| CREATE PUBLICATION name FOR pub_obj_list opt_definition
@@ -12248,6 +13000,51 @@ pub_obj_list:	PublicationObjSpec
 					{ $$ = lappend($1, $3); }
 	;
 
+opt_pub_except_clause:
+			EXCEPT '(' TABLE pub_except_obj_list ')'	{ $$ = $4; }
+			| /*EMPTY*/									{ $$ = NIL; }
+		;
+
+PublicationAllObjSpec:
+				ALL TABLES opt_pub_except_clause
+					{
+						$$ = makeNode(PublicationAllObjSpec);
+						$$->pubobjtype = PUBLICATION_ALL_TABLES;
+						$$->except_tables = $3;
+						$$->location = @1;
+					}
+				| ALL SEQUENCES
+					{
+						$$ = makeNode(PublicationAllObjSpec);
+						$$->pubobjtype = PUBLICATION_ALL_SEQUENCES;
+						$$->location = @1;
+					}
+					;
+
+pub_all_obj_type_list:	PublicationAllObjSpec
+					{ $$ = list_make1($1); }
+				| pub_all_obj_type_list ',' PublicationAllObjSpec
+					{ $$ = lappend($1, $3); }
+	;
+
+PublicationExceptObjSpec:
+			 relation_expr
+				{
+					$$ = makeNode(PublicationObjSpec);
+					$$->pubobjtype = PUBLICATIONOBJ_EXCEPT_TABLE;
+					$$->pubtable = makeNode(PublicationTable);
+					$$->pubtable->except = true;
+					$$->pubtable->relation = $1;
+					$$->location = @1;
+				}
+	;
+
+pub_except_obj_list: PublicationExceptObjSpec
+					{ $$ = list_make1($1); }
+			| pub_except_obj_list ',' opt_table PublicationExceptObjSpec
+					{ $$ = lappend($1, $4); }
+	;
+
 /*****************************************************************************
  *
  * ALTER PUBLICATION name SET ( options )
@@ -12258,10 +13055,17 @@ pub_obj_list:	PublicationObjSpec
  *
  * ALTER PUBLICATION name SET pub_obj [, ...]
  *
+ * ALTER PUBLICATION name SET pub_all_obj_type [, ...]
+ *
  * pub_obj is one of:
  *
  *		TABLE table_name [, ...]
  *		TABLES IN SCHEMA schema_name [, ...]
+ *
+ * pub_all_obj_type is one of:
+ *
+ *		ALL TABLES [ EXCEPT ( TABLE table_name [, ...] ) ]
+ *		ALL SEQUENCES
  *
  *****************************************************************************/
 
@@ -12272,6 +13076,7 @@ AlterPublicationStmt:
 
 					n->pubname = $3;
 					n->options = $5;
+					n->for_all_tables = false;
 					$$ = (Node *) n;
 				}
 			| ALTER PUBLICATION name ADD_P pub_obj_list
@@ -12282,6 +13087,7 @@ AlterPublicationStmt:
 					n->pubobjects = $5;
 					preprocess_pubobj_list(n->pubobjects, yyscanner);
 					n->action = AP_AddObjects;
+					n->for_all_tables = false;
 					$$ = (Node *) n;
 				}
 			| ALTER PUBLICATION name SET pub_obj_list
@@ -12292,6 +13098,19 @@ AlterPublicationStmt:
 					n->pubobjects = $5;
 					preprocess_pubobj_list(n->pubobjects, yyscanner);
 					n->action = AP_SetObjects;
+					n->for_all_tables = false;
+					$$ = (Node *) n;
+				}
+			| ALTER PUBLICATION name SET pub_all_obj_type_list
+				{
+					AlterPublicationStmt *n = makeNode(AlterPublicationStmt);
+
+					n->pubname = $3;
+					n->action = AP_SetObjects;
+					preprocess_pub_all_objtype_list($5, &n->pubobjects,
+													&n->for_all_tables,
+													&n->for_all_sequences,
+													yyscanner);
 					$$ = (Node *) n;
 				}
 			| ALTER PUBLICATION name DROP pub_obj_list
@@ -12302,6 +13121,7 @@ AlterPublicationStmt:
 					n->pubobjects = $5;
 					preprocess_pubobj_list(n->pubobjects, yyscanner);
 					n->action = AP_DropObjects;
+					n->for_all_tables = false;
 					$$ = (Node *) n;
 				}
 		;
@@ -12319,6 +13139,16 @@ CreateSubscriptionStmt:
 						makeNode(CreateSubscriptionStmt);
 					n->subname = $3;
 					n->conninfo = $5;
+					n->publication = $7;
+					n->options = $8;
+					$$ = (Node *) n;
+				}
+			| CREATE SUBSCRIPTION name SERVER name PUBLICATION name_list opt_definition
+				{
+					CreateSubscriptionStmt *n =
+						makeNode(CreateSubscriptionStmt);
+					n->subname = $3;
+					n->servername = $5;
 					n->publication = $7;
 					n->options = $8;
 					$$ = (Node *) n;
@@ -12350,6 +13180,16 @@ AlterSubscriptionStmt:
 					n->kind = ALTER_SUBSCRIPTION_CONNECTION;
 					n->subname = $3;
 					n->conninfo = $5;
+					$$ = (Node *) n;
+				}
+			| ALTER SUBSCRIPTION name SERVER name
+				{
+					AlterSubscriptionStmt *n =
+						makeNode(AlterSubscriptionStmt);
+
+					n->kind = ALTER_SUBSCRIPTION_SERVER;
+					n->subname = $3;
+					n->servername = $5;
 					$$ = (Node *) n;
 				}
 			| ALTER SUBSCRIPTION name REFRESH PUBLICATION opt_definition
@@ -12922,6 +13762,7 @@ opt_check_option:
 
 OptViewForce:
 		NO FORCE				{ $$ = false; }
+		| NOFORCE				{ $$ = false; }
 		| FORCE					{ $$ = true; }
 		| /* EMPTY */			{ $$ = false; }
 		;
@@ -13396,6 +14237,9 @@ CreateConversionStmt:
 /*****************************************************************************
  *
  *		QUERY:
+ *				REPACK [ (options) ] [ <qualified_name> [ <name_list> ] [ USING INDEX <index_name> ] ]
+ *
+ *			obsolete variants:
  *				CLUSTER [VERBOSE] <qualified_name> [ USING <index_name> ]
  *				CLUSTER [ (options) ] <qualified_name> [ USING <index_name> ]
  *				CLUSTER [VERBOSE]
@@ -13403,13 +14247,49 @@ CreateConversionStmt:
  *
  *****************************************************************************/
 
-ClusterStmt:
-			CLUSTER opt_verbose qualified_name cluster_index_specification
+RepackStmt:
+			REPACK opt_utility_option_list vacuum_relation USING INDEX name
 				{
-					ClusterStmt *n = makeNode(ClusterStmt);
+					RepackStmt *n = makeNode(RepackStmt);
 
-					n->relation = $3;
+					n->command = REPACK_COMMAND_REPACK;
+					n->relation = (VacuumRelation *) $3;
+					n->indexname = $6;
+					n->usingindex = true;
+					n->params = $2;
+					$$ = (Node *) n;
+				}
+			| REPACK opt_utility_option_list vacuum_relation opt_usingindex
+				{
+					RepackStmt *n = makeNode(RepackStmt);
+
+					n->command = REPACK_COMMAND_REPACK;
+					n->relation = (VacuumRelation *) $3;
+					n->indexname = NULL;
+					n->usingindex = $4;
+					n->params = $2;
+					$$ = (Node *) n;
+				}
+			| REPACK opt_utility_option_list opt_usingindex
+				{
+					RepackStmt *n = makeNode(RepackStmt);
+
+					n->command = REPACK_COMMAND_REPACK;
+					n->relation = NULL;
+					n->indexname = NULL;
+					n->usingindex = $3;
+					n->params = $2;
+					$$ = (Node *) n;
+				}
+			| CLUSTER opt_verbose qualified_name cluster_index_specification
+				{
+					RepackStmt *n = makeNode(RepackStmt);
+
+					n->command = REPACK_COMMAND_CLUSTER;
+					n->relation = makeNode(VacuumRelation);
+					n->relation->relation = $3;
 					n->indexname = $4;
+					n->usingindex = true;
 					if ($2)
 						n->params = list_make1(makeDefElem("verbose", NULL, @2));
 					$$ = (Node *) n;
@@ -13417,38 +14297,48 @@ ClusterStmt:
 
 			| CLUSTER '(' utility_option_list ')' qualified_name cluster_index_specification
 				{
-					ClusterStmt *n = makeNode(ClusterStmt);
+					RepackStmt *n = makeNode(RepackStmt);
 
-					n->relation = $5;
+					n->command = REPACK_COMMAND_CLUSTER;
+					n->relation = makeNode(VacuumRelation);
+					n->relation->relation = $5;
 					n->indexname = $6;
+					n->usingindex = true;
 					n->params = $3;
 					$$ = (Node *) n;
 				}
             | CLUSTER opt_utility_option_list
 				{
-					ClusterStmt *n = makeNode(ClusterStmt);
+					RepackStmt *n = makeNode(RepackStmt);
 
+					n->command = REPACK_COMMAND_CLUSTER;
 					n->relation = NULL;
 					n->indexname = NULL;
+					n->usingindex = true;
 					n->params = $2;
 					$$ = (Node *) n;
 				}
 			| CLUSTER VERBOSE
 				{
-					ClusterStmt *n = makeNode(ClusterStmt);
+					RepackStmt *n = makeNode(RepackStmt);
 
+					n->command = REPACK_COMMAND_CLUSTER;
 					n->relation = NULL;
 					n->indexname = NULL;
+					n->usingindex = true;
 					n->params = list_make1(makeDefElem("verbose", NULL, @2));
 					$$ = (Node *) n;
 				}
 			/* kept for pre-8.3 compatibility */
 			| CLUSTER opt_verbose name ON qualified_name
 				{
-					ClusterStmt *n = makeNode(ClusterStmt);
+					RepackStmt *n = makeNode(RepackStmt);
 
-					n->relation = $5;
+					n->command = REPACK_COMMAND_CLUSTER;
+					n->relation = makeNode(VacuumRelation);
+					n->relation->relation = $5;
 					n->indexname = $3;
+					n->usingindex = true;
 					if ($2)
 						n->params = list_make1(makeDefElem("verbose", NULL, @2));
 					$$ = (Node *) n;
@@ -13768,23 +14658,20 @@ DeallocateStmt: DEALLOCATE name
  *****************************************************************************/
 
 InsertStmt:
-			opt_with_clause INSERT INTO insert_target insert_rest
+			opt_with_clause INSERT INTO
+				{ pg_yyget_extra(yyscanner)->insert_target_state = ORA_INSERT_TARGET_NAME; }
+			insert_target insert_rest
 			opt_on_conflict returning_clause
 				{
-					$5->relation = $4;
-					$5->onConflictClause = $6;
-					$5->returningClause = $7;
-					$5->withClause = $1;
-					$$ = (Node *) $5;
+					$6->relation = $5;
+					$6->onConflictClause = $7;
+					$6->returningClause = $8;
+					$6->withClause = $1;
+					$$ = (Node *) $6;
 				}
 		;
 
-/*
- * Can't easily make AS optional here, because VALUES in insert_rest would
- * have a shift/reduce conflict with VALUES as an optional alias.  We could
- * easily allow unreserved_keywords as optional aliases, but that'd be an odd
- * divergence from other places.  So just require AS for now.
- */
+/* The lexer marks a bare alias separately to avoid grammar conflicts. */
 insert_target:
 			qualified_name
 				{
@@ -13793,6 +14680,11 @@ insert_target:
 			| qualified_name AS ColId
 				{
 					$1->alias = makeAlias($3, NIL);
+					$$ = $1;
+				}
+			| qualified_name INSERT_TARGET_ALIAS
+				{
+					$1->alias = makeAlias($2, NIL);
 					$$ = $1;
 				}
 		;
@@ -13980,6 +14872,21 @@ DeleteStmt: opt_with_clause DELETE_P FROM relation_expr_opt_alias
 					n->withClause = $1;
 					$$ = (Node *) n;
 				}
+			| opt_with_clause DELETE_P FROM relation_expr
+			for_portion_of_clause for_portion_of_opt_alias
+			using_clause where_or_current_clause returning_clause
+				{
+					DeleteStmt *n = makeNode(DeleteStmt);
+
+					n->relation = $4;
+					n->forPortionOf = (ForPortionOfClause *) $5;
+					n->relation->alias = $6;
+					n->usingClause = $7;
+					n->whereClause = $8;
+					n->returningClause = $9;
+					n->withClause = $1;
+					$$ = (Node *) n;
+				}
 		;
 
 using_clause:
@@ -14051,6 +14958,25 @@ UpdateStmt: opt_with_clause UPDATE relation_expr_opt_alias
 					n->fromClause = $6;
 					n->whereClause = $7;
 					n->returningClause = $8;
+					n->withClause = $1;
+					$$ = (Node *) n;
+				}
+			| opt_with_clause UPDATE relation_expr
+			for_portion_of_clause for_portion_of_opt_alias
+			SET set_clause_list
+			from_clause
+			where_or_current_clause
+			returning_clause
+				{
+					UpdateStmt *n = makeNode(UpdateStmt);
+
+					n->relation = $3;
+					n->forPortionOf = (ForPortionOfClause *) $4;
+					n->relation->alias = $5;
+					n->targetList = $7;
+					n->fromClause = $8;
+					n->whereClause = $9;
+					n->returningClause = $10;
 					n->withClause = $1;
 					$$ = (Node *) n;
 				}
@@ -14450,6 +15376,7 @@ simple_select:
 					n->groupDistinct = ($7)->distinct;
 					n->havingClause = $8;
 					n->windowClause = $9;
+					n->ora_join_op_exists = oracleJoinOpExists(n->whereClause);
 					$$ = (Node *) n;
 				}
 			| SELECT distinct_clause target_list
@@ -14467,6 +15394,7 @@ simple_select:
 					n->groupDistinct = ($7)->distinct;
 					n->havingClause = $8;
 					n->windowClause = $9;
+					n->ora_join_op_exists = oracleJoinOpExists(n->whereClause);
 					$$ = (Node *) n;
 				}
 			| values_clause							{ $$ = $1; }
@@ -15237,6 +16165,17 @@ table_ref:	relation_expr opt_alias_clause
 					n->alias = $3;
 					$$ = (Node *) n;
 				}
+			| GRAPH_TABLE '(' qualified_name MATCH graph_pattern COLUMNS '(' labeled_expr_list ')' ')' opt_alias_clause
+				{
+					RangeGraphTable *n = makeNode(RangeGraphTable);
+
+					n->graph_name = $3;
+					n->graph_pattern = castNode(GraphPattern, $5);
+					n->columns = $8;
+					n->alias = $11;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
 			| select_with_parens opt_alias_clause
 				{
 					RangeSubselect *n = makeNode(RangeSubselect);
@@ -15579,6 +16518,55 @@ relation_expr_opt_alias: relation_expr					%prec UMINUS
 		;
 
 /*
+ * If an UPDATE/DELETE has FOR PORTION OF, then the relation_expr is separated
+ * from its potential alias by the for_portion_of_clause. So this production
+ * handles the potential alias in those cases. We need to solve the same
+ * problems as relation_expr_opt_alias, in particular resolving a shift/reduce
+ * conflict where "set set" could be an alias plus the SET keyword, or the SET
+ * keyword then a column name. As above, we force the latter interpretation by
+ * giving the non-alias choice a higher precedence.
+ */
+for_portion_of_opt_alias:
+			AS ColId
+				{
+					Alias	   *alias = makeNode(Alias);
+
+					alias->aliasname = $2;
+					$$ = alias;
+				}
+			| BareColLabel
+				{
+					Alias	   *alias = makeNode(Alias);
+
+					alias->aliasname = $1;
+					$$ = alias;
+				}
+			| /* empty */ %prec UMINUS { $$ = NULL; }
+		;
+
+for_portion_of_clause:
+			FOR PORTION OF ColId '(' a_expr ')'
+				{
+					ForPortionOfClause *n = makeNode(ForPortionOfClause);
+					n->range_name = $4;
+					n->location = @4;
+					n->target = $6;
+					n->target_location = @6;
+					$$ = (Node *) n;
+				}
+			| FOR PORTION OF ColId FROM a_expr TO a_expr
+				{
+					ForPortionOfClause *n = makeNode(ForPortionOfClause);
+					n->range_name = $4;
+					n->location = @4;
+					n->target_start = $6;
+					n->target_end = $8;
+					n->target_location = @5;
+					$$ = (Node *) n;
+				}
+		;
+
+/*
  * TABLESAMPLE decoration in a FROM item
  */
 tablesample_clause:
@@ -15710,6 +16698,172 @@ TableFuncElement:	ColId Typename opt_collate_clause
 					n->location = @1;
 					$$ = (Node *) n;
 				}
+		;
+
+/*
+ * Oracle object type elements are either stored attributes or routine
+ * declarations.  Keep them as separate node kinds so type creation can build
+ * the composite relation first and then compile the method specification.
+ */
+OptObjectTypeElementList:
+			ObjectTypeElementList			{ $$ = $1; }
+			| /*EMPTY*/					{ $$ = NIL; }
+		;
+
+ObjectTypeElementList:
+			ObjectTypeElement				{ $$ = list_make1($1); }
+			| ObjectTypeElementList ',' ObjectTypeElement
+										{
+											if (IsA(llast($1), ObjectTypeMethod))
+												llast_node(ObjectTypeMethod, $1)->end_location = @2;
+											$$ = lappend($1, $3);
+										}
+		;
+
+ObjectTypeElement:
+			ColId Typename opt_collate_clause
+				{
+					ColumnDef *n = makeNode(ColumnDef);
+
+					n->colname = $1;
+					n->typeName = $2;
+					n->inhcount = 0;
+					n->is_local = true;
+					n->is_not_null = false;
+					n->is_from_type = false;
+					n->storage = 0;
+					n->raw_default = NULL;
+					n->cooked_default = NULL;
+					n->collClause = (CollateClause *) $3;
+					n->collOid = InvalidOid;
+					n->constraints = NIL;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| ColId REF_LA RefTypeName
+				{
+					ColumnDef *n = makeNode(ColumnDef);
+					TypeName *t = makeNode(TypeName);
+
+					n->colname = $1;
+					t->refTypeName = makeTypeNameFromNameList($3);
+					t->location = @2;
+					n->typeName = t;
+					n->is_local = true;
+					n->collOid = InvalidOid;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| ObjectTypeMethod				{ $$ = $1; }
+		;
+
+ObjectTypeMethod:
+			MEMBER_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN Typename opt_object_method_deterministic
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_MEMBER_FUNCTION;
+					n->name = $3;
+					n->parameters = $4;
+					n->returnType = $6;
+					n->deterministic = $7;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| MEMBER_LA PROCEDURE ColId opt_ora_func_args_with_defaults
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_MEMBER_PROCEDURE;
+					n->name = $3;
+					n->parameters = $4;
+					n->returnType = NULL;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| STATIC_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN Typename opt_object_method_deterministic
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_STATIC_FUNCTION;
+					n->name = $3;
+					n->parameters = $4;
+					n->returnType = $6;
+					n->deterministic = $7;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| STATIC_LA PROCEDURE ColId opt_ora_func_args_with_defaults
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_STATIC_PROCEDURE;
+					n->name = $3;
+					n->parameters = $4;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| MAP_P MEMBER_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN Typename opt_object_method_deterministic
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_MAP;
+					n->name = $4;
+					n->parameters = $5;
+					n->returnType = $7;
+					n->deterministic = $8;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| ORDER MEMBER_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN Typename opt_object_method_deterministic
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_ORDER;
+					n->name = $4;
+					n->parameters = $5;
+					n->returnType = $7;
+					n->deterministic = $8;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+			| CONSTRUCTOR_LA FUNCTION ColId opt_ora_func_args_with_defaults
+			  RETURN SELF_P AS RESULT_P
+				{
+					ObjectTypeMethod *n = makeNode(ObjectTypeMethod);
+
+					n->kind = OBJECT_METHOD_CONSTRUCTOR;
+					n->name = $3;
+					n->parameters = $4;
+					n->returnType = NULL;
+					n->location = @1;
+					$$ = (Node *) n;
+				}
+		;
+
+opt_object_method_deterministic:
+			DETERMINISTIC					{ $$ = true; }
+			| /*EMPTY*/					{ $$ = false; }
+		;
+
+object_type_modifiers:
+			/*EMPTY*/						{ $$ = 3; }
+			| INSTANTIABLE					{ $$ = 3; }
+			| NOT INSTANTIABLE				{ $$ = 2; }
+			| FINAL_P						{ $$ = 3; }
+			| NOT FINAL_P					{ $$ = 1; }
+			| INSTANTIABLE FINAL_P			{ $$ = 3; }
+			| INSTANTIABLE NOT FINAL_P		{ $$ = 1; }
+			| NOT INSTANTIABLE FINAL_P		{ $$ = 2; }
+			| NOT INSTANTIABLE NOT FINAL_P	{ $$ = 0; }
+			| FINAL_P INSTANTIABLE			{ $$ = 3; }
+			| FINAL_P NOT INSTANTIABLE		{ $$ = 2; }
+			| NOT FINAL_P INSTANTIABLE		{ $$ = 1; }
+			| NOT FINAL_P NOT INSTANTIABLE	{ $$ = 0; }
 		;
 
 /*
@@ -16679,8 +17833,17 @@ opt_timezone:
 			| /*EMPTY*/								{ $$ = false; }
 		;
 
+/*
+ * We need to handle this shift/reduce conflict:
+ * FOR PORTION OF valid_at FROM t + INTERVAL '1' YEAR TO MONTH.
+ * We don't see far enough ahead to know if there is another TO coming.
+ * We prefer to interpret this as FROM (t + INTERVAL '1' YEAR TO MONTH),
+ * i.e. to shift.
+ * That gives the user the option of adding parentheses to get the other meaning.
+ * If we reduced, intervals could never have a TO.
+ */
 opt_interval:
-			YEAR_P
+			YEAR_P															%prec IS
 				{
 					if (ORA_PARSER == compatible_db)
 					{
@@ -16692,7 +17855,7 @@ opt_interval:
 						$$ = list_make1(makeIntConst(INTERVAL_MASK(YEAR), @1));
 					}
 				}
-			| YEAR_P '(' Iconst ')'
+			| YEAR_P '(' Iconst ')'														%prec IS
 				{
 					if (ORA_PARSER == compatible_db)
 					{
@@ -16732,7 +17895,7 @@ opt_interval:
 								 errmsg("This is used for compatible oracle and Postgresql not support.")));
 					}
 				}
-			| DAY_P
+			| DAY_P															%prec IS
 				{
 					if (ORA_PARSER == compatible_db)
 					{
@@ -16744,7 +17907,7 @@ opt_interval:
 						$$ = list_make1(makeIntConst(INTERVAL_MASK(DAY), @1));
 					}
 				}
-			| DAY_P '(' Iconst ')'
+			| DAY_P '(' Iconst ')'														%prec IS
 				{
 					if (ORA_PARSER == compatible_db)
 					{
@@ -16758,7 +17921,7 @@ opt_interval:
 								 errmsg("This is used for compatible oracle and Postgresql not support.")));
 					}
 				}
-			| HOUR_P
+			| HOUR_P															%prec IS
 				{
 					if (ORA_PARSER == compatible_db)
 					{
@@ -16770,7 +17933,7 @@ opt_interval:
 						$$ = list_make1(makeIntConst(INTERVAL_MASK(HOUR), @1));
 					}
 				}
-			| HOUR_P '(' Iconst ')'
+			| HOUR_P '(' Iconst ')'														%prec IS
 				{
 					if (ORA_PARSER == compatible_db)
 					{
@@ -16784,7 +17947,7 @@ opt_interval:
 								 errmsg("This is used for compatible oracle and Postgresql not support.")));
 					}
 				}
-			| MINUTE_P
+			| MINUTE_P													%prec IS
 				{
 					if (ORA_PARSER == compatible_db)
 					{
@@ -16796,7 +17959,7 @@ opt_interval:
 						$$ = list_make1(makeIntConst(INTERVAL_MASK(MINUTE), @1));
 					}
 				}
-			| MINUTE_P '(' Iconst ')'
+			| MINUTE_P '(' Iconst ')'														%prec IS
 				{
 					if (ORA_PARSER == compatible_db)
 					{
@@ -17436,6 +18599,10 @@ a_expr:		c_expr									{ $$ = $1; }
 				{ $$ = (Node *) makeSimpleA_Expr(AEXPR_OP, ">=", $1, $3, @2); }
 			| a_expr NOT_EQUALS a_expr
 				{ $$ = (Node *) makeSimpleA_Expr(AEXPR_OP, "<>", $1, $3, @2); }
+			| a_expr RIGHT_ARROW a_expr
+				{ $$ = (Node *) makeSimpleA_Expr(AEXPR_OP, "->", $1, $3, @2); }
+			| a_expr '|' a_expr
+				{ $$ = (Node *) makeSimpleA_Expr(AEXPR_OP, "|", $1, $3, @2); }
 
 			| a_expr qual_Op a_expr				%prec Op
 				{ $$ = (Node *) makeA_Expr(AEXPR_OP, $2, $1, $3, @2); }
@@ -17458,12 +18625,25 @@ a_expr:		c_expr									{ $$ = $1; }
 
 			| a_expr LIKE a_expr
 				{
+					Node	   *pattern = $3;
+					A_Const    *aconst = IsA(pattern, A_Const) ?
+						(A_Const *) pattern : NULL;
+
+					/* Only plain string constants can safely skip conversion. */
+					if (aconst == NULL || aconst->isnull ||
+						!IsA(&aconst->val, String) ||
+						strchr(strVal(&aconst->val), '\\') != NULL)
+						pattern = (Node *) makeFuncCall(OracleSystemFuncName("like_escape"),
+														   list_make1(pattern),
+														   COERCE_EXPLICIT_CALL,
+														   @2);
+
 					$$ = (Node *) makeSimpleA_Expr(AEXPR_LIKE, "~~",
-												   $1, $3, @2);
+												   $1, pattern, @2);
 				}
 			| a_expr LIKE a_expr ESCAPE a_expr					%prec LIKE
 				{
-					FuncCall   *n = makeFuncCall(SystemFuncName("like_escape"),
+					FuncCall   *n = makeFuncCall(OracleSystemFuncName("like_escape"),
 												 list_make2($3, $5),
 												 COERCE_EXPLICIT_CALL,
 												 @2);
@@ -17472,12 +18652,25 @@ a_expr:		c_expr									{ $$ = $1; }
 				}
 			| a_expr NOT_LA LIKE a_expr							%prec NOT_LA
 				{
+					Node	   *pattern = $4;
+					A_Const    *aconst = IsA(pattern, A_Const) ?
+						(A_Const *) pattern : NULL;
+
+					/* Only plain string constants can safely skip conversion. */
+					if (aconst == NULL || aconst->isnull ||
+						!IsA(&aconst->val, String) ||
+						strchr(strVal(&aconst->val), '\\') != NULL)
+						pattern = (Node *) makeFuncCall(OracleSystemFuncName("like_escape"),
+														   list_make1(pattern),
+														   COERCE_EXPLICIT_CALL,
+														   @2);
+
 					$$ = (Node *) makeSimpleA_Expr(AEXPR_LIKE, "!~~",
-												   $1, $4, @2);
+												   $1, pattern, @2);
 				}
 			| a_expr NOT_LA LIKE a_expr ESCAPE a_expr			%prec NOT_LA
 				{
-					FuncCall   *n = makeFuncCall(SystemFuncName("like_escape"),
+					FuncCall   *n = makeFuncCall(OracleSystemFuncName("like_escape"),
 												 list_make2($4, $6),
 												 COERCE_EXPLICIT_CALL,
 												 @2);
@@ -17832,7 +19025,7 @@ a_expr:		c_expr									{ $$ = $1; }
 				{
 					JsonFormat *format = makeJsonFormat(JS_FORMAT_DEFAULT, JS_ENC_DEFAULT, -1);
 
-					$$ = makeJsonIsPredicate($1, format, $3, $4, @1);
+					$$ = makeJsonIsPredicate($1, format, $3, $4, InvalidOid, @1);
 				}
 			/*
 			 * Required by SQL/JSON, but there are conflicts
@@ -17841,7 +19034,7 @@ a_expr:		c_expr									{ $$ = $1; }
 				IS  json_predicate_type_constraint
 					json_key_uniqueness_constraint_opt		%prec IS
 				{
-					$$ = makeJsonIsPredicate($1, $2, $4, $5, @1);
+					$$ = makeJsonIsPredicate($1, $2, $4, $5, InvalidOid, @1);
 				}
 			*/
 			| a_expr IS NOT
@@ -17850,7 +19043,7 @@ a_expr:		c_expr									{ $$ = $1; }
 				{
 					JsonFormat *format = makeJsonFormat(JS_FORMAT_DEFAULT, JS_ENC_DEFAULT, -1);
 
-					$$ = makeNotExpr(makeJsonIsPredicate($1, format, $4, $5, @1), @1);
+					$$ = makeNotExpr(makeJsonIsPredicate($1, format, $4, $5, InvalidOid, @1), @1);
 				}
 			/*
 			 * Required by SQL/JSON, but there are conflicts
@@ -17860,7 +19053,7 @@ a_expr:		c_expr									{ $$ = $1; }
 					json_predicate_type_constraint
 					json_key_uniqueness_constraint_opt		%prec IS
 				{
-					$$ = makeNotExpr(makeJsonIsPredicate($1, $2, $5, $6, @1), @1);
+					$$ = makeNotExpr(makeJsonIsPredicate($1, $2, $5, $6, InvalidOid, @1), @1);
 				}
 			*/
 			| DEFAULT
@@ -17937,6 +19130,10 @@ b_expr:		c_expr
 				{ $$ = (Node *) makeSimpleA_Expr(AEXPR_OP, ">=", $1, $3, @2); }
 			| b_expr NOT_EQUALS b_expr
 				{ $$ = (Node *) makeSimpleA_Expr(AEXPR_OP, "<>", $1, $3, @2); }
+			| b_expr RIGHT_ARROW b_expr
+				{ $$ = (Node *) makeSimpleA_Expr(AEXPR_OP, "->", $1, $3, @2); }
+			| b_expr '|' b_expr
+				{ $$ = (Node *) makeSimpleA_Expr(AEXPR_OP, "|", $1, $3, @2); }
 			| b_expr qual_Op b_expr				%prec Op
 				{ $$ = (Node *) makeA_Expr(AEXPR_OP, $2, $1, $3, @2); }
 			| b_expr LESS_LESS b_expr
@@ -18265,40 +19462,40 @@ func_expr: func_application within_group_clause filter_clause null_treatment ove
 				}
 			| func_expr_common_subexpr
 				{ $$ = $1; }
+			| LISTAGG '(' opt_listagg_distinct func_arg_list ')' within_group_clause filter_clause over_clause
+				{
+					FuncCall   *string_agg_n;
+					FuncCall   *check_n;
 
-
-                        | LISTAGG '(' func_arg_list ')' within_group_clause filter_clause over_clause 
-                	{
-	                    FuncCall *string_agg_n;
-	                    FuncCall *check_n;
-
-                            if ($5 == NIL)
+					if ($6 == NIL)
 						ereport(ERROR,
 								(errcode(ERRCODE_SYNTAX_ERROR),
 								 errmsg("LISTAGG requires WITHIN GROUP (ORDER BY ...)"),
 								 parser_errposition(@1)));
-						/*
-						* If no delimiter provided (single arg), append empty string
-						* so string_agg always receives exactly 2 arguments.
-						*/
-						if (list_length($3) == 1)
-							$3 = lappend($3, makeStringConst("", @3));
 
-						string_agg_n = makeFuncCall(SystemFuncName("string_agg"),
-													$3,
-													COERCE_EXPLICIT_CALL, @1);
-	                    string_agg_n->agg_order = $5;
-                            string_agg_n->agg_filter = $6;
-                            string_agg_n->over = $7;
+					/* Supply an empty delimiter for the single-argument form. */
+					if (list_length($4) == 1)
+						$4 = lappend($4, makeStringConst("", @4));
 
-			    /* Wrap with sys.listagg_check to enforce the 4000-byte limit */
-			    check_n = makeFuncCall(OracleSystemFuncName("ora_listagg_check"),
-			    			   list_make1((Node *) string_agg_n),
-						 COERCE_EXPLICIT_CALL, @1);
-			    $$ = (Node *) check_n;
+					string_agg_n = makeFuncCall(SystemFuncName("string_agg"),
+												$4, COERCE_EXPLICIT_CALL, @1);
+					string_agg_n->agg_distinct = $3;
+					string_agg_n->agg_order = $6;
+					string_agg_n->agg_filter = $7;
+					string_agg_n->over = $8;
 
-			  }
+					/* Enforce Oracle's 4000-byte result limit. */
+					check_n = makeFuncCall(OracleSystemFuncName("ora_listagg_check"),
+										   list_make1((Node *) string_agg_n),
+										   COERCE_EXPLICIT_CALL, @1);
+					$$ = (Node *) check_n;
+				}
 
+		;
+
+opt_listagg_distinct:
+			DISTINCT		{ $$ = true; }
+			| /*EMPTY*/		{ $$ = false; }
 		;
 
 /*
@@ -18644,7 +19841,7 @@ func_expr_common_subexpr:
 											   COERCE_SQL_SYNTAX,
 											   @1);
 				}
-			| XMLFOREST '(' xml_attribute_list ')'
+			| XMLFOREST '(' labeled_expr_list ')'
 				{
 					$$ = makeXmlExpr(IS_XMLFOREST, NULL, $3, NIL, @1);
 				}
@@ -18918,14 +20115,14 @@ opt_xml_root_standalone: ',' STANDALONE_P YES_P
 				{ $$ = makeIntConst(XML_STANDALONE_OMITTED, -1); }
 		;
 
-xml_attributes: XMLATTRIBUTES '(' xml_attribute_list ')'	{ $$ = $3; }
+xml_attributes: XMLATTRIBUTES '(' labeled_expr_list ')'	{ $$ = $3; }
 		;
 
-xml_attribute_list:	xml_attribute_el					{ $$ = list_make1($1); }
-			| xml_attribute_list ',' xml_attribute_el	{ $$ = lappend($1, $3); }
+labeled_expr_list:	labeled_expr					{ $$ = list_make1($1); }
+			| labeled_expr_list ',' labeled_expr	{ $$ = lappend($1, $3); }
 		;
 
-xml_attribute_el: a_expr AS ColLabel
+labeled_expr: a_expr AS ColLabel
 				{
 					$$ = makeNode(ResTarget);
 					$$->name = $3;
@@ -19313,6 +20510,8 @@ MathOp:		 '+'									{ $$ = "+"; }
 			| LESS_EQUALS							{ $$ = "<="; }
 			| GREATER_EQUALS						{ $$ = ">="; }
 			| NOT_EQUALS							{ $$ = "<>"; }
+			| RIGHT_ARROW							{ $$ = "->"; }
+			| '|'									{ $$ = "|"; }
 		;
 
 qual_Op:	Op
@@ -19741,6 +20940,32 @@ columnref:	ColId
 						}
 					}
 				}
+			| ColId ORAJOINOPR
+				{
+					$$ = makeColumnRef($1, NIL, @1, yyscanner);
+					if (IsA($$, ColumnRef))
+						((ColumnRef *) $$)->ora_join_op_exists = true;
+					else if (IsA($$, A_Indirection))
+						((ColumnRef *) ((A_Indirection *) $$)->arg)->ora_join_op_exists = true;
+					else
+						ereport(ERROR,
+								(errcode(ERRCODE_SYNTAX_ERROR),
+								 errmsg("Oracle join operator (+) cannot be applied to a subscripted expression"),
+								 parser_errposition(@1)));
+				}
+			| ColId indirection ORAJOINOPR
+				{
+					$$ = makeColumnRef($1, $2, @1, yyscanner);
+					if (IsA($$, ColumnRef))
+						((ColumnRef *) $$)->ora_join_op_exists = true;
+					else if (IsA($$, A_Indirection))
+						((ColumnRef *) ((A_Indirection *) $$)->arg)->ora_join_op_exists = true;
+					else
+						ereport(ERROR,
+								(errcode(ERRCODE_SYNTAX_ERROR),
+								 errmsg("Oracle join operator (+) cannot be applied to a subscripted expression"),
+								 parser_errposition(@1)));
+				}
 		;
 
 indirection_el:
@@ -20039,6 +21264,214 @@ json_array_aggregate_order_by_clause_opt:
 			ORDER BY sortby_list					{ $$ = $3; }
 			| /* EMPTY */							{ $$ = NIL; }
 		;
+
+
+/*****************************************************************************
+ *
+ *	graph patterns
+ *
+ *****************************************************************************/
+
+graph_pattern:
+			path_pattern_list where_clause
+				{
+					GraphPattern *gp = makeNode(GraphPattern);
+
+					gp->path_pattern_list = $1;
+					gp->whereClause = $2;
+					$$ = (Node *) gp;
+				}
+		;
+
+path_pattern_list:
+			path_pattern							{ $$ = list_make1($1); }
+			| path_pattern_list ',' path_pattern	{ $$ = lappend($1, $3); }
+		;
+
+path_pattern:
+			path_pattern_expression					{ $$ = $1; }
+		;
+
+/*
+ * path pattern expression
+ */
+
+path_pattern_expression:
+			path_term								{ $$ = $1; }
+			/* | path_multiset_alternation */
+			/* | path_pattern_union */
+		;
+
+path_term:
+			path_factor								{ $$ = list_make1($1); }
+			| path_term path_factor					{ $$ = lappend($1, $2); }
+		;
+
+path_factor:
+			path_primary opt_graph_pattern_quantifier
+				{
+					GraphElementPattern *gep = (GraphElementPattern *) $1;
+
+					gep->quantifier = $2;
+
+					$$ = (Node *) gep;
+				}
+		;
+
+path_primary:
+			'(' opt_colid opt_is_label_expression where_clause ')'
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = VERTEX_PATTERN;
+					gep->variable = $2;
+					gep->labelexpr = $3;
+					gep->whereClause = $4;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+			/* full edge pointing left: <-[ xxx ]- */
+			| '<' '-' '[' opt_colid opt_is_label_expression where_clause ']' '-'
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = EDGE_PATTERN_LEFT;
+					gep->variable = $4;
+					gep->labelexpr = $5;
+					gep->whereClause = $6;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+			/* full edge pointing right: -[ xxx ]-> */
+			| '-' '[' opt_colid opt_is_label_expression where_clause ']' '-' '>'
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = EDGE_PATTERN_RIGHT;
+					gep->variable = $3;
+					gep->labelexpr = $4;
+					gep->whereClause = $5;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+			| '-' '[' opt_colid opt_is_label_expression where_clause ']' RIGHT_ARROW
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = EDGE_PATTERN_RIGHT;
+					gep->variable = $3;
+					gep->labelexpr = $4;
+					gep->whereClause = $5;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+			/* full edge any direction: -[ xxx ]- */
+			| '-' '[' opt_colid opt_is_label_expression where_clause ']' '-'
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = EDGE_PATTERN_ANY;
+					gep->variable = $3;
+					gep->labelexpr = $4;
+					gep->whereClause = $5;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+			/* abbreviated edge patterns */
+			| '<' '-'
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = EDGE_PATTERN_LEFT;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+			| '-' '>'
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = EDGE_PATTERN_RIGHT;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+			| RIGHT_ARROW
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = EDGE_PATTERN_RIGHT;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+			| '-'
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = EDGE_PATTERN_ANY;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+			| '(' path_pattern_expression where_clause ')'
+				{
+					GraphElementPattern *gep = makeNode(GraphElementPattern);
+
+					gep->kind = PAREN_EXPR;
+					gep->subexpr = $2;
+					gep->whereClause = $3;
+					gep->location = @1;
+
+					$$ = (Node *) gep;
+				}
+		;
+
+opt_colid:
+			ColId			{ $$ = $1; }
+			| /*EMPTY*/		{ $$ = NULL; }
+		;
+
+opt_is_label_expression:
+			IS label_expression		{ $$ = $2; }
+			| /*EMPTY*/				{ $$ = NULL; }
+		;
+
+/*
+ * graph pattern quantifier
+ */
+
+opt_graph_pattern_quantifier:
+			'{' Iconst '}'					{ $$ = list_make2_int($2, $2); }
+			| '{' ',' Iconst '}'			{ $$ = list_make2_int(0, $3); }
+			| '{' Iconst ',' Iconst '}'		{ $$ = list_make2_int($2, $4); }
+			| /*EMPTY*/						{ $$ = NULL; }
+		;
+
+/*
+ * label expression
+ */
+
+label_expression:
+			label_term
+			| label_disjunction
+		;
+
+label_disjunction:
+			label_expression '|' label_term
+				{ $$ = makeOrExpr($1, $3, @2); }
+		;
+
+label_term:
+			name
+				{ $$ = makeColumnRef($1, NIL, @1, yyscanner); }
+		;
+
 
 /*****************************************************************************
  *
@@ -20625,6 +22058,7 @@ unreserved_keyword:
 			| CONFLICT
 			| CONNECTION
 			| CONSTRAINTS
+			| CONSTRUCTOR
 			| CONTENT_P
 			| CONTINUE_P
 			| CONVERSION_P
@@ -20649,6 +22083,7 @@ unreserved_keyword:
 			| DELIMITERS
 			| DEPENDS
 			| DEPTH
+			| DESTINATION
 			| DETACH
 			| DETERMINISTIC
 			| DICTIONARY
@@ -20659,6 +22094,7 @@ unreserved_keyword:
 			| DOUBLE_P
 			| DROP
 			| EACH
+			| EDGE
 			| EDITIONABLE
 			| EMPTY_P
 			| ENABLE_P
@@ -20681,6 +22117,7 @@ unreserved_keyword:
 			| EXTERNAL
 			| FAMILY
 			| FILTER
+			| FINAL_P
 			| FINALIZE
 			| FIRST_P
 			| FOLLOWING
@@ -20692,6 +22129,7 @@ unreserved_keyword:
 			| GENERATED
 			| GLOBAL
 			| GRANTED
+			| GRAPH
 			| GROUPS
 			| HANDLER
 			| HASH_P
@@ -20717,6 +22155,7 @@ unreserved_keyword:
 			| INPUT_P
 			| INSENSITIVE
 			| INSERT
+			| INSTANTIABLE
 			| INSTEAD
 			| INVISIBLE
 			| INVOKER
@@ -20746,6 +22185,7 @@ unreserved_keyword:
 			| MATCHED
 			| MATERIALIZED
 			| MAXVALUE
+			| MEMBER
 			| MERGE
 			| METADATA
 			| METHOD
@@ -20766,7 +22206,9 @@ unreserved_keyword:
 			| NFKD
 			| NO
 			| NOCACHE
+			| NODE
 			| NOEXTEND
+			| NOFORCE
 			| NOKEEP
 			| NOMAXVALUE
 			| NOMINVALUE
@@ -20806,6 +22248,7 @@ unreserved_keyword:
 			| PARSER
 			| PARTIAL
 			| PARTITION
+			| PARTITIONS
 			| PASSING
 			| PASSWORD
 			| PATH
@@ -20814,6 +22257,7 @@ unreserved_keyword:
 			| PLANS
 			| POLICY
 			| POLYMORPHIC
+			| PORTION
 			| PRECEDING
 			| PREPARE
 			| PREPARED
@@ -20824,6 +22268,8 @@ unreserved_keyword:
 			| PROCEDURE
 			| PROCEDURES
 			| PROGRAM
+			| PROPERTIES
+			| PROPERTY
 			| PUBLICATION
 			| QUOTE
 			| QUOTES
@@ -20838,10 +22284,12 @@ unreserved_keyword:
 			| REFERENCING
 			| REFRESH
 			| REINDEX
+			| RELATIONSHIP
 			| RELATIVE_P
 			| RELEASE
 			| RELIES_ON
 			| RENAME
+			| REPACK
 			| REPEATABLE
 			| REPLACE
 			| REPLICA
@@ -20849,6 +22297,7 @@ unreserved_keyword:
 			| RESPECT_P
 			| RESTART
 			| RESTRICT
+			| RESULT_P
 			| RESULT_CACHE
 			| RETURN
 			| RETURNS
@@ -20873,6 +22322,7 @@ unreserved_keyword:
 			| SEARCH
 			| SECOND_P
 			| SECURITY
+			| SELF_P
 			| SEQUENCE
 			| SEQUENCES
 			| SERIALIZABLE
@@ -20890,12 +22340,14 @@ unreserved_keyword:
 			| SNAPSHOT
 			| SOURCE
 			| SPECIFICATION
+			| SPLIT
 			| SQL_P
 			| SQL_MACRO
 			| STABLE
 			| STANDALONE_P
 			| START
 			| STATEMENT
+			| STATIC_P
 			| STATISTICS
 			| STDIN
 			| STDOUT
@@ -20932,6 +22384,7 @@ unreserved_keyword:
 			| UNLISTEN
 			| UNLOGGED
 			| UNTIL
+			| UNUSABLE
 			| UPDATE
 			| USING_NLS_COMP
 			| VACUUM
@@ -20941,6 +22394,7 @@ unreserved_keyword:
 			| VALUE_P
 			| VARYING
 			| VERSION_P
+			| VERTEX
 			| VIEW
 			| VIEWS
 			| VIRTUAL
@@ -20987,6 +22441,7 @@ col_name_keyword:
 			| EXISTS
 			| EXTRACT
 			| FLOAT_P
+			| GRAPH_TABLE
 			| GREATEST
 			| GROUPING
 			| INOUT
@@ -21145,6 +22600,7 @@ reserved_keyword:
 			| LISTAGG
 			| LOCALTIME
 			| LOCALTIMESTAMP
+			| MAP_P
 			| NAN_P
 			| NOCOPY
 			| NOCYCLE
@@ -21310,6 +22766,7 @@ bare_label_keyword:
 			| DEPENDS
 			| DEPTH
 			| DESC
+			| DESTINATION
 			| DETACH
 			| DETERMINISTIC
 			| DICTIONARY
@@ -21322,6 +22779,7 @@ bare_label_keyword:
 			| DOUBLE_P
 			| DROP
 			| EACH
+			| EDGE
 			| EDITIONABLE
 			| ELSE
 			| EMPTY_P
@@ -21363,6 +22821,8 @@ bare_label_keyword:
 			| GENERATED
 			| GLOBAL
 			| GRANTED
+			| GRAPH
+			| GRAPH_TABLE
 			| GREATEST
 			| GROUPING
 			| GROUPS
@@ -21472,7 +22932,9 @@ bare_label_keyword:
 			| NOCACHE
 			| NOCOPY
 			| NOCYCLE
+			| NODE
 			| NOEXTEND
+			| NOFORCE
 			| NOKEEP
 			| NOMAXVALUE
 			| NOMINVALUE
@@ -21524,6 +22986,7 @@ bare_label_keyword:
 			| PARSER
 			| PARTIAL
 			| PARTITION
+			| PARTITIONS
 			| PASSING
 			| PASSWORD
 			| PATH
@@ -21534,6 +22997,7 @@ bare_label_keyword:
 			| PLANS
 			| POLICY
 			| POLYMORPHIC
+			| PORTION
 			| POSITION
 			| PRECEDING
 			| PREPARE
@@ -21546,6 +23010,8 @@ bare_label_keyword:
 			| PROCEDURE
 			| PROCEDURES
 			| PROGRAM
+			| PROPERTIES
+			| PROPERTY
 			| PUBLICATION
 			| QUOTE
 			| QUOTES
@@ -21562,10 +23028,12 @@ bare_label_keyword:
 			| REFERENCING
 			| REFRESH
 			| REINDEX
+			| RELATIONSHIP
 			| RELATIVE_P
 			| RELEASE
 			| RELIES_ON
 			| RENAME
+			| REPACK
 			| REPEATABLE
 			| REPLACE
 			| REPLICA
@@ -21620,6 +23088,7 @@ bare_label_keyword:
 			| SOME
 			| SOURCE
 			| SPECIFICATION
+			| SPLIT
 			| SQL_P
 			| SQL_MACRO
 			| STABLE
@@ -21677,6 +23146,7 @@ bare_label_keyword:
 			| UNLISTEN
 			| UNLOGGED
 			| UNTIL
+			| UNUSABLE
 			| UPDATE
 			| UPDATEXML /* ReqID:SRS-SQL-XML */
 			| USER
@@ -21694,6 +23164,7 @@ bare_label_keyword:
 			| VARIADIC
 			| VERBOSE
 			| VERSION_P
+			| VERTEX
 			| VIEW
 			| VIEWS
 			| VIRTUAL
@@ -21811,6 +23282,49 @@ makeColumnRef(char *colname, List *indirection,
 	/* No subscripting, so all indirection gets added to field list */
 	c->fields = lcons(makeString(colname), indirection);
 	return (Node *) c;
+}
+
+/*
+ * Build the command for the type-or-visibility form of Oracle MODIFY.
+ *
+ * VISIBLE and INVISIBLE are unreserved keywords, so the grammar accepts them
+ * as unqualified type names.  Treat those two exact, unadorned names as the
+ * pre-existing visibility syntax.  A qualified, modified, or array type with
+ * the same final name remains a regular type name.
+ */
+static AlterTableCmd *
+makeModifyColumnTypeOrVisibilityCmd(char *colname, TypeName *typeName,
+									int location)
+{
+	AlterTableCmd *cmd = makeNode(AlterTableCmd);
+	ColumnDef  *def;
+
+	cmd->name = colname;
+	if (!typeName->setof && !typeName->pct_type && !typeName->row_type &&
+		list_length(typeName->names) == 1 && typeName->typmods == NIL &&
+		typeName->arrayBounds == NIL)
+	{
+		const char *typeNameStr = strVal(linitial(typeName->names));
+
+		if (strcmp(typeNameStr, "invisible") == 0)
+		{
+			cmd->subtype = AT_SetInvisible;
+			return cmd;
+		}
+		if (strcmp(typeNameStr, "visible") == 0)
+		{
+			cmd->subtype = AT_DropInvisible;
+			return cmd;
+		}
+	}
+
+	def = makeNode(ColumnDef);
+	def->typeName = typeName;
+	def->location = location;
+	cmd->subtype = AT_AlterColumnType;
+	cmd->def = (Node *) def;
+
+	return cmd;
 }
 
 static Node *
@@ -22651,6 +24165,49 @@ parsePartitionStrategy(char *strategy)
 }
 
 /*
+ * Process all_objects_list to set all_tables and/or all_sequences.
+ * Also, checks if the pub_object_type has been specified more than once.
+ */
+static void
+preprocess_pub_all_objtype_list(List *all_objects_list, List **pubobjects,
+								bool *all_tables, bool *all_sequences,
+								ora_core_yyscan_t yyscanner)
+{
+	if (!all_objects_list)
+		return;
+
+	*all_tables = false;
+	*all_sequences = false;
+
+	foreach_ptr(PublicationAllObjSpec, obj, all_objects_list)
+	{
+		if (obj->pubobjtype == PUBLICATION_ALL_TABLES)
+		{
+			if (*all_tables)
+				ereport(ERROR,
+						errcode(ERRCODE_SYNTAX_ERROR),
+						errmsg("invalid publication object list"),
+						errdetail("ALL TABLES can be specified only once."),
+						parser_errposition(obj->location));
+
+			*all_tables = true;
+			*pubobjects = list_concat(*pubobjects, obj->except_tables);
+		}
+		else if (obj->pubobjtype == PUBLICATION_ALL_SEQUENCES)
+		{
+			if (*all_sequences)
+				ereport(ERROR,
+					errcode(ERRCODE_SYNTAX_ERROR),
+						errmsg("invalid publication object list"),
+						errdetail("ALL SEQUENCES can be specified only once."),
+						parser_errposition(obj->location));
+
+			*all_sequences = true;
+		}
+	}
+}
+
+/*
  * Process pubobjspec_list to check for errors in any of the objects and
  * convert PUBLICATIONOBJ_CONTINUATION into appropriate PublicationObjSpecType.
  */
@@ -22733,6 +24290,39 @@ preprocess_pubobj_list(List *pubobjspec_list, ora_core_yyscan_t yyscanner)
 
 		prevobjtype = pubobj->pubobjtype;
 	}
+}
+
+/*
+ * oracleJoinOpExists
+ *		Return true if any ColumnRef in this raw WHERE tree carries the
+ *		Oracle (+) outer-join marker, so transformSelectStmt() knows to run
+ *		transformOraJoinClause().
+ *
+ * That routine is also where (+) placement is validated or rejected, so the
+ * scan here has to be broad: it walks the whole expression -- not just the
+ * direct operands of a comparison -- and descends through OR and NOT as
+ * well as AND.  It stops at a sub-select boundary: a (+) inside a subquery
+ * is that subquery's own concern and is handled when it is analyzed.
+ */
+static bool
+oracleJoinOpMarkerWalker(Node *node, void *context)
+{
+	if (node == NULL)
+		return false;
+
+	if (IsA(node, ColumnRef))
+		return ((ColumnRef *) node)->ora_join_op_exists;
+
+	if (IsA(node, SubLink) || IsA(node, SelectStmt) || IsA(node, RangeSubselect))
+		return false;
+
+	return raw_expression_tree_walker(node, oracleJoinOpMarkerWalker, context);
+}
+
+static bool
+oracleJoinOpExists(const Node *expr)
+{
+	return oracleJoinOpMarkerWalker((Node *) expr, NULL);
 }
 
 /*----------

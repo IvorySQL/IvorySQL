@@ -17,8 +17,12 @@
 #include "postgres.h"
 
 #include "access/hash.h"
+#include "access/heapam.h"
 #include "access/htup_details.h"
+#include "access/table.h"
+#include "access/tableam.h"
 #include "bootstrap/bootstrap.h"
+#include "catalog/dependency.h"
 #include "catalog/namespace.h"
 #include "catalog/pg_am.h"
 #include "catalog/pg_amop.h"
@@ -35,12 +39,16 @@
 #include "catalog/pg_opfamily.h"
 #include "catalog/pg_operator.h"
 #include "catalog/pg_proc.h"
+#include "catalog/pg_propgraph_label.h"
+#include "catalog/pg_propgraph_property.h"
 #include "catalog/pg_publication.h"
 #include "catalog/pg_range.h"
 #include "catalog/pg_statistic.h"
 #include "catalog/pg_subscription.h"
 #include "catalog/pg_transform.h"
 #include "catalog/pg_type.h"
+#include "commands/extension.h"
+#include "common/md5.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
 #include "utils/array.h"
@@ -476,6 +484,12 @@ get_mergejoin_opfamilies(Oid opno)
  *
  * Returns true if able to find the requested operator(s), false if not.
  * (This indicates that the operator should not have been marked oprcanhash.)
+ *
+ * Callers must beware that for container types (arrays, records, ranges)
+ * this function will succeed for array_eq etc, but the hash function could
+ * fail at runtime if the contained type(s) are not hashable.  If it is
+ * possible that the operator is one of these, precheck with op_hashjoinable
+ * or get_op_hash_functions_ext.
  */
 bool
 get_compatible_hash_operators(Oid opno,
@@ -576,6 +590,12 @@ get_compatible_hash_operators(Oid opno,
  *
  * Returns true if able to find the requested function(s), false if not.
  * (This indicates that the operator should not have been marked oprcanhash.)
+ *
+ * Callers must beware that for container types (arrays, records, ranges)
+ * this function will succeed for array_eq etc, but the hash function could
+ * fail at runtime if the contained type(s) are not hashable.  If it is
+ * possible that the operator is one of these, use get_op_hash_functions_ext
+ * or precheck with op_hashjoinable.
  */
 bool
 get_op_hash_functions(Oid opno,
@@ -656,6 +676,55 @@ get_op_hash_functions(Oid opno,
 	ReleaseSysCacheList(catlist);
 
 	return result;
+}
+
+/*
+ * get_op_hash_functions_ext
+ *		As above, but verify hashability in container-type cases.
+ *
+ * As with op_hashjoinable, assume the left input type is sufficient
+ * to disambiguate container-type cases.
+ */
+bool
+get_op_hash_functions_ext(Oid opno, Oid inputtype,
+						  RegProcedure *lhs_procno, RegProcedure *rhs_procno)
+{
+	TypeCacheEntry *typentry;
+
+	/* Ensure output args are initialized on failure */
+	if (lhs_procno)
+		*lhs_procno = InvalidOid;
+	if (rhs_procno)
+		*rhs_procno = InvalidOid;
+
+	/* As in op_hashjoinable, let the typcache handle the hard cases */
+	if (opno == ARRAY_EQ_OP)
+	{
+		typentry = lookup_type_cache(inputtype, TYPECACHE_HASH_PROC);
+		if (typentry->hash_proc != F_HASH_ARRAY)
+			return false;
+	}
+	else if (opno == RECORD_EQ_OP)
+	{
+		typentry = lookup_type_cache(inputtype, TYPECACHE_HASH_PROC);
+		if (typentry->hash_proc != F_HASH_RECORD)
+			return false;
+	}
+	else if (opno == RANGE_EQ_OP)
+	{
+		typentry = lookup_type_cache(inputtype, TYPECACHE_HASH_PROC);
+		if (typentry->hash_proc != F_HASH_RANGE)
+			return false;
+	}
+	else if (opno == MULTIRANGE_EQ_OP)
+	{
+		typentry = lookup_type_cache(inputtype, TYPECACHE_HASH_PROC);
+		if (typentry->hash_proc != F_HASH_MULTIRANGE)
+			return false;
+	}
+
+	/* OK, do the normal lookup */
+	return get_op_hash_functions(opno, lhs_procno, rhs_procno);
 }
 
 /*
@@ -853,6 +922,85 @@ comparison_ops_are_compatible(Oid opno1, Oid opno2)
 		 */
 		if (op_in_opfamily(opno2, op_form->amopfamily) &&
 			GetIndexAmRoutineByAmId(op_form->amopmethod, false)->amconsistentordering)
+		{
+			result = true;
+			break;
+		}
+	}
+
+	ReleaseSysCacheList(catlist);
+
+	return result;
+}
+
+/*
+ * collations_agree_on_equality
+ *		Return true if the two collations have equivalent notions of equality,
+ *		so that a uniqueness or equality proof established under one side
+ *		carries over to a comparison performed under the other side.
+ *
+ * Note: this is equality compatibility only.  Do NOT use this to reason
+ * about ordering.
+ *
+ * An InvalidOid on either side denotes the absence of a collation -- that
+ * side's operation is not collation-sensitive (e.g. a non-collatable column
+ * type).  Absence of a collation cannot conflict with the other side's
+ * collation, so we treat such pairs as agreeing on equality.  This generalizes
+ * the asymmetric treatment in IndexCollMatchesExprColl().
+ *
+ * Otherwise the collations have equivalent equality if they match, or if both
+ * are deterministic: by definition a deterministic collation treats two
+ * strings as equal iff they are byte-wise equal (see CREATE COLLATION), so any
+ * two deterministic collations share the same equality relation.  A mismatch
+ * involving a nondeterministic collation, however, may mean the two equality
+ * relations disagree, and the proof is unsound.
+ */
+bool
+collations_agree_on_equality(Oid coll1, Oid coll2)
+{
+	if (!OidIsValid(coll1) || !OidIsValid(coll2))
+		return true;
+
+	if (coll1 == coll2)
+		return true;
+
+	if (!get_collation_isdeterministic(coll1) ||
+		!get_collation_isdeterministic(coll2))
+		return false;
+
+	return true;
+}
+
+/*
+ * op_is_safe_index_member
+ *		Check if the operator is a member of a B-tree or Hash operator family.
+ *
+ * We use this check as a proxy for "null-safety": if an operator is trusted by
+ * the btree or hash opfamily, it implies that the operator adheres to standard
+ * boolean behavior, and would not return NULL when given valid non-null
+ * inputs, as doing so would break index integrity.
+ */
+bool
+op_is_safe_index_member(Oid opno)
+{
+	bool		result = false;
+	CatCList   *catlist;
+	int			i;
+
+	/*
+	 * Search pg_amop to see if the target operator is registered for any
+	 * btree or hash opfamily.
+	 */
+	catlist = SearchSysCacheList1(AMOPOPID, ObjectIdGetDatum(opno));
+
+	for (i = 0; i < catlist->n_members; i++)
+	{
+		HeapTuple	tuple = &catlist->members[i]->tuple;
+		Form_pg_amop aform = (Form_pg_amop) GETSTRUCT(tuple);
+
+		/* Check if the AM is B-tree or Hash */
+		if (aform->amopmethod == BTREE_AM_OID ||
+			aform->amopmethod == HASH_AM_OID)
 		{
 			result = true;
 			break;
@@ -1549,7 +1697,8 @@ op_mergejoinable(Oid opno, Oid inputtype)
 	 * For array_eq or record_eq, we can sort if the element or field types
 	 * are all sortable.  We could implement all the checks for that here, but
 	 * the typcache already does that and caches the results too, so let's
-	 * rely on the typcache.
+	 * rely on the typcache.  We do not need similar special cases for ranges
+	 * or multiranges, because their subtypes are required to be sortable.
 	 */
 	if (opno == ARRAY_EQ_OP)
 	{
@@ -1584,10 +1733,11 @@ op_mergejoinable(Oid opno, Oid inputtype)
  * Returns true if the operator is hashjoinable.  (There must be a suitable
  * hash opfamily entry for this operator if it is so marked.)
  *
- * In some cases (currently only array_eq), hashjoinability depends on the
- * specific input data type the operator is invoked for, so that must be
- * passed as well.  We currently assume that only one input's type is needed
- * to check this --- by convention, pass the left input's data type.
+ * In some cases (currently array_eq, record_eq, range_eq, multirange_eq),
+ * hashjoinability depends on the specific input data type the operator is
+ * invoked for, so that must be passed as well.  We currently assume that only
+ * one input's type is needed to check this --- by convention, pass the left
+ * input's data type.
  */
 bool
 op_hashjoinable(Oid opno, Oid inputtype)
@@ -1607,6 +1757,18 @@ op_hashjoinable(Oid opno, Oid inputtype)
 	{
 		typentry = lookup_type_cache(inputtype, TYPECACHE_HASH_PROC);
 		if (typentry->hash_proc == F_HASH_RECORD)
+			result = true;
+	}
+	else if (opno == RANGE_EQ_OP)
+	{
+		typentry = lookup_type_cache(inputtype, TYPECACHE_HASH_PROC);
+		if (typentry->hash_proc == F_HASH_RANGE)
+			result = true;
+	}
+	else if (opno == MULTIRANGE_EQ_OP)
+	{
+		typentry = lookup_type_cache(inputtype, TYPECACHE_HASH_PROC);
+		if (typentry->hash_proc == F_HASH_MULTIRANGE)
 			result = true;
 	}
 	else
@@ -2220,6 +2382,85 @@ func_volatile(Oid funcid)
 }
 
 /*
+ * is_ora_builtin_expr_function
+ *
+ * Recognize reviewed Oracle functions that are safe in publication row filters
+ * and virtual generation expressions.  Unlike PostgreSQL's pinned functions,
+ * ivorysql_ora functions have dynamically assigned OIDs, which can exceed
+ * FirstNormalObjectId even when they are installed by initdb.
+ *
+ * Only length(text) and replace(text, text, text) are supported.  Extension
+ * membership alone is not sufficient: an extension can contain arbitrary SQL
+ * and mutable functions, and CREATE OR REPLACE can change a member's
+ * implementation.  Check the exact signature and C implementation as well.
+ * Do not cache the result, since the definition and extension membership can
+ * change within the same transaction.
+ * This permission does not make the function pinned or exempt it from normal
+ * dependency tracking and plan invalidation.
+ */
+bool
+is_ora_builtin_expr_function(Oid funcid)
+{
+	HeapTuple	tp;
+	Form_pg_proc procform;
+	Oid			extoid;
+	char	   *prosrc;
+	char	   *probin;
+	const char *expected_prosrc = NULL;
+	bool		result = false;
+
+	if (compatible_db != ORA_PARSER)
+		return false;
+
+	tp = SearchSysCache1(PROCOID, ObjectIdGetDatum(funcid));
+	if (!HeapTupleIsValid(tp))
+		elog(ERROR, "cache lookup failed for function %u", funcid);
+	procform = (Form_pg_proc) GETSTRUCT(tp);
+
+	if (procform->pronamespace == PG_SYS_NAMESPACE)
+	{
+		if (strcmp(NameStr(procform->proname), "length") == 0 &&
+			procform->pronargs == 1 &&
+			procform->proargtypes.values[0] == TEXTOID &&
+			procform->prorettype == INT4OID && procform->proisstrict)
+			expected_prosrc = "oracharlen";
+		else if (strcmp(NameStr(procform->proname), "replace") == 0 &&
+				 procform->pronargs == 3 &&
+				 procform->proargtypes.values[0] == TEXTOID &&
+				 procform->proargtypes.values[1] == TEXTOID &&
+				 procform->proargtypes.values[2] == TEXTOID &&
+				 procform->prorettype == TEXTOID && !procform->proisstrict)
+			expected_prosrc = "ora_replace";
+	}
+
+	if (expected_prosrc != NULL &&
+		procform->prokind == PROKIND_FUNCTION &&
+		procform->prolang == ClanguageId &&
+		procform->provolatile == PROVOLATILE_IMMUTABLE &&
+		!procform->proretset &&
+		!procform->prosecdef &&
+		!OidIsValid(procform->prosupport))
+	{
+		prosrc = TextDatumGetCString(SysCacheGetAttrNotNull(PROCOID, tp,
+														 Anum_pg_proc_prosrc));
+		probin = TextDatumGetCString(SysCacheGetAttrNotNull(PROCOID, tp,
+														 Anum_pg_proc_probin));
+		if (strcmp(prosrc, expected_prosrc) == 0 &&
+			strcmp(probin, "$libdir/ivorysql_ora") == 0)
+		{
+			extoid = get_extension_oid("ivorysql_ora", true);
+			result = OidIsValid(extoid) &&
+				getExtensionOfObject(ProcedureRelationId, funcid) == extoid;
+		}
+		pfree(prosrc);
+		pfree(probin);
+	}
+
+	ReleaseSysCache(tp);
+	return result;
+}
+
+/*
  * func_parallel
  *		Given procedure id, return the function's proparallel flag.
  */
@@ -2614,6 +2855,107 @@ get_typisdefined(Oid typid)
 	}
 	else
 		return false;
+}
+
+/*
+ * get_typisobject
+ *
+ *		Given the type OID, determine whether it is an Oracle object type.
+ */
+bool
+get_typisobject(Oid typid)
+{
+	HeapTuple	tp;
+
+	tp = SearchSysCache1(TYPEOID, ObjectIdGetDatum(typid));
+	if (HeapTupleIsValid(tp))
+	{
+		Form_pg_type typtup = (Form_pg_type) GETSTRUCT(tp);
+		bool		result;
+
+		result = typtup->typisobject;
+		ReleaseSysCache(tp);
+		return result;
+	}
+	else
+		return false;
+}
+
+Oid
+get_typrefbase(Oid typid)
+{
+	HeapTuple	tup = SearchSysCache1(TYPEOID, ObjectIdGetDatum(typid));
+	Oid		result;
+
+	if (!HeapTupleIsValid(tup))
+		return InvalidOid;
+	result = ((Form_pg_type) GETSTRUCT(tup))->typrefbase;
+	ReleaseSysCache(tup);
+	return result;
+}
+
+/* Keep the generated domain name independent of the current database OIDs. */
+char *
+get_object_ref_domain_name(const char *object_name)
+{
+	char		digest[MD5_PASSWD_LEN];
+	const char *errstr;
+
+	if (!pg_md5_hash(object_name, strlen(object_name), digest, &errstr))
+		ereport(ERROR, (errmsg("could not name object reference type: %s", errstr)));
+	return psprintf("__ivorysql_ref_%s", digest);
+}
+
+Oid
+get_object_ref_domain_oid(Oid object_type, bool missing_ok)
+{
+	HeapTuple	tup = SearchSysCache1(TYPEOID, ObjectIdGetDatum(object_type));
+	Form_pg_type typeform;
+	char	   *domain_name;
+	Oid		result;
+
+	if (!HeapTupleIsValid(tup))
+		elog(ERROR, "cache lookup failed for type %u", object_type);
+	typeform = (Form_pg_type) GETSTRUCT(tup);
+	if (!typeform->typisobject)
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("type %s is not an Oracle object type", format_type_be(object_type))));
+	domain_name = get_object_ref_domain_name(NameStr(typeform->typname));
+	result = GetSysCacheOid2(TYPENAMENSP, Anum_pg_type_oid,
+						 CStringGetDatum(domain_name),
+						 ObjectIdGetDatum(typeform->typnamespace));
+	ReleaseSysCache(tup);
+	/* A renamed or schema-moved object retains its generated REF domain. */
+	if (!OidIsValid(result))
+	{
+		Relation	rel = table_open(TypeRelationId, AccessShareLock);
+		TableScanDesc scan = table_beginscan_catalog(rel, 0, NULL);
+		HeapTuple	row;
+
+		while ((row = heap_getnext(scan, ForwardScanDirection)) != NULL)
+		{
+			Form_pg_type candidate = (Form_pg_type) GETSTRUCT(row);
+
+			if (candidate->typrefbase == object_type)
+			{
+				result = candidate->oid;
+				break;
+			}
+		}
+		table_endscan(scan);
+		table_close(rel, AccessShareLock);
+	}
+	if (!OidIsValid(result) && !missing_ok)
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_OBJECT),
+				 errmsg("reference type for object type %u does not exist", object_type)));
+	if (OidIsValid(result) && get_typrefbase(result) != object_type)
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("reference type for object type %u is invalid", object_type)));
+	pfree(domain_name);
+	return result;
 }
 
 /*
@@ -3890,6 +4232,26 @@ get_namespace_name_or_temp(Oid nspid)
 		return get_namespace_name(nspid);
 }
 
+/*
+ * get_qualified_objname
+ *		Returns a palloc'd string containing the schema-qualified name of the
+ *		object for the given namespace ID and object name.
+ */
+char *
+get_qualified_objname(Oid nspid, char *objname)
+{
+	char	   *nspname;
+	char	   *result;
+
+	nspname = get_namespace_name_or_temp(nspid);
+	if (!nspname)
+		elog(ERROR, "cache lookup failed for namespace %u", nspid);
+
+	result = quote_qualified_identifier(nspname, objname);
+
+	return result;
+}
+
 /*				---------- PG_RANGE CACHES ----------				 */
 
 /*
@@ -3941,6 +4303,31 @@ get_range_collation(Oid rangeOid)
 	}
 	else
 		return InvalidOid;
+}
+
+/*
+ * get_range_constructor2
+ *		Gets the 2-arg constructor for the given rangetype.
+ *
+ *	Raises an error if not found.
+ */
+RegProcedure
+get_range_constructor2(Oid rangeOid)
+{
+	HeapTuple	tp;
+
+	tp = SearchSysCache1(RANGETYPE, ObjectIdGetDatum(rangeOid));
+	if (HeapTupleIsValid(tp))
+	{
+		Form_pg_range rngtup = (Form_pg_range) GETSTRUCT(tp);
+		RegProcedure result;
+
+		result = rngtup->rngconstruct2;
+		ReleaseSysCache(tp);
+		return result;
+	}
+	else
+		elog(ERROR, "cache lookup failed for range type %u", rangeOid);
 }
 
 /*
@@ -4208,4 +4595,40 @@ get_subscription_name(Oid subid, bool missing_ok)
 	ReleaseSysCache(tup);
 
 	return subname;
+}
+
+char *
+get_propgraph_label_name(Oid labeloid)
+{
+	HeapTuple	tuple;
+	char	   *labelname;
+
+	tuple = SearchSysCache1(PROPGRAPHLABELOID, ObjectIdGetDatum(labeloid));
+	if (!tuple)
+	{
+		elog(ERROR, "cache lookup failed for label %u", labeloid);
+		return NULL;
+	}
+	labelname = pstrdup(NameStr(((Form_pg_propgraph_label) GETSTRUCT(tuple))->pgllabel));
+	ReleaseSysCache(tuple);
+
+	return labelname;
+}
+
+char *
+get_propgraph_property_name(Oid propoid)
+{
+	HeapTuple	tuple;
+	char	   *propname;
+
+	tuple = SearchSysCache1(PROPGRAPHPROPOID, ObjectIdGetDatum(propoid));
+	if (!tuple)
+	{
+		elog(ERROR, "cache lookup failed for property %u", propoid);
+		return NULL;
+	}
+	propname = pstrdup(NameStr(((Form_pg_propgraph_property) GETSTRUCT(tuple))->pgpname));
+	ReleaseSysCache(tuple);
+
+	return propname;
 }

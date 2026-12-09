@@ -25,6 +25,39 @@ LINE 1: CREATE TABLE TEST_ORACHAR(a varchar2(32768 char));
 -- valid range
 CREATE TABLE TEST_ORACHAR(a char(5 byte), b char(5 char));
 CREATE TABLE TEST_ORAVARCHAR(a varchar2(5 char), b varchar2(5 byte));
+-- Explicit VARCHAR2(n BYTE) casts retain only complete characters
+SELECT cast('中文' AS varchar2(6 byte)) = '中文'
+       AND lengthb(cast('中文' AS varchar2(6 byte))) = 6;
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT cast('中文' AS varchar2(5 byte)) = '中'
+       AND lengthb(cast('中文' AS varchar2(5 byte))) = 3;
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT coalesce(lengthb(cast('中文' AS varchar2(2 byte))), 0) = 0;
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT cast('abcdef' AS varchar2(4 byte)) = 'abcd';
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT cast('abc' AS varchar2(4 byte)) = 'abc';
+ ?column? 
+----------
+ t
+(1 row)
+
 INSERT INTO TEST_ORACHAR SELECT generate_series(1,10), generate_series(1,10);
 INSERT INTO TEST_ORAVARCHAR SELECT generate_series(1,10), generate_series(1,10);
 -- Comparison operator
@@ -171,9 +204,9 @@ SELECT '123'::char(3) * '123'::char(3);
 (1 row)
 
 SELECT '123'::char(3) / '123'::char(3);
-        ?column?        
-------------------------
- 1.00000000000000000000
+ ?column? 
+----------
+ 1
 (1 row)
 
 -- char/varchar2
@@ -196,9 +229,9 @@ SELECT '123'::char(3) * '123'::varchar2(3);
 (1 row)
 
 SELECT '123'::char(3) / '123'::varchar2(3);
-        ?column?        
-------------------------
- 1.00000000000000000000
+ ?column? 
+----------
+ 1
 (1 row)
 
 -- char/unknown
@@ -221,9 +254,9 @@ SELECT '123'::char(3) * '123';
 (1 row)
 
 SELECT '123'::char(3) / '123';
-        ?column?        
-------------------------
- 1.00000000000000000000
+ ?column? 
+----------
+ 1
 (1 row)
 
 -- varchar2/varchar2
@@ -246,9 +279,9 @@ SELECT '123'::varchar2(3) * '123'::varchar2(3);
 (1 row)
 
 SELECT '123'::varchar2(3) / '123'::varchar2(3);
-        ?column?        
-------------------------
- 1.00000000000000000000
+ ?column? 
+----------
+ 1
 (1 row)
 
 -- varchar2/char
@@ -271,9 +304,9 @@ SELECT '123'::varchar2(3) * '123'::char(3);
 (1 row)
 
 SELECT '123'::varchar2(3) / '123'::char(3);
-        ?column?        
-------------------------
- 1.00000000000000000000
+ ?column? 
+----------
+ 1
 (1 row)
 
 -- varchar2/unknown
@@ -296,9 +329,9 @@ SELECT '123'::varchar2(3) * '123';
 (1 row)
 
 SELECT '123'::varchar2(3) / '123';
-        ?column?        
-------------------------
- 1.00000000000000000000
+ ?column? 
+----------
+ 1
 (1 row)
 
 -- unknown/unknown	 
@@ -321,9 +354,9 @@ SELECT '123' * '123';
 (1 row)
 
 SELECT '123' / '123';
-        ?column?        
-------------------------
- 1.00000000000000000000
+ ?column? 
+----------
+ 1
 (1 row)
 
 -- Spaces are ignored when CHAR compared with CHAR
