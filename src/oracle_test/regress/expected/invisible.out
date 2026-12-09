@@ -666,6 +666,51 @@ SELECT attname, attisinvisible FROM pg_attribute
 -- Only one visibility clause per column.
 CREATE TABLE htest_ord3 (a int, b int INVISIBLE DEFAULT 1 VISIBLE);
 ERROR:  multiple VISIBLE/INVISIBLE clauses specified for a column
+-- Visibility before an identity clause and before an inline REFERENCES
+-- constraint (Oracle's documented order), and between DEFAULT and NOT NULL,
+-- which is also accepted since the trailing form already was.
+CREATE TABLE htest_ord4 (
+    a int PRIMARY KEY,
+    b int DEFAULT 5 INVISIBLE NOT NULL,
+    c int INVISIBLE GENERATED ALWAYS AS IDENTITY,
+    d int INVISIBLE REFERENCES htest_ord (d)
+);
+SELECT attname, attisinvisible, attnotnull, attidentity FROM pg_attribute
+  WHERE attrelid = 'htest_ord4'::regclass AND attnum > 0 ORDER BY attnum;
+ attname | attisinvisible | attnotnull | attidentity 
+---------+----------------+------------+-------------
+ a       | f              | t          | 
+ b       | t              | t          | 
+ c       | t              | t          | i
+ d       | t              | f          | 
+(4 rows)
+
+INSERT INTO htest_ord4 (a, d) VALUES (1, 20);
+INSERT INTO htest_ord4 (a) VALUES (2);
+SELECT * FROM htest_ord4 ORDER BY a;
+ a 
+---
+ 1
+ 2
+(2 rows)
+
+SELECT a, b, c, d FROM htest_ord4 ORDER BY a;
+ a | b | c | d  
+---+---+---+----
+ 1 | 5 | 1 | 20
+ 2 | 5 | 2 |   
+(2 rows)
+
+INSERT INTO htest_ord4 (a, b) VALUES (3, NULL); -- error: not null
+ERROR:  null value in column "b" of relation "htest_ord4" violates not-null constraint
+DETAIL:  Failing row contains (3, null, 3, null).
+INSERT INTO htest_ord4 (a, c) VALUES (4, 100); -- error: identity always
+ERROR:  cannot insert a generated always identity column "c"
+DETAIL:  Column "c" is an identity column defined as GENERATED ALWAYS.
+INSERT INTO htest_ord4 (a, d) VALUES (5, 99); -- error: foreign key
+ERROR:  insert or update on table "htest_ord4" violates foreign key constraint "htest_ord4_d_fkey"
+DETAIL:  Key (d)=(99) is not present in table "htest_ord".
+DROP TABLE htest_ord4;
 DROP TABLE htest_ord, htest_ord2;
 -- SELECT * INTO and RETURNING * INTO has the same
 -- behavior, the invisible column is not returned.

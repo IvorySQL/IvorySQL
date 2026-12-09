@@ -287,6 +287,25 @@ SELECT attname, attisinvisible FROM pg_attribute
   WHERE attrelid = 'htest_ord2'::regclass AND attnum > 0 ORDER BY attnum;
 -- Only one visibility clause per column.
 CREATE TABLE htest_ord3 (a int, b int INVISIBLE DEFAULT 1 VISIBLE);
+-- Visibility before an identity clause and before an inline REFERENCES
+-- constraint (Oracle's documented order), and between DEFAULT and NOT NULL,
+-- which is also accepted since the trailing form already was.
+CREATE TABLE htest_ord4 (
+    a int PRIMARY KEY,
+    b int DEFAULT 5 INVISIBLE NOT NULL,
+    c int INVISIBLE GENERATED ALWAYS AS IDENTITY,
+    d int INVISIBLE REFERENCES htest_ord (d)
+);
+SELECT attname, attisinvisible, attnotnull, attidentity FROM pg_attribute
+  WHERE attrelid = 'htest_ord4'::regclass AND attnum > 0 ORDER BY attnum;
+INSERT INTO htest_ord4 (a, d) VALUES (1, 20);
+INSERT INTO htest_ord4 (a) VALUES (2);
+SELECT * FROM htest_ord4 ORDER BY a;
+SELECT a, b, c, d FROM htest_ord4 ORDER BY a;
+INSERT INTO htest_ord4 (a, b) VALUES (3, NULL); -- error: not null
+INSERT INTO htest_ord4 (a, c) VALUES (4, 100); -- error: identity always
+INSERT INTO htest_ord4 (a, d) VALUES (5, 99); -- error: foreign key
+DROP TABLE htest_ord4;
 DROP TABLE htest_ord, htest_ord2;
 
 
