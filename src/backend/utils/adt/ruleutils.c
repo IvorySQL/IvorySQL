@@ -9884,6 +9884,10 @@ isSimpleNode(Node *node, Node *parentNode, int prettyFlags)
 	if (!node)
 		return false;
 
+	/* Oracle-mode "a || b" prints as an operator, so it needs parentheses */
+	if (IsA(node, FuncExpr) && ((FuncExpr *) node)->funcid == F_ORATEXTCAT)
+		return false;
+
 	switch (nodeTag(node))
 	{
 		case T_Var:
@@ -11789,6 +11793,9 @@ looks_like_function(Node *node)
 	switch (nodeTag(node))
 	{
 		case T_FuncExpr:
+			/* Oracle-mode "a || b" deparses as an operator, not a call */
+			if (((FuncExpr *) node)->funcid == F_ORATEXTCAT)
+				return false;
 			/* OK, unless it's going to deparse as a cast */
 			return (((FuncExpr *) node)->funcformat == COERCE_EXPLICIT_CALL ||
 					((FuncExpr *) node)->funcformat == COERCE_SQL_SYNTAX);
@@ -12245,6 +12252,19 @@ get_func_sql_syntax(FuncExpr *expr, deparse_context *context)
 
 	switch (funcoid)
 	{
+		case F_ORATEXTCAT:
+			/* Oracle-mode "a || b" (see transformAExprOp); print like an OpExpr */
+			if (!PRETTY_PAREN(context))
+				appendStringInfoChar(buf, '(');
+			get_rule_expr_paren((Node *) linitial(expr->args), context, true,
+								(Node *) expr);
+			appendStringInfoString(buf, " || ");
+			get_rule_expr_paren((Node *) lsecond(expr->args), context, true,
+								(Node *) expr);
+			if (!PRETTY_PAREN(context))
+				appendStringInfoChar(buf, ')');
+			return true;
+
 		case F_TIMEZONE_INTERVAL_TIMESTAMP:
 		case F_TIMEZONE_INTERVAL_TIMESTAMPTZ:
 		case F_TIMEZONE_INTERVAL_TIMETZ:

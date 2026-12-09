@@ -1,0 +1,122 @@
+--
+-- Oracle-mode || must keep its NULL-as-empty semantics no matter which
+-- compatible_mode later evaluates the stored expression.
+--
+SET ivorysql.compatible_mode = oracle;
+SELECT NULL || 'b' AS o1, 'a' || NULL AS o2, (NULL || NULL) IS NULL AS o3;
+ o1 | o2 | o3 
+----+----+----
+ b  | a  | t
+(1 row)
+
+CREATE TABLE concat_mode (id int, a varchar2(10), b varchar2(10),
+	g varchar2(30) GENERATED ALWAYS AS (a || b) STORED);
+CREATE UNIQUE INDEX concat_mode_ab ON concat_mode ((a || b));
+CREATE VIEW concat_mode_v AS SELECT id, a || b AS ab FROM concat_mode;
+INSERT INTO concat_mode (id, a, b) VALUES (1, NULL, 'k');
+-- the definition still reads back as ||
+SELECT pg_get_viewdef('concat_mode_v'::regclass);
+           pg_get_viewdef           
+------------------------------------
+  SELECT id,                       +
+     ((a)::text || (b)::text) AS ab+
+    FROM concat_mode;
+(1 row)
+
+SELECT pg_get_indexdef('concat_mode_ab'::regclass);
+                                          pg_get_indexdef                                          
+---------------------------------------------------------------------------------------------------
+ CREATE UNIQUE INDEX concat_mode_ab ON public.concat_mode USING btree ((((a)::text || (b)::text)))
+(1 row)
+
+CREATE VIEW concat_mode_v2 AS SELECT a || (b || 'x') || a AS c,
+	CAST(a || b AS varchar2(3)) AS c3, upper(a || b) AS u FROM concat_mode;
+SELECT pg_get_viewdef('concat_mode_v2'::regclass, true);
+                        pg_get_viewdef                        
+--------------------------------------------------------------
+  SELECT (a::text || (b::text || 'x'::text)) || a::text AS c,+
+     ((a::text || b::text))::varchar2(3) AS c3,              +
+     upper(a::text || b::text) AS u                          +
+    FROM concat_mode;
+(1 row)
+
+-- rows written from a PostgreSQL-mode session
+SET ivorysql.compatible_mode = pg;
+SELECT NULL || 'b' AS p1, ('a' || NULL) IS NULL AS p2;
+ p1 | p2 
+----+----
+    | t
+(1 row)
+
+INSERT INTO concat_mode (id, a, b) VALUES (2, NULL, 'k');   -- duplicate key
+ERROR:  duplicate key value violates unique constraint "concat_mode_ab"
+DETAIL:  Key ((a::text || b::text))=(k) already exists.
+INSERT INTO concat_mode (id, a, b) VALUES (3, 'm', NULL);
+SELECT id, g, g IS NULL AS g_is_null FROM concat_mode ORDER BY id;
+ id | g | g_is_null 
+----+---+-----------
+  1 | k | f
+  3 | m | f
+(2 rows)
+
+SELECT id, ab FROM concat_mode_v ORDER BY id;
+ id | ab 
+----+----
+  1 | k
+  3 | m
+(2 rows)
+
+SET ivorysql.compatible_mode = oracle;
+SELECT id, g FROM concat_mode ORDER BY id;
+ id | g 
+----+---
+  1 | k
+  3 | m
+(2 rows)
+
+-- index scan and sequential scan must agree
+SET enable_seqscan = off; SET enable_bitmapscan = off;
+SELECT id FROM concat_mode WHERE a || b = 'm';
+ id 
+----
+  3
+(1 row)
+
+RESET enable_seqscan; RESET enable_bitmapscan;
+SET enable_indexscan = off; SET enable_bitmapscan = off;
+SELECT id FROM concat_mode WHERE a || b = 'm';
+ id 
+----
+  3
+(1 row)
+
+RESET enable_indexscan; RESET enable_bitmapscan;
+REINDEX INDEX concat_mode_ab;
+-- an index built in PostgreSQL mode keeps PostgreSQL semantics in Oracle mode
+SET ivorysql.compatible_mode = pg;
+CREATE TABLE concat_pg (id int, a text, b text);
+CREATE INDEX concat_pg_ab ON concat_pg ((a || b));
+SET ivorysql.compatible_mode = oracle;
+INSERT INTO concat_pg VALUES (1, NULL, 'k');
+SET ivorysql.compatible_mode = pg;
+SET enable_seqscan = off; SET enable_bitmapscan = off;
+SELECT id FROM concat_pg WHERE a || b IS NULL;
+ id 
+----
+  1
+(1 row)
+
+RESET enable_seqscan; RESET enable_bitmapscan;
+SET enable_indexscan = off; SET enable_bitmapscan = off;
+SELECT id FROM concat_pg WHERE a || b IS NULL;
+ id 
+----
+  1
+(1 row)
+
+RESET enable_indexscan; RESET enable_bitmapscan;
+SET ivorysql.compatible_mode = oracle;
+DROP VIEW concat_mode_v;
+DROP VIEW concat_mode_v2;
+DROP TABLE concat_mode;
+DROP TABLE concat_pg;
