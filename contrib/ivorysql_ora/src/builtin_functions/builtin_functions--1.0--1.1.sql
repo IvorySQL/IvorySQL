@@ -92,3 +92,57 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+/*
+ * Oracle truncates a non-integer NUMBER length, position or occurrence
+ * argument toward zero; a plain ::integer cast would round it instead
+ * (LPAD('a', 3.6, 'x') must be 'xxa', not 'xxxa').
+ */
+CREATE OR REPLACE FUNCTION sys.lpad(varchar2, number) returns varchar2 AS
+$$ select pg_catalog.lpad($1::text, pg_catalog.trunc($2::pg_catalog.numeric)::integer); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.lpad(varchar2, number, varchar2) returns varchar2 AS
+$$ select pg_catalog.lpad($1::text, pg_catalog.trunc($2::pg_catalog.numeric)::integer, $3::text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.rpad(varchar2, number) returns varchar2 AS
+$$ select pg_catalog.rpad($1::text, pg_catalog.trunc($2::pg_catalog.numeric)::integer); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.rpad(varchar2, number, varchar2) returns varchar2 AS
+$$ select pg_catalog.rpad($1::text, pg_catalog.trunc($2::pg_catalog.numeric)::integer, $3::text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.instr(str varchar2, patt varchar2, sta number, nth number)
+RETURNS int
+AS $$
+  select sys.instr(str::text, patt::text,
+                   pg_catalog.trunc(sta::pg_catalog.numeric)::integer,
+                   pg_catalog.trunc(nth::pg_catalog.numeric)::integer);
+$$ LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.instr(str varchar2, patt varchar2, sta number)
+RETURNS int
+AS $$
+  select sys.instr(str::text, patt::text,
+                   pg_catalog.trunc(sta::pg_catalog.numeric)::integer);
+$$ LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;

@@ -1558,3 +1558,12 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+/*
+ * Non-integer length / position / occurrence arguments are truncated
+ * toward zero, as in Oracle, not rounded.
+ */
+select lpad('a', 3.6, 'x'), lpad('abc', 2.6), lpad('a', 3.4, 'x') from dual;
+select rpad('a', 3.6, 'x'), rpad('abc', 2.6), rpad('a', 3.4, 'x') from dual;
+select instr('abcabc', 'b', 2.6), instr('abcabc', 'b', 1, 1.6), instr('abcabc', 'b', -1.6) from dual;
+select instr('abcabc', 'b', 1, 2), lpad('a', 3, 'x'), rpad('a', 3, 'x') from dual;
