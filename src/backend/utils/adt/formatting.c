@@ -3702,28 +3702,32 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					len > 6)
 				{
 					/*
-					 * Round sub-microsecond FF7-FF9 digits half-up to
-					 * microseconds; if this carries to USECS_PER_SEC
-					 * (1000000), carry_fsec_overflow() propagates the extra
-					 * second into tm after date/time validation.
+					 * Round non-negative sub-microsecond FF7-FF9 digits
+					 * half-up to microseconds; leave negative values untouched
+					 * so downstream validation rejects them. If rounding
+					 * carries to USECS_PER_SEC (1000000), carry_fsec_overflow()
+					 * propagates the extra second into tm after validation.
 					 */
 					int	fsec = out->us;
 
-					switch (len)
+					if (len > 9)
+						ereport(ERROR,
+								(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+							  errmsg("Fractional seconds overflow, fractional seconds supports up to 9 digits.")));
+					else if (fsec >= 0)
 					{
-						case 7:
-							out->us = (fsec + 5) / 10;
-							break;
-						case 8:
-							out->us = (fsec + 50) / 100;
-							break;
-						case 9:
-							out->us = (fsec + 500) / 1000;
-							break;
-						default:
-							ereport(ERROR,
-									(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
-								  errmsg("Fractional seconds overflow, fractional seconds supports up to 9 digits.")));
+						switch (len)
+						{
+							case 7:
+								out->us = (fsec + 5) / 10;
+								break;
+							case 8:
+								out->us = (fsec + 50) / 100;
+								break;
+							case 9:
+								out->us = (fsec + 500) / 1000;
+								break;
+						}
 					}
 				}
 
@@ -5041,7 +5045,7 @@ datetime_format_has_tz(const char *fmt_str)
  * invalid dates are not silently rolled forward.
  */
 static void
-carry_fsec_overflow(struct pg_tm *tm, fsec_t *fsec, bool skip_year_zero)
+carry_fsec_overflow(struct pg_tm *tm, fsec_t *fsec)
 {
 	if (*fsec < USECS_PER_SEC)
 		return;
@@ -5061,12 +5065,8 @@ carry_fsec_overflow(struct pg_tm *tm, fsec_t *fsec, bool skip_year_zero)
 				tm->tm_hour = 0;
 				if (tm->tm_mon >= 1 && tm->tm_mon <= MONTHS_PER_YEAR)
 				{
-					int			leap_year = tm->tm_year;
-					int			mdays;
+					int			mdays = day_tab[isleap(tm->tm_year)][tm->tm_mon - 1];
 
-					if (skip_year_zero && leap_year < 0)
-						leap_year++;
-					mdays = day_tab[isleap(leap_year)][tm->tm_mon - 1];
 					tm->tm_mday++;
 					if (tm->tm_mday > mdays)
 					{
@@ -5076,8 +5076,6 @@ carry_fsec_overflow(struct pg_tm *tm, fsec_t *fsec, bool skip_year_zero)
 						{
 							tm->tm_mon = 1;
 							tm->tm_year++;
-							if (skip_year_zero && tm->tm_year == 0)
-								tm->tm_year = 1;
 						}
 					}
 				}
@@ -5482,7 +5480,7 @@ do_to_timestamp(const text *date_txt, const text *fmt, Oid collid, bool std,
 	}
 
 	if (*fsec == USECS_PER_SEC)
-		carry_fsec_overflow(tm, fsec, false);
+		carry_fsec_overflow(tm, fsec);
 
 	/*
 	 * If timezone info was present, reduce it to a GMT offset.  (We cannot do
@@ -5599,7 +5597,7 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 	 * the value of 'YYYY', so we don`t know that the
 	 * year is there a leap year ? so check again
 	 */
-	if (out->tm_year != 0 && out->tm_mon != 0)
+	if (out->tm_mon != 0)
 	{
 		if (out->tm_mday > day_tab[isleap(out->tm_year)][out->tm_mon - 1])
 			ereport(ERROR,
@@ -5616,7 +5614,7 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 	{
 		int year = out->tm_year;
 
-		if (year == 0 || year > 9999 || year <= -4713)
+		if (year > 9999 || year < -4712)
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
@@ -5948,7 +5946,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	}
 
 	if (*fsec == USECS_PER_SEC)
-		carry_fsec_overflow(tm, fsec, true);
+		carry_fsec_overflow(tm, fsec);
 
 	/* Save parsed time-zone into tm->tm_zone if it was specified */
 	if (tmfc.tzsign)

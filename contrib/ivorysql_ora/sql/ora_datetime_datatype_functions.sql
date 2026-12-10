@@ -859,6 +859,9 @@ SELECT to_timestamp_tz('2026-01-01 23:59:59.999999999 +00:00', 'YYYY-MM-DD HH24:
 -- Invalid dates must still fail before carry; year 9999 carry must not exceed Oracle max year
 SELECT to_timestamp('2026-02-30 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9');
 SELECT to_timestamp('9999-12-31 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9');
+SELECT to_timestamp('2026-01-01 12:34:56.-000014', 'YYYY-MM-DD HH24:MI:SS.FF7');
+SELECT to_char(to_timestamp('0005-02-28 23:59:59.999999999 BC', 'YYYY-MM-DD HH24:MI:SS.FF9 BC'), 'YYYY-MM-DD HH24:MI:SS.FF6 BC') AS bc_leap_carry,
+       to_char(to_timestamp('0003-12-31 23:59:59.999999999 BC', 'YYYY-MM-DD HH24:MI:SS.FF9 BC'), 'YYYY-MM-DD HH24:MI:SS.FF6 BC') AS bc_year_carry;
 
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET NLS_TIMESTAMP_FORMAT;
