@@ -61,17 +61,12 @@ SET COLINVISIBLE ON
 SELECT * FROM htest1_1;
 SET colinvisible = off;
 \d htest1_1
-SET COLINVI ON
+SET COLINVI ON;
+SET COLINVISI ON;
+SET COLINVISIBL ON;
 \d htest1_1
 SET colinvis = off;
-\d htest1_1
-SET COLINVISI ON;
-\d htest1_1
-SET COLINVISIB OFF
-\d htest1_1
-SET COLINVISIBL ON
-\d htest1_1
-SET COLINVISIBLE OFF
+SET COLINVISIB OFF;
 \d htest1_1
 \pset format aligned
 INSERT INTO htest1_1 VALUES ('htest1 three');

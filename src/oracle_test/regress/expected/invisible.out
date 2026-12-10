@@ -156,7 +156,9 @@ Column|Type|Collation|Nullable|Default
 b|text|||
 Inherits:
     htest1
-SET COLINVI ON
+SET COLINVI ON;
+SET COLINVISI ON;
+SET COLINVISIBL ON;
 \d htest1_1
 Table "public.htest1_1"
 Column|Type|Collation|Nullable|Default|Invisible
@@ -165,36 +167,7 @@ b|text||||
 Inherits:
     htest1
 SET colinvis = off;
-\d htest1_1
-Table "public.htest1_1"
-Column|Type|Collation|Nullable|Default
-b|text|||
-Inherits:
-    htest1
-SET COLINVISI ON;
-\d htest1_1
-Table "public.htest1_1"
-Column|Type|Collation|Nullable|Default|Invisible
-a|pg_catalog.int8||not null|nextval('htest1_a_seq'::regclass)|invisible
-b|text||||
-Inherits:
-    htest1
-SET COLINVISIB OFF
-\d htest1_1
-Table "public.htest1_1"
-Column|Type|Collation|Nullable|Default
-b|text|||
-Inherits:
-    htest1
-SET COLINVISIBL ON
-\d htest1_1
-Table "public.htest1_1"
-Column|Type|Collation|Nullable|Default|Invisible
-a|pg_catalog.int8||not null|nextval('htest1_a_seq'::regclass)|invisible
-b|text||||
-Inherits:
-    htest1
-SET COLINVISIBLE OFF
+SET COLINVISIB OFF;
 \d htest1_1
 Table "public.htest1_1"
 Column|Type|Collation|Nullable|Default
