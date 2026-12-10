@@ -1578,11 +1578,12 @@ plisql_get_subprocfunc_detail(ParseState *pstate,
 		/*
 		 * PL/SQL resolves an overloaded call within the data type family of
 		 * each argument before it considers converting to another family: a
-		 * NUMBER argument goes to the INTEGER overload rather than the
-		 * VARCHAR2 one, even though only NUMBER -> VARCHAR2 is an implicit
-		 * cast here.  Collect the candidates that keep every known argument
-		 * in its own type category (allowing assignment casts inside the
-		 * category).  This must run before plisql_func_match_argtypes(),
+		 * numeric argument goes to the NUMBER overload rather than the
+		 * VARCHAR2 one, although both are implicit casts here.  Collect the
+		 * candidates that keep every known argument in its own type
+		 * category through an implicit cast.  Assignment-only casts (such as
+		 * NUMBER -> INTEGER, which is int4 here and would round or overflow)
+		 * are not used.  This must run before plisql_func_match_argtypes(),
 		 * which relinks the raw candidate list.
 		 */
 		nfamily = plisql_func_match_family(nargs, argtypes, raw_candidates,
@@ -1632,56 +1633,6 @@ plisql_get_subprocfunc_detail(ParseState *pstate,
 		List	   *defaultnumber = NIL;
 
 		subprocfunc = pfunc->subprocfuncs[best_candidate->fno];
-
-		/*
-		 * A same-category candidate may need an assignment cast (NUMBER ->
-		 * INTEGER) that make_fn_arguments() would not apply.  Coerce those
-		 * arguments here and report them as already of the declared type.
-		 */
-		if (pstate != NULL && nargs > 0)
-		{
-			ListCell   *lc;
-			int			i = 0;
-
-			foreach(lc, *fargs)
-			{
-				Oid			target;
-				Node	   *node = (Node *) lfirst(lc);
-				NamedArgExpr *na = NULL;
-
-				if (i >= nargs)
-					break;
-				target = best_candidate->args[i];
-				if (argtypes[i] != UNKNOWNOID && argtypes[i] != target &&
-					!can_coerce_type(1, &argtypes[i], &target,
-									 COERCION_IMPLICIT) &&
-					can_coerce_type(1, &argtypes[i], &target,
-									COERCION_ASSIGNMENT))
-				{
-					Node	   *newnode;
-
-					if (IsA(node, NamedArgExpr))
-					{
-						na = (NamedArgExpr *) node;
-						node = (Node *) na->arg;
-					}
-					newnode = coerce_to_target_type(pstate, node, argtypes[i],
-													target, -1,
-													COERCION_ASSIGNMENT,
-													COERCE_IMPLICIT_CAST,
-													-1);
-					if (newnode != NULL)
-					{
-						if (na != NULL)
-							na->arg = (Expr *) newnode;
-						else
-							lfirst(lc) = newnode;
-						argtypes[i] = target;
-					}
-				}
-				i++;
-			}
-		}
 
 		*funcid = subprocfunc->fno;
 		*true_typeids = best_candidate->args;
@@ -2307,7 +2258,7 @@ plisql_func_match_argtypes(int nargs,
 
 /*
  * Collect, as copies, the candidates whose known arguments all stay in their
- * own type category (exact type, or same category reachable by an assignment
+ * own type category (exact type, or same category reachable by an implicit
  * cast).  A string literal of unknown type stays in the string family and
  * must be implicitly coercible.  Returns the number of candidates found;
  * zero if there is no known-type argument.
@@ -2354,7 +2305,7 @@ plisql_func_match_family(int nargs, Oid *input_typeids,
 			if (getBaseType(input) == target)
 				continue;
 			keep = plisql_same_family(input, target) &&
-				can_coerce_type(1, &input, &target, COERCION_ASSIGNMENT);
+				can_coerce_type(1, &input, &target, COERCION_IMPLICIT);
 		}
 
 		if (keep)

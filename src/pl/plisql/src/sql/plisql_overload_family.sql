@@ -1,9 +1,9 @@
 --
 -- Overload resolution of nested subprograms and package routines follows
 -- the PL/SQL data type families: an argument is matched within its own
--- family (NUMBER -> INTEGER) before it is converted to another family
--- (NUMBER -> VARCHAR2), and an exact numeric argument prefers NUMBER over
--- BINARY_FLOAT / BINARY_DOUBLE.
+-- family (a numeric argument goes to NUMBER) before it is converted to
+-- another family (VARCHAR2), and an exact numeric argument prefers NUMBER
+-- over BINARY_FLOAT / BINARY_DOUBLE.  Expected results match Oracle 26ai.
 --
 -- NUMBER vs BINARY_DOUBLE
 DECLARE
@@ -29,47 +29,31 @@ BEGIN
   RAISE NOTICE 'third(1) = %', third(1);
 END;
 /
--- INTEGER vs VARCHAR2
-DECLARE
-  FUNCTION kk(x INTEGER) RETURN VARCHAR2 IS BEGIN RETURN 'integer:' || x; END;
-  FUNCTION kk(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN 'varchar2:' || x; END;
-  n NUMBER := 7;
-  v VARCHAR2(10) := '7';
-  d DATE := DATE '2020-01-02';
-BEGIN
-  RAISE NOTICE 'kk(number) = %', kk(n);
-  RAISE NOTICE 'kk(1.7) = %', kk(1.7);
-  RAISE NOTICE 'kk(7) = %', kk(7);
-  RAISE NOTICE 'kk(''7'') = %', kk('7');
-  RAISE NOTICE 'kk(varchar2) = %', kk(v);
-  RAISE NOTICE 'kk(date) = %', kk(d) IS NOT NULL;
-END;
-/
--- several arguments, named notation, procedures with OUT
-DECLARE
-  r VARCHAR2(20);
-  n NUMBER := 3;
-  FUNCTION m2(a INTEGER, b VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN 'integer,varchar2'; END;
-  FUNCTION m2(a VARCHAR2, b VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN 'varchar2,varchar2'; END;
-  PROCEDURE pp(x INTEGER, o OUT VARCHAR2) IS BEGIN o := 'integer:' || x; END;
-  PROCEDURE pp(x VARCHAR2, o OUT VARCHAR2) IS BEGIN o := 'varchar2:' || x; END;
-BEGIN
-  RAISE NOTICE 'm2(number, ''x'') = %', m2(n, 'x');
-  RAISE NOTICE 'm2(''3'', ''x'') = %', m2('3', 'x');
-  RAISE NOTICE 'm2(b => ''x'', a => number) = %', m2(b => 'x', a => n);
-  n := 2.6;
-  pp(n, r);
-  RAISE NOTICE 'pp(2.6) = %', r;
-END;
-/
 -- NUMBER vs VARCHAR2 with a numeric literal is no longer ambiguous
 DECLARE
-  FUNCTION sd(x NUMBER) RETURN VARCHAR2 IS BEGIN RETURN 'number'; END;
-  FUNCTION sd(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN 'varchar2'; END;
+  FUNCTION sd(x NUMBER) RETURN VARCHAR2 IS BEGIN RETURN 'number:' || x; END;
+  FUNCTION sd(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN 'varchar2:' || x; END;
+  v VARCHAR2(10) := '42';
 BEGIN
   RAISE NOTICE 'sd(42) = %', sd(42);
   RAISE NOTICE 'sd(42.5) = %', sd(42.5);
   RAISE NOTICE 'sd(''42'') = %', sd('42');
+  RAISE NOTICE 'sd(varchar2) = %', sd(v);
+END;
+/
+-- several arguments, named notation, procedures with OUT
+DECLARE
+  r VARCHAR2(30);
+  FUNCTION m2(a NUMBER, b VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN 'number,varchar2'; END;
+  FUNCTION m2(a VARCHAR2, b VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN 'varchar2,varchar2'; END;
+  PROCEDURE pp(x NUMBER, o OUT VARCHAR2) IS BEGIN o := 'number:' || x; END;
+  PROCEDURE pp(x VARCHAR2, o OUT VARCHAR2) IS BEGIN o := 'varchar2:' || x; END;
+BEGIN
+  RAISE NOTICE 'm2(3, ''x'') = %', m2(3, 'x');
+  RAISE NOTICE 'm2(''3'', ''x'') = %', m2('3', 'x');
+  RAISE NOTICE 'm2(b => ''x'', a => 3) = %', m2(b => 'x', a => 3);
+  pp(2.6, r);
+  RAISE NOTICE 'pp(2.6) = %', r;
 END;
 /
 -- Oracle documentation example 8-34: both calls compile in Oracle
@@ -91,29 +75,40 @@ BEGIN
   RAISE NOTICE 'q(number) = %, q(1) = %, q(binary_double) = %', q(n), q(1), q(b);
 END;
 /
+-- INTEGER parameters are int4 here.  Oracle passes a NUMBER such as 1.7 or
+-- 1e10 to an INTEGER parameter unchanged, so preferring an INTEGER overload
+-- through an assignment cast would round or overflow.  Such calls keep
+-- their previous resolution; an exact integer literal still picks INTEGER.
+DECLARE
+  FUNCTION kk(x INTEGER) RETURN VARCHAR2 IS BEGIN RETURN 'integer:' || x; END;
+  FUNCTION kk(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN 'varchar2:' || x; END;
+BEGIN
+  RAISE NOTICE 'kk(7) = %, kk(''7'') = %', kk(7), kk('7');
+END;
+/
 -- package routines, called from SQL and from PL/iSQL
 CREATE OR REPLACE PACKAGE ovl_family_pkg IS
   FUNCTION h(x BINARY_DOUBLE) RETURN VARCHAR2;
   FUNCTION h(x NUMBER) RETURN VARCHAR2;
-  FUNCTION k(x INTEGER) RETURN VARCHAR2;
+  FUNCTION k(x NUMBER) RETURN VARCHAR2;
   FUNCTION k(x VARCHAR2) RETURN VARCHAR2;
 END;
 /
 CREATE OR REPLACE PACKAGE BODY ovl_family_pkg IS
   FUNCTION h(x BINARY_DOUBLE) RETURN VARCHAR2 IS BEGIN RETURN 'binary_double'; END;
   FUNCTION h(x NUMBER) RETURN VARCHAR2 IS BEGIN RETURN 'number'; END;
-  FUNCTION k(x INTEGER) RETURN VARCHAR2 IS BEGIN RETURN 'integer'; END;
+  FUNCTION k(x NUMBER) RETURN VARCHAR2 IS BEGIN RETURN 'number'; END;
   FUNCTION k(x VARCHAR2) RETURN VARCHAR2 IS BEGIN RETURN 'varchar2'; END;
 END;
 /
 SELECT ovl_family_pkg.h(1) AS h_1, ovl_family_pkg.h(1.5) AS h_15,
-       ovl_family_pkg.k(CAST(7 AS NUMBER)) AS k_number,
-       ovl_family_pkg.k(7) AS k_7, ovl_family_pkg.k('7') AS k_str
+       ovl_family_pkg.k(7) AS k_7, ovl_family_pkg.k(7.5) AS k_75,
+       ovl_family_pkg.k('7') AS k_str
 FROM dual;
 DECLARE
   n NUMBER := 7;
 BEGIN
-  RAISE NOTICE 'pkg k(number) = %, pkg h(1) = %', ovl_family_pkg.k(n), ovl_family_pkg.h(1);
+  RAISE NOTICE 'pkg h(1) = %, pkg h(number) = %', ovl_family_pkg.h(1), ovl_family_pkg.h(n);
 END;
 /
 DROP PACKAGE ovl_family_pkg;
