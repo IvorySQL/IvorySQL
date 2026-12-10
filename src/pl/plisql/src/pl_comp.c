@@ -3302,6 +3302,35 @@ plisql_build_datatype_arrayof(PLiSQL_type * dtype)
 }
 
 /*
+ * plisql_param_datatype
+ *		Return the datatype to use for a formal parameter declared as dtype.
+ *
+ * In Oracle the formal parameters of a subprogram or an explicit cursor
+ * never carry a size, precision or scale: they are unconstrained, and the
+ * constraint of an anchored (%TYPE) or sized declaration is not inherited.
+ * Standalone routines already get unconstrained parameters because their
+ * argument types come from pg_proc; strip the type modifier here for the
+ * parameters of nested subprograms, package subprograms and explicit
+ * cursors, which are built from the declared datatype.
+ */
+PLiSQL_type *
+plisql_param_datatype(PLiSQL_type * dtype)
+{
+	PLiSQL_type *result;
+
+	if (dtype == NULL ||
+		dtype->ttype != PLISQL_TTYPE_SCALAR ||
+		dtype->atttypmod < 0)
+		return dtype;
+
+	result = palloc_object(PLiSQL_type);
+	memcpy(result, dtype, sizeof(PLiSQL_type));
+	result->atttypmod = -1;
+
+	return result;
+}
+
+/*
  *	plisql_recognize_err_condition
  *		Check condition name and translate it to SQLSTATE.
  *
