@@ -34,3 +34,23 @@ SELECT TO_CHAR(DATE '2024-02-29', 'DL') AS pg_dl;
 (1 row)
 
 RESET ivorysql.compatible_mode;
+-- The output buffer is sized from the number of DL elements, so repeated
+-- expansions no longer overflow it
+SELECT TO_CHAR(DATE '2024-09-18', 'DLDL') AS doubled;
+                          doubled                           
+------------------------------------------------------------
+ Wednesday, September 18, 2024Wednesday, September 18, 2024
+(1 row)
+
+SELECT length(TO_CHAR(DATE '2024-09-18', repeat('DL', 20))) AS repeated_len;
+ repeated_len 
+--------------
+          580
+(1 row)
+
+SELECT length(TO_CHAR(DATE '2024-09-18', repeat('DL', 40))) AS repeated_len_40;
+ repeated_len_40 
+-----------------
+            1160
+(1 row)
+

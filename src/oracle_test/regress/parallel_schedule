@@ -19,9 +19,16 @@ test: test_setup
 test: oracle_builtin_oid
 
 # ----------
-# Oracle TO_CHAR compatibility tests
+# Oracle TO_CHAR(datetime) format elements
 # ----------
-test: ora_to_char_datetime ora_to_char_number ora_to_char_dl
+test: ora_to_char_datetime
+# ----------
+# Oracle TO_CHAR(number) overflow handling (#3349)
+# ----------
+test: ora_to_char_number
+
+# Oracle TO_CHAR(long date) DL element
+test: ora_to_char_dl
 
 # ----------
 # The first group of parallel tests

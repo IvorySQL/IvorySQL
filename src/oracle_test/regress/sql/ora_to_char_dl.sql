@@ -18,3 +18,9 @@ SELECT TO_CHAR(TIMESTAMP '2024-02-29 13:45:56', 'DL HH24:MI') AS combined;
 SET ivorysql.compatible_mode = pg;
 SELECT TO_CHAR(DATE '2024-02-29', 'DL') AS pg_dl;
 RESET ivorysql.compatible_mode;
+
+-- The output buffer is sized from the number of DL elements, so repeated
+-- expansions no longer overflow it
+SELECT TO_CHAR(DATE '2024-09-18', 'DLDL') AS doubled;
+SELECT length(TO_CHAR(DATE '2024-09-18', repeat('DL', 20))) AS repeated_len;
+SELECT length(TO_CHAR(DATE '2024-09-18', repeat('DL', 40))) AS repeated_len_40;

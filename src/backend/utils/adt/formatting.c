@@ -105,11 +105,12 @@
  */
 #define DCH_MAX_ITEM_SIZ	   12	/* max localized day name		*/
 /*
- * Some Oracle elements expand to a whole phrase rather than a single token
- * (DL is the long date, which reaches about thirty characters), so the output
- * buffer keeps this much headroom beyond the per-element allowance.
+ * Oracle's DL element expands to a whole phrase rather than a single token: the
+ * long date reaches about thirty characters, while the per-character allowance
+ * below only gives it 2 * DCH_MAX_ITEM_SIZ.  Reserve this much extra for every
+ * DL in the format model.
  */
-#define DCH_MAX_COMPOSITE_SIZ	   64
+#define DCH_MAX_LONG_DATE_SIZ	   40
 #define NUM_MAX_ITEM_SIZ		8	/* roman number (RN has 15 chars)	*/
 
 
@@ -1123,6 +1124,7 @@ static bool do_to_timestamp(const text *date_txt, const text *fmt, Oid collid, b
 							struct pg_tm *tm, fsec_t *fsec, struct fmt_tz *tz,
 							int *fprec, uint32 *flags, Node *escontext);
 static char *fill_str(char *str, int c, int max);
+static int ora_count_dl_elements(const char *fmt, int len);
 static FormatNode *NUM_cache(int len, NUMDesc *Num, const text *pars_str, bool *shouldFree);
 static char *int_to_roman(int number);
 static int	roman_to_int(NUMProc *Np, size_t input_len);
@@ -4594,7 +4596,9 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 	/*
 	 * Allocate workspace for result as C string
 	 */
-	result = palloc(mul_size(fmt_len, DCH_MAX_ITEM_SIZ) + DCH_MAX_COMPOSITE_SIZ + 1);
+	result = palloc(mul_size(fmt_len, DCH_MAX_ITEM_SIZ) +
+					mul_size(ora_count_dl_elements(fmt_str, fmt_len),
+							  DCH_MAX_LONG_DATE_SIZ) + 1);
 	*result = '\0';
 
 	if (fmt_len > DCH_CACHE_SIZE)
@@ -5957,6 +5961,49 @@ fill_str(char *str, int c, int max)
 	memset(str, c, max);
 	str[max] = '\0';
 	return str;
+}
+
+/*
+ * Count the DL elements in a format model so that the output buffer can be
+ * sized for their expansion.  Double-quoted text is a literal, so a "DL" inside
+ * it is not an element and is skipped here, matching the parser.
+ */
+static int
+ora_count_dl_elements(const char *fmt, int len)
+{
+	int			count = 0;
+	int			i = 0;
+
+	while (i < len)
+	{
+		if (fmt[i] == '"')
+		{
+			i++;
+			while (i < len)
+			{
+				if (fmt[i] == '"')
+				{
+					i++;
+					break;
+				}
+				if (fmt[i] == '\\' && i + 1 < len)
+					i++;
+				i++;
+			}
+			continue;
+		}
+
+		if (i + 1 < len &&
+			(fmt[i] == 'D' || fmt[i] == 'd') &&
+			(fmt[i + 1] == 'L' || fmt[i + 1] == 'l'))
+		{
+			count++;
+			i += 2;
+			continue;
+		}
+		i++;
+	}
+	return count;
 }
 
 /* This works the same as DCH_prevent_counter_overflow */
