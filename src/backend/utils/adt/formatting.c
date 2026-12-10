@@ -5956,6 +5956,7 @@ ora_fix_shifted_zero(char *result, NUMDesc *num, FormatNode *format)
 	int			len = 0;
 	int			pos = 0;
 	int			i;
+	int			digits_before_v = 0;
 	bool		neg = false;
 	FormatNode *n;
 
@@ -5973,6 +5974,18 @@ ora_fix_shifted_zero(char *result, NUMDesc *num, FormatNode *format)
 			case NUM_9:
 			case NUM_0:
 				width++;
+				digits_before_v++;
+				break;
+			case NUM_V:
+				/*
+				 * Oracle only zero-fills when the V introduces the first digit
+				 * position in the model.  With digit positions before the V the
+				 * value is shifted into those positions instead, and the field
+				 * keeps the generic blank padding: TO_CHAR(0.23, '9V99') is
+				 * '  23', not ' 023'.
+				 */
+				if (digits_before_v > 0)
+					return;
 				break;
 			case NUM_D:
 			case NUM_DEC:

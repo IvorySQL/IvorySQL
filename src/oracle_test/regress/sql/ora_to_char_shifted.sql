@@ -30,3 +30,10 @@ SELECT '[' || TO_CHAR(0.5, 'V9999') || ']' AS full_width;
 SET ivorysql.compatible_mode = pg;
 SELECT '[' || TO_CHAR(0, 'V9999') || ']' AS pg_mode;
 RESET ivorysql.compatible_mode;
+
+-- When the model has digit positions before the V, Oracle does not zero-fill:
+-- the value is shifted into those positions and the field keeps blank padding
+SELECT '[' || TO_CHAR(0.23,  '9V99')     || ']' AS one_digit_before,
+       '[' || TO_CHAR(-0.23, '9V99')     || ']' AS one_digit_before_neg,
+       '[' || TO_CHAR(0.23,  'FM9V99')   || ']' AS one_digit_before_fm,
+       '[' || TO_CHAR(0.12,  '99999V99') || ']' AS five_digits_before;
