@@ -3698,7 +3698,12 @@ compute_function_hashkey(FunctionCallInfo fcinfo,
 					tname = (TypeName *) stringToNode(argtypenames[i]);
 
 					pkgtype = LookupPkgTypeByTypename(tname->names, false);
-					if (pkgtype == NULL)
+					if (pkgtype != NULL)
+					{
+						hashkey->argtypes[i] = pkgtype->basetypid;
+						pfree(pkgtype);
+					}
+					else if (!IsDroppedPkgTypeName(tname))
 					{
 						Type		typtup;
 
@@ -3713,11 +3718,6 @@ compute_function_hashkey(FunctionCallInfo fcinfo,
 							hashkey->argtypes[i] = typeTypeId(typtup);
 							ReleaseSysCache(typtup);
 						}
-					}
-					else
-					{
-						hashkey->argtypes[i] = pkgtype->basetypid;
-						pfree(pkgtype);
 					}
 
 					pfree(tname);

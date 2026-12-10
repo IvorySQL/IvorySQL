@@ -2113,7 +2113,7 @@ build_function_result_tupdesc_d(char prokind,
 				outargtypes[numoutargs] = pkgtype->basetypid;
 				pfree(pkgtype);
 			}
-			else
+			else if (!IsDroppedPkgTypeName(tname))
 			{
 				Type		typtup;
 
@@ -2305,7 +2305,7 @@ build_plisql_function_result_tupdesc_d(char prokind,
 				outargtypes[numoutargs] = pkgtype->basetypid;
 				pfree(pkgtype);
 			}
-			else
+			else if (!IsDroppedPkgTypeName(tname))
 			{
 				Type		typtup;
 

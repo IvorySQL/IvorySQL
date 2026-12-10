@@ -1608,7 +1608,7 @@ FuncnameGetCandidates(List *names, int nargs, List *argnames,
 						newResult->args[j] = pkgtype->basetypid;
 						pfree(pkgtype);
 					}
-					else
+					else if (!IsDroppedPkgTypeName(tname))
 					{
 						Type		typtup;
 
@@ -1656,7 +1656,7 @@ FuncnameGetCandidates(List *names, int nargs, List *argnames,
 							newResult->args[j] = pkgtype->basetypid;
 							pfree(pkgtype);
 						}
-						else
+						else if (!IsDroppedPkgTypeName(tname))
 						{
 							Type		typtup;
 

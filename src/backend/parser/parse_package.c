@@ -383,6 +383,42 @@ LookupPkgTypeByTypename(const List *names, bool missing_ok)
 
 
 /*
+ * IsDroppedPkgTypeName
+ *		Return true if typeName is a package type reference whose package
+ *		can no longer be resolved.
+ *
+ * Oracle-mode routines store package argument and return types as
+ * schema.package.type in pg_proc.protypenames.  After DROP PACKAGE ...
+ * CASCADE the routine remains but that name no longer resolves.  Such a name
+ * must not be passed to LookupOraTypeName(), which would read the three names
+ * as a database.schema.type reference and raise a cross-database error.
+ *
+ * Callers should use this after LookupPkgTypeByTypename() returned NULL and
+ * keep the type OID already stored in pg_proc.proargtypes/prorettype.
+ */
+bool
+IsDroppedPkgTypeName(const TypeName *typeName)
+{
+	char	   *database_name;
+	bool		result;
+
+	if (typeName == NULL ||
+		typeName->pct_type || typeName->row_type ||
+		list_length(typeName->names) != 3)
+		return false;
+
+	database_name = get_database_name(MyDatabaseId);
+	if (database_name == NULL)
+		return false;
+
+	result = strcmp(strVal(linitial(typeName->names)), database_name) != 0;
+	pfree(database_name);
+
+	return result;
+}
+
+
+/*
  * find var in a package
  */
 PkgVar *
