@@ -452,6 +452,87 @@ CALL test_pkg.pkg_test_with_params(76, 'package procedure test');
 SELECT id, msg FROM autonomous_test WHERE id = 76;
 
 --
+-- Test 22: Oracle datetime arguments and results keep their full value
+-- whatever the caller's NLS formats are, and the autonomous routine sees
+-- the caller's NLS formats and time zone (as in Oracle, where it runs in
+-- the same session)
+--
+CREATE TABLE autonomous_dt_log (id INT, d DATE, ts TIMESTAMP, tz TIMESTAMP WITH TIME ZONE, d_txt VARCHAR2(60));
+
+CREATE OR REPLACE PROCEDURE test_dt_log(p_id INT, p_d DATE, p_ts TIMESTAMP, p_tz TIMESTAMP WITH TIME ZONE) AS
+    PRAGMA AUTONOMOUS_TRANSACTION;
+BEGIN
+    INSERT INTO autonomous_dt_log VALUES (p_id, p_d, p_ts, p_tz, to_char(p_d));
+END;
+/
+
+CREATE OR REPLACE FUNCTION test_dt_next(p_d DATE) RETURN DATE AS
+    PRAGMA AUTONOMOUS_TRANSACTION;
+BEGIN
+    RETURN p_d + 1;
+END;
+/
+
+CREATE OR REPLACE FUNCTION test_ts_ret RETURN TIMESTAMP AS
+    PRAGMA AUTONOMOUS_TRANSACTION;
+BEGIN
+    RETURN to_timestamp('2049-06-01 10:11:12.123456', 'YYYY-MM-DD HH24:MI:SS.FF6');
+END;
+/
+
+CREATE OR REPLACE FUNCTION test_ltz_ret(p_l TIMESTAMP WITH LOCAL TIME ZONE) RETURN TIMESTAMP WITH LOCAL TIME ZONE AS
+    PRAGMA AUTONOMOUS_TRANSACTION;
+BEGIN
+    RETURN p_l;
+END;
+/
+
+CREATE OR REPLACE FUNCTION test_session_tz RETURN VARCHAR2 AS
+    PRAGMA AUTONOMOUS_TRANSACTION;
+BEGIN
+    RETURN sessiontimezone;
+END;
+/
+
+SET timezone = 'Asia/Shanghai';
+
+-- default NLS formats: the time of day of a DATE must not be lost
+CALL test_dt_log(1, to_date('2049-06-01 10:11:12', 'YYYY-MM-DD HH24:MI:SS'),
+                 to_timestamp('2049-06-01 10:11:12.5', 'YYYY-MM-DD HH24:MI:SS.FF'),
+                 to_timestamp_tz('2049-06-01 10:11:12 +05:30', 'YYYY-MM-DD HH24:MI:SS TZH:TZM'));
+-- BC dates keep their era
+CALL test_dt_log(2, to_date('-4712-01-01 23:59:59', 'SYYYY-MM-DD HH24:MI:SS'), NULL, NULL);
+
+-- common NLS formats whose month names the autonomous session used to reject
+SET nls_date_format = 'DD-MON-RR';
+SET nls_timestamp_format = 'DD-MON-RR HH24:MI';
+SET nls_timestamp_tz_format = 'DD-MON-RR HH24:MI TZH:TZM';
+CALL test_dt_log(3, to_date('2049-06-01 10:11:12', 'YYYY-MM-DD HH24:MI:SS'),
+                 to_timestamp('2049-06-01 10:11:12.5', 'YYYY-MM-DD HH24:MI:SS.FF'),
+                 to_timestamp_tz('2049-06-01 10:11:12 +05:30', 'YYYY-MM-DD HH24:MI:SS TZH:TZM'));
+SELECT to_char(test_dt_next(to_date('2049-06-01 10:11:12', 'YYYY-MM-DD HH24:MI:SS')), 'SYYYY-MM-DD HH24:MI:SS') AS next_day;
+SELECT to_char(test_ts_ret(), 'YYYY-MM-DD HH24:MI:SS.FF6') AS ts_result;
+SELECT to_char(test_ltz_ret(CAST(to_timestamp_tz('2049-06-01 10:11:12.25 +00:00', 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM') AS TIMESTAMP WITH LOCAL TIME ZONE)), 'YYYY-MM-DD HH24:MI:SS.FF2 TZH:TZM') AS ltz_result;
+SELECT test_session_tz() AS autonomous_session_tz;
+RESET nls_date_format;
+RESET nls_timestamp_format;
+RESET nls_timestamp_tz_format;
+
+SELECT id, to_char(d, 'SYYYY-MM-DD HH24:MI:SS') AS d,
+       to_char(ts, 'YYYY-MM-DD HH24:MI:SS.FF2') AS ts,
+       to_char(tz, 'YYYY-MM-DD HH24:MI:SS TZH:TZM') AS tz,
+       d_txt
+  FROM autonomous_dt_log ORDER BY id;
+
+RESET timezone;
+DROP PROCEDURE test_dt_log(INT, DATE, TIMESTAMP, TIMESTAMP WITH TIME ZONE);
+DROP FUNCTION test_dt_next(DATE);
+DROP FUNCTION test_ts_ret();
+DROP FUNCTION test_ltz_ret(TIMESTAMP WITH LOCAL TIME ZONE);
+DROP FUNCTION test_session_tz();
+DROP TABLE autonomous_dt_log;
+
+--
 -- Summary: Show all test results
 --
 SELECT 'All autonomous transaction tests completed' AS status;

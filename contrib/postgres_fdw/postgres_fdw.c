@@ -503,6 +503,12 @@ static const Oid attclear_argtypes[ATTCLEAR_SQL_NUM_FIELDS] =
 PG_FUNCTION_INFO_V1(postgres_fdw_handler);
 
 /*
+ * IvorySQL: true while fetch_more_data has switched to the lossless NLS
+ * formats for a whole batch of rows (see make_tuple_from_result_row).
+ */
+static bool pgfdw_lossless_nls_active = false;
+
+/*
  * FDW callback routines
  */
 static void postgresGetForeignRelSize(PlannerInfo *root,
@@ -4019,6 +4025,7 @@ fetch_more_data(ForeignScanState *node)
 	PGresult   *res;
 	int			numrows;
 	int			i;
+	int			nls_nestlevel;
 	MemoryContext oldcontext;
 
 	/*
@@ -4065,18 +4072,31 @@ fetch_more_data(ForeignScanState *node)
 	fsstate->num_tuples = numrows;
 	fsstate->next_tuple = 0;
 
-	for (i = 0; i < numrows; i++)
+	/* IvorySQL: see make_tuple_from_result_row */
+	nls_nestlevel = NewGUCNestLevel();
+	set_lossless_nls_formats();
+	pgfdw_lossless_nls_active = true;
+	PG_TRY();
 	{
-		Assert(IsA(node->ss.ps.plan, ForeignScan));
+		for (i = 0; i < numrows; i++)
+		{
+			Assert(IsA(node->ss.ps.plan, ForeignScan));
 
-		fsstate->tuples[i] =
-			make_tuple_from_result_row(res, i,
-									   fsstate->rel,
-									   fsstate->attinmeta,
-									   fsstate->retrieved_attrs,
-									   node,
-									   fsstate->temp_cxt);
+			fsstate->tuples[i] =
+				make_tuple_from_result_row(res, i,
+										   fsstate->rel,
+										   fsstate->attinmeta,
+										   fsstate->retrieved_attrs,
+										   node,
+										   fsstate->temp_cxt);
+		}
 	}
+	PG_FINALLY();
+	{
+		pgfdw_lossless_nls_active = false;
+	}
+	PG_END_TRY();
+	AtEOXact_GUC(true, nls_nestlevel);
 
 	/* Update fetch_ct_2 */
 	if (fsstate->fetch_ct_2 < 2)
@@ -4136,7 +4156,31 @@ set_transmission_modes(void)
 							 PGC_USERSET, PGC_S_SESSION,
 							 GUC_ACTION_SAVE, true, 0, false);
 
+	/* IvorySQL: Oracle-compatible datetime types follow the nls_* formats */
+	set_lossless_nls_formats();
+
 	return nestlevel;
+}
+
+/*
+ * IvorySQL: switch the NLS datetime formats to the lossless PGFDW_NLS_*
+ * formats, which configure_remote_session also gives the remote session.
+ * Like set_transmission_modes, this must be called inside a GUC nest level
+ * that the caller undoes with AtEOXact_GUC(true, nestlevel).
+ */
+void
+set_lossless_nls_formats(void)
+{
+	(void) set_config_option("nls_date_format", PGFDW_NLS_DATE_FORMAT,
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	(void) set_config_option("nls_timestamp_format", PGFDW_NLS_TIMESTAMP_FORMAT,
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	(void) set_config_option("nls_timestamp_tz_format",
+							 PGFDW_NLS_TIMESTAMP_TZ_FORMAT,
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
 }
 
 /*
@@ -8456,6 +8500,7 @@ make_tuple_from_result_row(PGresult *res,
 	MemoryContext oldcontext;
 	ListCell   *lc;
 	int			j;
+	int			nls_nestlevel;
 
 	Assert(row < PQntuples(res));
 
@@ -8497,6 +8542,20 @@ make_tuple_from_result_row(PGresult *res,
 	/*
 	 * i indexes columns in the relation, j indexes columns in the PGresult.
 	 */
+	/*
+	 * IvorySQL: the remote session prints Oracle-compatible datetime values
+	 * in lossless NLS formats (see configure_remote_session); read them back
+	 * with the same formats, whatever the local session uses.  fetch_more_data
+	 * does this once for the whole batch.
+	 */
+	if (!pgfdw_lossless_nls_active)
+	{
+		nls_nestlevel = NewGUCNestLevel();
+		set_lossless_nls_formats();
+	}
+	else
+		nls_nestlevel = -1;
+
 	j = 0;
 	foreach(lc, retrieved_attrs)
 	{
@@ -8541,6 +8600,9 @@ make_tuple_from_result_row(PGresult *res,
 
 		j++;
 	}
+
+	if (nls_nestlevel >= 0)
+		AtEOXact_GUC(true, nls_nestlevel);
 
 	/* Uninstall error context callback. */
 	error_context_stack = errcallback.previous;

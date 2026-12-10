@@ -7966,7 +7966,7 @@ DETAIL:  Failing row contains (1111, -2, _trig_update, null, null, null, ft1    
 CONTEXT:  remote SQL command: INSERT INTO "S 1"."T 1"("C 1", c2, c3, c4, c5, c6, c7, c8) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 UPDATE ft1 SET c2 = -c2 WHERE c1 = 1;  -- c2positive
 ERROR:  new row for relation "T 1" violates check constraint "c2positive"
-DETAIL:  Failing row contains (1, -1, 00001_trig_update, 1970-01-02 08:00:00.000000 +00:00, 1970-01-02 00:00:00.000000, 1, 1         , foo).
+DETAIL:  Failing row contains (1, -1, 00001_trig_update, 1970-01-02 08:00:00.000000 AD +00:00, 1970-01-02 00:00:00.000000 AD, 1, 1         , foo).
 CONTEXT:  remote SQL command: UPDATE "S 1"."T 1" SET c2 = $2 WHERE ctid = $1
 -- Test savepoint/rollback behavior
 select c2, count(*) from ft2 where c2 < 500 group by 1 order by 1;
@@ -8125,7 +8125,7 @@ select c2, count(*) from ft2 where c2 < 500 group by 1 order by 1;
 savepoint s3;
 update ft2 set c2 = -2 where c2 = 42 and c1 = 10; -- fail on remote side
 ERROR:  new row for relation "T 1" violates check constraint "c2positive"
-DETAIL:  Failing row contains (10, -2, 00010_trig_update_trig_update, 1970-01-11 08:00:00.000000 +00:00, 1970-01-11 00:00:00.000000, 0, 0         , foo).
+DETAIL:  Failing row contains (10, -2, 00010_trig_update_trig_update, 1970-01-11 08:00:00.000000 AD +00:00, 1970-01-11 00:00:00.000000 AD, 0, 0         , foo).
 CONTEXT:  remote SQL command: UPDATE "S 1"."T 1" SET c2 = $2 WHERE ctid = $1
 rollback to savepoint s3;
 select c2, count(*) from ft2 where c2 < 500 group by 1 order by 1;
@@ -8466,7 +8466,7 @@ DETAIL:  Failing row contains (1111, -2, _trig_update, null, null, null, ft1    
 CONTEXT:  remote SQL command: INSERT INTO "S 1"."T 1"("C 1", c2, c3, c4, c5, c6, c7, c8) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 UPDATE ft1 SET c2 = -c2 WHERE c1 = 1;  -- c2positive
 ERROR:  new row for relation "T 1" violates check constraint "c2positive"
-DETAIL:  Failing row contains (1, -1, 00001_trig_update, 1970-01-02 08:00:00.000000 +00:00, 1970-01-02 00:00:00.000000, 1, 1         , foo).
+DETAIL:  Failing row contains (1, -1, 00001_trig_update, 1970-01-02 08:00:00.000000 AD +00:00, 1970-01-02 00:00:00.000000 AD, 1, 1         , foo).
 CONTEXT:  remote SQL command: UPDATE "S 1"."T 1" SET c2 = $2 WHERE ctid = $1
 ALTER FOREIGN TABLE ft1 DROP CONSTRAINT ft1_c2positive;
 -- But inconsistent check constraints provide inconsistent results
