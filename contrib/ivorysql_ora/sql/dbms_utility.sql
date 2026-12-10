@@ -6,6 +6,13 @@
 SET ivorysql.enable_case_switch = true;
 SET ivorysql.identifier_case_switch = interchange;
 
+-- Test 0: Calling the C helpers before plisql.so is loaded in a fresh session
+-- must return NULL without poisoning lookup state for subsequent PL/iSQL calls.
+SELECT sys.ora_format_error_backtrace() IS NULL AS bt_before_plisql,
+       sys.ora_format_error_stack() IS NULL AS err_before_plisql,
+       sys.ora_format_call_stack() IS NULL AS call_before_plisql
+FROM dual;
+
 -- Test 1: FORMAT_ERROR_BACKTRACE - Basic exception in procedure
 CREATE OR REPLACE PROCEDURE test_basic_error AS
   v_backtrace VARCHAR2(4000);
