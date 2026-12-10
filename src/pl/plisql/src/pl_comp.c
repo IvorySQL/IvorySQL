@@ -503,24 +503,43 @@ do_compile(FunctionCallInfo fcinfo,
 					if (argdtype == NULL)
 					{
 						/*
-						 * Check if parameter type refers to %TYPE or %ROWTYPE
+						 * If the package that provides this argument type was
+						 * dropped, plisql_parse_package_type() cannot resolve
+						 * the stored schema.package.type name any more.  Keep
+						 * the type OID already stored for this argument in
+						 * pg_proc.proargtypes (proallargtypes for OUT
+						 * arguments): handing that name to
+						 * LookupOraTypeName() would read it as a
+						 * database.schema.type reference and raise
+						 * "cross-database references are not implemented".
 						 */
-						Type		typtup;
+						if (IsDroppedPkgTypeName(tname))
+							argdtype = plisql_build_datatype(argtypeid,
+															 -1,
+															 function->fn_input_collation,
+															 NULL);
+						else
+						{
+							/*
+							 * Check if parameter type refers to %TYPE or %ROWTYPE
+							 */
+							Type		typtup;
 
-						typtup = LookupOraTypeName(NULL, tname, NULL, true);
-						if (typtup == NULL)
-							ereport(ERROR,
-									(errcode(ERRCODE_UNDEFINED_OBJECT),
-									 errmsg("type \"%s\" does not exist",
-											TypeNameToString(tname)),
-									 parser_errposition(NULL, tname->location)));
+							typtup = LookupOraTypeName(NULL, tname, NULL, true);
+							if (typtup == NULL)
+								ereport(ERROR,
+										(errcode(ERRCODE_UNDEFINED_OBJECT),
+										 errmsg("type \"%s\" does not exist",
+												TypeNameToString(tname)),
+										 parser_errposition(NULL, tname->location)));
 
-						argtypeid = typeTypeId(typtup);
-						argdtype = plisql_build_datatype(argtypeid,
-														 -1,
-														 function->fn_input_collation,
-														 NULL);
-						ReleaseSysCache(typtup);
+							argtypeid = typeTypeId(typtup);
+							argdtype = plisql_build_datatype(argtypeid,
+															 -1,
+															 function->fn_input_collation,
+															 NULL);
+							ReleaseSysCache(typtup);
+						}
 					}
 					pfree(tname);
 				}
@@ -617,24 +636,37 @@ do_compile(FunctionCallInfo fcinfo,
 				if (rettype == NULL)
 				{
 					/*
-					 * Check if return type refers to %TYPE or %ROWTYPE
+					 * If the package that provides this return type was
+					 * dropped, keep the OID already stored in
+					 * pg_proc.prorettype instead of passing the stored
+					 * schema.package.type name to LookupOraTypeName(), which
+					 * would read it as a database.schema.type reference and
+					 * raise "cross-database references are not implemented".
 					 */
-					Type		typtup;
+					if (IsDroppedPkgTypeName(tname))
+						rettypeid = procStruct->prorettype;
+					else
+					{
+						/*
+						 * Check if return type refers to %TYPE or %ROWTYPE
+						 */
+						Type		typtup;
 
-					typtup = LookupOraTypeName(NULL, tname, NULL, true);
-					if (typtup == NULL)
-						ereport(ERROR,
-								(errcode(ERRCODE_UNDEFINED_OBJECT),
-								 errmsg("type \"%s\" does not exist",
-										TypeNameToString(tname)),
-								 parser_errposition(NULL, tname->location)));
+						typtup = LookupOraTypeName(NULL, tname, NULL, true);
+						if (typtup == NULL)
+							ereport(ERROR,
+									(errcode(ERRCODE_UNDEFINED_OBJECT),
+									 errmsg("type \"%s\" does not exist",
+											TypeNameToString(tname)),
+									 parser_errposition(NULL, tname->location)));
 
-					rettypeid = typeTypeId(typtup);
-					rettype = plisql_build_datatype(rettypeid,
-													-1,
-													function->fn_input_collation,
-													NULL);
-					ReleaseSysCache(typtup);
+						rettypeid = typeTypeId(typtup);
+						rettype = plisql_build_datatype(rettypeid,
+														-1,
+														function->fn_input_collation,
+														NULL);
+						ReleaseSysCache(typtup);
+					}
 				}
 				else
 				{
