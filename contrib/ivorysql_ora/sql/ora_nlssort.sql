@@ -27,6 +27,7 @@ DECLARE
     v_diff boolean;
     v_input_eq boolean;
     v_null_eq boolean;
+    v_blank_eq boolean;
 BEGIN
     SELECT collname INTO v_coll
     FROM pg_catalog.pg_collation
@@ -44,12 +45,14 @@ BEGIN
                    nlssort('a', 'NLS_SORT = ' || v_coll) <> nlssort('a', 'NLS_SORT = BINARY')
               INTO v_nls_lt, v_diff;
             EXECUTE format(
-                'SELECT nlssort(%L COLLATE %I) = nlssort(%L, %L), nlssort(%L COLLATE %I, NULL) = nlssort(%L, %L)',
+                'SELECT nlssort(%L COLLATE %I) = nlssort(%L, %L), nlssort(%L COLLATE %I, NULL) = nlssort(%L, %L), '
+                'nlssort(%L COLLATE %I, %L) = nlssort(%L, %L)',
                 'a', v_coll, 'a', 'NLS_SORT = ' || v_coll,
-                'a', v_coll, 'a', 'NLS_SORT = ' || v_coll)
-              INTO v_input_eq, v_null_eq;
+                'a', v_coll, 'a', 'NLS_SORT = ' || v_coll,
+                'a', v_coll, '   ', 'a', 'NLS_SORT = ' || v_coll)
+              INTO v_input_eq, v_null_eq, v_blank_eq;
             IF v_nls_lt IS NOT TRUE OR v_diff IS NOT TRUE OR
-               v_input_eq IS NOT TRUE OR v_null_eq IS NOT TRUE THEN
+               v_input_eq IS NOT TRUE OR v_null_eq IS NOT TRUE OR v_blank_eq IS NOT TRUE THEN
                 RAISE EXCEPTION 'expected linguistic sort key for libc collation %', v_coll;
             END IF;
         END IF;
