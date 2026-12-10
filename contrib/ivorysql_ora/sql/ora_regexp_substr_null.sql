@@ -46,5 +46,10 @@ SELECT id, n, nvl(regexp_substr(line, '(.*?)(,|$)', 1, n, NULL, 1), '-') AS item
  ORDER BY id, n;
 -- Two-argument form with VARCHAR2 arguments
 SELECT line, regexp_substr(line, 'z*') IS NULL AS two_args FROM regexp_substr_null_csv WHERE id = 3;
+-- Two-argument form with literal or text arguments
+SELECT regexp_substr('abc', 'x*') IS NULL AS two_args_literal;
+SELECT length(regexp_substr('abc', 'x*')) IS NULL AS two_args_literal_length;
+SELECT regexp_substr('abc'::pg_catalog.text, 'x*'::pg_catalog.text) IS NULL AS two_args_text;
+SELECT regexp_substr('a,,b', '[^,]*') AS two_args_first_item;
 DROP TABLE regexp_substr_null_t, regexp_substr_null_nn, regexp_substr_null_uq,
   regexp_substr_null_csv;

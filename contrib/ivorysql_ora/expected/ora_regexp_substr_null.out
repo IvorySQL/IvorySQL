@@ -155,5 +155,30 @@ SELECT line, regexp_substr(line, 'z*') IS NULL AS two_args FROM regexp_substr_nu
  x    | t
 (1 row)
 
+-- Two-argument form with literal or text arguments
+SELECT regexp_substr('abc', 'x*') IS NULL AS two_args_literal;
+ two_args_literal 
+------------------
+ t
+(1 row)
+
+SELECT length(regexp_substr('abc', 'x*')) IS NULL AS two_args_literal_length;
+ two_args_literal_length 
+-------------------------
+ t
+(1 row)
+
+SELECT regexp_substr('abc'::pg_catalog.text, 'x*'::pg_catalog.text) IS NULL AS two_args_text;
+ two_args_text 
+---------------
+ t
+(1 row)
+
+SELECT regexp_substr('a,,b', '[^,]*') AS two_args_first_item;
+ two_args_first_item 
+---------------------
+ a
+(1 row)
+
 DROP TABLE regexp_substr_null_t, regexp_substr_null_nn, regexp_substr_null_uq,
   regexp_substr_null_csv;
