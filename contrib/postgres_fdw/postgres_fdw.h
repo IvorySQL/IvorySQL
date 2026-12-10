@@ -154,6 +154,18 @@ typedef enum PgFdwSamplingMethod
 /* in postgres_fdw.c */
 extern int	set_transmission_modes(void);
 extern void reset_transmission_modes(int nestlevel);
+extern void set_lossless_nls_formats(void);
+
+/*
+ * IvorySQL: the Oracle-compatible DATE and TIMESTAMP types are printed and
+ * read according to nls_date_format, nls_timestamp_format and
+ * nls_timestamp_tz_format rather than DateStyle.  The default
+ * nls_date_format has no time of day and formats such as DD-MON-RR drop the
+ * century, so values travel between the servers in these lossless formats.
+ */
+#define PGFDW_NLS_DATE_FORMAT			"YYYY-MM-DD HH24:MI:SS BC"
+#define PGFDW_NLS_TIMESTAMP_FORMAT		"YYYY-MM-DD HH24:MI:SS.FF6 BC"
+#define PGFDW_NLS_TIMESTAMP_TZ_FORMAT	"YYYY-MM-DD HH24:MI:SS.FF6 BC TZH:TZM"
 extern void process_pending_request(AsyncRequest *areq);
 
 /* in connection.c */

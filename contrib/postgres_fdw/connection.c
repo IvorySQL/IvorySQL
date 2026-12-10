@@ -840,6 +840,31 @@ configure_remote_session(PGconn *conn)
 		do_sql_command(conn, "SET extra_float_digits = 3");
 	else
 		do_sql_command(conn, "SET extra_float_digits = 2");
+
+	/*
+	 * IvorySQL: the settings above do not cover the Oracle-compatible DATE
+	 * and TIMESTAMP types, which are printed and read according to the nls_*
+	 * formats.  Give the remote session the lossless formats that
+	 * set_transmission_modes and make_tuple_from_result_row use locally.
+	 * Going through pg_settings makes this a no-op on remote servers that do
+	 * not have these settings, such as PostgreSQL.
+	 */
+	{
+		const char *sql =
+			"SELECT pg_catalog.set_config(name, CASE name"
+			" WHEN 'nls_date_format' THEN '" PGFDW_NLS_DATE_FORMAT "'"
+			" WHEN 'nls_timestamp_format' THEN '" PGFDW_NLS_TIMESTAMP_FORMAT "'"
+			" ELSE '" PGFDW_NLS_TIMESTAMP_TZ_FORMAT "' END, false)"
+			" FROM pg_catalog.pg_settings WHERE name IN"
+			" ('nls_date_format', 'nls_timestamp_format',"
+			" 'nls_timestamp_tz_format')";
+		PGresult   *res;
+
+		res = pgfdw_exec_query(conn, sql, NULL);
+		if (PQresultStatus(res) != PGRES_TUPLES_OK)
+			pgfdw_report_error(res, conn, sql);
+		PQclear(res);
+	}
 }
 
 /*

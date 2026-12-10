@@ -34,6 +34,31 @@
 static Oid	dblink_exec_oid = InvalidOid;
 static Oid	dblink_oid = InvalidOid;
 
+/*
+ * Lossless text formats for the Oracle-compatible datetime types.
+ *
+ * Their text form follows the session's NLS formats, and the default
+ * nls_date_format ('YYYY-MM-DD') drops the time of day (and every default
+ * format drops the era).  Values that cross the dblink connection to the
+ * autonomous session are therefore converted with these formats explicitly
+ * instead of with whatever NLS formats the two sessions happen to use.
+ */
+#define AUTONOMOUS_DATE_FORMAT		"YYYY-MM-DD HH24:MI:SS BC"
+#define AUTONOMOUS_TIMESTAMP_FORMAT	"YYYY-MM-DD HH24:MI:SS.FF6 BC"
+#define AUTONOMOUS_TIMESTAMP_TZ_FORMAT	"YYYY-MM-DD HH24:MI:SS.FF6 BC TZH:TZM"
+
+/*
+ * Session settings the autonomous session inherits from the caller.  In
+ * Oracle the autonomous routine runs in the caller's session, so it sees the
+ * caller's NLS datetime formats and session time zone.
+ */
+static const char *const autonomous_inherited_gucs[] = {
+	"nls_date_format",
+	"nls_timestamp_format",
+	"nls_timestamp_tz_format",
+	"TimeZone",
+};
+
 /**
  * Reset the cached dblink_exec OID when the pg_proc catalog changes.
  *
@@ -193,6 +218,113 @@ plisql_check_dblink_available(void)
 	return OidIsValid(get_extension_oid("dblink", true));
 }
 
+/*
+ * If typid is one of the Oracle-compatible datetime types, return the
+ * lossless format used to move its values across the autonomous-session
+ * connection, else NULL.  TIMESTAMP WITH LOCAL TIME ZONE travels as
+ * TIMESTAMP WITH TIME ZONE (the two are binary compatible) so that the
+ * instant does not depend on either session's time zone.
+ */
+static const char *
+autonomous_datetime_format(Oid typid)
+{
+	switch (typid)
+	{
+		case ORADATEOID:
+			return AUTONOMOUS_DATE_FORMAT;
+		case ORATIMESTAMPOID:
+			return AUTONOMOUS_TIMESTAMP_FORMAT;
+		case ORATIMESTAMPTZOID:
+		case ORATIMESTAMPLTZOID:
+			return AUTONOMOUS_TIMESTAMP_TZ_FORMAT;
+		default:
+			return NULL;
+	}
+}
+
+/*
+ * Append to buf an expression that converts the text expression expr, written
+ * in autonomous_datetime_format(typid), back to a value of type typid.
+ */
+static void
+append_autonomous_datetime_input(StringInfo buf, Oid typid, const char *expr)
+{
+	const char *fmt = autonomous_datetime_format(typid);
+
+	switch (typid)
+	{
+		case ORADATEOID:
+			appendStringInfo(buf, "sys.to_date(%s, '%s')", expr, fmt);
+			break;
+		case ORATIMESTAMPOID:
+			appendStringInfo(buf, "sys.to_timestamp(%s, '%s')", expr, fmt);
+			break;
+		case ORATIMESTAMPTZOID:
+			appendStringInfo(buf, "sys.to_timestamp_tz(%s, '%s')", expr, fmt);
+			break;
+		case ORATIMESTAMPLTZOID:
+			appendStringInfo(buf,
+							 "CAST(sys.to_timestamp_tz(%s, '%s') AS sys.oratimestampltz)",
+							 expr, fmt);
+			break;
+		default:
+			elog(ERROR, "unexpected type %u", typid);
+	}
+}
+
+/*
+ * Return the text of an Oracle-compatible datetime value in
+ * autonomous_datetime_format(typid), whatever the session's NLS formats are.
+ */
+static char *
+autonomous_datetime_output(Oid typid, Datum value)
+{
+	Oid			outputtype = typid;
+	Oid			typoutput;
+	bool		typIsVarlena;
+	int			nestlevel;
+	char	   *result;
+
+	if (typid == ORATIMESTAMPLTZOID)
+		outputtype = ORATIMESTAMPTZOID;
+	getTypeOutputInfo(outputtype, &typoutput, &typIsVarlena);
+
+	nestlevel = NewGUCNestLevel();
+	(void) set_config_option("nls_date_format", AUTONOMOUS_DATE_FORMAT,
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	(void) set_config_option("nls_timestamp_format", AUTONOMOUS_TIMESTAMP_FORMAT,
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	(void) set_config_option("nls_timestamp_tz_format", AUTONOMOUS_TIMESTAMP_TZ_FORMAT,
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	result = OidOutputFunctionCall(typoutput, value);
+	AtEOXact_GUC(true, nestlevel);
+
+	return result;
+}
+
+/*
+ * Append the SET commands that give the autonomous session the caller's
+ * session settings listed in autonomous_inherited_gucs.
+ */
+static void
+append_autonomous_session_settings(StringInfo buf)
+{
+	int			i;
+
+	for (i = 0; i < lengthof(autonomous_inherited_gucs); i++)
+	{
+		const char *value = GetConfigOption(autonomous_inherited_gucs[i], true, false);
+
+		if (value == NULL)
+			continue;
+		appendStringInfo(buf, "SET %s = %s; ",
+						 autonomous_inherited_gucs[i], quote_literal_cstr(value));
+	}
+}
+
 /**
  * Construct the SQL statement that invokes the specified function/procedure inside an autonomous session.
  *
@@ -254,6 +386,20 @@ build_autonomous_call(PLiSQL_function *func, FunctionCallInfo fcinfo, bool *is_f
 			bool typIsVarlena;
 			char *valstr;
 
+			/*
+			 * Oracle-compatible datetime values: pass them in a lossless format
+			 * with an explicit conversion, so that neither session's NLS
+			 * formats can drop the time of day, the century or the era.
+			 */
+			if (autonomous_datetime_format(argtype) != NULL)
+			{
+				valstr = autonomous_datetime_output(argtype, fcinfo->args[i].value);
+				append_autonomous_datetime_input(&args, argtype,
+												 quote_literal_cstr(valstr));
+				pfree(valstr);
+				continue;
+			}
+
 			getTypeOutputInfo(argtype, &typoutput, &typIsVarlena);
 			valstr = OidOutputFunctionCall(typoutput, fcinfo->args[i].value);
 
@@ -287,25 +433,30 @@ build_autonomous_call(PLiSQL_function *func, FunctionCallInfo fcinfo, bool *is_f
 	}
 
 	/* Build complete SQL - use SELECT for functions, CALL for procedures */
+	appendStringInfoString(&sql, "SET ivorysql.compatible_mode = oracle; ");
+	append_autonomous_session_settings(&sql);
+	appendStringInfoString(&sql, "SET plisql.inside_autonomous_transaction = true; ");
 	if (*is_function)
 	{
+		Oid			rettype = procstruct->prorettype;
+		const char *retfmt = autonomous_datetime_format(rettype);
+
 		/* Functions: use SELECT to capture return value */
-		appendStringInfo(&sql,
-			"SET ivorysql.compatible_mode = oracle; "
-			"SET plisql.inside_autonomous_transaction = true; "
-			"SELECT %s(%s);",
-			proc_name,
-			args.data);
+		if (retfmt == NULL)
+			appendStringInfo(&sql, "SELECT %s(%s);", proc_name, args.data);
+		else if (rettype == ORATIMESTAMPLTZOID)
+			appendStringInfo(&sql,
+							 "SELECT sys.to_char(CAST(%s(%s) AS sys.oratimestamptz), '%s');",
+							 proc_name, args.data, retfmt);
+		else
+			/* return the value as text in a lossless format */
+			appendStringInfo(&sql, "SELECT sys.to_char(%s(%s), '%s');",
+							 proc_name, args.data, retfmt);
 	}
 	else
 	{
 		/* Procedures: use CALL (no return value) */
-		appendStringInfo(&sql,
-			"SET ivorysql.compatible_mode = oracle; "
-			"SET plisql.inside_autonomous_transaction = true; "
-			"CALL %s(%s);",
-			proc_name,
-			args.data);
+		appendStringInfo(&sql, "CALL %s(%s);", proc_name, args.data);
 	}
 
 	ReleaseSysCache(proctup);
@@ -348,11 +499,30 @@ execute_autonomous_function(char *connstr, char *sql, Oid rettype, FunctionCallI
 					 errhint("Install dblink extension: CREATE EXTENSION dblink")));
 	}
 
-	/* Build query: SELECT * FROM dblink('connstr', 'sql') AS t(result rettype) */
-	query = psprintf("SELECT * FROM dblink(%s, %s) AS t(result %s)",
-					 quote_literal_cstr(connstr),
-					 quote_literal_cstr(sql),
-					 format_type_be(rettype));
+	if (autonomous_datetime_format(rettype) != NULL)
+	{
+		/*
+		 * Oracle-compatible datetime results come back as text in a lossless
+		 * format (see build_autonomous_call); convert them explicitly.
+		 */
+		StringInfoData buf;
+
+		initStringInfo(&buf);
+		appendStringInfoString(&buf, "SELECT ");
+		append_autonomous_datetime_input(&buf, rettype, "t.result");
+		appendStringInfo(&buf, " FROM dblink(%s, %s) AS t(result text)",
+						 quote_literal_cstr(connstr),
+						 quote_literal_cstr(sql));
+		query = buf.data;
+	}
+	else
+	{
+		/* Build query: SELECT * FROM dblink('connstr', 'sql') AS t(result rettype) */
+		query = psprintf("SELECT * FROM dblink(%s, %s) AS t(result %s)",
+						 quote_literal_cstr(connstr),
+						 quote_literal_cstr(sql),
+						 format_type_be(rettype));
+	}
 
 	/* Execute via SPI with proper error handling */
 	PG_TRY();
