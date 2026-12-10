@@ -1224,19 +1224,25 @@ ftest_eval_pvals(double f_mant, int64 f_exp, double d1, double d2,
 	u_exp = f_exp + (int64) e_d;
 
 	/*
-	 * x = 1 / (1 + u), y = u / (1 + u) computed without 1 - x cancellation.
+	 * For extreme ratios the smaller beta argument can underflow even
+	 * when its probability is representable.  Use I_z(a,b) ~ z^a /
+	 * (a * B(a,b)) in log space.  Here z <= 2^-1020, so even with
+	 * int64 sample counts the relative correction O(b*z) is negligible.
 	 */
-	if (u_exp > 1020)
+	if (u_exp > 1020 || u_exp < -1020)
 	{
-		x = 0.0;
-		y = 1.0;
+		bool		upper = u_exp > 0;
+		double		a = upper ? a_u : b_u;
+		double		b = upper ? b_u : a_u;
+		double		log_z = -fabs(log(u_mant) + u_exp * log(2.0));
+		double		log_tail = a * log_z - log(a) - log_beta_exact(a, b);
+
+		*p_upper_out = upper ? exp(log_tail) : 1.0;
+		*p_two_sided_out = exp(log_tail + log(2.0));
+		return;
 	}
-	else if (u_exp < -1020)
-	{
-		x = 1.0;
-		y = 0.0;
-	}
-	else
+
+	/* Compute both beta arguments directly to avoid cancellation. */
 	{
 		double		u = ldexp(u_mant, (int) u_exp);
 

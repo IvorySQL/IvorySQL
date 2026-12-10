@@ -782,6 +782,46 @@ FROM (VALUES
  t
 (1 row)
 
+-- With one degree of freedom per group, the smaller tail is
+-- 2*atan(1/sqrt(F))/pi.  Its beta argument can underflow before the tail.
+WITH samples AS (
+    SELECT k, g, x, 2 * atan(power(2.0::binary_double, -k)) / pi() AS tail
+    FROM (VALUES (511), (600)) AS exponents(k)
+    CROSS JOIN LATERAL (VALUES
+        ('A', -power(2.0::binary_double, k)), ('A', power(2.0::binary_double, k)),
+        ('B', -1::binary_double), ('B', 1::binary_double)
+    ) AS t(g, x)
+)
+SELECT k,
+       abs(stats_f_test(g, x, 'ONE_SIDED_SIG', 'A') / tail - 1) < 1e-12 AS upper_ok,
+       abs(stats_f_test(g, x, 'TWO_SIDED_SIG') / (2 * tail) - 1) < 1e-12 AS two_sided_ok,
+       stats_f_test(g, x, 'ONE_SIDED_SIG', 'B') = 1 AS reciprocal_ok
+FROM samples GROUP BY k, tail ORDER BY k;
+  k  | upper_ok | two_sided_ok | reciprocal_ok 
+-----+----------+--------------+---------------
+ 511 | t        | t            | t
+ 600 | t        | t            | t
+(2 rows)
+
+-- Straddle the midpoint between the largest subnormal and DBL_MIN.
+WITH constants AS (
+    SELECT power(2.0::binary_double, -511) AS a, power(2.0::binary_double, -53) AS d
+)
+SELECT perturb,
+       stats_f_test(g, x, 'STATISTIC', 'A') =
+           power(2.0::binary_double, -1022) - perturb * power(2.0::binary_double, -1074) AS midpoint_ok
+FROM constants CROSS JOIN (VALUES (0), (1)) AS v(perturb)
+CROSS JOIN LATERAL (VALUES
+    ('A', -a), ('A', 0::binary_double), ('A', a * (1 - d)), ('A', 0::binary_double),
+    ('B', -1::binary_double), ('B', 0::binary_double), ('B', 1::binary_double), ('B', perturb * 2 * d)
+) AS t(g, x)
+GROUP BY perturb ORDER BY perturb;
+ perturb | midpoint_ok 
+---------+-------------
+       0 | t
+       1 | t
+(2 rows)
+
 RESET max_parallel_workers_per_gather;
 RESET parallel_setup_cost;
 RESET parallel_tuple_cost;
