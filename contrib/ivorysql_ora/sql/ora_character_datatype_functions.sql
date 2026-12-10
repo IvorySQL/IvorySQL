@@ -1003,6 +1003,20 @@ select regexp_count('x' || chr(10) || 'b' || chr(10) || 'y',
                     '^b$', 1, 'm') as m_mode
 from dual;
 
+-- Only the native REGEXP_COUNT is immutable and can be indexed.
+\pset format unaligned
+select pronargs, provolatile
+from pg_catalog.pg_proc
+where pronamespace = 'sys'::regnamespace and proname = 'regexp_count'
+order by pronargs, provolatile;
+\pset format aligned
+
+create temp table regexp_count_index_test (s sys.oravarcharbyte);
+create index on regexp_count_index_test
+  (sys.regexp_count(s, 'a'::sys.oravarcharbyte, 1::sys.number,
+                   'c'::sys.oravarcharbyte));
+drop table regexp_count_index_test;
+
 -- REGEXP_COUNT, SUBSTR, INSTR, and REPLACE share these semantics.
 select length(regexp_substr('X' || chr(10), 'X.', 1, 1))
        as default_mode,
