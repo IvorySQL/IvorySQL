@@ -2138,3 +2138,38 @@ count
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+-- FF7-FF9 sub-microsecond rounding and second-carry normalization
+SET TIME ZONE 'UTC';
+SET NLS_TIMESTAMP_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF6';
+SET NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM';
+SELECT to_timestamp('2026-01-01 12:34:56.0000005', 'YYYY-MM-DD HH24:MI:SS.FF7') AS ff7_half_up_even,
+       to_timestamp('2026-01-01 12:34:56.1234564', 'YYYY-MM-DD HH24:MI:SS.FF7') AS ff7_round_down,
+       to_timestamp('2026-01-01 12:34:56.999999499', 'YYYY-MM-DD HH24:MI:SS.FF9') AS ff9_no_carry;
+      ff7_half_up_even      |       ff7_round_down       |        ff9_no_carry        
+----------------------------+----------------------------+----------------------------
+ 2026-01-01 12:34:56.000001 | 2026-01-01 12:34:56.123456 | 2026-01-01 12:34:56.999999
+(1 row)
+
+SELECT to_timestamp('2026-01-01 12:34:56.9999999', 'YYYY-MM-DD HH24:MI:SS.FF7') AS ff7_carry_sec,
+       to_timestamp('2024-02-28 23:59:59.99999999', 'YYYY-MM-DD HH24:MI:SS.FF8') AS ff8_carry_leap,
+       to_timestamp('2026-02-28 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9') AS ff9_carry_nonleap,
+       to_timestamp('2026-12-31 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9') AS ff9_carry_year;
+       ff7_carry_sec        |       ff8_carry_leap       |     ff9_carry_nonleap      |       ff9_carry_year       
+----------------------------+----------------------------+----------------------------+----------------------------
+ 2026-01-01 12:34:57.000000 | 2024-02-29 00:00:00.000000 | 2026-03-01 00:00:00.000000 | 2027-01-01 00:00:00.000000
+(1 row)
+
+SELECT to_timestamp_tz('2026-01-01 23:59:59.999999999 +00:00', 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM') AS ts_tz_ff9_carry;
+          ts_tz_ff9_carry          
+-----------------------------------
+ 2026-01-02 00:00:00.000000 +00:00
+(1 row)
+
+-- Invalid dates must still fail before carry; year 9999 carry must not exceed Oracle max year
+SELECT to_timestamp('2026-02-30 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9');
+ERROR:  The value of day must be between 1 and the last day of the month.
+SELECT to_timestamp('9999-12-31 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9');
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+RESET NLS_TIMESTAMP_TZ_FORMAT;
+RESET NLS_TIMESTAMP_FORMAT;
+RESET TIME ZONE;

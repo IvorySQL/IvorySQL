@@ -3702,21 +3702,23 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					len > 6)
 				{
 					/*
-					 * More than 1 second after rounding(eg:999999999) what action should we take ?
-					 * Perhaps we should use truncation instead of rounding in all cases!
+					 * Round sub-microsecond FF7-FF9 digits half-up to
+					 * microseconds; if this carries to USECS_PER_SEC
+					 * (1000000), carry_fsec_overflow() propagates the extra
+					 * second into tm after date/time validation.
 					 */
 					int	fsec = out->us;
 
-					switch(len)
+					switch (len)
 					{
 						case 7:
-							out->us = rint(fsec / 10.0);
+							out->us = (fsec + 5) / 10;
 							break;
 						case 8:
-							out->us = rint(fsec / 100.0);
+							out->us = (fsec + 50) / 100;
 							break;
 						case 9:
-							out->us = rint(fsec / 1000.0);
+							out->us = (fsec + 500) / 1000;
 							break;
 						default:
 							ereport(ERROR,
@@ -5034,6 +5036,57 @@ datetime_format_has_tz(const char *fmt_str)
 }
 
 /*
+ * Propagate a 1-second carry from FF7-FF9 microsecond rounding
+ * (*fsec == USECS_PER_SEC) into tm.  Called after date/time validation so
+ * invalid dates are not silently rolled forward.
+ */
+static void
+carry_fsec_overflow(struct pg_tm *tm, fsec_t *fsec, bool skip_year_zero)
+{
+	if (*fsec < USECS_PER_SEC)
+		return;
+
+	*fsec -= USECS_PER_SEC;
+	tm->tm_sec++;
+	if (tm->tm_sec >= SECS_PER_MINUTE)
+	{
+		tm->tm_sec = 0;
+		tm->tm_min++;
+		if (tm->tm_min >= MINS_PER_HOUR)
+		{
+			tm->tm_min = 0;
+			tm->tm_hour++;
+			if (tm->tm_hour >= HOURS_PER_DAY)
+			{
+				tm->tm_hour = 0;
+				if (tm->tm_mon >= 1 && tm->tm_mon <= MONTHS_PER_YEAR)
+				{
+					int			leap_year = tm->tm_year;
+					int			mdays;
+
+					if (skip_year_zero && leap_year < 0)
+						leap_year++;
+					mdays = day_tab[isleap(leap_year)][tm->tm_mon - 1];
+					tm->tm_mday++;
+					if (tm->tm_mday > mdays)
+					{
+						tm->tm_mday = 1;
+						tm->tm_mon++;
+						if (tm->tm_mon > MONTHS_PER_YEAR)
+						{
+							tm->tm_mon = 1;
+							tm->tm_year++;
+							if (skip_year_zero && tm->tm_year == 0)
+								tm->tm_year = 1;
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+/*
  * do_to_timestamp: shared code for to_timestamp and to_date
  *
  * Parse the 'date_txt' according to 'fmt', return results as a struct pg_tm,
@@ -5419,12 +5472,17 @@ do_to_timestamp(const text *date_txt, const text *fmt, Oid collid, bool std,
 	if (tm->tm_hour < 0 || tm->tm_hour >= HOURS_PER_DAY ||
 		tm->tm_min < 0 || tm->tm_min >= MINS_PER_HOUR ||
 		tm->tm_sec < 0 || tm->tm_sec >= SECS_PER_MINUTE ||
-		*fsec < INT64CONST(0) || *fsec >= USECS_PER_SEC)
+		*fsec < INT64CONST(0) ||
+		(*fsec >= USECS_PER_SEC &&
+		 !(ORA_PARSER == compatible_db && *fsec == USECS_PER_SEC && tmfc.ms == 0)))
 	{
 		DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
 						   date_str, "timestamp", escontext);
 		goto fail;
 	}
+
+	if (*fsec == USECS_PER_SEC)
+		carry_fsec_overflow(tm, fsec, false);
 
 	/*
 	 * If timezone info was present, reduce it to a GMT offset.  (We cannot do
@@ -5880,12 +5938,17 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	if (tm->tm_hour < 0 || tm->tm_hour >= HOURS_PER_DAY ||
 		tm->tm_min < 0 || tm->tm_min >= MINS_PER_HOUR ||
 		tm->tm_sec < 0 || tm->tm_sec >= SECS_PER_MINUTE ||
-		*fsec < INT64CONST(0) || *fsec > USECS_PER_SEC)
+		*fsec < INT64CONST(0) ||
+		(*fsec >= USECS_PER_SEC &&
+		 !(*fsec == USECS_PER_SEC && tmfc.ms == 0)))
 	{
 		DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
 						   date_str, "timestamp", escontext);
 		goto fail;
 	}
+
+	if (*fsec == USECS_PER_SEC)
+		carry_fsec_overflow(tm, fsec, true);
 
 	/* Save parsed time-zone into tm->tm_zone if it was specified */
 	if (tmfc.tzsign)
