@@ -707,7 +707,15 @@ ora_regexp_substr(PG_FUNCTION_ARGS)
 						start_posn, occur_posn,
 						subexpr_pos,&substr );
 	if(find_subpattern == true)
+	{
+		/*
+		 * A zero-length match (for example "[^,]*" on an empty list item) is
+		 * an empty string, which Oracle represents as NULL.
+		 */
+		if (VARSIZE_ANY_EXHDR(DatumGetTextPP(substr)) == 0)
+			PG_RETURN_NULL();
 		return substr;
+	}
 	else
 		PG_RETURN_NULL();
 }
