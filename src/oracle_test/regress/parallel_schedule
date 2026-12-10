@@ -211,3 +211,8 @@ test: alter_index create_index_online
 # ----------
 
 test: with_function
+
+# ----------
+# NLS datetime formats and cached plans
+# ----------
+test: ora_nls_plancache

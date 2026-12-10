@@ -105,6 +105,10 @@ void		assign_compatible_mode(int newval, void *extra);
 static void nls_case_conversion(char **param, char type);
 static bool nls_length_check(char **newval, void **extra, GucSource source);
 static bool nls_territory_check(char **newval, void **extra, GucSource source);
+static void assign_nls_date_format(const char *newval, void *extra);
+static void assign_nls_timestamp_format(const char *newval, void *extra);
+static void assign_nls_timestamp_tz_format(const char *newval, void *extra);
+static void assign_datetime_ignore_nls_mask(int newval, void *extra);
 #endif
 
 
@@ -301,5 +305,51 @@ nls_territory_check(char **newval, void **extra, GucSource source)
 	}
 
 	return true;
+}
+
+/*
+ * NLS_DATE_FORMAT, NLS_TIMESTAMP_FORMAT, NLS_TIMESTAMP_TZ_FORMAT and
+ * ivorysql.datetime_ignore_nls_mask decide how a character literal is read
+ * as an Oracle DATE or TIMESTAMP.  Parse analysis converts such a literal to
+ * a constant once, so a cached plan (a PL/iSQL statement or expression, a
+ * prepared statement) would keep the value read under the format that was in
+ * effect when it was first planned, and silently store or compare the wrong
+ * date after the setting changes.  Oracle reads the literal with the current
+ * setting every time, so mark every cached plan invalid when one of these
+ * settings really changes; the next use re-analyzes the statement.
+ *
+ * An assign hook runs before the new value is stored, so the variable still
+ * holds the old value here.
+ */
+static void
+nls_datetime_format_changed(const char *oldval, const char *newval)
+{
+	if (oldval == NULL || newval == NULL || strcmp(oldval, newval) != 0)
+		ResetPlanCache();
+}
+
+static void
+assign_nls_date_format(const char *newval, void *extra)
+{
+	nls_datetime_format_changed(nls_date_format, newval);
+}
+
+static void
+assign_nls_timestamp_format(const char *newval, void *extra)
+{
+	nls_datetime_format_changed(nls_timestamp_format, newval);
+}
+
+static void
+assign_nls_timestamp_tz_format(const char *newval, void *extra)
+{
+	nls_datetime_format_changed(nls_timestamp_tz_format, newval);
+}
+
+static void
+assign_datetime_ignore_nls_mask(int newval, void *extra)
+{
+	if (newval != datetime_ignore_nls_mask)
+		ResetPlanCache();
 }
 #endif

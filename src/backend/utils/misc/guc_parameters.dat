@@ -1472,6 +1472,7 @@
   short_desc => 'Sets the datetime type input is not controlled by the NLS parameter.',
   flags => 'GUC_NOT_IN_SAMPLE',
   variable => 'datetime_ignore_nls_mask',
+  assign_hook => 'assign_datetime_ignore_nls_mask',
   boot_val => '0',
   min => '0',
   max => '15',
@@ -2400,6 +2401,7 @@
   short_desc => 'Compatible Oracle NLS parameter for date type.',
   flags => 'GUC_NOT_IN_SAMPLE',
   variable => 'nls_date_format',
+  assign_hook => 'assign_nls_date_format',
   boot_val => '"YYYY-MM-DD"',
 },
 
@@ -2433,6 +2435,7 @@
   short_desc => 'Compatible Oracle NLS parameter for timestamp type.',
   flags => 'GUC_NOT_IN_SAMPLE',
   variable => 'nls_timestamp_format',
+  assign_hook => 'assign_nls_timestamp_format',
   boot_val => '"YYYY-MM-DD HH24:MI:SS.FF6"',
 },
 
@@ -2440,6 +2443,7 @@
   short_desc => 'Compatible Oracle NLS parameter for timestamp with time zone type.',
   flags => 'GUC_NOT_IN_SAMPLE',
   variable => 'nls_timestamp_tz_format',
+  assign_hook => 'assign_nls_timestamp_tz_format',
   boot_val => '"YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM"',
 },
 
