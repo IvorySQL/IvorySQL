@@ -1348,6 +1348,7 @@ extern PGDLLEXPORT PLiSQL_type * plisql_build_datatype(Oid typeOid, int32 typmod
 													   TypeName *origtypname);
 extern PLiSQL_type * plisql_build_datatype_arrayof(PLiSQL_type * dtype);
 extern PLiSQL_type * plisql_param_datatype(PLiSQL_type * dtype);
+extern PLiSQL_type * plisql_subproc_param_datatype(PLiSQL_type * dtype);
 extern PLiSQL_variable * plisql_build_variable(const char *refname, int lineno,
 											   PLiSQL_type * dtype,
 											   bool add2namespace);

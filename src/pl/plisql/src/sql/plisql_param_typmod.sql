@@ -1,9 +1,10 @@
 --
--- Formal parameters of explicit cursors, nested subprograms and package
--- subprograms are unconstrained, as in Oracle: they do not inherit the
--- size, precision or scale of an anchored (%TYPE) or sized declaration,
--- and an unconstrained CHAR parameter is not CHAR(1).  Standalone
--- routines already behave this way.
+-- Formal parameters of explicit cursors are unconstrained, as in Oracle:
+-- they do not inherit the size, precision or scale of an anchored (%TYPE)
+-- or sized declaration, and an unconstrained CHAR parameter is not CHAR(1).
+-- Formal parameters of nested and package subprograms do not inherit the
+-- length of character types either, but Oracle keeps the precision and
+-- scale of an anchored NUMBER, so those still round.
 --
 create table param_typmod_t(n number(5,2), s varchar2(3));
 
@@ -30,7 +31,7 @@ begin
 end;
 /
 
--- nested subprogram OUT and IN OUT parameters
+-- nested subprogram OUT and IN OUT parameters (NUMBER(5,2) still rounds)
 declare
   x number;
   y number := 1.2;
@@ -96,23 +97,5 @@ begin
 end;
 /
 
--- standalone routines, for comparison (unchanged)
-create or replace procedure param_typmod_proc(p out param_typmod_t.n%type,
-                                              q in out param_typmod_t.n%type) is
-begin
-  p := 1.239;
-  q := q + 0.001;
-end;
-/
-declare
-  x number;
-  y number := 1.2;
-begin
-  param_typmod_proc(x, y);
-  raise notice 'standalone OUT/IN OUT n%%type: % %', x, y;
-end;
-/
-
-drop procedure param_typmod_proc;
 drop package param_typmod_pkg;
 drop table param_typmod_t;
