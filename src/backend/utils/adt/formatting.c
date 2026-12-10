@@ -441,6 +441,7 @@ typedef struct
 	int			tzh;
 	int			tzm;
 	int			ff;				/* fractional precision */
+	bool		ff_rounded;		/* did FF7-FF9 rounding carry into 1s? */
 	bool		has_tz;			/* was there a TZ field? */
 	int			gmtoffset;		/* GMT offset of fixed-offset zone abbrev */
 	pg_tz	   *tzp;			/* pg_tz for dynamic abbrev */
@@ -3728,6 +3729,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 								out->us = (fsec + 500) / 1000;
 								break;
 						}
+						if (out->us == USECS_PER_SEC)
+							out->ff_rounded = true;
 					}
 				}
 
@@ -5472,7 +5475,7 @@ do_to_timestamp(const text *date_txt, const text *fmt, Oid collid, bool std,
 		tm->tm_sec < 0 || tm->tm_sec >= SECS_PER_MINUTE ||
 		*fsec < INT64CONST(0) ||
 		(*fsec >= USECS_PER_SEC &&
-		 !(ORA_PARSER == compatible_db && *fsec == USECS_PER_SEC && tmfc.ms == 0)))
+		 !(ORA_PARSER == compatible_db && *fsec == USECS_PER_SEC && tmfc.ff_rounded && tmfc.ms == 0)))
 	{
 		DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
 						   date_str, "timestamp", escontext);
@@ -5807,7 +5810,10 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	{
 		Assert(!tmfc.cc && !tmfc.year);
 		if (ORA_PARSER == compatible_db)
+		{
 			tm->tm_year = cur_tm.tm_year;
+			fmask |= DTK_M(YEAR);
+		}
 	}
 
 	if (tmfc.j)
@@ -5903,7 +5909,10 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	if (ORA_PARSER == compatible_db)
 	{
 		if (!tm->tm_mon)
+		{
 			tm->tm_mon = cur_tm.tm_mon;
+			fmask |= DTK_M(MONTH);
+		}
 	}
 
 	if (tmfc.ms)
@@ -5938,7 +5947,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 		tm->tm_sec < 0 || tm->tm_sec >= SECS_PER_MINUTE ||
 		*fsec < INT64CONST(0) ||
 		(*fsec >= USECS_PER_SEC &&
-		 !(*fsec == USECS_PER_SEC && tmfc.ms == 0)))
+		 !(*fsec == USECS_PER_SEC && tmfc.ff_rounded && tmfc.ms == 0)))
 	{
 		DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
 						   date_str, "timestamp", escontext);
