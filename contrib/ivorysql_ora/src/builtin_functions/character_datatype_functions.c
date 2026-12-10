@@ -74,6 +74,7 @@ PG_FUNCTION_INFO_V1(ora_substr);
 PG_FUNCTION_INFO_V1(ora_substrb_no_length);
 PG_FUNCTION_INFO_V1(ora_substrb);
 PG_FUNCTION_INFO_V1(ora_replace);
+PG_FUNCTION_INFO_V1(ora_translate);
 PG_FUNCTION_INFO_V1(ora_instrb);
 PG_FUNCTION_INFO_V1(oracle_instr_2);
 PG_FUNCTION_INFO_V1(oracle_instr_3);
@@ -1202,6 +1203,31 @@ ora_replace(PG_FUNCTION_ARGS)
 		pfree(result);
 		PG_RETURN_NULL();
 	}
+
+	PG_RETURN_TEXT_P(result);
+}
+
+/*
+ * TRANSLATE(expr, from_string, to_string)
+ *
+ * Oracle has no zero-length character value, so when every character of
+ * expr is removed (for example TRANSLATE(expr, 'x0123456789', 'x') on a
+ * string of digits) the result is NULL rather than an empty string.
+ */
+Datum
+ora_translate(PG_FUNCTION_ARGS)
+{
+	text	   *result;
+
+	/* Retain PostgreSQL's character mapping, including multibyte input. */
+	result = DatumGetTextPP(DirectFunctionCall3Coll(translate,
+													PG_GET_COLLATION(),
+													PG_GETARG_DATUM(0),
+													PG_GETARG_DATUM(1),
+													PG_GETARG_DATUM(2)));
+
+	if (VARSIZE_ANY_EXHDR(result) == 0)
+		PG_RETURN_NULL();
 
 	PG_RETURN_TEXT_P(result);
 }

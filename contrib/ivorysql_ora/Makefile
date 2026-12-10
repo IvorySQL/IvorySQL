@@ -88,6 +88,7 @@ ORA_REGRESS = \
 	ora_regexp_like \
 	ora_regexp_instr \
 	ora_replace \
+	ora_translate_null \
 	ora_minmax \
 	ora_substr \
 	ora_datetime_datatype_functions \

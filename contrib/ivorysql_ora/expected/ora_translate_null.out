@@ -1,0 +1,139 @@
+--
+-- TRANSLATE must return NULL, not a zero-length string, when every
+-- character of the source is removed: Oracle treats a character value of
+-- length zero as NULL.  The Oracle documentation recommends
+-- TRANSLATE(expr, 'x0123456789', 'x') to remove all digits from expr.
+--
+-- Classic "is the value all digits?" checks
+SELECT translate('12345', 'x0123456789', 'x') IS NULL AS all_digits;
+ all_digits 
+------------
+ t
+(1 row)
+
+SELECT translate('12a45', 'x0123456789', 'x') IS NULL AS not_all_digits;
+ not_all_digits 
+----------------
+ f
+(1 row)
+
+SELECT nvl(translate('12345', 'x0123456789', 'x'), 'numeric') AS nvl_all_digits;
+ nvl_all_digits 
+----------------
+ numeric
+(1 row)
+
+SELECT decode(translate('12345', 'x0123456789', 'x'), NULL, 'numeric', 'not numeric') AS decode_all_digits;
+ decode_all_digits 
+-------------------
+ numeric
+(1 row)
+
+SELECT length(translate('12345', 'x0123456789', 'x')) IS NULL AS length_is_null;
+ length_is_null 
+----------------
+ t
+(1 row)
+
+SELECT translate('abc', 'xabc', 'x') IS NULL AS remove_all;
+ remove_all 
+------------
+ t
+(1 row)
+
+-- Table data
+CREATE TABLE translate_null_t (id int, s varchar2(20), c char(5));
+INSERT INTO translate_null_t VALUES (1, '12345', '123'), (2, '12a45', '1a'), (3, NULL, NULL), (4, '0', '0');
+SELECT id, translate(s, 'x0123456789', 'x') IS NULL AS s_numeric,
+       translate(c, 'x0123456789 ', 'x') IS NULL AS c_numeric
+  FROM translate_null_t ORDER BY id;
+ id | s_numeric | c_numeric 
+----+-----------+-----------
+  1 | t         | t
+  2 | f         | f
+  3 | t         | t
+  4 | t         | t
+(4 rows)
+
+SELECT count(*) AS numeric_rows
+  FROM translate_null_t
+ WHERE s IS NOT NULL AND translate(s, 'x0123456789', 'x') IS NULL;
+ numeric_rows 
+--------------
+            2
+(1 row)
+
+SELECT count(translate(s, 'x0123456789', 'x')) AS nonnumeric_count FROM translate_null_t;
+ nonnumeric_count 
+------------------
+                1
+(1 row)
+
+-- An empty result is NULL for constraints too
+CREATE TABLE translate_null_nn (v varchar2(10) NOT NULL);
+INSERT INTO translate_null_nn SELECT translate('123', 'x0123456789', 'x') FROM dual;
+ERROR:  null value in column "v" of relation "translate_null_nn" violates not-null constraint
+DETAIL:  Failing row contains (null).
+CREATE TABLE translate_null_uq (v varchar2(10) UNIQUE);
+INSERT INTO translate_null_uq SELECT translate('123', 'x0123456789', 'x') FROM dual;
+INSERT INTO translate_null_uq SELECT translate('456', 'x0123456789', 'x') FROM dual;
+SELECT count(*) AS rows_stored, count(v) AS nonnull_values FROM translate_null_uq;
+ rows_stored | nonnull_values 
+-------------+----------------
+           2 |              0
+(1 row)
+
+-- Unchanged: ordinary mapping, removal of some characters, NULL arguments
+SELECT translate('SQL*Plus User''s Guide', ' */''', '___') AS doc_example;
+     doc_example      
+----------------------
+ SQL_Plus_Users_Guide
+(1 row)
+
+SELECT translate('12a45', 'x0123456789', 'x') AS keep_letters;
+ keep_letters 
+--------------
+ a
+(1 row)
+
+SELECT translate('a-b-c', '-', '_') AS mapped;
+ mapped 
+--------
+ a_b_c
+(1 row)
+
+SELECT translate('中文abc', '中abc', '甲') AS multibyte;
+ multibyte 
+-----------
+ 甲文
+(1 row)
+
+SELECT translate(NULL, 'a', 'b') IS NULL AS null_source;
+ null_source 
+-------------
+ t
+(1 row)
+
+SELECT translate('abc', NULL, 'b') IS NULL AS null_from;
+ null_from 
+-----------
+ t
+(1 row)
+
+SELECT translate('abc', 'abc', '') IS NULL AS empty_to;
+ empty_to 
+----------
+ t
+(1 row)
+
+-- PostgreSQL mode keeps PostgreSQL's TRANSLATE
+SET ivorysql.compatible_mode = pg;
+SELECT translate('12345', 'x0123456789', 'x') IS NULL AS pg_mode_is_null,
+       length(translate('12345', 'x0123456789', 'x')) AS pg_mode_length;
+ pg_mode_is_null | pg_mode_length 
+-----------------+----------------
+ f               |              0
+(1 row)
+
+RESET ivorysql.compatible_mode;
+DROP TABLE translate_null_t, translate_null_nn, translate_null_uq;
