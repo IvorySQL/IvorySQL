@@ -299,6 +299,8 @@ typedef struct OraJoinState
 {
 	Var		   *var;
 	ColumnRef  *cref;
+	List	   *unmarked_vars;	/* every unmarked Var seen in the operand */
+	List	   *unmarked_crefs; /* ... and the ColumnRef of each */
 } OraJoinState;
 
 /*

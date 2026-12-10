@@ -183,6 +183,12 @@ record_orajoin_operand(ParseState *pstate, Node *node, ColumnRef *cref)
 		 * Conversely, a marked (+) column always takes precedence over an
 		 * earlier unmarked column.
 		 */
+		if (!cref->ora_join_op_exists)
+		{
+			ojs->unmarked_vars = lappend(ojs->unmarked_vars, node);
+			ojs->unmarked_crefs = lappend(ojs->unmarked_crefs, cref);
+		}
+
 		if (cref->ora_join_op_exists)
 		{
 			if (ojs->cref != NULL && ojs->cref->ora_join_op_exists &&
