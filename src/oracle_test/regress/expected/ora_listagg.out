@@ -133,6 +133,69 @@ ORDER BY deptno;
 ERROR:  syntax error at or near "ORDER"
 LINE 2:        LISTAGG(ename, ',' ORDER BY ename) WITHIN GROUP(ORDER...
                                   ^
+-- Test 14: numeric measure is implicitly converted to VARCHAR2
+SELECT LISTAGG(sal, ',') WITHIN GROUP (ORDER BY sal)
+FROM listagg_test WHERE deptno = 10;
+ ora_listagg_check  
+--------------------
+ 999,1300,2450,5000
+(1 row)
+
+-- Test 15: integer measure
+SELECT LISTAGG(deptno, ',') WITHIN GROUP (ORDER BY deptno)
+FROM listagg_test;
+       ora_listagg_check       
+-------------------------------
+ 10,10,10,10,20,20,20,30,30,30
+(1 row)
+
+-- Test 16: numeric measure with GROUP BY
+SELECT deptno, LISTAGG(sal, ';') WITHIN GROUP (ORDER BY sal DESC)
+FROM listagg_test GROUP BY deptno ORDER BY deptno;
+ deptno | ora_listagg_check  
+--------+--------------------
+     10 | 5000;2450;1300;999
+     20 | 3000;2975;1100
+     30 | 2850;1600;1250
+(3 rows)
+
+-- Test 17: NULL values of a non-character measure are ignored
+SELECT LISTAGG(CASE WHEN sal > 2000 THEN sal END, ',') WITHIN GROUP (ORDER BY sal)
+FROM listagg_test WHERE deptno = 20;
+ ora_listagg_check 
+-------------------
+ 2975,3000
+(1 row)
+
+-- Test 18: DATE measure
+SELECT LISTAGG(d, ',') WITHIN GROUP (ORDER BY d)
+FROM (SELECT DATE '2026-01-02' d FROM dual
+      UNION ALL SELECT DATE '2026-01-01' FROM dual) sub;
+   ora_listagg_check   
+-----------------------
+ 2026-01-01,2026-01-02
+(1 row)
+
+-- Test 19: Oracle NUMBER measure
+\pset format unaligned
+SELECT LISTAGG(CAST(sal AS NUMBER), ',')
+    WITHIN GROUP (ORDER BY sal) AS result
+FROM listagg_test WHERE deptno = 10;
+result
+999,1300,2450,5000
+(1 row)
+-- Test 20: DATE measure respects NLS_DATE_FORMAT
+BEGIN;
+SET LOCAL nls_date_format = 'DD/MM/YYYY';
+SELECT LISTAGG(d, ',') WITHIN GROUP (ORDER BY d) AS result
+FROM (SELECT TO_DATE('2026-01-02', 'YYYY-MM-DD') d FROM dual
+      UNION ALL
+      SELECT TO_DATE('2026-01-01', 'YYYY-MM-DD') FROM dual) sub;
+result
+01/01/2026,02/01/2026
+(1 row)
+ROLLBACK;
+\pset format aligned
 -- DISTINCT skips duplicate and NULL measures and respects sort order per group.
 INSERT INTO listagg_test VALUES (10, 'CLARK', 900), (20, 'FORD', 800), (40, NULL, 700);
 \pset format unaligned
@@ -154,5 +217,40 @@ all_null
 t
 (1 row)
 \pset format aligned
+-- Test 21: DISTINCT non-character measures
+CREATE TABLE listagg_distinct_test (
+    n NUMERIC, o NUMBER, i INTEGER, d DATE
+);
+INSERT INTO listagg_distinct_test VALUES
+    (9, 9, 9, DATE '2026-01-01'),
+    (10, 10, 10, DATE '2026-01-02'),
+    (9, 9, 9, DATE '2026-01-01'),
+    (NULL, NULL, NULL, NULL);
+\pset format unaligned
+SELECT LISTAGG(DISTINCT n, ',') WITHIN GROUP (ORDER BY n) AS asc_result,
+       LISTAGG(DISTINCT n, ',') WITHIN GROUP (ORDER BY n DESC) AS desc_result
+FROM listagg_distinct_test;
+asc_result|desc_result
+9,10|10,9
+(1 row)
+SELECT LISTAGG(DISTINCT o, ',') WITHIN GROUP (ORDER BY o) AS number_result,
+       LISTAGG(DISTINCT i, ',') WITHIN GROUP (ORDER BY i) AS integer_result,
+       LISTAGG(DISTINCT n) WITHIN GROUP (ORDER BY n) AS no_delimiter
+FROM listagg_distinct_test;
+number_result|integer_result|no_delimiter
+9,10|9,10|910
+(1 row)
+SELECT LISTAGG(DISTINCT d, ',') WITHIN GROUP (ORDER BY d) AS date_result
+FROM listagg_distinct_test;
+date_result
+2026-01-01,2026-01-02
+(1 row)
+SELECT LISTAGG(DISTINCT n, ',') WITHIN GROUP (ORDER BY n) IS NULL AS all_null
+FROM listagg_distinct_test WHERE n IS NULL;
+all_null
+t
+(1 row)
+\pset format aligned
+DROP TABLE listagg_distinct_test;
 -- Cleanup
 DROP TABLE listagg_test;

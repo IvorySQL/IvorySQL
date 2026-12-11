@@ -1879,6 +1879,20 @@ CALLED ON NULL INPUT
 PARALLEL SAFE
 IMMUTABLE;
 
+
+CREATE FUNCTION sys.ora_listagg_distinct_transfn(internal, anycompatible, text)
+RETURNS internal
+AS 'MODULE_PATHNAME', 'ora_listagg_distinct_transfn'
+LANGUAGE C
+CALLED ON NULL INPUT
+STABLE;
+
+CREATE AGGREGATE sys.ora_listagg_distinct(anycompatible, text) (
+    SFUNC = sys.ora_listagg_distinct_transfn,
+    STYPE = internal,
+    FINALFUNC = pg_catalog.string_agg_finalfn
+);
+
 /* STRAGG */
 /*
  * STRAGG: Oracle-compatible string aggregation.
