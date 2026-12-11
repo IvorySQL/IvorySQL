@@ -263,6 +263,70 @@ ALTER TABLE htest1 MODIFY a INVISIBLE;
 EXECUTE q1(0);
 DEALLOCATE q1;
 
+-- Oracle documents VISIBLE | INVISIBLE before DEFAULT and the inline
+-- constraints: column datatype [VISIBLE | INVISIBLE] [DEFAULT expr] [constraints]
+CREATE TABLE htest_ord (
+    a int,
+    b int INVISIBLE DEFAULT 5,
+    c int INVISIBLE NOT NULL,
+    d int INVISIBLE PRIMARY KEY,
+    e int VISIBLE DEFAULT 7 CHECK (e > 0),
+    f int INVISIBLE GENERATED ALWAYS AS (a * 2)
+);
+SELECT attname, attisinvisible FROM pg_attribute
+  WHERE attrelid = 'htest_ord'::regclass AND attnum > 0 ORDER BY attnum;
+INSERT INTO htest_ord (a, c, d) VALUES (1, 10, 20);
+SELECT * FROM htest_ord ORDER BY a;
+SELECT a, b, c, d, e, f FROM htest_ord ORDER BY a;
+ALTER TABLE htest_ord ADD (g int INVISIBLE DEFAULT 9);
+SELECT * FROM htest_ord ORDER BY a;
+SELECT a, g FROM htest_ord ORDER BY a;
+-- The trailing form keeps working.
+CREATE TABLE htest_ord2 (a int, b int DEFAULT 1 NOT NULL INVISIBLE);
+SELECT attname, attisinvisible FROM pg_attribute
+  WHERE attrelid = 'htest_ord2'::regclass AND attnum > 0 ORDER BY attnum;
+-- Only one visibility clause per column.
+CREATE TABLE htest_ord3 (a int, b int INVISIBLE DEFAULT 1 VISIBLE);
+-- Visibility before DEFAULT plus NOT NULL, before an identity clause and
+-- before an inline REFERENCES constraint (Oracle's documented order).
+CREATE TABLE htest_ord4 (
+    a int PRIMARY KEY,
+    b int INVISIBLE DEFAULT 5 NOT NULL,
+    c int INVISIBLE GENERATED ALWAYS AS IDENTITY,
+    d int INVISIBLE REFERENCES htest_ord (d)
+);
+SELECT attname, attisinvisible, attnotnull, attidentity FROM pg_attribute
+  WHERE attrelid = 'htest_ord4'::regclass AND attnum > 0 ORDER BY attnum;
+INSERT INTO htest_ord4 (a, d) VALUES (1, 20);
+INSERT INTO htest_ord4 (a) VALUES (2);
+SELECT * FROM htest_ord4 ORDER BY a;
+SELECT a, b, c, d FROM htest_ord4 ORDER BY a;
+INSERT INTO htest_ord4 (a, b) VALUES (3, NULL); -- error: not null
+INSERT INTO htest_ord4 (a, c) VALUES (4, 100); -- error: identity always
+INSERT INTO htest_ord4 (a, d) VALUES (5, 99); -- error: foreign key
+DROP TABLE htest_ord4;
+-- COLLATE may precede the visibility clause, as in Oracle.
+CREATE TABLE htest_ord5 (a int, b varchar2(10) COLLATE "C" INVISIBLE DEFAULT 'x');
+SELECT attname, attisinvisible FROM pg_attribute
+  WHERE attrelid = 'htest_ord5'::regclass AND attnum > 0 ORDER BY attnum;
+DROP TABLE htest_ord5;
+-- COLLATE may not follow it (Oracle: datatype [COLLATE ...] [VISIBLE | INVISIBLE]).
+CREATE TABLE htest_ord6 (a int, b varchar2(10) INVISIBLE COLLATE "C" DEFAULT 'x');
+CREATE TABLE htest_ord6 (a int, b varchar2(10) INVISIBLE COLLATE "C");
+-- The trailing form still accepts COLLATE among the qualifiers.
+CREATE TABLE htest_ord7 (a int, b varchar2(10) DEFAULT 'x' COLLATE "C" INVISIBLE);
+SELECT attname, attisinvisible,
+       attcollation = (SELECT oid FROM pg_collation WHERE collname = 'C') AS c_coll
+  FROM pg_attribute
+  WHERE attrelid = 'htest_ord7'::regclass AND attnum > 0 ORDER BY attnum;
+DROP TABLE htest_ord7;
+-- Oracle rejects the visibility clause between other column qualifiers;
+-- only its documented position and the trailing form are accepted.
+CREATE TABLE htest_ord6 (a int, b int DEFAULT 5 INVISIBLE NOT NULL);
+CREATE TABLE htest_ord6 (a int, b int GENERATED ALWAYS AS IDENTITY INVISIBLE NOT NULL);
+CREATE TABLE htest_ord6 (a int, b int NOT NULL VISIBLE DEFAULT 5);
+DROP TABLE htest_ord, htest_ord2;
+
 
 -- SELECT * INTO and RETURNING * INTO has the same
 -- behavior, the invisible column is not returned.
