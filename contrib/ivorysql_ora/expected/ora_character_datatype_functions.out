@@ -1908,12 +1908,14 @@ SELECT REGEXP_COUNT(' ', ' ') COUNT FROM DUAL;
 
 SELECT REGEXP_COUNT('', '', 0) COUNT FROM DUAL;
 ERROR:  argument "0" is out of range
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('', '', 0.99) COUNT FROM DUAL;
 ERROR:  argument "0" is out of range
 SELECT REGEXP_COUNT('', '', -0.9) COUNT FROM DUAL;
 ERROR:  argument "0" is out of range
 SELECT REGEXP_COUNT('', '', -100) COUNT FROM DUAL;
 ERROR:  argument "-100" is out of range
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('', '', 100) COUNT FROM DUAL;
  count 
 -------
@@ -1922,12 +1924,14 @@ SELECT REGEXP_COUNT('', '', 100) COUNT FROM DUAL;
 
 SELECT REGEXP_COUNT(' ', ' ', 0) COUNT FROM DUAL;
 ERROR:  argument "0" is out of range
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT(' ', ' ', 0.99) COUNT FROM DUAL;
 ERROR:  argument "0" is out of range
 SELECT REGEXP_COUNT(' ', ' ', -0.9) COUNT FROM DUAL;
 ERROR:  argument "0" is out of range
 SELECT REGEXP_COUNT(' ', ' ', -100) COUNT FROM DUAL;
 ERROR:  argument "-100" is out of range
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT(' ', ' ', 100) COUNT FROM DUAL;
  count 
 -------
@@ -1942,8 +1946,10 @@ SELECT REGEXP_COUNT('', '', 1, '') COUNT FROM DUAL;
 
 SELECT REGEXP_COUNT('', '', 1, ' ') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('', '', 1, '0') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('', '', 1, 'x') COUNT FROM DUAL;
  count 
 -------
@@ -1976,8 +1982,10 @@ SELECT REGEXP_COUNT('', '', 1, 'n') COUNT FROM DUAL;
 
 SELECT REGEXP_COUNT('', '', 1, 't') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('', '', 1, 'dc') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('', '', 1, 'ie') COUNT FROM DUAL;
  count 
 -------
@@ -1986,14 +1994,19 @@ SELECT REGEXP_COUNT('', '', 1, 'ie') COUNT FROM DUAL;
 
 SELECT REGEXP_COUNT('', '', 1, '-100') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('', '', 1, '100') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('', '', 1, '1') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT(' ', ' ', 1, ' ') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT(' ', ' ', 1, '0') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT(' ', ' ', 1, 'x') COUNT FROM DUAL;
  count 
 -------
@@ -2026,8 +2039,10 @@ SELECT REGEXP_COUNT(' ', ' ', 1, 'n') COUNT FROM DUAL;
 
 SELECT REGEXP_COUNT(' ', ' ', 1, 't') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT(' ', ' ', 1, 'dc') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT(' ', ' ', 1, 'ie') COUNT FROM DUAL;
  count 
 -------
@@ -2036,12 +2051,16 @@ SELECT REGEXP_COUNT(' ', ' ', 1, 'ie') COUNT FROM DUAL;
 
 SELECT REGEXP_COUNT(' ', ' ', 1, '-100') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT(' ', ' ', 1, '100') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT(' ', ' ', 1, '1') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 0, 'c') COUNT FROM DUAL;
 ERROR:  argument "0" is out of range
+CONTEXT:  SQL function "regexp_count" during inlining
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 4, 'gg') COUNT FROM DUAL;
  count 
 -------
@@ -2052,6 +2071,7 @@ SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 2147483648, 'c') COUNT FROM DUAL;
 ERROR:  integer out of range
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 4, 'o') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+CONTEXT:  SQL function "regexp_count" during inlining
 --20
 select regexp_count('
 hello
@@ -2166,6 +2186,23 @@ from dual;
             0 |      0 |      0 |      1
 (1 row)
 
+-- Only the native REGEXP_COUNT is immutable and can be indexed.
+\pset format unaligned
+select pronargs, provolatile
+from pg_catalog.pg_proc
+where pronamespace = 'sys'::regnamespace and proname = 'regexp_count'
+order by pronargs, provolatile;
+pronargs|provolatile
+3|s
+4|i
+4|s
+(3 rows)
+\pset format aligned
+create temp table regexp_count_index_test (s sys.oravarcharbyte);
+create index on regexp_count_index_test
+  (sys.regexp_count(s, 'a'::sys.oravarcharbyte, 1::sys.number,
+                   'c'::sys.oravarcharbyte));
+drop table regexp_count_index_test;
 -- REGEXP_COUNT, SUBSTR, INSTR, and REPLACE share these semantics.
 select length(regexp_substr('X' || chr(10), 'X.', 1, 1))
        as default_mode,
