@@ -2306,10 +2306,34 @@ asc_toupper_z(const char *buff)
 	do { \
 		if (IS_SUFFIX_THth(_suf)) \
 		{ \
-			if (*(ptr)) (ptr) += pg_mblen_cstr(ptr); \
-			if (*(ptr)) (ptr) += pg_mblen_cstr(ptr); \
+			if (ORA_PARSER == compatible_db && IS_SUFFIX_SPELL(_suf)) \
+			{ \
+				if (ora_is_ordinal_text(ptr)) \
+					(ptr) += 2; \
+			} \
+			else \
+			{ \
+				if (*(ptr)) (ptr) += pg_mblen_cstr(ptr); \
+				if (*(ptr)) (ptr) += pg_mblen_cstr(ptr); \
+			} \
 		} \
 	} while (0)
+
+/*
+ * Oracle mode: an SPTH or THSP suffix on input only skips ordinal text
+ * ("st", "nd", "rd" or "th", any case) that is actually present, so that
+ * the separator and the field that follow are not consumed.
+ */
+static inline bool
+ora_is_ordinal_text(const char *ptr)
+{
+	if (ptr[0] == '\0' || ptr[1] == '\0')
+		return false;
+	return pg_strncasecmp(ptr, "st", 2) == 0 ||
+		pg_strncasecmp(ptr, "nd", 2) == 0 ||
+		pg_strncasecmp(ptr, "rd", 2) == 0 ||
+		pg_strncasecmp(ptr, "th", 2) == 0;
+}
 
 
 #ifdef DEBUG_TO_FROM_CHAR

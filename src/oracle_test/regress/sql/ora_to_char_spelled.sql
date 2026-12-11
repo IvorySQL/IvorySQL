@@ -75,6 +75,17 @@ SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDSPTH');
 SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDSP');
 SELECT TO_DATE('2024-02-04', 'YYYY-MM-DDTH');
 
+-- an SPTH or THSP suffix skips ordinal text only when it is present, so the
+-- separator and the next field are kept
+SELECT TO_DATE('04-12-2024', 'DDSPTH-MM-YYYY') AS spth_no_ordinal,
+       TO_DATE('04TH-12-2024', 'DDSPTH-MM-YYYY') AS spth_ordinal,
+       TO_DATE('04th-12-2024', 'DDspth-MM-YYYY') AS spth_lower;
+SELECT TO_DATE('04-12-2024', 'DDTHSP-MM-YYYY') AS thsp_no_ordinal,
+       TO_DATE('04.12.2024', 'DDSPTH.MM.YYYY') AS spth_dot,
+       TO_DATE('04 12 2024', 'DDSPTH MM YYYY') AS spth_space,
+       TO_DATE('2024-12-04', 'YYYYSPTH-MM-DD') AS yyyyspth;
+SELECT TO_TIMESTAMP('04-12-2024 10', 'DDSPTH-MM-YYYY HH24') AS ts_spth;
+
 -- PostgreSQL mode keeps its own behavior, and a format parsed in one mode
 -- is not reused in the other
 SET ivorysql.compatible_mode = pg;
