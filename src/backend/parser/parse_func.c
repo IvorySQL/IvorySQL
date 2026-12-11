@@ -16,6 +16,7 @@
 #include "postgres.h"
 
 #include "access/htup_details.h"
+#include "access/transam.h"
 #include "catalog/pg_aggregate.h"
 #include "catalog/pg_package.h"
 #include "catalog/pg_proc.h"
@@ -35,6 +36,7 @@
 #include "parser/parse_type.h"
 #include "parser/parse_package.h"
 #include "utils/builtins.h"
+#include "utils/fmgroids.h"
 #include "utils/guc.h"
 #include "utils/lsyscache.h"
 #include "utils/ora_compatible.h"
@@ -58,6 +60,8 @@ static void unify_hypothetical_args(ParseState *pstate,
 									List *fargs, int numAggregatedArgs,
 									Oid *actual_arg_types, Oid *declared_arg_types);
 static Oid	FuncNameAsType(List *funcname);
+static bool has_noninteger_numeric_arg(int nargs, const Oid *argtypes);
+static Node *truncate_numeric_arg(ParseState *pstate, Node *arg, Oid argtype);
 static Oid	FuncNameAsObjectType(List *funcname);
 static Node *BuildObjectConstructorSelf(ParseState *pstate, Oid typeOid,
 										int location);
@@ -134,6 +138,7 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 	int			fgc_flags;
 	char		aggkind = 0;
 	ParseCallbackState pcbstate;
+	bool		numeric_integer_fallback = false;
 
 	/*
 	 * Routine origin and handle bookkeeping: - function_from starts as the
@@ -521,6 +526,67 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 								   &funcid, &rettype, &retset,
 								   &nvargs, &vatype,
 								   &declared_arg_types, &argdefaults);
+
+	/*
+	 * Oracle mode: if no function accepts the arguments as they are, but some
+	 * argument is a NUMBER (or another non-integer numeric type), try once
+	 * more, letting such an argument be converted to an integer parameter.
+	 * Oracle converts NUMBER implicitly to integer parameters, for example
+	 * the position and occurrence of REGEXP_SUBSTR, the offset of LAG/LEAD
+	 * or the argument of CHR.  This only runs when ordinary lookup found no
+	 * candidate, so a call that resolves today keeps resolving the same way.
+	 * Only built-in functions are considered; user-defined routines keep
+	 * their usual resolution rules.
+	 */
+	if (fdresult == FUNCDETAIL_NOTFOUND &&
+		ORA_PARSER == compatible_db &&
+		function_from == FUNC_FROM_PG_PROC &&
+		has_noninteger_numeric_arg(nargs, actual_arg_types))
+	{
+		FuncDetailCode r_fdresult;
+		int			r_fgc_flags;
+		Oid			r_funcid;
+		Oid			r_rettype;
+		bool		r_retset;
+		int			r_nvargs;
+		Oid			r_vatype;
+		Oid		   *r_declared_arg_types;
+		List	   *r_argdefaults;
+
+		ora_numeric_integer_arg_coercion = true;
+		PG_TRY();
+		{
+			r_fdresult = func_get_detail(funcname, fargs, argnames, nargs,
+										 actual_arg_types,
+										 !func_variadic, true, proc_call,
+										 &r_fgc_flags,
+										 &r_funcid, &r_rettype, &r_retset,
+										 &r_nvargs, &r_vatype,
+										 &r_declared_arg_types, &r_argdefaults);
+		}
+		PG_FINALLY();
+		{
+			ora_numeric_integer_arg_coercion = false;
+		}
+		PG_END_TRY();
+
+		/* otherwise keep the original lookup's result and error hints */
+		if (r_fdresult != FUNCDETAIL_NOTFOUND &&
+			r_fdresult != FUNCDETAIL_MULTIPLE &&
+			r_fdresult != FUNCDETAIL_COERCION &&
+			r_funcid < FirstNormalObjectId)
+		{
+			fdresult = r_fdresult;
+			funcid = r_funcid;
+			rettype = r_rettype;
+			retset = r_retset;
+			nvargs = r_nvargs;
+			vatype = r_vatype;
+			declared_arg_types = r_declared_arg_types;
+			argdefaults = r_argdefaults;
+			numeric_integer_fallback = true;
+		}
+	}
 
 	/*
 	 * A user-declared constructor is stored as a routine in the object's
@@ -1180,7 +1246,57 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 											   false);
 
 	/* perform the necessary typecasting of arguments */
-	make_fn_arguments(pstate, fargs, actual_arg_types, declared_arg_types);
+	if (numeric_integer_fallback)
+	{
+		ListCell   *lc;
+		int			i = 0;
+
+		/*
+		 * Oracle truncates a non-integer value passed to an integer parameter
+		 * (ROUND(15.193, 2.7) is 15.19), while the NUMBER -> integer cast
+		 * rounds.  So truncate such an argument first; the cast below then
+		 * only converts an integral value.
+		 */
+		foreach(lc, fargs)
+		{
+			Node	   *arg = (Node *) lfirst(lc);
+			Oid			target = declared_arg_types[i];
+
+			if ((target == INT2OID || target == INT4OID || target == INT8OID) &&
+				ora_is_noninteger_numeric_type(actual_arg_types[i]))
+			{
+				if (IsA(arg, NamedArgExpr))
+				{
+					NamedArgExpr *na = (NamedArgExpr *) arg;
+
+					na->arg = (Expr *) truncate_numeric_arg(pstate, (Node *) na->arg,
+															  actual_arg_types[i]);
+					actual_arg_types[i] = exprType((Node *) na->arg);
+				}
+				else
+				{
+					arg = truncate_numeric_arg(pstate, arg, actual_arg_types[i]);
+					lfirst(lc) = arg;
+					actual_arg_types[i] = exprType(arg);
+				}
+			}
+			i++;
+		}
+
+		ora_numeric_integer_arg_coercion = true;
+		PG_TRY();
+		{
+			make_fn_arguments(pstate, fargs, actual_arg_types,
+							  declared_arg_types);
+		}
+		PG_FINALLY();
+		{
+			ora_numeric_integer_arg_coercion = false;
+		}
+		PG_END_TRY();
+	}
+	else
+		make_fn_arguments(pstate, fargs, actual_arg_types, declared_arg_types);
 
 	/*
 	 * If the function isn't actually variadic, forget any VARIADIC decoration
@@ -1580,6 +1696,65 @@ func_lookup_failure_details(int fgc_flags, List *argnames, bool proc_call)
 	else
 		(void) errdetail("No function of that name accepts the given argument types.");
 	return errhint("You might need to add explicit type casts.");
+}
+
+
+/*
+ * has_noninteger_numeric_arg()
+ *
+ * Is any of the argument types a non-integer numeric type (NUMBER, NUMERIC,
+ * BINARY_FLOAT, BINARY_DOUBLE, float4, float8)?  Used by the Oracle-mode
+ * function lookup retry in ParseFuncOrColumn().
+ */
+static bool
+has_noninteger_numeric_arg(int nargs, const Oid *argtypes)
+{
+	int			i;
+
+	for (i = 0; i < nargs; i++)
+	{
+		if (ora_is_noninteger_numeric_type(argtypes[i]))
+			return true;
+	}
+	return false;
+}
+
+
+/*
+ * truncate_numeric_arg()
+ *
+ * Wrap a non-integer numeric argument in trunc(), as numeric or float8,
+ * for the Oracle-mode NUMBER -> integer parameter conversion done in
+ * ParseFuncOrColumn().
+ */
+static Node *
+truncate_numeric_arg(ParseState *pstate, Node *arg, Oid argtype)
+{
+	Oid			base = getBaseType(argtype);
+	Oid			valtype;
+	Oid			truncfn;
+	Node	   *val;
+
+	if (base == NUMBEROID || base == NUMERICOID)
+	{
+		valtype = NUMERICOID;
+		truncfn = F_TRUNC_NUMERIC;
+	}
+	else
+	{
+		valtype = FLOAT8OID;
+		truncfn = F_TRUNC_FLOAT8;
+	}
+
+	val = coerce_to_target_type(pstate, arg, argtype, valtype, -1,
+								COERCION_ASSIGNMENT, COERCE_IMPLICIT_CAST,
+								exprLocation(arg));
+	if (val == NULL)
+		elog(ERROR, "could not convert type %s to %s",
+			 format_type_be(argtype), format_type_be(valtype));
+
+	return (Node *) makeFuncExpr(truncfn, valtype, list_make1(val),
+								 InvalidOid, InvalidOid, COERCE_EXPLICIT_CALL);
 }
 
 
@@ -2167,6 +2342,30 @@ func_get_detail(List *funcname,
 										   expand_variadic, expand_defaults,
 										   include_out_arguments, false,
 										   fgc_flags);
+
+	/*
+	 * In the Oracle-mode NUMBER -> integer retry (see ParseFuncOrColumn), look
+	 * at built-in functions only.
+	 */
+	if (ora_numeric_integer_arg_coercion)
+	{
+		FuncCandidateList prev = NULL;
+		FuncCandidateList cand = raw_candidates;
+
+		while (cand != NULL)
+		{
+			if (cand->oid >= FirstNormalObjectId)
+			{
+				if (prev)
+					prev->next = cand->next;
+				else
+					raw_candidates = cand->next;
+			}
+			else
+				prev = cand;
+			cand = cand->next;
+		}
+	}
 
 	/*
 	 * Quickly check if there is an exact match to the input datatypes (there
