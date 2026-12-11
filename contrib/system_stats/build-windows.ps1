@@ -33,7 +33,7 @@ if ($Install) {
     $null = Get-Item -LiteralPath $sqlDest
 }
 
-$msbuild = (Get-Command MSBuild.exe -CommandType Application -ErrorAction Stop).Source
+$msbuild = (Get-Command MSBuild.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $oldCl = $env:CL
 try {
     $env:CL = "$oldCl /std:c11".Trim()
