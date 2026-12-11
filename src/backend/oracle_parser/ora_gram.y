@@ -24020,7 +24020,8 @@ makeRangeVarFromQualifiedName(char *name, List *namelist, int location,
  * qualifier list, and return whether the column is invisible.
  *
  * The marker is accepted where Oracle documents it, i.e. before DEFAULT, the
- * identity clause and the inline constraints (only COLLATE may precede it),
+ * identity clause and the inline constraints (only COLLATE may precede it,
+ * and COLLATE may not follow it),
  * and as the last element of the list, which IvorySQL has always accepted.
  * Anywhere else (e.g. "DEFAULT 1 INVISIBLE NOT NULL") is an error, as it is
  * in Oracle.
@@ -24058,6 +24059,12 @@ ExtractColumnVisibility(List **qualList, ora_core_yyscan_t yyscanner)
 		}
 		else
 		{
+			/* Oracle puts COLLATE before the visibility clause, not after */
+			if (seen && IsA(n, CollateClause))
+				ereport(ERROR,
+						(errcode(ERRCODE_SYNTAX_ERROR),
+						 errmsg("COLLATE must precede VISIBLE/INVISIBLE"),
+						 parser_errposition(((CollateClause *) n)->location)));
 			if (!IsA(n, CollateClause))
 				only_collate_before = false;
 			result = lappend(result, n);

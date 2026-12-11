@@ -310,6 +310,16 @@ CREATE TABLE htest_ord5 (a int, b varchar2(10) COLLATE "C" INVISIBLE DEFAULT 'x'
 SELECT attname, attisinvisible FROM pg_attribute
   WHERE attrelid = 'htest_ord5'::regclass AND attnum > 0 ORDER BY attnum;
 DROP TABLE htest_ord5;
+-- COLLATE may not follow it (Oracle: datatype [COLLATE ...] [VISIBLE | INVISIBLE]).
+CREATE TABLE htest_ord6 (a int, b varchar2(10) INVISIBLE COLLATE "C" DEFAULT 'x');
+CREATE TABLE htest_ord6 (a int, b varchar2(10) INVISIBLE COLLATE "C");
+-- The trailing form still accepts COLLATE among the qualifiers.
+CREATE TABLE htest_ord7 (a int, b varchar2(10) DEFAULT 'x' COLLATE "C" INVISIBLE);
+SELECT attname, attisinvisible,
+       attcollation = (SELECT oid FROM pg_collation WHERE collname = 'C') AS c_coll
+  FROM pg_attribute
+  WHERE attrelid = 'htest_ord7'::regclass AND attnum > 0 ORDER BY attnum;
+DROP TABLE htest_ord7;
 -- Oracle rejects the visibility clause between other column qualifiers;
 -- only its documented position and the trailing form are accepted.
 CREATE TABLE htest_ord6 (a int, b int DEFAULT 5 INVISIBLE NOT NULL);
