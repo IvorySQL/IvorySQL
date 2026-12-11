@@ -1293,7 +1293,7 @@ SELECT
   'VALID'::varchar2(8) AS status,
   CASE
     WHEN c.reltuples < 0 THEN NULL
-    ELSE c.reltuples::numeric
+    ELSE c.reltuples::pg_catalog.float8::numeric
   END AS num_rows,
   GREATEST(
     pg_catalog.pg_stat_get_last_analyze_time(c.oid),
