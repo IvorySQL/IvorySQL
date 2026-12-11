@@ -3822,6 +3822,50 @@ SELECT INSTR('Information for the information age requires information.', 'infor
  \041F\0440\0438\0432\0435\0442
 (1 row)
 
+ -- a value of a byte-length character type can end in the middle of a
+ -- multi-byte character: sys.oracharbyte(n) truncates at a byte boundary,
+ -- so asciistr() has to judge each sequence by the bytes that are actually
+ -- left in the datum
+ select asciistr(convert_from('\xC3A9'::bytea, 'UTF8')::sys.oracharbyte(2)) from dual;
+ asciistr 
+----------
+ \00E9
+(1 row)
+
+ select asciistr(convert_from('\xE4BDA0'::bytea, 'UTF8')::sys.oracharbyte(3)) from dual;
+ asciistr 
+----------
+ \4F60
+(1 row)
+
+ select asciistr(convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(4)) from dual;
+  asciistr  
+------------
+ \D83D\DE00
+(1 row)
+
+ -- two-byte sequence cut short by the end of the datum
+ select asciistr(convert_from('\xC3A9'::bytea, 'UTF8')::sys.oracharbyte(1)) from dual;
+ERROR:  Invalid bytes
+ -- three-byte sequence cut short by the end of the datum
+ select asciistr(convert_from('\xE4BDA0'::bytea, 'UTF8')::sys.oracharbyte(1)) from dual;
+ERROR:  Invalid bytes
+ select asciistr(convert_from('\xE4BDA0'::bytea, 'UTF8')::sys.oracharbyte(2)) from dual;
+ERROR:  Invalid bytes
+ -- four-byte sequence cut short by the end of the datum
+ select asciistr(convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(1)) from dual;
+ERROR:  Invalid bytes
+ select asciistr(convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(2)) from dual;
+ERROR:  Invalid bytes
+ select asciistr(convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(3)) from dual;
+ERROR:  Invalid bytes
+ -- the same after a complete character
+ select asciistr(convert_from('\x41C3A9'::bytea, 'UTF8')::sys.oracharbyte(2)) from dual;
+ERROR:  Invalid bytes
+ select asciistr(convert_from('\x41E4BDA0'::bytea, 'UTF8')::sys.oracharbyte(3)) from dual;
+ERROR:  Invalid bytes
+ select asciistr('A' || convert_from('\xF09F9880'::bytea, 'UTF8')::sys.oracharbyte(3)) from dual;
+ERROR:  Invalid bytes
 /*
  * compose & decompose
  */
