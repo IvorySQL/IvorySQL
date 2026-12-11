@@ -106,6 +106,20 @@ SELECT TO_CHAR(TIMESTAMP '2024-02-04 13:21:12.000001', 'FF7SP') AS ff7sp,
  ONE THOUSAND | ONE THOUSANDTH | ONE THOUSANDTH
 (1 row)
 
+-- a negative fraction cannot be spelled out and keeps its numeric form,
+-- ordinal included, as with TH alone
+SELECT pg_catalog.to_char('-0.000001 seconds'::pg_catalog.interval, 'FF7SPTH') =
+         pg_catalog.to_char('-0.000001 seconds'::pg_catalog.interval, 'FF7TH') AS ff7_neg,
+       pg_catalog.to_char('-0.000001 seconds'::pg_catalog.interval, 'FF8SPTH') =
+         pg_catalog.to_char('-0.000001 seconds'::pg_catalog.interval, 'FF8TH') AS ff8_neg,
+       pg_catalog.to_char('-0.000001 seconds'::pg_catalog.interval, 'FF9SPTH') =
+         pg_catalog.to_char('-0.000001 seconds'::pg_catalog.interval, 'FF9TH') AS ff9_neg,
+       pg_catalog.to_char('-0.000001 seconds'::pg_catalog.interval, 'FF7SPTH') AS ff7spth_neg;
+ ff7_neg | ff8_neg | ff9_neg | ff7spth_neg 
+---------+---------+---------+-------------
+ t       | t       | t       | -00001ST0
+(1 row)
+
 -- the case comes from the first two letters of the element as written
 SELECT TO_CHAR(DATE '2024-02-04', 'Y,YYYSP') AS y_yyysp,
        TO_CHAR(DATE '2024-02-04', 'Y,YYYsp') AS y_yyysp_lower_suffix,

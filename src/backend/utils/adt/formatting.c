@@ -2972,10 +2972,12 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 			 * SPTH, THSP), Oracle names the fraction in nanoseconds whatever
 			 * the precision: .000001 gives ONE THOUSAND for FF7SP and ONE
 			 * THOUSANDTH for FF7SPTH and FF9SPTH.  The ordinal is left to
-			 * ora_spell_node().
+			 * ora_spell_node().  A negative fraction (an interval) cannot be
+			 * spelled, so it keeps the numeric form and its ordinal.
 			 */
 #define DCH_to_char_fsec_pad(zeros) \
-				if (ORA_PARSER == compatible_db && IS_SUFFIX_SPELL(n->suffix)) \
+				if (ORA_PARSER == compatible_db && IS_SUFFIX_SPELL(n->suffix) && \
+					in->fsec >= 0) \
 				{ \
 					sprintf(s, "%09d", (int) in->fsec * 1000); \
 					s += strlen(s); \
