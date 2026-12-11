@@ -46,3 +46,12 @@ SELECT pg_typeof(abs((-1.5)::binary_double)) AS bd_abs,
        pg_typeof(sign(1.5::binary_double)) AS bd_sign,
        ceil('Infinity'::binary_double) AS bd_inf
 FROM dual;
+
+SELECT pg_typeof(abs((-1.5)::binary_float)) AS bf_abs,
+       pg_typeof(ceil(1.5::binary_float)) AS bf_ceil,
+       pg_typeof(floor(1.5::binary_float)) AS bf_floor,
+       pg_typeof(round(1.5::binary_float)) AS bf_round,
+       pg_typeof(trunc(1.5::binary_float)) AS bf_trunc,
+       pg_typeof(sign(1.5::binary_float)) AS bf_sign,
+       ceil('Infinity'::binary_float) AS bf_inf
+FROM dual;

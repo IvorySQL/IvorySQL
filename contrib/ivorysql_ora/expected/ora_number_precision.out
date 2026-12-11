@@ -69,3 +69,16 @@ FROM dual;
  pg_catalog.float8 | pg_catalog.float8 | pg_catalog.float8 | pg_catalog.float8 | pg_catalog.float8 | pg_catalog.float8 | Infinity
 (1 row)
 
+SELECT pg_typeof(abs((-1.5)::binary_float)) AS bf_abs,
+       pg_typeof(ceil(1.5::binary_float)) AS bf_ceil,
+       pg_typeof(floor(1.5::binary_float)) AS bf_floor,
+       pg_typeof(round(1.5::binary_float)) AS bf_round,
+       pg_typeof(trunc(1.5::binary_float)) AS bf_trunc,
+       pg_typeof(sign(1.5::binary_float)) AS bf_sign,
+       ceil('Infinity'::binary_float) AS bf_inf
+FROM dual;
+      bf_abs       |      bf_ceil      |     bf_floor      |     bf_round      |     bf_trunc      |      bf_sign      |  bf_inf  
+-------------------+-------------------+-------------------+-------------------+-------------------+-------------------+----------
+ pg_catalog.float8 | pg_catalog.float8 | pg_catalog.float8 | pg_catalog.float8 | pg_catalog.float8 | pg_catalog.float8 | Infinity
+(1 row)
+
