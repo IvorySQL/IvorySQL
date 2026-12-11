@@ -405,6 +405,7 @@ static void dumpDatabaseConfig(Archive *AH, PQExpBuffer outbuf,
 							   const char *dbname, Oid dboid);
 static void dumpEncoding(Archive *AH);
 static void dumpStdStrings(Archive *AH);
+static void dumpTimeZone(Archive *AH);
 static void dumpSearchPath(Archive *AH);
 static void binary_upgrade_set_type_oids_by_type_oid(Archive *fout,
 													 PQExpBuffer upgrade_buffer,
@@ -1244,11 +1245,13 @@ main(int argc, char **argv)
 	 */
 
 	/*
-	 * First the special entries for ENCODING, STDSTRINGS, and SEARCHPATH.
+	 * First the special entries for ENCODING, STDSTRINGS, SEARCHPATH and
+	 * TIMEZONE.
 	 */
 	dumpEncoding(fout);
 	dumpStdStrings(fout);
 	dumpSearchPath(fout);
+	dumpTimeZone(fout);
 
 	/* The database items are always next, unless we don't want them at all */
 	if (dopt.outputCreateDB)
@@ -1509,6 +1512,16 @@ setup_connection(Archive *AH, const char *dumpencoding,
 
 	/* Likewise, avoid using sql_standard intervalstyle */
 	ExecuteSqlStatement(AH, "SET INTERVALSTYLE = POSTGRES");
+
+	/*
+	 * IvorySQL: dump in UTC.  Oracle TIMESTAMP WITH LOCAL TIME ZONE values
+	 * are printed without a UTC offset, as wall-clock time in the session
+	 * time zone, so the restore has to read them back in the same zone (see
+	 * dumpTimeZone).  UTC also has no daylight-saving overlaps, so every
+	 * value prints unambiguously.  Values that carry an offset, such as
+	 * timestamptz, mean the same instant in any zone.
+	 */
+	ExecuteSqlStatement(AH, "SET TimeZone = 'UTC'");
 
 	/*
 	 * Use an explicitly specified extra_float_digits if it has been provided.
@@ -3926,6 +3939,32 @@ dumpEncoding(Archive *AH)
 	destroyPQExpBuffer(qry);
 }
 
+
+/*
+ * dumpTimeZone: record the time zone the data was dumped in
+ *
+ * setup_connection() runs the dump in UTC.  Values printed without a UTC
+ * offset, such as Oracle TIMESTAMP WITH LOCAL TIME ZONE, must be read back
+ * in that zone, so the restore sets it as well.  Archives without a TIMEZONE
+ * entry were written by an older pg_dump in whatever zone it ran in; for
+ * those pg_restore leaves the session time zone alone, as before.
+ */
+static void
+dumpTimeZone(Archive *AH)
+{
+	const char *qry = "SET timezone = 'UTC';\n";
+
+	pg_log_info("saving \"timezone = UTC\"");
+
+	ArchiveEntry(AH, nilCatalogId, createDumpId(),
+				 ARCHIVE_OPTS(.tag = "TIMEZONE",
+							  .description = "TIMEZONE",
+							  .section = SECTION_PRE_DATA,
+							  .createStmt = qry));
+
+	/* Also save it in AH->timezone, in case we're doing plain text dump */
+	AH->timezone = pg_strdup(qry);
+}
 
 /*
  * dumpStdStrings: put the correct escape string behavior into the archive
