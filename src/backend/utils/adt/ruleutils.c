@@ -431,9 +431,12 @@ static void make_viewdef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
 						 int prettyFlags, int wrapColumn);
 static void get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 						  TupleDesc resultDesc, bool colNamesVisible,
-						  int prettyFlags, int wrapColumn, int startIndent);
+						  int prettyFlags, int wrapColumn, int startIndent,
+						  bool allow_wrap_with_func_defs);
 static void get_values_def(List *values_lists, deparse_context *context);
 static void get_with_clause(Query *query, deparse_context *context);
+static void get_with_func_defs(Query *query, deparse_context *context);
+static void append_with_func_typename(StringInfo buf, TypeName *tname);
 static void get_select_query_def(Query *query, deparse_context *context);
 static void get_insert_query_def(Query *query, deparse_context *context);
 static void get_update_query_def(Query *query, deparse_context *context);
@@ -1629,7 +1632,7 @@ pg_get_querydef(Query *query, bool pretty)
 	initStringInfo(&buf);
 
 	get_query_def(query, &buf, NIL, NULL, true,
-				  prettyFlags, WRAP_COLUMN_DEFAULT, 0);
+				  prettyFlags, WRAP_COLUMN_DEFAULT, 0, true);
 
 	return buf.data;
 }
@@ -4417,7 +4420,7 @@ print_function_sqlbody(StringInfo buf, HeapTuple proctup)
 			/* It seems advisable to get at least AccessShareLock on rels */
 			AcquireRewriteLocks(query, false, false);
 			get_query_def(query, buf, list_make1(&dpns), NULL, false,
-						  PRETTYFLAG_INDENT, WRAP_COLUMN_DEFAULT, 1);
+						  PRETTYFLAG_INDENT, WRAP_COLUMN_DEFAULT, 1, false);
 			appendStringInfoChar(buf, ';');
 			appendStringInfoChar(buf, '\n');
 		}
@@ -4431,7 +4434,7 @@ print_function_sqlbody(StringInfo buf, HeapTuple proctup)
 		/* It seems advisable to get at least AccessShareLock on rels */
 		AcquireRewriteLocks(query, false, false);
 		get_query_def(query, buf, list_make1(&dpns), NULL, false,
-					  0, WRAP_COLUMN_DEFAULT, 0);
+					  0, WRAP_COLUMN_DEFAULT, 0, false);
 	}
 }
 
@@ -6337,7 +6340,7 @@ make_ruledef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
 		{
 			query = (Query *) lfirst(action);
 			get_query_def(query, buf, NIL, viewResultDesc, true,
-						  prettyFlags, WRAP_COLUMN_DEFAULT, 0);
+						  prettyFlags, WRAP_COLUMN_DEFAULT, 0, false);
 			if (prettyFlags)
 				appendStringInfoString(buf, ";\n");
 			else
@@ -6351,7 +6354,7 @@ make_ruledef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
 
 		query = (Query *) linitial(actions);
 		get_query_def(query, buf, NIL, viewResultDesc, true,
-					  prettyFlags, WRAP_COLUMN_DEFAULT, 0);
+					  prettyFlags, WRAP_COLUMN_DEFAULT, 0, true);
 		appendStringInfoChar(buf, ';');
 	}
 
@@ -6425,7 +6428,7 @@ make_viewdef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
 	ev_relation = table_open(ev_class, AccessShareLock);
 
 	get_query_def(query, buf, NIL, RelationGetDescr(ev_relation), true,
-				  prettyFlags, wrapColumn, 0);
+				  prettyFlags, wrapColumn, 0, true);
 	appendStringInfoChar(buf, ';');
 
 	table_close(ev_relation, AccessShareLock);
@@ -6447,16 +6450,21 @@ make_viewdef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
  * prettyFlags: bitmask of PRETTYFLAG_XXX options
  * wrapColumn: maximum line length, or -1 to disable wrapping
  * startIndent: initial indentation amount
+ * allow_wrap_with_func_defs: true if this call site deparses a complete
+ *		statement, where parenthesizing WITH FUNCTION bodies helps client-side
+ *		statement splitters
  * ----------
  */
 static void
 get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 			  TupleDesc resultDesc, bool colNamesVisible,
-			  int prettyFlags, int wrapColumn, int startIndent)
+			  int prettyFlags, int wrapColumn, int startIndent,
+			  bool allow_wrap_with_func_defs)
 {
 	deparse_context context;
 	deparse_namespace dpns;
 	int			rtable_size;
+	bool		wrap_with_func_defs;
 
 	/* Guard against excessively long or deeply-nested queries */
 	CHECK_FOR_INTERRUPTS();
@@ -6509,6 +6517,23 @@ get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 
 	set_deparse_for_query(&dpns, query, parentnamespace);
 
+	/*
+	 * A query carrying WITH-clause inline subprograms is deparsed together
+	 * with their bodies, which contain semicolons.  Parenthesizing the whole
+	 * definition keeps client-side statement splitters (psql) from cutting a
+	 * dumped view or rule definition apart, and a parenthesized statement is
+	 * accepted wherever a single statement is expected.  A multi-action rule
+	 * already has one outer pair of parentheses around its whole action list,
+	 * so its individual actions must not add another level.
+	 */
+	wrap_with_func_defs = (allow_wrap_with_func_defs &&
+						   query->withFuncDefs != NIL &&
+						   parentnamespace == NIL &&
+						   query->commandType != CMD_NOTHING);
+
+	if (wrap_with_func_defs)
+		appendStringInfoChar(buf, '(');
+
 	switch (query->commandType)
 	{
 		case CMD_SELECT:
@@ -6546,6 +6571,9 @@ get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 				 query->commandType);
 			break;
 	}
+
+	if (wrap_with_func_defs)
+		appendStringInfoChar(buf, ')');
 }
 
 /* ----------
@@ -6602,7 +6630,7 @@ get_with_clause(Query *query, deparse_context *context)
 	const char *sep;
 	ListCell   *l;
 
-	if (query->cteList == NIL)
+	if (query->cteList == NIL && query->withFuncDefs == NIL)
 		return;
 
 	if (PRETTY_INDENT(context))
@@ -6611,7 +6639,18 @@ get_with_clause(Query *query, deparse_context *context)
 		appendStringInfoChar(buf, ' ');
 	}
 
-	if (query->hasRecursive)
+	if (query->withFuncDefs != NIL)
+	{
+		/*
+		 * Oracle-compatible WITH FUNCTION/PROCEDURE definitions share the
+		 * WITH keyword with the CTE list: "WITH FUNCTION f() ...; cte AS
+		 * (...)".  get_with_func_defs() terminates every definition with a
+		 * semicolon, so the first CTE is separated by a space, not a comma.
+		 */
+		get_with_func_defs(query, context);
+		sep = " ";
+	}
+	else if (query->hasRecursive)
 		sep = "WITH RECURSIVE ";
 	else
 		sep = "WITH ";
@@ -6656,7 +6695,7 @@ get_with_clause(Query *query, deparse_context *context)
 		get_query_def((Query *) cte->ctequery, buf, context->namespaces, NULL,
 					  true,
 					  context->prettyFlags, context->wrapColumn,
-					  context->indentLevel);
+					  context->indentLevel, false);
 		if (PRETTY_INDENT(context))
 			appendContextKeyword(context, "", 0, 0, 0);
 		appendStringInfoChar(buf, ')');
@@ -6728,6 +6767,189 @@ get_with_clause(Query *query, deparse_context *context)
 	}
 	else
 		appendStringInfoChar(buf, ' ');
+}
+
+/* ----------
+ * append_with_func_typename	- Parse back a parameter or return type name
+ *
+ * WITH-clause subprogram signatures keep the TypeName whose type was resolved
+ * during parse analysis, so print it with format_type_with_typemod().  This
+ * keeps typmods (e.g. VARCHAR2(100)) and schema qualification intact, and
+ * makes the output independent of the deparsing session's search_path.
+ * ----------
+ */
+static void
+append_with_func_typename(StringInfo buf, TypeName *tname)
+{
+	Oid			typoid;
+	int32		typmod;
+
+	if (tname->names == NIL)
+	{
+		typoid = tname->typeOid;
+		typmod = tname->typemod;
+	}
+	else
+		typenameTypeIdAndMod(NULL, tname, &typoid, &typmod);
+
+	appendStringInfoString(buf, format_type_with_typemod(typoid, typmod));
+}
+
+/* ----------
+ * check_with_func_duplicate_names - reject flat lists that cannot be
+ *									 represented as one WITH clause
+ *
+ * Parse analysis attaches the definitions from every query scope to the root
+ * Query, and the deparser emits them all in one WITH clause.  Sibling
+ * subqueries may legally declare different overloads of the same name in
+ * separate scopes, but the flattened text loses that scoping: restore either
+ * rejects the definition or, worse, rebinds calls to the other overload and
+ * fails only when the view is queried.  Since the deparser cannot represent
+ * the original scopes, fail loudly for any duplicate name instead of
+ * emitting SQL that cannot round-trip.
+ * ----------
+ */
+static void
+check_with_func_duplicate_names(List *withFuncDefs)
+{
+	ListCell   *lc1;
+
+	foreach(lc1, withFuncDefs)
+	{
+		InlineFunctionDef *ifd1 = lfirst_node(InlineFunctionDef, lc1);
+		ListCell   *lc2;
+
+		for_each_cell(lc2, withFuncDefs, lnext(withFuncDefs, lc1))
+		{
+			InlineFunctionDef *ifd2 = lfirst_node(InlineFunctionDef, lc2);
+
+			if (strcmp(ifd1->funcname, ifd2->funcname) != 0)
+				continue;
+
+			ereport(ERROR,
+					(errcode(ERRCODE_DUPLICATE_FUNCTION),
+					 errmsg("cannot deparse query with multiple WITH FUNCTION definitions of \"%s\"",
+							ifd1->funcname),
+					 errdetail("Stored query deparsing emits all WITH FUNCTION definitions in a single scope, which cannot preserve nested scopes or overload resolution."),
+					 errhint("Rename one of the subprograms; scope-aware deparsing of nested WITH FUNCTION definitions is not supported yet.")));
+		}
+	}
+}
+
+/* ----------
+ * get_with_func_defs		- Parse back WITH-clause inline subprogram definitions
+ *
+ * Oracle-compatible WITH FUNCTION/PROCEDURE definitions are kept in
+ * Query.withFuncDefs and never reach the system catalogs, so a view or rule
+ * definition is only re-creatable if they are deparsed along with the query.
+ *
+ * The body is emitted as a string literal and get_query_def() wraps the query
+ * carrying such definitions in parentheses: bodies contain semicolons, which
+ * client-side statement splitters would otherwise take for the end of the
+ * statement.
+ *
+ * Parameter DEFAULT expressions are printed from the analyzed expressions
+ * saved by parse analysis.  A function body may call itself (or a sibling
+ * subprogram) while omitting a defaulted argument, so dropping DEFAULT would
+ * restore successfully but fail on the first query.
+ * ----------
+ */
+static void
+get_with_func_defs(Query *query, deparse_context *context)
+{
+	StringInfo	buf = context->buf;
+	ListCell   *lc;
+	bool		first = true;
+
+	/*
+	 * The deparser flattens definitions from all query scopes into one WITH
+	 * clause.  Reject duplicate names here rather than emitting SQL that
+	 * cannot be restored or that silently changes call resolution.
+	 */
+	check_with_func_duplicate_names(query->withFuncDefs);
+
+	foreach(lc, query->withFuncDefs)
+	{
+		InlineFunctionDef *ifd = lfirst_node(InlineFunctionDef, lc);
+		ListCell   *arg;
+		ListCell   *defarg = list_head(ifd->analyzeddefaults);
+		bool		firstarg = true;
+
+		if (first)
+		{
+			appendStringInfoString(buf, "WITH ");
+			first = false;
+		}
+		else
+			appendStringInfoChar(buf, ' ');
+
+		appendStringInfoString(buf, ifd->is_proc ? "PROCEDURE " : "FUNCTION ");
+		appendStringInfoString(buf, quote_identifier(ifd->funcname));
+		appendStringInfoChar(buf, '(');
+
+		foreach(arg, ifd->args)
+		{
+			FunctionParameter *fp = lfirst_node(FunctionParameter, arg);
+			Node	   *defexpr = NULL;
+
+			/*
+			 * analyzeddefaults is positional, one entry per arg (including
+			 * OUT parameters, where it is always NULL).
+			 */
+			if (defarg != NULL)
+			{
+				defexpr = (Node *) lfirst(defarg);
+				defarg = lnext(ifd->analyzeddefaults, defarg);
+			}
+
+			if (!firstarg)
+				appendStringInfoString(buf, ", ");
+			firstarg = false;
+
+			switch (fp->mode)
+			{
+				case FUNC_PARAM_OUT:
+					appendStringInfoString(buf, "OUT ");
+					break;
+				case FUNC_PARAM_INOUT:
+					appendStringInfoString(buf, "IN OUT ");
+					break;
+				case FUNC_PARAM_VARIADIC:
+					appendStringInfoString(buf, "VARIADIC ");
+					break;
+				default:
+					break;
+			}
+
+			if (fp->name != NULL)
+			{
+				appendStringInfoString(buf, quote_identifier(fp->name));
+				appendStringInfoChar(buf, ' ');
+			}
+
+			append_with_func_typename(buf, fp->argType);
+
+			if (defexpr != NULL)
+			{
+				appendStringInfoString(buf, " DEFAULT ");
+				appendStringInfoString(buf,
+									   deparse_expression(defexpr, NIL,
+														  false, false));
+			}
+		}
+
+		appendStringInfoChar(buf, ')');
+
+		if (!ifd->is_proc && ifd->rettype != NULL)
+		{
+			appendStringInfoString(buf, " RETURN ");
+			append_with_func_typename(buf, ifd->rettype);
+		}
+
+		appendStringInfoString(buf, " IS ");
+		appendStringInfoString(buf, quote_literal_cstr(ifd->src));
+		appendStringInfoChar(buf, ';');
+	}
 }
 
 /* ----------
@@ -7280,7 +7502,7 @@ get_setop_query(Node *setOp, Query *query, deparse_context *context)
 		get_query_def(subquery, buf, context->namespaces,
 					  context->resultDesc, context->colNamesVisible,
 					  context->prettyFlags, context->wrapColumn,
-					  context->indentLevel);
+					  context->indentLevel, false);
 		if (need_paren)
 			appendStringInfoChar(buf, ')');
 	}
@@ -7885,7 +8107,7 @@ get_insert_query_def(Query *query, deparse_context *context)
 		get_query_def(select_rte->subquery, buf, context->namespaces, NULL,
 					  false,
 					  context->prettyFlags, context->wrapColumn,
-					  context->indentLevel);
+					  context->indentLevel, false);
 	}
 	else if (values_rte)
 	{
@@ -11859,7 +12081,7 @@ get_func_expr(FuncExpr *expr, deparse_context *context,
 	Oid			argtypes[FUNC_MAX_ARGS];
 	int			nargs;
 	List	   *argnames;
-	bool		use_variadic;
+	bool		use_variadic = false;
 	ListCell   *l;
 
 	/*
@@ -12800,7 +13022,7 @@ get_json_constructor(JsonConstructorExpr *ctor, deparse_context *context,
 
 		get_query_def(query, buf, context->namespaces, NULL, false,
 					  context->prettyFlags, context->wrapColumn,
-					  context->indentLevel);
+					  context->indentLevel, false);
 
 		get_json_constructor_options(ctor, buf);
 		appendStringInfoChar(buf, ')');
@@ -13045,7 +13267,7 @@ get_sublink_expr(SubLink *sublink, deparse_context *context)
 
 	get_query_def(query, buf, context->namespaces, NULL, false,
 				  context->prettyFlags, context->wrapColumn,
-				  context->indentLevel);
+				  context->indentLevel, false);
 
 	if (need_paren)
 		appendStringInfoString(buf, "))");
@@ -13509,7 +13731,7 @@ get_from_clause_item(Node *jtnode, Query *query, deparse_context *context)
 				get_query_def(rte->subquery, buf, context->namespaces, NULL,
 							  true,
 							  context->prettyFlags, context->wrapColumn,
-							  context->indentLevel);
+							  context->indentLevel, false);
 				appendStringInfoChar(buf, ')');
 				break;
 			case RTE_FUNCTION:
