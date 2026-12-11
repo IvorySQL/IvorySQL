@@ -173,4 +173,36 @@ is( $node_subscriber->safe_psql(
 3|2062-03-04 05:06:07},
 	'domain constraints see the subscriber NLS settings');
 
+# Only the domain's constraints are checked after the values are read, so a
+# domain over a type without a binary receive function (aclitem) must still
+# replicate in text mode, in the initial synchronization and when streaming.
+$node_publisher->safe_psql('postgres', q{
+CREATE TABLE acl (id int PRIMARY KEY, a aclitem);
+INSERT INTO acl VALUES
+  (1, makeaclitem(0, (SELECT oid FROM pg_roles WHERE rolname = current_user),
+                  'SELECT', false));
+CREATE PUBLICATION pub_acl FOR TABLE acl;
+}, connect_to_oraport => 1);
+$node_subscriber->safe_psql('postgres', q{
+CREATE DOMAIN acl_dom AS aclitem NOT NULL CHECK (VALUE IS NOT NULL);
+CREATE TABLE acl (id int PRIMARY KEY, a acl_dom);
+}, connect_to_oraport => 1);
+$node_subscriber->safe_psql('postgres',
+	"CREATE SUBSCRIPTION sub_acl CONNECTION '$pubconn' PUBLICATION pub_acl");
+$node_subscriber->wait_for_subscription_sync($node_publisher, 'sub_acl');
+$node_publisher->safe_psql('postgres', q{
+INSERT INTO acl VALUES
+  (2, makeaclitem(0, (SELECT oid FROM pg_roles WHERE rolname = current_user),
+                  'UPDATE', false));
+UPDATE acl SET a = makeaclitem(0,
+  (SELECT oid FROM pg_roles WHERE rolname = current_user), 'INSERT', true)
+  WHERE id = 1;
+}, connect_to_oraport => 1);
+$node_publisher->wait_for_catchup('sub_acl');
+my $check_acl = q{SELECT id, a::text FROM acl ORDER BY id};
+$expected = $node_publisher->safe_psql('postgres', $check_acl, connect_to_oraport => 1);
+like($expected, qr/^1\|=a\*\/.*\n2\|=w\/.*$/, 'publisher aclitem data');
+is($node_subscriber->safe_psql('postgres', $check_acl, connect_to_oraport => 1),
+	$expected, 'domain over a type without binary input replicated');
+
 done_testing();

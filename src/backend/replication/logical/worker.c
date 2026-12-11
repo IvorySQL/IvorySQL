@@ -1050,7 +1050,8 @@ check_domain_columns(TupleTableSlot *slot, LogicalRepRelMapEntry *rel,
 			continue;
 
 		apply_error_callback_arg.remote_attnum = remoteattnum;
-		domain_check(slot->tts_values[i], false, att->atttypid, NULL, NULL);
+		domain_check_constraints(slot->tts_values[i], false, att->atttypid,
+								 NULL, NULL);
 		apply_error_callback_arg.remote_attnum = -1;
 	}
 }

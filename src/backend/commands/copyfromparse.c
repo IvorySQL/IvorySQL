@@ -932,9 +932,10 @@ NextCopyFrom(CopyFromState cstate, ExprContext *econtext,
 				if (!cstate->lossless_domains[m])
 					continue;
 				cstate->cur_attname = NameStr(TupleDescAttr(tupDesc, m)->attname);
-				domain_check(values[m], nulls[m], TupleDescAttr(tupDesc, m)->atttypid,
-							 &cstate->lossless_domain_extra[m],
-							 cstate->copycontext);
+				domain_check_constraints(values[m], nulls[m],
+										 TupleDescAttr(tupDesc, m)->atttypid,
+										 &cstate->lossless_domain_extra[m],
+										 cstate->copycontext);
 			}
 			cstate->cur_attname = NULL;
 		}
