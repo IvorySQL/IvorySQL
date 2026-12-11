@@ -1275,6 +1275,32 @@ extension_is_trusted(ExtensionControlFile *control)
 }
 
 /*
+ * IvorySQL: quote_identifier() for a name substituted into an extension
+ * script.
+ *
+ * The Oracle parser switches the case of a double-quoted identifier whose
+ * letters are all one case (ivorysql.identifier_case_switch), so a name that
+ * needs quotes, such as the role ci-runner, would reach the script as
+ * "ci-runner" and be read as CI-RUNNER.  When the scanner would do that,
+ * write the name as a Unicode-escape identifier, U&"...", which it takes as
+ * written.  The callers reject names containing a double quote or a
+ * backslash, so the name needs no escaping inside it.  The test mirrors the
+ * one in ora_scan.l.
+ */
+static const char *
+quote_identifier_for_script(const char *ident)
+{
+	const char *quoted = quote_identifier(ident);
+
+	if (quoted != ident &&
+		compatible_db == ORA_PARSER && enable_case_switch &&
+		identifier_case_switch != NORMAL && !identifier_case_from_pg_dump)
+		return psprintf("U&%s", quoted);
+
+	return quoted;
+}
+
+/*
  * Execute the appropriate script file for installing or updating the extension
  *
  * If from_version isn't NULL, it's an update
@@ -1469,7 +1495,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 		{
 			Oid			uid = switch_to_superuser ? save_userid : GetUserId();
 			const char *userName = GetUserNameFromId(uid, false);
-			const char *qUserName = quote_identifier(userName);
+			const char *qUserName = quote_identifier_for_script(userName);
 
 			t_sql = DirectFunctionCall3Coll(replace_text,
 											C_COLLATION_OID,
