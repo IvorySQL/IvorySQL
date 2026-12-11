@@ -1,7 +1,11 @@
 name: pr-governance
 
 on:
-  pull_request_target:
+  # This job only reads PR metadata with a read-only token and never checks
+  # out or runs PR code, so it does not need pull_request_target.  GitHub
+  # blocks pull_request_target by default on public repositories since
+  # 2026-12-02, which made every run end in startup_failure.
+  pull_request:
     types:
       - opened
       - edited
