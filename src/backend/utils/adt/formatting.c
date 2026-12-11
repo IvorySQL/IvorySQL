@@ -145,6 +145,7 @@ typedef struct
 	int			id;
 	bool		is_digit;
 	FromCharDateMode date_mode;
+	bool		ora_only;		/* recognized only in Oracle-compatible mode */
 } KeyWord;
 
 enum FormatNodeType
@@ -389,6 +390,7 @@ typedef struct
 	FormatNode	format[DCH_CACHE_SIZE + 1];
 	char		str[DCH_CACHE_SIZE + 1];
 	bool		std;
+	bool		ora_mode;		/* parsed in Oracle-compatible mode */
 	bool		valid;
 	int			age;
 } DCHCacheEntry;
@@ -669,6 +671,8 @@ typedef enum
 	DCH_SSSSS,
 	DCH_SSSS,
 	DCH_SS,
+	DCH_SYEAR,
+	DCH_Syear,
 	DCH_SYYYY,
 	DCH_TZH,
 	DCH_TZM,
@@ -677,6 +681,8 @@ typedef enum
 	DCH_WW,
 	DCH_W,
 	DCH_Y_YYY,
+	DCH_YEAR,
+	DCH_Year,
 	DCH_YYYY,
 	DCH_YYY,
 	DCH_YY,
@@ -730,6 +736,7 @@ typedef enum
 	DCH_sssss,
 	DCH_ssss,
 	DCH_ss,
+	DCH_syear,
 	DCH_syyyy,
 	DCH_tzh,
 	DCH_tzm,
@@ -738,6 +745,7 @@ typedef enum
 	DCH_ww,
 	DCH_w,
 	DCH_y_yyy,
+	DCH_year,
 	DCH_yyyy,
 	DCH_yyy,
 	DCH_yy,
@@ -848,6 +856,8 @@ static const KeyWord DCH_keywords[] = {
 	{"SSSSS", 5, DCH_SSSS, true, FROM_CHAR_DATE_NONE},	/* S */
 	{"SSSS", 4, DCH_SSSS, true, FROM_CHAR_DATE_NONE},
 	{"SS", 2, DCH_SS, true, FROM_CHAR_DATE_NONE},
+	{"SYEAR", 5, DCH_SYEAR, false, FROM_CHAR_DATE_NONE, true},
+	{"Syear", 5, DCH_Syear, false, FROM_CHAR_DATE_NONE, true},
 	{"SYYYY", 5, DCH_SYYYY, true, FROM_CHAR_DATE_GREGORIAN},
 	{"TZH", 3, DCH_TZH, false, FROM_CHAR_DATE_NONE},	/* T */
 	{"TZM", 3, DCH_TZM, true, FROM_CHAR_DATE_NONE},
@@ -856,6 +866,8 @@ static const KeyWord DCH_keywords[] = {
 	{"WW", 2, DCH_WW, true, FROM_CHAR_DATE_GREGORIAN},	/* W */
 	{"W", 1, DCH_W, true, FROM_CHAR_DATE_GREGORIAN},
 	{"Y,YYY", 5, DCH_Y_YYY, true, FROM_CHAR_DATE_GREGORIAN},	/* Y */
+	{"YEAR", 4, DCH_YEAR, false, FROM_CHAR_DATE_NONE, true},
+	{"Year", 4, DCH_Year, false, FROM_CHAR_DATE_NONE, true},
 	{"YYYY", 4, DCH_YYYY, true, FROM_CHAR_DATE_GREGORIAN},
 	{"YYY", 3, DCH_YYY, true, FROM_CHAR_DATE_GREGORIAN},
 	{"YY", 2, DCH_YY, true, FROM_CHAR_DATE_GREGORIAN},
@@ -909,6 +921,7 @@ static const KeyWord DCH_keywords[] = {
 	{"sssss", 5, DCH_SSSS, true, FROM_CHAR_DATE_NONE},	/* s */
 	{"ssss", 4, DCH_SSSS, true, FROM_CHAR_DATE_NONE},
 	{"ss", 2, DCH_SS, true, FROM_CHAR_DATE_NONE},
+	{"syear", 5, DCH_syear, false, FROM_CHAR_DATE_NONE, true},
 	{"syyyy", 5, DCH_SYYYY, true, FROM_CHAR_DATE_GREGORIAN},
 	{"tzh", 3, DCH_tzh, false, FROM_CHAR_DATE_NONE},
 	{"tzm", 3, DCH_tzm, true, FROM_CHAR_DATE_NONE},
@@ -917,6 +930,7 @@ static const KeyWord DCH_keywords[] = {
 	{"ww", 2, DCH_WW, true, FROM_CHAR_DATE_GREGORIAN},	/* w */
 	{"w", 1, DCH_W, true, FROM_CHAR_DATE_GREGORIAN},
 	{"y,yyy", 5, DCH_Y_YYY, true, FROM_CHAR_DATE_GREGORIAN},	/* y */
+	{"year", 4, DCH_year, false, FROM_CHAR_DATE_NONE, true},
 	{"yyyy", 4, DCH_YYYY, true, FROM_CHAR_DATE_GREGORIAN},
 	{"yyy", 3, DCH_YYY, true, FROM_CHAR_DATE_GREGORIAN},
 	{"yy", 2, DCH_YY, true, FROM_CHAR_DATE_GREGORIAN},
@@ -1158,6 +1172,21 @@ index_seq_search(const char *str, const KeyWord *kw, const int *index)
 
 		do
 		{
+			/*
+			 * Keywords that only exist in Oracle-compatible mode (the year
+			 * spellings YEAR and SYEAR) are not part of the PostgreSQL
+			 * format language, so skip them; this keeps PostgreSQL-mode
+			 * output unchanged, where such a picture matches the shorter
+			 * element and keeps the rest as literal text.
+			 */
+			if (k->ora_only && ORA_PARSER != compatible_db)
+			{
+				k++;
+				if (!k->name)
+					break;
+				continue;
+			}
+
 			if (strncmp(str, k->name, k->len) == 0)
 			{
 				if(temk == NULL || temk->len <= k->len)
@@ -2589,6 +2618,146 @@ from_char_seq_search(int *dest, const char **src, const char *const *array,
 }
 
 /*
+ * English words for the Oracle YEAR / SYEAR format elements.
+ */
+static const char *const ora_year_ones[] =
+{"ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE"};
+static const char *const ora_year_teens[] =
+{"TEN", "ELEVEN", "TWELVE", "THIRTEEN", "FOURTEEN", "FIFTEEN", "SIXTEEN",
+	"SEVENTEEN", "EIGHTEEN", "NINETEEN"};
+static const char *const ora_year_tens[] =
+{"TWENTY", "THIRTY", "FORTY", "FIFTY", "SIXTY", "SEVENTY", "EIGHTY",
+	"NINETY"};
+
+/*
+ * Spell n (1..99) in upper case, with a hyphen inside a tens-plus-ones
+ * group.
+ */
+static char *
+ora_spell_two_digits(char *s, int n)
+{
+	if (n >= 20)
+	{
+		s += sprintf(s, "%s", ora_year_tens[n / 10 - 2]);
+		if (n % 10 != 0)
+			s += sprintf(s, "-%s", ora_year_ones[n % 10 - 1]);
+	}
+	else if (n >= 10)
+		s += sprintf(s, "%s", ora_year_teens[n - 10]);
+	else
+		s += sprintf(s, "%s", ora_year_ones[n - 1]);
+
+	return s;
+}
+
+/*
+ * Spell n (0..2147483647) as English words in upper case, without a sign
+ * and without "and"; zero spells "ZERO".
+ */
+static char *
+ora_spell_number(char *s, int n)
+{
+	int			rest;
+
+	if (n >= 1000000000)
+	{
+		s = ora_spell_number(s, n / 1000000000);
+		s += sprintf(s, " BILLION");
+		rest = n % 1000000000;
+	}
+	else if (n >= 1000000)
+	{
+		s = ora_spell_number(s, n / 1000000);
+		s += sprintf(s, " MILLION");
+		rest = n % 1000000;
+	}
+	else if (n >= 1000)
+	{
+		s = ora_spell_number(s, n / 1000);
+		s += sprintf(s, " THOUSAND");
+		rest = n % 1000;
+	}
+	else if (n >= 100)
+	{
+		s = ora_spell_number(s, n / 100);
+		s += sprintf(s, " HUNDRED");
+		rest = n % 100;
+	}
+	else if (n >= 1)
+		return ora_spell_two_digits(s, n);
+	else
+	{
+		s += sprintf(s, "ZERO");
+		return s;
+	}
+
+	if (rest != 0)
+	{
+		*s++ = ' ';
+		s = ora_spell_number(s, rest);
+	}
+
+	return s;
+}
+
+/*
+ * Spell a year value for the Oracle YEAR / SYEAR format elements at s and
+ * return the position after the written text.  Two styles exist, chosen by
+ * the last two digits of the year: an ending of 10 through 99 is spelled as
+ * its own two-digit group, prefixed by the leading digits spelled as a
+ * plain number (1999 -> "NINETEEN NINETY-NINE"), and any other ending
+ * spells the whole year as a plain number (1900 -> "ONE THOUSAND NINE
+ * HUNDRED").  The spelling is built in upper case and re-cased afterwards
+ * to match the pattern: an all-upper-case pattern keeps upper case, an
+ * all-lower-case pattern gives lower case, and a pattern that only
+ * capitalizes the first letter capitalizes each word ("Year" ->
+ * "Nineteen Ninety-Nine").
+ */
+static char *
+ora_spell_year(char *s, int year, int id)
+{
+	char	   *start = s;
+
+	if (year % 100 >= 10)
+	{
+		if (year / 100 != 0)
+		{
+			s = ora_spell_number(s, year / 100);
+			*s++ = ' ';
+		}
+		s = ora_spell_two_digits(s, year % 100);
+	}
+	else
+		s = ora_spell_number(s, year);
+
+	if (id == DCH_year || id == DCH_syear)
+	{
+		for (char *p = start; p < s; p++)
+			*p = pg_ascii_tolower((unsigned char) *p);
+	}
+	else if (id == DCH_Year || id == DCH_Syear)
+	{
+		bool		cap = true;
+
+		for (char *p = start; p < s; p++)
+		{
+			if (*p == ' ' || *p == '-')
+				cap = true;
+			else
+			{
+				if (cap)
+					*p = pg_ascii_toupper((unsigned char) *p);
+				else
+					*p = pg_ascii_tolower((unsigned char) *p);
+				cap = false;
+			}
+		}
+	}
+
+	return s;
+}
+
+/*
  * Process a TmToChar struct as denoted by a list of FormatNodes.
  * The formatted data is written to the string pointed to by 'out'.
  */
@@ -3132,6 +3301,54 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
 				s += strlen(s);
+				break;
+			case DCH_YEAR:
+			case DCH_Year:
+			case DCH_year:
+			case DCH_SYEAR:
+			case DCH_Syear:
+			case DCH_syear:
+				{
+					int			y = ORAADJUST_YEAR(tm->tm_year, is_interval);
+					char		buf[128];	/* fits the longest int spelling */
+					char	   *p = buf;
+
+					/*
+					 * Oracle rejects the TH, SP and TM suffixes on YEAR, and
+					 * so do we, instead of silently ignoring the suffix.
+					 */
+					if (IS_SUFFIX_THth(n->suffix) ||
+						(n->suffix & DCH_SUFFIX_SP) ||
+						IS_SUFFIX_TM(n->suffix))
+						ereport(ERROR,
+								(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+								 errmsg("date format not recognized")));
+
+					/*
+					 * YEAR spells the year without a sign, even for a
+					 * negative (B.C.) year.  SYEAR occupies the same sign
+					 * slot as SYYYY, a blank for a positive year and '-' for
+					 * a negative one, and FM does not suppress the slot.
+					 */
+					if (n->key->id == DCH_SYEAR || n->key->id == DCH_Syear ||
+						n->key->id == DCH_syear)
+						*p++ = (y < 0) ? '-' : ' ';
+
+					p = ora_spell_year(p, (y < 0) ? -y : y, n->key->id);
+
+					/*
+					 * An element must not write past its own part of the
+					 * result buffer; years beyond Oracle's range can spell
+					 * longer than that, and are rejected.
+					 */
+					if (p - buf > n->key->len * DCH_MAX_ITEM_SIZ)
+						ereport(ERROR,
+								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+								 errmsg("spelled year format value too long")));
+
+					memcpy(s, buf, p - buf);
+					s += p - buf;
+				}
 				break;
 			case DCH_YYYY:
 			case DCH_IYYY:
@@ -4080,6 +4297,23 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				out->yysz = 4;
 				SKIP_THth(s, n->suffix);
 				break;
+			case DCH_YEAR:
+			case DCH_Year:
+			case DCH_year:
+			case DCH_SYEAR:
+			case DCH_Syear:
+			case DCH_syear:
+
+				/*
+				 * Oracle does not accept the year spelling for input, so a
+				 * format picture with these elements always fails here.
+				 * PostgreSQL mode never produces these nodes: the parser
+				 * skips the Oracle-only keywords.
+				 */
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("date format not recognized")));
+				break;
 			case DCH_YYY:
 			case DCH_IYY:
 				if (ORA_PARSER == compatible_db)
@@ -4509,7 +4743,8 @@ DCH_cache_search(const char *str, bool std)
 	{
 		DCHCacheEntry *ent = DCHCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std)
+		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std &&
+			ent->ora_mode == (compatible_db == ORA_PARSER))
 		{
 			ent->age = (++DCHCounter);
 			return ent;
@@ -4533,6 +4768,14 @@ DCH_cache_fetch(const char *str, bool std)
 		 * succeeds.
 		 */
 		ent = DCH_cache_getnew(str, std);
+
+		/*
+		 * The mode is part of the cache key: ivorysql.compatible_mode can be
+		 * switched within a session, and the two modes do not accept the
+		 * same set of format elements, so a picture parsed under one mode
+		 * must not be served under the other.
+		 */
+		ent->ora_mode = (compatible_db == ORA_PARSER);
 
 		parse_format(ent->format, str, DCH_keywords, DCH_suff, DCH_index,
 					 DCH_FLAG | (std ? STD_FLAG : 0), NULL);
