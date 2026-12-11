@@ -87,6 +87,7 @@ ORA_REGRESS = \
 	ora_character_datatype_functions \
 	ora_regexp_like \
 	ora_regexp_instr \
+	ora_regexp_substr_null \
 	ora_replace \
 	ora_minmax \
 	ora_substr \
