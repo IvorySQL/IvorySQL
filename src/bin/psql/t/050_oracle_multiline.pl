@@ -29,7 +29,11 @@ $node->start;
 
 my $ora_port = $node->safe_psql('postgres', 'SHOW ivorysql.port');
 my $ora_connstr = $node->connstr('postgres') . " port=$ora_port";
+# Enable bracketed paste even when Readline disables it for the test terminal.
+my $inputrc = $node->basedir . '/inputrc';
+append_to_file($inputrc, "set enable-bracketed-paste on\n");
 my $h = $node->interactive_psql('postgres',
+	inputrc_file => $inputrc,
 	extra_params => [ '--dbname', $ora_connstr ]);
 $h->set_query_timer_restart();
 $h->query_safe('SET ivorysql.compatible_mode = oracle;');
@@ -61,7 +65,10 @@ sub paste
 {
 	my ($sql) = @_;
 	$h->{stderr} = '';
-	return $h->query("\e[200~$sql\e[201~\n", verbose => 0);
+	my $out = $h->query("\e[200~$sql\e[201~\n", verbose => 0);
+	# Readline can prefix the first result line with a terminal mode switch.
+	$out =~ s/\e\[\?2004[hl]\r?//g;
+	return $out;
 }
 
 sub check_paste
@@ -81,13 +88,6 @@ sub check_paste
 }
 
 subtest 'Readline multiline paste' => sub {
-	# interactive_psql ignores the user's inputrc.  Explicitly enable paste
-	# handling, including on terminals for which Readline disables it by default.
-	my $inputrc = $node->basedir . '/inputrc';
-	append_to_file($inputrc, "set enable-bracketed-paste on\n");
-	$h->query_safe("\\setenv INPUTRC '$inputrc'");
-	$h->query_until(qr/^readline_ready\r?$/m,
-		"\030\022\\echo readline_ready\n");
 	# libedit and older Readline versions may not implement bracketed paste.
 	my $probe = paste("SELECT 12345;\n");
 	my $supported = $h->{stderr} eq '' && $probe =~ /^12345\r?$/m;
