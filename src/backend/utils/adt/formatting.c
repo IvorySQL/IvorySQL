@@ -164,7 +164,15 @@ typedef struct
 								 * (DCH_SUFFIX_*) */
 	const KeyWord *key;			/* if type is ACTION */
 	bool		sep;
+	uint8		ora_case;		/* Oracle mode: case of the element as written
+								 * (ORA_CASE_*), used by SP/SPTH/THSP */
 } FormatNode;
+
+/* case of a format element as written, for spelled-out numbers */
+#define ORA_CASE_UPPER		0	/* DDSP, Y,YYYsp -> FOUR */
+#define ORA_CASE_LOWER		1	/* ddsp -> four */
+#define ORA_CASE_INITCAP	2	/* Ddsp -> Four */
+#define ORA_CASE_ONE_LETTER 3	/* D, J: the SP suffix decides */
 
 
 /*
@@ -372,7 +380,7 @@ typedef struct
  * resp. NUM_CACHE_ENTRIES.
  */
 #define DCH_CACHE_OVERHEAD \
-	MAXALIGN(sizeof(bool) + sizeof(int))
+	MAXALIGN(sizeof(bool) * 3 + sizeof(int))
 #define NUM_CACHE_OVERHEAD \
 	MAXALIGN(sizeof(bool) + sizeof(int) + sizeof(NUMDesc))
 
@@ -389,6 +397,7 @@ typedef struct
 	FormatNode	format[DCH_CACHE_SIZE + 1];
 	char		str[DCH_CACHE_SIZE + 1];
 	bool		std;
+	bool		ora;			/* parsed in Oracle compatibility mode? */
 	bool		valid;
 	int			age;
 } DCHCacheEntry;
@@ -529,6 +538,7 @@ do { \
 #define DCH_SUFFIX_SP	0x08
 #define DCH_SUFFIX_TM	0x10
 #define DCH_SUFFIX_FM_INH 0x20	/* Oracle mode: FM in effect for this node */
+#define DCH_SUFFIX_sp	0x40	/* Oracle mode: lower-case SP suffix */
 
 /*
  * Suffix tests
@@ -568,6 +578,13 @@ static inline bool
 IS_SUFFIX_TM(uint8 _s)
 {
 	return (_s & DCH_SUFFIX_TM);
+}
+
+/* Oracle mode: SP, SPTH or THSP (spelled-out number) */
+static inline bool
+IS_SUFFIX_SPELL(uint8 _s)
+{
+	return (_s & (DCH_SUFFIX_SP | DCH_SUFFIX_sp));
 }
 
 /*
@@ -1091,6 +1108,8 @@ static void dump_node(FormatNode *node, int max);
 
 static const char *get_th(const char *num, enum TH_Case type);
 static char *str_numth(char *dest, const char *num, enum TH_Case type);
+static char *ora_spell_node(const FormatNode *n, char *start, char *end);
+static uint8 ora_element_case(const char *str, int len);
 static int	adjust_partial_year_to_2020(int year);
 static int	ora_adjust_partial_year(int year, int id);
 static size_t strspace_len(const char *str);
@@ -1445,6 +1464,7 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 		{
 			n->type = NODE_TYPE_ACTION;
 			n->suffix = suffix;
+			n->ora_case = ora_element_case(str, n->key->len);
 			if ((flags & DCH_FLAG) && ora_fm)
 				n->suffix |= DCH_SUFFIX_FM_INH;
 			if (n->key->len)
@@ -1465,6 +1485,30 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 				n->suffix |= s->id;
 				if (s->len)
 					str += s->len;
+			}
+
+			/*
+			 * Oracle mode: also accept the lower-case "sp" suffix and the
+			 * combined SPTH and THSP suffixes (spelled ordinal number).
+			 */
+			if ((flags & DCH_FLAG) && ORA_PARSER == compatible_db)
+			{
+				while (*str)
+				{
+					if (!IS_SUFFIX_SPELL(n->suffix) && strncmp(str, "SP", 2) == 0)
+						n->suffix |= DCH_SUFFIX_SP;
+					else if (!IS_SUFFIX_SPELL(n->suffix) && strncmp(str, "sp", 2) == 0)
+						n->suffix |= DCH_SUFFIX_sp;
+					else if (IS_SUFFIX_SPELL(n->suffix) && !IS_SUFFIX_THth(n->suffix) &&
+							 strncmp(str, "TH", 2) == 0)
+						n->suffix |= DCH_SUFFIX_TH;
+					else if (IS_SUFFIX_SPELL(n->suffix) && !IS_SUFFIX_THth(n->suffix) &&
+							 strncmp(str, "th", 2) == 0)
+						n->suffix |= DCH_SUFFIX_th;
+					else
+						break;
+					str += 2;
+				}
 			}
 
 			n++;
@@ -1644,6 +1688,223 @@ get_th(const char *num, enum TH_Case type)
 				return numTH[3];
 			return numth[3];
 	}
+}
+
+/*
+ * Oracle SP / SPTH / THSP datetime suffixes: spell a number out in English,
+ * for example DDSP -> FOUR and DDSPTH -> FOURTH.  The longest result for a
+ * value below one billion is about 105 bytes.
+ */
+#define ORA_SPELL_MAX_LEN	128
+#define ORA_SPELL_MAX_VALUE	INT64CONST(999999999)
+
+static const char *const ora_spell_ones[] = {
+	"zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+	"nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+	"sixteen", "seventeen", "eighteen", "nineteen"
+};
+
+static const char *const ora_spell_tens[] = {
+	"", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy",
+	"eighty", "ninety"
+};
+
+static void
+ora_spell_below_thousand(StringInfo buf, int value)
+{
+	if (value >= 100)
+	{
+		appendStringInfo(buf, "%s hundred", ora_spell_ones[value / 100]);
+		value %= 100;
+		if (value == 0)
+			return;
+		appendStringInfoChar(buf, ' ');
+	}
+	if (value >= 20)
+	{
+		appendStringInfoString(buf, ora_spell_tens[value / 10]);
+		if (value % 10 != 0)
+			appendStringInfo(buf, "-%s", ora_spell_ones[value % 10]);
+	}
+	else
+		appendStringInfoString(buf, ora_spell_ones[value]);
+}
+
+/*
+ * Turn the last word of a spelled-out number into its ordinal form:
+ * one -> first, twenty -> twentieth, hundred -> hundredth, ...
+ */
+static void
+ora_spell_ordinal(StringInfo buf)
+{
+	static const char *const irregular[][2] = {
+		{"one", "first"}, {"two", "second"}, {"three", "third"},
+		{"five", "fifth"}, {"eight", "eighth"}, {"nine", "ninth"},
+		{"twelve", "twelfth"}
+	};
+	char	   *word = buf->data;
+	char	   *p;
+	int			i;
+
+	for (p = buf->data; *p; p++)
+		if (*p == ' ' || *p == '-')
+			word = p + 1;
+
+	for (i = 0; i < lengthof(irregular); i++)
+	{
+		if (strcmp(word, irregular[i][0]) == 0)
+		{
+			buf->len = word - buf->data;
+			buf->data[buf->len] = '\0';
+			appendStringInfoString(buf, irregular[i][1]);
+			return;
+		}
+	}
+
+	if (buf->len > 0 && buf->data[buf->len - 1] == 'y')
+	{
+		buf->data[--buf->len] = '\0';
+		appendStringInfoString(buf, "ieth");
+	}
+	else
+		appendStringInfoString(buf, "th");
+}
+
+static void
+ora_spell_number(StringInfo buf, int64 value, bool ordinal)
+{
+	bool		need_space = false;
+
+	Assert(value >= 0 && value <= ORA_SPELL_MAX_VALUE);
+
+	if (value == 0)
+		appendStringInfoString(buf, ora_spell_ones[0]);
+	if (value >= 1000000)
+	{
+		ora_spell_below_thousand(buf, (int) (value / 1000000));
+		appendStringInfoString(buf, " million");
+		value %= 1000000;
+		need_space = true;
+	}
+	if (value >= 1000)
+	{
+		if (need_space)
+			appendStringInfoChar(buf, ' ');
+		ora_spell_below_thousand(buf, (int) (value / 1000));
+		appendStringInfoString(buf, " thousand");
+		value %= 1000;
+		need_space = true;
+	}
+	if (value > 0)
+	{
+		if (need_space)
+			appendStringInfoChar(buf, ' ');
+		ora_spell_below_thousand(buf, (int) value);
+	}
+
+	if (ordinal)
+		ora_spell_ordinal(buf);
+}
+
+/*
+ * Rewrite the digits a numeric format element has just written at
+ * [start, end) as a spelled-out number.  Capitalization follows the format
+ * element: DDSP -> FIFTEEN, ddsp -> fifteen, Jsp -> Four Thousand
+ * Three Hundred Twenty-One.  Output that is not a plain non-negative number
+ * is left alone.  Returns the new end of the output.
+ */
+static char *
+ora_spell_node(const FormatNode *n, char *start, char *end)
+{
+	const char *p = start;
+	int64		value = 0;
+	int			ndigits = 0;
+	bool		upper;
+	bool		initcap;
+	StringInfoData buf;
+
+	while (p < end && *p == ' ')
+		p++;
+	for (; p < end; p++)
+	{
+		if (isdigit((unsigned char) *p))
+		{
+			if (++ndigits > 9)
+				return end;
+			value = value * 10 + (*p - '0');
+		}
+		else if (*p != ',')
+			break;
+	}
+	if (ndigits == 0 || value > ORA_SPELL_MAX_VALUE)
+		return end;
+	/* only an ordinal ending written by the TH suffix may follow */
+	if (p < end && !(IS_SUFFIX_THth(n->suffix) && end - p == 2 &&
+					 isalpha((unsigned char) p[0]) &&
+					 isalpha((unsigned char) p[1])))
+		return end;
+
+	switch (n->ora_case)
+	{
+		case ORA_CASE_LOWER:
+			upper = false;
+			initcap = false;
+			break;
+		case ORA_CASE_INITCAP:
+			upper = false;
+			initcap = true;
+			break;
+		case ORA_CASE_ONE_LETTER:
+			/* one-letter element such as J or D: the suffix decides */
+			upper = !(n->suffix & DCH_SUFFIX_sp);
+			initcap = !upper;
+			break;
+		default:
+			upper = true;
+			initcap = false;
+			break;
+	}
+
+	initStringInfo(&buf);
+	ora_spell_number(&buf, value, IS_SUFFIX_THth(n->suffix));
+
+	if (buf.len >= ORA_SPELL_MAX_LEN)
+	{
+		pfree(buf.data);
+		return end;
+	}
+
+	for (int i = 0; i < buf.len; i++)
+	{
+		if (upper || (initcap && (i == 0 || buf.data[i - 1] == ' ' ||
+								  buf.data[i - 1] == '-')))
+			buf.data[i] = pg_ascii_toupper((unsigned char) buf.data[i]);
+	}
+
+	memcpy(start, buf.data, buf.len + 1);
+	pfree(buf.data);
+	return start + strlen(start);
+}
+
+/*
+ * Case of a format element as the user wrote it.  Oracle takes the case of a
+ * spelled-out number from the first two letters of the element: DDsp and
+ * Y,YYYsp give FOUR / TWO THOUSAND ..., Ddspth gives Fourth, ddsp gives four.
+ * A one-letter element (D, J) takes it from the suffix: DSP -> ONE, Dsp ->
+ * One.  Keyword matching itself is case-insensitive in Oracle mode, so the
+ * matched keyword's name cannot tell these apart.
+ */
+static uint8
+ora_element_case(const char *str, int len)
+{
+	if (islower((unsigned char) str[0]))
+		return ORA_CASE_LOWER;
+	for (int i = 1; i < len && str[i]; i++)
+	{
+		if (isalpha((unsigned char) str[i]))
+			return isupper((unsigned char) str[i]) ? ORA_CASE_UPPER : ORA_CASE_INITCAP;
+	}
+	return ORA_CASE_ONE_LETTER;
 }
 
 /*
@@ -2045,10 +2306,34 @@ asc_toupper_z(const char *buff)
 	do { \
 		if (IS_SUFFIX_THth(_suf)) \
 		{ \
-			if (*(ptr)) (ptr) += pg_mblen_cstr(ptr); \
-			if (*(ptr)) (ptr) += pg_mblen_cstr(ptr); \
+			if (ORA_PARSER == compatible_db && IS_SUFFIX_SPELL(_suf)) \
+			{ \
+				if (ora_is_ordinal_text(ptr)) \
+					(ptr) += 2; \
+			} \
+			else \
+			{ \
+				if (*(ptr)) (ptr) += pg_mblen_cstr(ptr); \
+				if (*(ptr)) (ptr) += pg_mblen_cstr(ptr); \
+			} \
 		} \
 	} while (0)
+
+/*
+ * Oracle mode: an SPTH or THSP suffix on input only skips ordinal text
+ * ("st", "nd", "rd" or "th", any case) that is actually present, so that
+ * the separator and the field that follow are not consumed.
+ */
+static inline bool
+ora_is_ordinal_text(const char *ptr)
+{
+	if (ptr[0] == '\0' || ptr[1] == '\0')
+		return false;
+	return pg_strncasecmp(ptr, "st", 2) == 0 ||
+		pg_strncasecmp(ptr, "nd", 2) == 0 ||
+		pg_strncasecmp(ptr, "rd", 2) == 0 ||
+		pg_strncasecmp(ptr, "th", 2) == 0;
+}
 
 
 #ifdef DEBUG_TO_FROM_CHAR
@@ -2605,12 +2890,16 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 	s = out;
 	for (FormatNode *n = node; n->type != NODE_TYPE_END; n++)
 	{
+		char	   *node_start;
+
 		if (n->type != NODE_TYPE_ACTION)
 		{
 			strcpy(s, n->character);
 			s += strlen(s);
 			continue;
 		}
+
+		node_start = s;
 
 		switch (n->key->id)
 		{
@@ -2702,21 +2991,38 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 			case DCH_FF:
 				DCH_to_char_fsec("%06d", in->fsec);
 				break;
+			/*
+			 * FF7..FF9 pad the microseconds with zeroes.  Spelled out (SP,
+			 * SPTH, THSP), Oracle names the fraction in nanoseconds whatever
+			 * the precision: .000001 gives ONE THOUSAND for FF7SP and ONE
+			 * THOUSANDTH for FF7SPTH and FF9SPTH.  The ordinal is left to
+			 * ora_spell_node().  A negative fraction (an interval) cannot be
+			 * spelled, so it keeps the numeric form and its ordinal.
+			 */
+#define DCH_to_char_fsec_pad(zeros) \
+				if (ORA_PARSER == compatible_db && IS_SUFFIX_SPELL(n->suffix) && \
+					in->fsec >= 0) \
+				{ \
+					sprintf(s, "%09d", (int) in->fsec * 1000); \
+					s += strlen(s); \
+				} \
+				else \
+				{ \
+					DCH_to_char_fsec("%06d", in->fsec); \
+					strcpy(s, zeros); \
+					s += strlen(s); \
+				}
+
 			case DCH_FF7:
-				DCH_to_char_fsec("%06d", in->fsec);
-				sprintf(s, "%s", "0");
-				s += 1;
+				DCH_to_char_fsec_pad("0");
 				break;
 			case DCH_FF8:
-				DCH_to_char_fsec("%06d", in->fsec);
-				sprintf(s, "%s", "00");
-				s += 2;
+				DCH_to_char_fsec_pad("00");
 				break;
 			case DCH_FF9:
-				DCH_to_char_fsec("%06d", in->fsec);
-				sprintf(s, "%s", "000");
-				s += 3;
+				DCH_to_char_fsec_pad("000");
 				break;
+#undef DCH_to_char_fsec_pad
 #undef DCH_to_char_fsec
 			case DCH_SSSS:
 				{
@@ -3262,6 +3568,13 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
 				s += strlen(s);
 				break;
+		}
+
+		/* Oracle mode: SP, SPTH and THSP spell the number out */
+		if (ORA_PARSER == compatible_db && IS_SUFFIX_SPELL(n->suffix))
+		{
+			*s = '\0';
+			s = ora_spell_node(n, node_start, s);
 		}
 	}
 
@@ -4476,6 +4789,7 @@ DCH_cache_getnew(const char *str, bool std)
 #endif
 		old->valid = false;
 		strlcpy(old->str, str, DCH_CACHE_SIZE + 1);
+		old->ora = (ORA_PARSER == compatible_db);
 		old->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		return old;
@@ -4491,6 +4805,7 @@ DCH_cache_getnew(const char *str, bool std)
 		ent->valid = false;
 		strlcpy(ent->str, str, DCH_CACHE_SIZE + 1);
 		ent->std = std;
+		ent->ora = (ORA_PARSER == compatible_db);
 		ent->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		++n_DCHCache;
@@ -4509,7 +4824,13 @@ DCH_cache_search(const char *str, bool std)
 	{
 		DCHCacheEntry *ent = DCHCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std)
+		/*
+		 * The parse depends on the compatibility mode (for example the
+		 * Oracle-only "sp" suffix), so never reuse a picture parsed in the
+		 * other mode.
+		 */
+		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std &&
+			ent->ora == (ORA_PARSER == compatible_db))
 		{
 			ent->age = (++DCHCounter);
 			return ent;
@@ -4556,6 +4877,7 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 			   *result;
 	bool		incache;
 	size_t		fmt_len;
+	size_t		alloc_len;
 	text	   *res;
 
 	/*
@@ -4563,12 +4885,6 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 	 */
 	fmt_str = text_to_cstring(fmt);
 	fmt_len = strlen(fmt_str);
-
-	/*
-	 * Allocate workspace for result as C string
-	 */
-	result = palloc(mul_size(fmt_len, DCH_MAX_ITEM_SIZ) + 1);
-	*result = '\0';
 
 	if (fmt_len > DCH_CACHE_SIZE)
 	{
@@ -4593,6 +4909,24 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 		incache = true;
 		format = ent->format;
 	}
+
+	/*
+	 * Allocate workspace for result as C string.  In Oracle mode a SP suffix
+	 * can expand a short element such as JSP to a long spelled-out number,
+	 * so reserve extra room for each element that carries one.
+	 */
+	alloc_len = mul_size(fmt_len, DCH_MAX_ITEM_SIZ);
+	if (ORA_PARSER == compatible_db)
+	{
+		size_t		nspell = 0;
+
+		for (FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+			if (n->type == NODE_TYPE_ACTION && IS_SUFFIX_SPELL(n->suffix))
+				nspell++;
+		alloc_len = add_size(alloc_len, mul_size(nspell, ORA_SPELL_MAX_LEN));
+	}
+	result = palloc(alloc_len + 1);
+	*result = '\0';
 
 	/* The real work is here */
 	DCH_to_char(format, is_interval, tmtc, result, collid);
