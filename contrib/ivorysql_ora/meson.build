@@ -16,6 +16,7 @@ ivorysql_ora_sources = files(
   'src/datatype/dsinterval.c',
   'src/datatype/compatible_oracle_precedence.c',
   'src/datatype/common_datatypes.c',
+  'src/datatype/number.c',
   'src/datatype/raw_long.c',
   'src/datatype/binary_float.c',
   'src/datatype/binary_double.c',
