@@ -682,3 +682,225 @@ QUERY:  FUNCTION bad_ref RETURN NUMBER IS
 END test_rowtype_trailing_user
 DROP PACKAGE test_rowtype_trailing_user;
 DROP PACKAGE test_rowtype_trailing_types;
+--
+-- Returning an expanded package variable (array or record) must flatten an
+-- independent copy into the caller's memory context via package_datumTransfer()
+-- rather than returning a read-only pointer that aliases the package's mutable
+-- ExpandedObjectHeader.  Subsequent mutations or NULL resets of the package
+-- variable in the same query must not alias or corrupt already-returned values.
+--
+CREATE OR REPLACE PACKAGE test_pkg_datum_arr AS
+    a int[];
+    FUNCTION get_a RETURN int[];
+    FUNCTION read_a RETURN int[];
+    FUNCTION mutate_a RETURN int;
+    FUNCTION clear_a RETURN int;
+    FUNCTION get_null_a RETURN int[];
+END test_pkg_datum_arr;
+/
+CREATE OR REPLACE PACKAGE BODY test_pkg_datum_arr AS
+    FUNCTION get_a RETURN int[] IS
+    BEGIN
+        a := ARRAY[1, 2, 3];
+        a[1] := 10;
+        RETURN a;
+    END;
+    FUNCTION read_a RETURN int[] IS
+    BEGIN
+        RETURN a;
+    END;
+    FUNCTION mutate_a RETURN int IS
+    BEGIN
+        a[1] := 99;
+        RETURN a[1];
+    END;
+    FUNCTION clear_a RETURN int IS
+    BEGIN
+        a := NULL;
+        RETURN 1;
+    END;
+    FUNCTION get_null_a RETURN int[] IS
+    BEGIN
+        a := NULL;
+        RETURN a;
+    END;
+END test_pkg_datum_arr;
+/
+-- Mutation after returning package array must not alias returned value
+SELECT test_pkg_datum_arr.get_a() AS v,
+       test_pkg_datum_arr.mutate_a() AS m;
+    v     | m  
+----------+----
+ {10,2,3} | 99
+(1 row)
+
+-- Package must retain ownership of its expanded array across query boundaries
+SELECT test_pkg_datum_arr.read_a() AS retained;
+ retained 
+----------
+ {99,2,3}
+(1 row)
+
+-- Resetting package array to NULL in same CTAS must not corrupt stored table
+CREATE TEMP TABLE test_pkg_datum_arr_t AS
+SELECT test_pkg_datum_arr.get_a() AS v,
+       test_pkg_datum_arr.clear_a() AS d;
+SELECT * FROM test_pkg_datum_arr_t;
+    v     | d 
+----------+---
+ {10,2,3} | 1
+(1 row)
+
+DROP TABLE test_pkg_datum_arr_t;
+-- Standalone function returning a package array variable must also copy
+CREATE OR REPLACE FUNCTION test_pkg_datum_ext_get_a() RETURN int[] IS
+BEGIN
+    test_pkg_datum_arr.a := ARRAY[4, 5, 6];
+    test_pkg_datum_arr.a[1] := 40;
+    RETURN test_pkg_datum_arr.a;
+END;
+/
+SELECT test_pkg_datum_ext_get_a() AS v,
+       test_pkg_datum_arr.clear_a() AS d;
+    v     | d 
+----------+---
+ {40,5,6} | 1
+(1 row)
+
+DROP FUNCTION test_pkg_datum_ext_get_a();
+-- Returning a NULL package array variable must succeed cleanly
+SELECT test_pkg_datum_arr.get_null_a() IS NULL AS is_null;
+ is_null 
+---------
+ t
+(1 row)
+
+DROP PACKAGE test_pkg_datum_arr;
+-- Same checks for a package record variable of a named composite type
+CREATE TYPE test_pkg_datum_rec_t AS (id int, label text);
+CREATE OR REPLACE PACKAGE test_pkg_datum_rec AS
+    r test_pkg_datum_rec_t;
+    FUNCTION get_r RETURN test_pkg_datum_rec_t;
+    FUNCTION read_r RETURN test_pkg_datum_rec_t;
+    FUNCTION overwrite_r RETURN int;
+    FUNCTION clear_r RETURN int;
+    FUNCTION get_null_r RETURN test_pkg_datum_rec_t;
+END test_pkg_datum_rec;
+/
+CREATE OR REPLACE PACKAGE BODY test_pkg_datum_rec AS
+    FUNCTION get_r RETURN test_pkg_datum_rec_t IS
+    BEGIN
+        r.id := 1;
+        r.label := repeat('x', 40);
+        RETURN r;
+    END;
+    FUNCTION read_r RETURN test_pkg_datum_rec_t IS
+    BEGIN
+        RETURN r;
+    END;
+    FUNCTION overwrite_r RETURN int IS
+    BEGIN
+        r.id := 2;
+        r.label := repeat('y', 40);
+        RETURN 1;
+    END;
+    FUNCTION clear_r RETURN int IS
+    BEGIN
+        r := NULL;
+        RETURN 1;
+    END;
+    FUNCTION get_null_r RETURN test_pkg_datum_rec_t IS
+    BEGIN
+        r := NULL;
+        RETURN r;
+    END;
+END test_pkg_datum_rec;
+/
+-- Overwriting package record in same SELECT must not alias returned value
+SELECT test_pkg_datum_rec.get_r() AS v,
+       test_pkg_datum_rec.overwrite_r() AS d;
+                      v                       | d 
+----------------------------------------------+---
+ (1,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) | 1
+(1 row)
+
+-- Package must retain ownership of its expanded record across query boundaries
+SELECT test_pkg_datum_rec.read_r() AS retained;
+                   retained                   
+----------------------------------------------
+ (2,yyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyyy)
+(1 row)
+
+-- Clearing package record to NULL in same SELECT must not cause UAF
+SELECT test_pkg_datum_rec.get_r() AS v,
+       test_pkg_datum_rec.clear_r() AS d;
+                      v                       | d 
+----------------------------------------------+---
+ (1,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) | 1
+(1 row)
+
+-- Returning a NULL package record variable must succeed cleanly
+SELECT test_pkg_datum_rec.get_null_r() IS NULL AS is_null;
+ is_null 
+---------
+ t
+(1 row)
+
+DROP PACKAGE test_pkg_datum_rec;
+DROP TYPE test_pkg_datum_rec_t;
+-- Same checks for a package record variable declared via TYPE ... IS RECORD
+CREATE OR REPLACE PACKAGE test_pkg_datum_pkgrec AS
+    TYPE rec_t IS RECORD(id int, label varchar2(50));
+    r rec_t;
+    FUNCTION get_r RETURN rec_t;
+    FUNCTION overwrite_r RETURN int;
+    FUNCTION clear_r RETURN int;
+    FUNCTION get_null_r RETURN rec_t;
+END test_pkg_datum_pkgrec;
+/
+CREATE OR REPLACE PACKAGE BODY test_pkg_datum_pkgrec AS
+    FUNCTION get_r RETURN rec_t IS
+    BEGIN
+        r.id := 1;
+        r.label := repeat('x', 40);
+        RETURN r;
+    END;
+    FUNCTION overwrite_r RETURN int IS
+    BEGIN
+        r.id := 2;
+        r.label := repeat('y', 40);
+        RETURN 1;
+    END;
+    FUNCTION clear_r RETURN int IS
+    BEGIN
+        r := NULL;
+        RETURN 1;
+    END;
+    FUNCTION get_null_r RETURN rec_t IS
+    BEGIN
+        r := NULL;
+        RETURN r;
+    END;
+END test_pkg_datum_pkgrec;
+/
+SELECT test_pkg_datum_pkgrec.get_r() AS v,
+       test_pkg_datum_pkgrec.overwrite_r() AS d;
+                      v                       | d 
+----------------------------------------------+---
+ (1,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) | 1
+(1 row)
+
+SELECT test_pkg_datum_pkgrec.get_r() AS v,
+       test_pkg_datum_pkgrec.clear_r() AS d;
+                      v                       | d 
+----------------------------------------------+---
+ (1,xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx) | 1
+(1 row)
+
+SELECT test_pkg_datum_pkgrec.get_null_r() IS NULL AS is_null;
+ is_null 
+---------
+ t
+(1 row)
+
+DROP PACKAGE test_pkg_datum_pkgrec;
