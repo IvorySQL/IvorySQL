@@ -70,6 +70,17 @@ FROM dual;
   10000000000000000 | FFFFFFFFFFFFFFFF
 (1 row)
 
+-- BINARY_DOUBLE is rounded in binary, without DBL_DIG decimal truncation.
+SELECT '|' || to_char('15.499999999999998'::binary_double, 'FMX') || '|' AS below_half,
+       to_char('9007199254740991'::binary_double, 'FMXXXXXXXXXXXXXX') AS max_safe_int,
+       to_char('1e20'::binary_double, 'FMXXXXXXXXXXXXXXXXX') AS beyond_int64,
+       to_char('1e20'::binary_double, 'FMXXXXXXXXXXXXXXXX') AS beyond_int64_overflow
+FROM dual;
+ below_half |  max_safe_int  |   beyond_int64    | beyond_int64_overflow 
+------------+----------------+-------------------+-----------------------
+ |F|        | 1FFFFFFFFFFFFF | 56BC75E2D63100000 | #################
+(1 row)
+
 -- Quoted literal "X" and mixed format models are not treated as hex.
 SELECT to_char(12, '"X"99') AS quoted_x,
        to_char(12, 'FM"X"09') AS quoted_x_fm

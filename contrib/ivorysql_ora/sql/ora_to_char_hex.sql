@@ -51,6 +51,13 @@ SELECT to_char(power(2::numeric, 64), 'XXXXXXXXXXXXXXXXX') AS two_pow_64,
        to_char(power(2::numeric, 64) - 1, 'FMXXXXXXXXXXXXXXXX') AS uint64_max
 FROM dual;
 
+-- BINARY_DOUBLE is rounded in binary, without DBL_DIG decimal truncation.
+SELECT '|' || to_char('15.499999999999998'::binary_double, 'FMX') || '|' AS below_half,
+       to_char('9007199254740991'::binary_double, 'FMXXXXXXXXXXXXXX') AS max_safe_int,
+       to_char('1e20'::binary_double, 'FMXXXXXXXXXXXXXXXXX') AS beyond_int64,
+       to_char('1e20'::binary_double, 'FMXXXXXXXXXXXXXXXX') AS beyond_int64_overflow
+FROM dual;
+
 -- Quoted literal "X" and mixed format models are not treated as hex.
 SELECT to_char(12, '"X"99') AS quoted_x,
        to_char(12, 'FM"X"09') AS quoted_x_fm
