@@ -243,12 +243,8 @@ typedef struct _shellTypeInfo
 typedef struct _pkgInfo
 {
 	DumpableObject dobj;
-	const char *rolname;		/* name of owner */
-	char		*pkgacl;
-	char		*rpkgacl;
-	char		*initpkgacl;
-	char		*initrpkgacl;
-	DumpableAcl	dacl;
+	DumpableAcl dacl;
+	const char *rolname;
 } PkgInfo;
 
 typedef struct _funcInfo
@@ -450,6 +446,7 @@ typedef struct _indxInfo
 	bool		indisclustered;
 	bool		indisreplident;
 	bool		indnullsnotdistinct;
+	bool		indrowidmarked;	/* binary upgrade: built by WITH ROWID */
 	Oid			parentidx;		/* if a partition, parent index OID */
 	SimplePtrList partattaches; /* if partitioned, partition attach objects */
 
