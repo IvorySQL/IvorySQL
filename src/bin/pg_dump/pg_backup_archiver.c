@@ -2874,6 +2874,8 @@ ReadToc(ArchiveHandle *AH)
 			processStdStringsEntry(AH, te);
 		else if (strcmp(te->desc, "SEARCHPATH") == 0)
 			processSearchPathEntry(AH, te);
+		else if (strcmp(te->desc, "NLSFORMATS") == 0)
+			AH->public.lossless_nls = true;
 	}
 }
 
@@ -3002,7 +3004,8 @@ _tocEntryRequired(TocEntry *te, teSection curSection, ArchiveHandle *AH)
 	/* These items are treated specially */
 	if (strcmp(te->desc, "ENCODING") == 0 ||
 		strcmp(te->desc, "STDSTRINGS") == 0 ||
-		strcmp(te->desc, "SEARCHPATH") == 0)
+		strcmp(te->desc, "SEARCHPATH") == 0 ||
+		strcmp(te->desc, "NLSFORMATS") == 0)
 		return REQ_SPECIAL;
 
 	if ((strcmp(te->desc, "STATISTICS DATA") == 0) ||
@@ -3473,8 +3476,13 @@ _doSetFixedOutputState(ArchiveHandle *AH)
 
 	ahprintf(AH, "SET ivorysql.enable_emptystring_to_NULL = off;\n");
 
-	/* Read Oracle-compatible datetime values in the format they were dumped */
-	ahprintf(AH, "%s;\n", IVY_SET_LOSSLESS_NLS_FORMATS);
+	/*
+	 * Read Oracle-compatible datetime values in the formats they were dumped
+	 * in.  Archives without an NLSFORMATS entry were written by an older
+	 * pg_dump in the dump session's formats; leave the formats alone for them.
+	 */
+	if (AH->public.lossless_nls)
+		ahprintf(AH, "%s;\n", IVY_SET_LOSSLESS_NLS_FORMATS);
 
 	/*
 	 * In --transaction-size mode, we should always be in a transaction when

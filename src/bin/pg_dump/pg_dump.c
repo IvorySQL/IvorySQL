@@ -406,6 +406,7 @@ static void dumpDatabaseConfig(Archive *AH, PQExpBuffer outbuf,
 static void dumpEncoding(Archive *AH);
 static void dumpStdStrings(Archive *AH);
 static void dumpSearchPath(Archive *AH);
+static void dumpNlsFormats(Archive *AH);
 static void binary_upgrade_set_type_oids_by_type_oid(Archive *fout,
 													 PQExpBuffer upgrade_buffer,
 													 Oid pg_type_oid,
@@ -1244,11 +1245,13 @@ main(int argc, char **argv)
 	 */
 
 	/*
-	 * First the special entries for ENCODING, STDSTRINGS, and SEARCHPATH.
+	 * First the special entries for ENCODING, STDSTRINGS, SEARCHPATH and
+	 * NLSFORMATS.
 	 */
 	dumpEncoding(fout);
 	dumpStdStrings(fout);
 	dumpSearchPath(fout);
+	dumpNlsFormats(fout);
 
 	/* The database items are always next, unless we don't want them at all */
 	if (dopt.outputCreateDB)
@@ -3952,6 +3955,28 @@ dumpStdStrings(Archive *AH)
 							  .createStmt = qry->data));
 
 	destroyPQExpBuffer(qry);
+}
+
+/*
+ * dumpNlsFormats: record that datetime values are in lossless NLS formats
+ *
+ * IvorySQL: setup_connection() switched this session to the formats of
+ * IVY_SET_LOSSLESS_NLS_FORMATS, so the restore must read the Oracle-compatible
+ * DATE and TIMESTAMP values in the same formats.  Archives written by an older
+ * pg_dump have no such entry and hold the values in the dump session's
+ * formats; pg_restore leaves the formats alone for them.
+ */
+static void
+dumpNlsFormats(Archive *AH)
+{
+	ArchiveEntry(AH, nilCatalogId, createDumpId(),
+				 ARCHIVE_OPTS(.tag = "NLSFORMATS",
+							  .description = "NLSFORMATS",
+							  .section = SECTION_PRE_DATA,
+							  .createStmt = IVY_SET_LOSSLESS_NLS_FORMATS ";\n"));
+
+	/* Also set it in AH, in case we're doing plain text dump */
+	AH->lossless_nls = true;
 }
 
 /*

@@ -126,5 +126,46 @@ for my $src (sort keys %nls)
 	}
 }
 
+# pg_restore switches to the lossless formats only for archives that record
+# that their values are in them, in an NLSFORMATS entry.  Archives written by
+# an older pg_dump have no such entry; their values are in the formats of the
+# dump session and must be read as before.  Make such an archive by renaming
+# the entry, which pg_restore then restores as an ordinary item, and blanking
+# out its command.
+my $setformats = qr/'nls_timestamp_tz_format'/;
+my $newdir = "$tempdir/nls_new";
+my $olddir = "$tempdir/nls_old";
+$node->command_ok(
+	[
+		'pg_dump', '--port=' . $node->port, '--dbname=src_rr',
+		'--format=directory', '--compress=0', "--file=$newdir", '--no-sync'
+	],
+	'directory dump with NLSFORMATS entry');
+$node->command_like([ 'pg_restore', '--file=-', $newdir ],
+	$setformats, 'restore script of a new archive sets the lossless formats');
+
+mkdir $olddir or die "mkdir $olddir: $!";
+opendir(my $dh, $newdir) or die "opendir $newdir: $!";
+for my $f (grep { !/^\./ } readdir($dh))
+{
+	my $content = slurp_file("$newdir/$f");
+	if ($f eq 'toc.dat')
+	{
+		my $n = ($content =~ s/NLSFORMATS/NLSFORMATX/g);
+		is($n, 2, 'NLSFORMATS entry found in toc.dat');
+		$content =~ s/(SELECT pg_catalog\.set_config\(name, CASE name[^;]*;)/'-' x length($1)/e
+		  or die "set_config command not found in toc.dat";
+	}
+	open(my $fh, '>:raw', "$olddir/$f") or die "open $olddir/$f: $!";
+	print $fh $content;
+	close($fh);
+}
+closedir($dh);
+$node->command_ok([ 'pg_restore', '--list', $olddir ],
+	'archive without NLSFORMATS entry is readable');
+my ($oldscript, $olderr) = run_command([ 'pg_restore', '--file=-', $olddir ]);
+unlike($oldscript, $setformats,
+	'restore script of an archive without NLSFORMATS keeps the NLS formats');
+
 $node->stop;
 done_testing();
