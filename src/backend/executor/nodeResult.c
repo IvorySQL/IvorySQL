@@ -118,6 +118,16 @@ ExecResult(PlanState *pstate)
 				return NULL;
 
 			/*
+			 * IvorySQL: this Result computes ROWNUM for rows coming from a
+			 * node that cannot project, such as an Append under an aggregate
+			 * over ROWNUM.  That node's children advance the ROWNUM counter
+			 * only if they happen to filter or project rows, so set it to the
+			 * number of the row being returned here.
+			 */
+			if (((Result *) node->ps.plan)->rownum_counter)
+				node->ps.state->es_rownum = ++node->rs_rownum;
+
+			/*
 			 * prepare to compute projection expressions, which will expect to
 			 * access the input tuples as varno OUTER.
 			 */
@@ -207,6 +217,7 @@ ExecInitResult(Result *node, EState *estate, int eflags)
 
 	resstate->rs_done = false;
 	resstate->rs_checkqual = (node->resconstantqual != NULL);
+	resstate->rs_rownum = 0;
 
 	/*
 	 * Miscellaneous initialization
@@ -264,6 +275,7 @@ ExecReScanResult(ResultState *node)
 
 	node->rs_done = false;
 	node->rs_checkqual = (node->resconstantqual != NULL);
+	node->rs_rownum = 0;
 
 	/*
 	 * If chgParam of subnode is not null then plan will be re-scanned by

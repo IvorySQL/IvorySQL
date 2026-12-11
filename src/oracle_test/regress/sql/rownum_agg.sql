@@ -29,4 +29,19 @@ SELECT count(*), max(ROWNUM)
 FROM (SELECT id FROM rownum_agg_t UNION ALL SELECT id FROM rownum_agg_t) s;
 SELECT avg(ROWNUM) FROM (SELECT * FROM rownum_agg_p1 UNION ALL SELECT * FROM rownum_agg_p2) s;
 
+-- ROWNUM must be assigned before the Sort that a GroupAggregate needs
+SET enable_hashagg = off;
+EXPLAIN (COSTS OFF) SELECT v, max(ROWNUM) FROM rownum_agg_p WHERE v > 0 GROUP BY v;
+SELECT v, max(ROWNUM) FROM rownum_agg_p WHERE v > 0 GROUP BY v ORDER BY v;
+SELECT v, max(ROWNUM) FROM rownum_agg_t WHERE v > 0 GROUP BY v ORDER BY v;
+SELECT id, v, max(ROWNUM) FROM rownum_agg_t GROUP BY id, v ORDER BY id;
+RESET enable_hashagg;
+
+-- partitions scanned without a filter or projection
+SELECT id, v, max(ROWNUM) FROM rownum_agg_p GROUP BY id, v ORDER BY id;
+SELECT count(*), max(ROWNUM), sum(ROWNUM) FROM rownum_agg_p;
+SELECT id, max(ROWNUM)
+FROM (SELECT * FROM rownum_agg_p1 UNION ALL SELECT * FROM rownum_agg_p2) s
+GROUP BY id ORDER BY id;
+
 DROP TABLE rownum_agg_p, rownum_agg_t;

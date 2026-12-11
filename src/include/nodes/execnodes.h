@@ -1423,6 +1423,7 @@ typedef struct ResultState
 	ExprState  *resconstantqual;
 	bool		rs_done;		/* are we done? */
 	bool		rs_checkqual;	/* do we need to check the qual? */
+	int64		rs_rownum;		/* IvorySQL: rows returned, if numbering */
 } ResultState;
 
 /* ----------------

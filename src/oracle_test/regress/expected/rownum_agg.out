@@ -85,4 +85,96 @@ SELECT avg(ROWNUM) FROM (SELECT * FROM rownum_agg_p1 UNION ALL SELECT * FROM row
  4.5000000000000000
 (1 row)
 
+-- ROWNUM must be assigned before the Sort that a GroupAggregate needs
+SET enable_hashagg = off;
+EXPLAIN (COSTS OFF) SELECT v, max(ROWNUM) FROM rownum_agg_p WHERE v > 0 GROUP BY v;
+                            QUERY PLAN                            
+------------------------------------------------------------------
+ GroupAggregate
+   Group Key: rownum_agg_p.v
+   ->  Sort
+         Sort Key: rownum_agg_p.v
+         ->  Result
+               ->  Append
+                     ->  Seq Scan on rownum_agg_p1 rownum_agg_p_1
+                           Filter: (v > 0)
+                     ->  Seq Scan on rownum_agg_p2 rownum_agg_p_2
+                           Filter: (v > 0)
+(10 rows)
+
+SELECT v, max(ROWNUM) FROM rownum_agg_p WHERE v > 0 GROUP BY v ORDER BY v;
+ v  | max 
+----+-----
+  2 |   1
+  4 |   2
+  6 |   3
+  8 |   4
+ 10 |   5
+ 12 |   6
+ 14 |   7
+ 16 |   8
+(8 rows)
+
+SELECT v, max(ROWNUM) FROM rownum_agg_t WHERE v > 0 GROUP BY v ORDER BY v;
+ v  | max 
+----+-----
+  2 |   1
+  4 |   2
+  6 |   3
+  8 |   4
+ 10 |   5
+ 12 |   6
+ 14 |   7
+ 16 |   8
+(8 rows)
+
+SELECT id, v, max(ROWNUM) FROM rownum_agg_t GROUP BY id, v ORDER BY id;
+ id | v  | max 
+----+----+-----
+  1 |  2 |   1
+  2 |  4 |   2
+  3 |  6 |   3
+  4 |  8 |   4
+  5 | 10 |   5
+  6 | 12 |   6
+  7 | 14 |   7
+  8 | 16 |   8
+(8 rows)
+
+RESET enable_hashagg;
+-- partitions scanned without a filter or projection
+SELECT id, v, max(ROWNUM) FROM rownum_agg_p GROUP BY id, v ORDER BY id;
+ id | v  | max 
+----+----+-----
+  1 |  2 |   1
+  2 |  4 |   2
+  3 |  6 |   3
+  4 |  8 |   4
+  5 | 10 |   5
+  6 | 12 |   6
+  7 | 14 |   7
+  8 | 16 |   8
+(8 rows)
+
+SELECT count(*), max(ROWNUM), sum(ROWNUM) FROM rownum_agg_p;
+ count | max | sum 
+-------+-----+-----
+     8 |   8 |  36
+(1 row)
+
+SELECT id, max(ROWNUM)
+FROM (SELECT * FROM rownum_agg_p1 UNION ALL SELECT * FROM rownum_agg_p2) s
+GROUP BY id ORDER BY id;
+ id | max 
+----+-----
+  1 |   1
+  2 |   2
+  3 |   3
+  4 |   4
+  5 |   5
+  6 |   6
+  7 |   7
+  8 |   8
+(8 rows)
+
 DROP TABLE rownum_agg_p, rownum_agg_t;

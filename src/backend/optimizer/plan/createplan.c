@@ -84,6 +84,7 @@ static int count_rownum_exprs(Node *node);
 static List *collect_rownum_exprs(List *tlist);
 static bool aggref_args_contain_rownum(List *tlist);
 static bool aggref_args_contain_rownum_walker(Node *node, void *context);
+static Plan *add_rownum_to_agg_input(Plan *subplan, TargetEntry *rownum_tle);
 
 typedef struct replace_rownum_context
 {
@@ -2324,6 +2325,83 @@ create_unique_plan(PlannerInfo *root, UniquePath *best_path, int flags)
 }
 
 /*
+ * add_rownum_to_agg_input
+ *
+ *	  Oracle ROWNUM compatibility: make the input of an Agg return ROWNUM
+ *	  (given as 'rownum_tle') as an extra column, and return the new input.
+ *
+ * ROWNUM must be computed as the rows are retrieved, before any sorting the
+ * Agg needs, so we look through Sort, IncrementalSort and Material nodes,
+ * which only pass their input's columns through.  If the node below them can
+ * project, ROWNUM is simply added to its target list.  If it cannot (Append
+ * for a partitioned table or a UNION ALL, MergeAppend, ...), its tuples come
+ * from its children and ROWNUM is computed in a Result node on top of it.
+ * The children only advance the ROWNUM counter if they happen to filter or
+ * project rows, so that Result is marked to number the rows it returns
+ * itself (see ExecResult()).
+ */
+static Plan *
+add_rownum_to_agg_input(Plan *subplan, TargetEntry *rownum_tle)
+{
+	Plan	   *target;
+	Plan	   *parent = NULL;
+	List	   *new_tlist;
+	List	   *passthrough = NIL;
+	ListCell   *lc;
+
+	target = subplan;
+	while (IsA(target, Sort) || IsA(target, IncrementalSort) ||
+		   IsA(target, Material))
+	{
+		passthrough = lcons(target, passthrough);	/* lowest first */
+		parent = target;
+		target = target->lefttree;
+	}
+
+	rownum_tle->resno = list_length(target->targetlist) + 1;
+	if (is_projection_capable_plan(target))
+	{
+		target->targetlist = lappend(target->targetlist, rownum_tle);
+		new_tlist = target->targetlist;
+	}
+	else
+	{
+		Result	   *result;
+
+		result = (Result *) inject_projection_plan(target,
+												   lappend(list_copy(target->targetlist),
+														   rownum_tle),
+												   target->parallel_safe);
+		result->rownum_counter = true;
+		if (parent)
+			parent->lefttree = (Plan *) result;
+		else
+			subplan = (Plan *) result;
+		new_tlist = result->plan.targetlist;
+	}
+
+	/*
+	 * Pass the new column up through the nodes we looked through.  They
+	 * usually share their input's target list, which then already has it.
+	 */
+	foreach(lc, passthrough)
+	{
+		Plan	   *node = (Plan *) lfirst(lc);
+
+		if (node->targetlist != new_tlist)
+		{
+			TargetEntry *tle = copyObject(rownum_tle);
+
+			tle->resno = list_length(node->targetlist) + 1;
+			node->targetlist = lappend(list_copy(node->targetlist), tle);
+		}
+		new_tlist = node->targetlist;
+	}
+
+	return subplan;
+}
+
+/*
  * create_agg_plan
  *
  *	  Create an Agg plan for 'best_path' and (recursively) plans
@@ -2375,20 +2453,8 @@ create_agg_plan(PlannerInfo *root, AggPath *best_path)
 								  NULL,
 								  false);
 
-		/*
-		 * A subplan that cannot project (Append for a partitioned table or a
-		 * UNION ALL, MergeAppend, ...) only passes its children's tuples
-		 * through, so an entry appended to its target list would not exist
-		 * in the tuples it returns.  Compute ROWNUM in a Result node on top
-		 * of it instead (unless the subplan already returns ROWNUM).
-		 */
-		if (is_projection_capable_plan(subplan))
-			subplan->targetlist = lappend(subplan->targetlist, new_tle);
-		else if (!tlist_member((Expr *) rownum_expr, subplan->targetlist))
-			subplan = inject_projection_plan(subplan,
-											 lappend(list_copy(subplan->targetlist),
-													 new_tle),
-											 false);
+		if (!tlist_member((Expr *) rownum_expr, subplan->targetlist))
+			subplan = add_rownum_to_agg_input(subplan, new_tle);
 	}
 
 	quals = order_qual_clauses(root, best_path->qual);
