@@ -1,12 +1,12 @@
 /*-------------------------------------------------------------------------
  * Copyright 2026 IvorySQL Global Development Team
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *     http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -52,55 +52,55 @@
 
 
 PLiSQL_package *plisql_compile_packageitem;
-static PLiSQL_compile_global_proper *plisql_saved_compile_proper = NULL;
-int plisql_curr_global_proper_level = 0;
-static int plisql_global_proper_alloc = 0;
+static PLiSQL_compile_global_proper * plisql_saved_compile_proper = NULL;
+int			plisql_curr_global_proper_level = 0;
+static int	plisql_global_proper_alloc = 0;
 
 
-static PLiSQL_datum *plisql_parse_recvar(PLiSQL_function *func, PLiSQL_rec *rec,
-										List *names, int match_start_loc);
+static PLiSQL_datum * plisql_parse_recvar(PLiSQL_function * func, PLiSQL_rec * rec,
+										  List *names, int match_start_loc);
 static PLiSQL_type * plisql_get_package_datum_rowtype(const char *typename,
-														PLiSQL_function *func,
-														PLiSQL_datum *datum, int localno,
-														parse_pkgtype_flag flag);
-static void plisql_remove_function_references(PLiSQL_function *func,
-														PackageCacheItem *item);
-static void plisql_addfunction_references(PLiSQL_function *func,
-														PackageCacheItem *item);
-static void plisql_get_package_depends(PLiSQL_function *func,
-								List **funclist, List **itemlist);
+													  PLiSQL_function * func,
+													  PLiSQL_datum * datum, int localno,
+													  parse_pkgtype_flag flag);
+static void plisql_remove_function_references(PLiSQL_function * func,
+											  PackageCacheItem * item);
+static void plisql_addfunction_references(PLiSQL_function * func,
+										  PackageCacheItem * item);
+static void plisql_get_package_depends(PLiSQL_function * func,
+									   List **funclist, List **itemlist);
 
 static List *plisql_package_sort(List *pkglist);
 
-static void resolve_package_interdependence(PackageCacheItem *item,
+static void resolve_package_interdependence(PackageCacheItem * item,
 											List *lclist,
 											ListCell *lc);
-static void package_body_init(PLiSQL_package *source);
+static void package_body_init(PLiSQL_package * source);
 static void package_body_doCompile(HeapTuple pkgbodyTup,
-											PackageCacheItem *item,
-											bool forValidator);
+								   PackageCacheItem * item,
+								   bool forValidator);
 
-static PackageCacheItem *package_doCompile(HeapTuple pkgTup,
+static PackageCacheItem * package_doCompile(HeapTuple pkgTup,
 											bool forValidator);
-static PackageCacheItem *plisql_package_compile(Oid pkgoid,
-												bool forValidator,
-												bool execcheck);
-static PackageCacheItem *plisql_package_body_compile(Oid bodyoid,
-												bool forValidator,
-												bool execcheck);
+static PackageCacheItem * plisql_package_compile(Oid pkgoid,
+												 bool forValidator,
+												 bool execcheck);
+static PackageCacheItem * plisql_package_body_compile(Oid bodyoid,
+													  bool forValidator,
+													  bool execcheck);
 static void plisql_exec_package_init(FunctionCallInfo fcinfo,
-											PLiSQL_function *package_func);
-static void plisql_check_package_status(PLiSQL_execstate *estate,
-											PLiSQL_pkg_datum *pkgdatum);
+									 PLiSQL_function * package_func);
+static void plisql_check_package_status(PLiSQL_execstate * estate,
+										PLiSQL_pkg_datum * pkgdatum);
 
-static void plisql_check_subproc_define_recurse(PLiSQL_function *function, List **already_checks, yyscan_t yyscanner);
-static TupleDesc get_plisql_rec_tupdesc(PLiSQL_rec *rec, bool *tupdesc_needs_release);
-static void plisql_addpackage_references(PLiSQL_function *func, PackageCacheItem *item);
-static PLiSQL_variable *plisql_build_package_local_variable(const char *refname,
-					int lineno,
-					List *idents,
-					bool add2namespace,
-					bool missing_ok);
+static void plisql_check_subproc_define_recurse(PLiSQL_function * function, List **already_checks, yyscan_t yyscanner);
+static TupleDesc get_plisql_rec_tupdesc(PLiSQL_rec * rec, bool *tupdesc_needs_release);
+static void plisql_addpackage_references(PLiSQL_function * func, PackageCacheItem * item);
+static PLiSQL_variable * plisql_build_package_local_variable(const char *refname,
+															 int lineno,
+															 List *idents,
+															 bool add2namespace,
+															 bool missing_ok);
 static void plisql_push_compile_global_proper(void);
 static void plisql_pop_compile_global_proper(void);
 
@@ -110,32 +110,32 @@ static void plisql_pop_compile_global_proper(void);
  *
  */
 void *
-plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names,
-							int name_start, package_parse_flags flags,
-							Oid *basetypeid,
-							int32 *basetypmod,
-							int *entry_type,
-							List **fargs, /* return value */
-							List *fargnames,
-							int nargs,
-							Oid *argtypes,
-							bool expand_variadic,
-							bool expand_defaults,
-							Oid *funcid,	/* return value */
-							Oid *rettype,	/* return value */
-							bool *retset,	/* return value */
-							int *nvargs,	/* return value */
-							Oid *vatype,	/* return value */
-							Oid **true_typeids, /* return value */
-							List **argdefaults, /* return value */
-							void **pfunc,		/* return value */
-							bool missing_ok)
+plisql_package_parse(ParseState *parsestate, PackageCacheItem * item, List *names,
+					 int name_start, package_parse_flags flags,
+					 Oid *basetypeid,
+					 int32 *basetypmod,
+					 int *entry_type,
+					 List **fargs,	/* return value */
+					 List *fargnames,
+					 int nargs,
+					 Oid *argtypes,
+					 bool expand_variadic,
+					 bool expand_defaults,
+					 Oid *funcid,	/* return value */
+					 Oid *rettype,	/* return value */
+					 bool *retset,	/* return value */
+					 int *nvargs,	/* return value */
+					 Oid *vatype,	/* return value */
+					 Oid **true_typeids,	/* return value */
+					 List **argdefaults,	/* return value */
+					 void **pfunc,	/* return value */
+					 bool missing_ok)
 {
-	int list_size;
-	char *parse_first_name;
+	int			list_size;
+	char	   *parse_first_name;
 	PLiSQL_package *psource;
 	PLiSQL_nsitem *nse;
-	void *value = NULL;
+	void	   *value = NULL;
 	bool		is_standard_package;
 
 	Assert(item != NULL && item->source != NULL);
@@ -149,13 +149,13 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 	parse_first_name = strVal(list_nth(names, name_start));
 
 	nse = plisql_ns_lookup(psource->special_cur, true,
-									parse_first_name, NULL, NULL,
-									NULL);
+						   parse_first_name, NULL, NULL,
+						   NULL);
 	if (nse == NULL)
 	{
 		if (!missing_ok)
 			elog(ERROR, "\"%s\" doesn't exist in package \"%s\"", parse_first_name,
-			psource->source.fn_signature);
+				 psource->source.fn_signature);
 		return value;
 	}
 
@@ -163,29 +163,29 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 	if (nse->itemtype == PLISQL_NSTYPE_VAR && list_size != name_start + 1)
 	{
 		PLiSQL_var *var = (PLiSQL_var *) psource->source.datums[nse->itemno];
-		char *lastname = strVal(list_nth(names, list_size - 1));
+		char	   *lastname = strVal(list_nth(names, list_size - 1));
 
 		if (flags == PACKAGE_PARSE_VAR && list_size == name_start + 2 &&
 			(var->datatype->typoid == REFCURSOROID) &&
 			(strcmp(lastname, "isopen") == 0 ||
-			strcmp(lastname, "found") == 0 ||
-			strcmp(lastname, "notfound") == 0 ||
-			strcmp(lastname, "rowcount") == 0))
+			 strcmp(lastname, "found") == 0 ||
+			 strcmp(lastname, "notfound") == 0 ||
+			 strcmp(lastname, "rowcount") == 0))
 			return var;
 
 		elog(ERROR, "\"%s\" is scalar variable", parse_first_name);
 	}
 	/* only row, rowtype or record, cursorvar, then name doesn't match */
 	else if (nse->itemtype != PLISQL_NSTYPE_REC &&
-		nse->itemtype != PLISQL_NSTYPE_ROWTYPE &&
-		list_size != name_start + 1)
+			 nse->itemtype != PLISQL_NSTYPE_ROWTYPE &&
+			 list_size != name_start + 1)
 		elog(ERROR, "\"%s\" is not a row var", parse_first_name);
 
 	/* not a function or procedure */
 	if ((flags == PACKAGE_PARSE_FUNC ||
-		flags == PACKAGE_PARSE_PROC) &&
+		 flags == PACKAGE_PARSE_PROC) &&
 		(nse->itemtype != PLISQL_NSTYPE_SUBPROC_FUNC &&
-		nse->itemtype != PLISQL_NSTYPE_SUBPROC_PROC))
+		 nse->itemtype != PLISQL_NSTYPE_SUBPROC_PROC))
 	{
 		/* An optional routine probe must ignore same-named non-routines. */
 		if (missing_ok && is_standard_package)
@@ -194,19 +194,19 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 	}
 
 	if ((nse->itemtype == PLISQL_NSTYPE_SUBPROC_FUNC ||
-		nse->itemtype == PLISQL_NSTYPE_SUBPROC_PROC) &&
+		 nse->itemtype == PLISQL_NSTYPE_SUBPROC_PROC) &&
 		(flags != PACKAGE_PARSE_FUNC &&
-		flags != PACKAGE_PARSE_PROC &&
-		flags != PACKAGE_PARSE_ENTRY))
+		 flags != PACKAGE_PARSE_PROC &&
+		 flags != PACKAGE_PARSE_ENTRY))
 	{
 		/*
 		 * Some callers probe a package before falling back to ordinary type
-		 * lookup.  A same-named routine is not a package type in that context;
-		 * with missing_ok, report no match rather than aborting the fallback.
-		 * An object type's hidden method namespace is probed the same way and
-		 * its constructor carries the type's name, so the probe cannot be
-		 * limited to the standard package.  Explicitly qualified lookups pass
-		 * missing_ok = false and still report the mismatch.
+		 * lookup.  A same-named routine is not a package type in that
+		 * context; with missing_ok, report no match rather than aborting the
+		 * fallback. An object type's hidden method namespace is probed the
+		 * same way and its constructor carries the type's name, so the probe
+		 * cannot be limited to the standard package.  Explicitly qualified
+		 * lookups pass missing_ok = false and still report the mismatch.
 		 */
 		if (missing_ok)
 			return NULL;
@@ -224,8 +224,9 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 					/*
 					 * A package variable is only a datatype when explicitly
 					 * referenced as such (for example by legacy pkg.var type
-					 * handling).  During an optional package-type probe it is a
-					 * wrong-kind match and ordinary type lookup must continue.
+					 * handling).  During an optional package-type probe it is
+					 * a wrong-kind match and ordinary type lookup must
+					 * continue.
 					 */
 					if (missing_ok && is_standard_package)
 						return NULL;
@@ -259,20 +260,20 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 				/*
 				 * A TYPE declaration has no fields to dot into further,
 				 * unlike PLISQL_NSTYPE_REC just below (a record variable,
-				 * where a trailing name component is legitimate field
-				 * access, distinguished there by the same list_size/
-				 * name_start comparison). Any name component past the
-				 * type's own name here is invalid and must be rejected
-				 * rather than silently ignored.
+				 * where a trailing name component is legitimate field access,
+				 * distinguished there by the same list_size/ name_start
+				 * comparison). Any name component past the type's own name
+				 * here is invalid and must be rejected rather than silently
+				 * ignored.
 				 */
 				if (list_size != name_start + 1)
 					elog(ERROR, "\"%s\" is a type and cannot be qualified further", parse_first_name);
 
 				/*
 				 * Report RECORDOID plus the blessed TupleDesc's typmod,
-				 * matching read_datatype()'s handling of the same
-				 * declaration when referenced unqualified from within
-				 * the package that declares it.
+				 * matching read_datatype()'s handling of the same declaration
+				 * when referenced unqualified from within the package that
+				 * declares it.
 				 */
 				rec_typmod = (row->rowtupdesc != NULL) ? row->rowtupdesc->tdtypmod : -1;
 				if (basetypeid != NULL)
@@ -281,11 +282,11 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 					*basetypmod = rec_typmod;
 
 				/*
-				 * Callers (e.g. parse_datatype()) may have us running
-				 * in a short-lived compile-tmp context; the returned
-				 * PLiSQL_type must outlive this call, same as the
-				 * cached package's own datums, so build it in the
-				 * package's persistent memory context instead.
+				 * Callers (e.g. parse_datatype()) may have us running in a
+				 * short-lived compile-tmp context; the returned PLiSQL_type
+				 * must outlive this call, same as the cached package's own
+				 * datums, so build it in the package's persistent memory
+				 * context instead.
 				 */
 				oldcxt = MemoryContextSwitchTo(psource->source.fn_cxt);
 				value = (void *) plisql_build_datatype(RECORDOID, rec_typmod,
@@ -304,7 +305,7 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 						value = (void *) rec;
 					else
 						value = (void *) plisql_parse_recvar(&psource->source, rec,
-											names, name_start + 1);
+															 names, name_start + 1);
 
 					if (flags == PACKAGE_PARSE_ENTRY)
 						*entry_type = PKG_VAR;
@@ -340,20 +341,20 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 					FuncDetailCode detail;
 
 					detail = plisql_get_subprocfunc_detail(parsestate,
-														&psource->source,
-														nse, parse_first_name,
-														fargs, /* return value */
-														flags == PACKAGE_PARSE_FUNC ? false : true,
-														fargnames,
-														nargs,
-														argtypes,
-														funcid,	/* return value */
-														rettype,	/* return value */
-														retset,	/* return value */
-														nvargs,	/* return value */
-														vatype,	/* return value */
-														true_typeids, /* return value */
-														argdefaults); /* return value */
+														   &psource->source,
+														   nse, parse_first_name,
+														   fargs,	/* return value */
+														   flags == PACKAGE_PARSE_FUNC ? false : true,
+														   fargnames,
+														   nargs,
+														   argtypes,
+														   funcid,	/* return value */
+														   rettype, /* return value */
+														   retset,	/* return value */
+														   nvargs,	/* return value */
+														   vatype,	/* return value */
+														   true_typeids,	/* return value */
+														   argdefaults);	/* return value */
 
 					if (detail == FUNCDETAIL_NOTFOUND && missing_ok &&
 						is_standard_package)
@@ -381,39 +382,31 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
  * like recvar.xxx1
  */
 static PLiSQL_datum *
-plisql_parse_recvar(PLiSQL_function *func,
-						PLiSQL_rec *rec, List *names,
-						int match_start_loc)
+plisql_parse_recvar(PLiSQL_function * func,
+					PLiSQL_rec * rec, List *names,
+					int match_start_loc)
 {
-	int list_size;
-	int i;
-	char *parse_name;
+	int			list_size;
+	char	   *parse_name;
+	PLiSQL_recfield *fld;
 
 	list_size = list_length(names);
 	Assert(match_start_loc < list_size);
 
 	parse_name = strVal(list_nth(names, match_start_loc));
 
-	i = rec->firstfield;
-	while (i >= 0)
+	fld = plisql_find_recfield(func->datums, func->ndatums, rec->dno,
+							   parse_name);
+	if (fld != NULL)
 	{
-		PLiSQL_recfield *fld = (PLiSQL_recfield *) func->datums[i];
-
-		Assert(fld->dtype == PLISQL_DTYPE_RECFIELD &&
-			   fld->recparentno == rec->dno);
-		if (strcmp(fld->fieldname, parse_name) == 0)
-		{
-			if (match_start_loc == list_size - 1)
-				return (PLiSQL_datum *) fld;
-			else
-				elog(ERROR, "\"%s\" is not a recfield var and doesn't support recfield.xx",
-						parse_name);
-		}
-		i = fld->nextfield;
+		if (match_start_loc == list_size - 1)
+			return (PLiSQL_datum *) fld;
+		elog(ERROR, "\"%s\" is not a recfield var and doesn't support recfield.xx",
+			 parse_name);
 	}
 
 	elog(ERROR, "\"%s\" doesn't in record var \"%s\"", parse_name,
-								rec->refname);
+		 rec->refname);
 	return NULL;
 }
 
@@ -422,9 +415,9 @@ plisql_parse_recvar(PLiSQL_function *func,
  * find type of a package'var
  */
 static PLiSQL_type *
-plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function *func,
-											PLiSQL_datum *datum, int localvarno,
-											parse_pkgtype_flag flag)
+plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function * func,
+								 PLiSQL_datum * datum, int localvarno,
+								 parse_pkgtype_flag flag)
 {
 	switch (datum->dtype)
 	{
@@ -437,6 +430,7 @@ plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function *func,
 			}
 			break;
 		case PLISQL_DTYPE_ROW:
+
 			/*
 			 * A "TYPE ... IS RECORD" declaration is namespaced as
 			 * PLISQL_NSTYPE_ROWTYPE and backed by a PLISQL_DTYPE_ROW datum.
@@ -462,20 +456,20 @@ plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function *func,
 			{
 				PLiSQL_pkg_datum *pkgdatum = (PLiSQL_pkg_datum *) datum;
 				PLiSQL_package *psource = (PLiSQL_package *) pkgdatum->item->source;
-				PLiSQL_function *function = (PLiSQL_function *) &psource->source;
+				PLiSQL_function *function = (PLiSQL_function *) & psource->source;
 
 				return plisql_get_package_datum_rowtype(typename, function,
-												pkgdatum->pkgvar,
-												localvarno, flag);
+														pkgdatum->pkgvar,
+														localvarno, flag);
 			}
 			break;
 		case PLISQL_DTYPE_RECFIELD:
 			{
 				PLiSQL_recfield *recfield = (PLiSQL_recfield *) datum;
 				PLiSQL_rec *rec = (PLiSQL_rec *) func->datums[recfield->recparentno];
-				TupleDesc tupdesc;
-				bool	  tupdesc_needs_release;
-				int i;
+				TupleDesc	tupdesc;
+				bool		tupdesc_needs_release;
+				int			i;
 
 				if (rec->erh != NULL)
 				{
@@ -500,6 +494,7 @@ plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function *func,
 						PLiSQL_type *result =
 							plisql_build_datatype(attr->atttypid, attr->atttypmod,
 												  attr->attcollation, NULL);
+
 						if (tupdesc_needs_release)
 							ReleaseTupleDesc(tupdesc);
 						return result;
@@ -508,7 +503,7 @@ plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function *func,
 				if (tupdesc_needs_release)
 					ReleaseTupleDesc(tupdesc);
 				elog(ERROR, "record \"%s\" has no filed \"%s\"",
-							rec->refname, recfield->fieldname);
+					 rec->refname, recfield->fieldname);
 			}
 			break;
 		default:
@@ -525,12 +520,12 @@ plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function *func,
  * function to free its package_function
  */
 void
-plisql_free_package_function(PackageCacheItem *items)
+plisql_free_package_function(PackageCacheItem * items)
 {
 	PLiSQL_package *psources = (PLiSQL_package *) items->source;
-	List *funclist = NIL;
-	ListCell *lc;
-	List	*itemlist = list_make1(items);
+	List	   *funclist = NIL;
+	ListCell   *lc;
+	List	   *itemlist = list_make1(items);
 
 	Assert(psources->source.use_count >= 0);
 
@@ -542,20 +537,20 @@ plisql_free_package_function(PackageCacheItem *items)
 	plisql_get_package_depends(&psources->source, &funclist, &itemlist);
 
 	itemlist = plisql_package_sort(itemlist);
-	foreach (lc, itemlist)
+	foreach(lc, itemlist)
 	{
 		PackageCacheItem *item = (PackageCacheItem *) lfirst(lc);
 
 		PackageCacheDelete(&item->pkey);
+
 		/*
-		 * set it to true, so that delete_function
-		 * doesn't free package memory
+		 * set it to true, so that delete_function doesn't free package memory
 		 */
 		item->intable = true;
 	}
 
-	/* remove depends funcs*/
-	foreach (lc, funclist)
+	/* remove depends funcs */
+	foreach(lc, funclist)
 	{
 		PLiSQL_function *dfunc = (PLiSQL_function *) lfirst(lc);
 
@@ -565,11 +560,11 @@ plisql_free_package_function(PackageCacheItem *items)
 	}
 
 	/* free packages */
-	foreach (lc, itemlist)
+	foreach(lc, itemlist)
 	{
 		PackageCacheItem *item = (PackageCacheItem *) lfirst(lc);
 		PLiSQL_package *psource = (PLiSQL_package *) item->source;
-		Oid pkgoid = item->pkey;
+		Oid			pkgoid = item->pkey;
 
 		/* finally free itself */
 		if (psource->source.use_count == 0)
@@ -591,8 +586,8 @@ plisql_free_package_function(PackageCacheItem *items)
 			else
 			{
 				/*
-				 * there, some function reference it, we only set intable
-				 * to false, so that it can be freed when function is freed
+				 * there, some function reference it, we only set intable to
+				 * false, so that it can be freed when function is freed
 				 */
 				item->intable = false;
 			}
@@ -612,11 +607,11 @@ plisql_free_package_function(PackageCacheItem *items)
 void
 plisql_free_packagelist(List *pkglist)
 {
-	ListCell *lc;
+	ListCell   *lc;
 	PLiSQL_package *psource;
 	PackageCacheItem *item;
-	List *funclist = NIL;
-	List *dfunclist = NIL;
+	List	   *funclist = NIL;
+	List	   *dfunclist = NIL;
 	PLiSQL_function *dfunc = NULL;
 
 
@@ -624,10 +619,10 @@ plisql_free_packagelist(List *pkglist)
 
 
 	/* find function rely on package */
-	foreach (lc, pkglist)
+	foreach(lc, pkglist)
 	{
-		ListCell *llc;
-		List *itemlist = NIL;
+		ListCell   *llc;
+		List	   *itemlist = NIL;
 
 		item = (PackageCacheItem *) lfirst(lc);
 
@@ -638,7 +633,7 @@ plisql_free_packagelist(List *pkglist)
 		plisql_get_package_depends(&psource->source, &funclist, &itemlist);
 		list_free(itemlist);
 
-		foreach (llc, funclist)
+		foreach(llc, funclist)
 		{
 			dfunc = (PLiSQL_function *) lfirst(llc);
 
@@ -649,7 +644,7 @@ plisql_free_packagelist(List *pkglist)
 		funclist = NIL;
 	}
 
-	foreach (lc, pkglist)
+	foreach(lc, pkglist)
 	{
 		PackageCacheItem *my_item = (PackageCacheItem *) lfirst(lc);
 
@@ -659,7 +654,7 @@ plisql_free_packagelist(List *pkglist)
 	}
 
 	/* first delete functions */
-	foreach (lc, dfunclist)
+	foreach(lc, dfunclist)
 	{
 		dfunc = (PLiSQL_function *) lfirst(lc);
 
@@ -668,9 +663,9 @@ plisql_free_packagelist(List *pkglist)
 	}
 
 	/* second delete packages */
-	foreach (lc, pkglist)
+	foreach(lc, pkglist)
 	{
-		Oid pkgoid;
+		Oid			pkgoid;
 
 		item = (PackageCacheItem *) lfirst(lc);
 		pkgoid = item->pkey;
@@ -708,33 +703,33 @@ plisql_free_packagelist(List *pkglist)
 static List *
 plisql_package_sort(List *pkglist)
 {
-	int origin_len;
-	List *result = NIL;
-	List *retlist = NIL;
-	ListCell *lc;
+	int			origin_len;
+	List	   *result = NIL;
+	List	   *retlist = NIL;
+	ListCell   *lc;
 	PackageCacheItem *item;
 	PLiSQL_package *psource;
 	PLiSQL_function *func;
-	int i;
+	int			i;
 
 	origin_len = list_length(pkglist);
 
 	/* loop utils pkglist is null */
 	while (list_length(pkglist) != 0)
 	{
-		bool add = false;
-		List *delete_list = NIL;
+		bool		add = false;
+		List	   *delete_list = NIL;
 
 		for (lc = list_head(pkglist); lc != NULL;)
 		{
-			ListCell *llc;
+			ListCell   *llc;
 
 			item = (PackageCacheItem *) lfirst(lc);
 			psource = (PLiSQL_package *) item->source;
 			func = &psource->source;
 
 			/* add all rely on result */
-			foreach (llc, func->pkgcachelist)
+			foreach(llc, func->pkgcachelist)
 			{
 				PackageCacheItem *litem = (PackageCacheItem *) lfirst(llc);
 
@@ -764,7 +759,7 @@ plisql_package_sort(List *pkglist)
 	Assert(list_length(result) == origin_len);
 
 	/* finially, we reorder it */
-	for(i = origin_len - 1; i >= 0; i--)
+	for (i = origin_len - 1; i >= 0; i--)
 		retlist = lappend(retlist, list_nth(result, i));
 
 	list_free(result);
@@ -778,20 +773,20 @@ plisql_package_sort(List *pkglist)
  * like pkg1->pkg2 and pkg2->pkg1
  */
 static void
-resolve_package_interdependence(PackageCacheItem *item,
-											List *itemlist,
-											ListCell *itemcell)
+resolve_package_interdependence(PackageCacheItem * item,
+								List *itemlist,
+								ListCell *itemcell)
 {
-	ListCell *tmp = itemcell;
+	ListCell   *tmp = itemcell;
 
 	while (tmp != NULL)
 	{
 		PackageCacheItem *itemtmp = (PackageCacheItem *) lfirst(tmp);
-		ListCell *lc = NULL;
+		ListCell   *lc = NULL;
 		PLiSQL_package *psource = (PLiSQL_package *) itemtmp->source;
-		List *remove_item = NIL;
+		List	   *remove_item = NIL;
 
-		foreach (lc, psource->source.pkgcachelist)
+		foreach(lc, psource->source.pkgcachelist)
 		{
 			PackageCacheItem *itemtmp1 = (PackageCacheItem *) lfirst(lc);
 
@@ -801,11 +796,11 @@ resolve_package_interdependence(PackageCacheItem *item,
 				remove_item = lappend(remove_item, itemtmp1);
 			}
 		}
-		foreach (lc, remove_item)
+		foreach(lc, remove_item)
 		{
 			psource->source.pkgcachelist = list_delete_ptr(
-											psource->source.pkgcachelist,
-											lfirst(lc));
+														   psource->source.pkgcachelist,
+														   lfirst(lc));
 		}
 		list_free(remove_item);
 		tmp = lnext(itemlist, tmp);
@@ -822,25 +817,24 @@ resolve_package_interdependence(PackageCacheItem *item,
  *
  */
 static void
-plisql_get_package_depends(PLiSQL_function *func, List **funclist,
-					List **itemlist)
+plisql_get_package_depends(PLiSQL_function * func, List **funclist,
+						   List **itemlist)
 {
-	ListCell *lc;
-	bool	iscompiling = false;
-	int i;
+	ListCell   *lc;
+	bool		iscompiling = false;
+	int			i;
 
-	foreach (lc, func->funclist)
+	foreach(lc, func->funclist)
 	{
 		PLiSQL_function *funcs = (PLiSQL_function *) lfirst(lc);
 
 		iscompiling = false;
 
 		/*
-		 * if funcs is compiling, we doesn't free its memory, this
-		 * situation like this:
-		 * when a package is invalid, and we compile a anonymouns and it
-		 * references packages'type first, we add relationships, and later
-		 * we reference packages'var, then we find package is invalid,
+		 * if funcs is compiling, we doesn't free its memory, this situation
+		 * like this: when a package is invalid, and we compile a anonymouns
+		 * and it references packages'type first, we add relationships, and
+		 * later we reference packages'var, then we find package is invalid,
 		 * and free package memory, then we must not free this anonymous
 		 * memory context, because it may be used later.
 		 */
@@ -876,10 +870,10 @@ plisql_get_package_depends(PLiSQL_function *func, List **funclist,
  * we should init its specification
  */
 static void
-package_body_init(PLiSQL_package *source)
+package_body_init(PLiSQL_package * source)
 {
 	PLiSQL_function *pfunction = &source->source;
-	int i;
+	int			i;
 
 	/* init ns */
 	plisql_set_ns(source->special_cur);
@@ -899,6 +893,7 @@ package_body_init(PLiSQL_package *source)
 		((PLiSQL_stmt *) llast(pfunction->action->body))->cmd_type == PLISQL_STMT_RETURN)
 	{
 		PLiSQL_stmt *stmt = llast(pfunction->action->body);
+
 		pfunction->action->body = list_delete_last(pfunction->action->body);
 		pfree(stmt);
 	}
@@ -916,8 +911,8 @@ package_body_init(PLiSQL_package *source)
  */
 static void
 package_body_doCompile(HeapTuple pkgbodyTup,
-								PackageCacheItem *item,
-								bool forValidator)
+					   PackageCacheItem * item,
+					   bool forValidator)
 {
 	Datum		pkgbodydatum;
 	Form_pg_package_body bodyStruct = (Form_pg_package_body) GETSTRUCT(pkgbodyTup);
@@ -927,29 +922,30 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 	PLiSQL_function *function;
 	int			parse_rc;
 	PLiSQL_package *psource;
-	Oid 		define_useid = InvalidOid;
-	Oid 		save_userid;
-	int 		save_sec_context;
-	Oid		current_user = GetUserId();
+	Oid			define_useid = InvalidOid;
+	Oid			save_userid;
+	int			save_sec_context;
+	Oid			current_user = GetUserId();
 	HeapTuple	pkgTup;
 	Form_pg_package pkgStruct;
 	yyscan_t	scanner;
 	compile_error_callback_arg cbarg;
 	PLiSQL_stmt_block *plisql_parse_result;
+
 	/*
 	 * Setup the scanner input and error info.  We assume that this package
 	 * cannot be invoked recursively, so there's no need to save and restore
 	 * the static variables used here.
 	 */
 	pkgbodydatum = SysCacheGetAttr(PKGBODYOID, pkgbodyTup,
-								  Anum_pg_package_body_bodysrc, &isnull);
+								   Anum_pg_package_body_bodysrc, &isnull);
 	if (isnull)
 		elog(ERROR, "null bodysrc");
 	body_source = TextDatumGetCString(pkgbodydatum);
 	scanner = plisql_scanner_init(body_source);
 
 	item->body_hash_value = GetSysCacheHashValue1(PKGBODYOID,
-									ObjectIdGetDatum(bodyStruct->oid));
+												  ObjectIdGetDatum(bodyStruct->oid));
 	psource = (PLiSQL_package *) item->source;
 	function = &psource->source;
 
@@ -966,7 +962,7 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 		GetUserIdAndSecContext(&save_userid, &save_sec_context);
 
 		SetUserIdAndSecContext(define_useid,
-					save_sec_context | SECURITY_LOCAL_USERID_CHANGE);
+							   save_sec_context | SECURITY_LOCAL_USERID_CHANGE);
 	}
 	ReleaseSysCache(pkgTup);
 
@@ -979,7 +975,7 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 	cbarg.proc_source = body_source;
 	cbarg.yyscanner = scanner;
 	plerrcontext.callback = plisql_compile_package_error_callback;
-	plerrcontext.arg =  &cbarg;
+	plerrcontext.arg = &cbarg;
 	plerrcontext.previous = error_context_stack;
 	error_context_stack = &plerrcontext;
 
@@ -1018,21 +1014,20 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 
 		/* append body to package struct */
 		psource->source.action->body = lappend(psource->source.action->body,
-							plisql_parse_result);
+											   plisql_parse_result);
 
 		/*
-		 * Have built a global list plisql_referenced_objects
-		 * to store the objects referenced by %TYPE and %ROWTYPE
-		 * in package. All the referenced objects are in
-		 * plisql_referenced_objects list, record the dependencies
-		 * between relation and package.
+		 * Have built a global list plisql_referenced_objects to store the
+		 * objects referenced by %TYPE and %ROWTYPE in package. All the
+		 * referenced objects are in plisql_referenced_objects list, record
+		 * the dependencies between relation and package.
 		 */
 		if (check_referenced_objects &&
 			plisql_referenced_objects != NIL)
 		{
-			ListCell   	*x;
+			ListCell   *x;
 			ObjectAddresses *addrs;
-			ObjectAddress 	myself;
+			ObjectAddress myself;
 			Relation	depRel;
 
 			addrs = new_object_addresses();
@@ -1042,45 +1037,52 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 
 			foreach(x, plisql_referenced_objects)
 			{
-				ObjectAddress 	*obj = (ObjectAddress *) lfirst(x);
-				ObjectAddress 	referenced;
-				ScanKeyData 	key[3];
-				int 		nkeys;
-				SysScanDesc 	scan;
+				ObjectAddress *obj = (ObjectAddress *) lfirst(x);
+				ObjectAddress referenced;
+				ScanKeyData key[3];
+				int			nkeys;
+				SysScanDesc scan;
 				HeapTuple	tup;
 				bool		isduplicate = false;
 
-				/* Check duplicate dependencies already been built in CREATE PACKAGE statment */
+				/*
+				 * Check duplicate dependencies already been built in CREATE
+				 * PACKAGE statment
+				 */
 				ScanKeyInit(&key[0],
-						Anum_pg_depend_refclassid,
-						BTEqualStrategyNumber, F_OIDEQ,
-						ObjectIdGetDatum(obj->classId));
+							Anum_pg_depend_refclassid,
+							BTEqualStrategyNumber, F_OIDEQ,
+							ObjectIdGetDatum(obj->classId));
 				ScanKeyInit(&key[1],
-						Anum_pg_depend_refobjid,
-						BTEqualStrategyNumber, F_OIDEQ,
-						ObjectIdGetDatum(obj->objectId));
+							Anum_pg_depend_refobjid,
+							BTEqualStrategyNumber, F_OIDEQ,
+							ObjectIdGetDatum(obj->objectId));
 
 				if (obj->objectSubId != 0)
 				{
 					/* Consider dependencies of only this sub-object */
 					ScanKeyInit(&key[2],
-							Anum_pg_depend_refobjsubid,
-							BTEqualStrategyNumber, F_INT4EQ,
-							Int32GetDatum(obj->objectSubId));
+								Anum_pg_depend_refobjsubid,
+								BTEqualStrategyNumber, F_INT4EQ,
+								Int32GetDatum(obj->objectSubId));
 					nkeys = 3;
 				}
 				else
 				{
-					/* Consider dependencies of this object and any sub-objects */
+					/*
+					 * Consider dependencies of this object and any
+					 * sub-objects
+					 */
 					nkeys = 2;
 				}
 
 				scan = systable_beginscan(depRel, DependReferenceIndexId, true,
-							  NULL, nkeys, key);
+										  NULL, nkeys, key);
 
 				while (HeapTupleIsValid(tup = systable_getnext(scan)))
 				{
 					Form_pg_depend foundDep = (Form_pg_depend) GETSTRUCT(tup);
+
 					if (foundDep->objid == bodyStruct->oid)
 					{
 						isduplicate = true;
@@ -1113,8 +1115,8 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 		list_free(plisql_referenced_objects);
 
 		/*
-		 * package body compile failed, we drop package cache at best
-		 * because it may affect others packages
+		 * package body compile failed, we drop package cache at best because
+		 * it may affect others packages
 		 */
 		PackageCacheDelete(&item->pkey);
 		plisql_free_package_function(item);
@@ -1128,7 +1130,9 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 
 	plisql_finish_datums(function);
 	plisql_finish_subproc_func(function);
-	plisql_check_subproc_define(function,scanner);
+	plisql_check_subproc_define(function, scanner);
+	if (function->has_exception_block)
+		plisql_mark_local_assignment_targets(function);
 
 	plisql_scanner_finish(scanner);
 	pfree(body_source);
@@ -1174,37 +1178,37 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 	int			parse_rc;
 	PLiSQL_package *psource;
 	PackageCacheKey pkey;
-	PLiSQL_variable	*var;
+	PLiSQL_variable *var;
 	PLiSQL_function *function;
-	Oid 		define_useid = InvalidOid;
-	Oid 		save_userid;
-	int 		save_sec_context;
+	Oid			define_useid = InvalidOid;
+	Oid			save_userid;
+	int			save_sec_context;
 	Oid			current_user = GetUserId();
-	yyscan_t        scanner;
+	yyscan_t	scanner;
 	struct compile_error_callback_arg cbarg;
+
 	/*
 	 * Setup the scanner input and error info.  We assume that this package
 	 * cannot be invoked recursively, so there's no need to save and restore
 	 * the static variables used here.
 	 */
 	pkgdatum = SysCacheGetAttr(PKGOID, pkgTup,
-								  Anum_pg_package_pkgsrc, &isnull);
+							   Anum_pg_package_pkgsrc, &isnull);
 	if (isnull)
 		elog(ERROR, "null pkgsrc");
 	pkg_source = TextDatumGetCString(pkgdatum);
 	scanner = plisql_scanner_init(pkg_source);
 
 	/*
-	 * invoke as define in compiling, we should
-	 * switch current user for plsql
+	 * invoke as define in compiling, we should switch current user for plsql
 	 */
-	if(current_user != pkgStruct->pkgowner)
+	if (current_user != pkgStruct->pkgowner)
 	{
 		define_useid = pkgStruct->pkgowner;
 		GetUserIdAndSecContext(&save_userid, &save_sec_context);
 
 		SetUserIdAndSecContext(define_useid,
-					save_sec_context | SECURITY_LOCAL_USERID_CHANGE);
+							   save_sec_context | SECURITY_LOCAL_USERID_CHANGE);
 	}
 
 	plisql_error_funcname = pstrdup(NameStr(pkgStruct->pkgname));
@@ -1227,8 +1231,7 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 	plisql_check_syntax = forValidator;
 
 	/*
-	 * create the new package item struct
-	 * we keep it at PackageCacheContext
+	 * create the new package item struct we keep it at PackageCacheContext
 	 */
 	Assert(PackageCacheContext != NULL);
 
@@ -1243,7 +1246,7 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 	pkey = pkgStruct->oid;
 	item->pkey = pkey;
 	item->package_hash_value = GetSysCacheHashValue1(PKGOID,
-												   ObjectIdGetDatum(pkey));
+													 ObjectIdGetDatum(pkey));
 	psource = (PLiSQL_package *) palloc0(sizeof(PLiSQL_package));
 
 	/* init package source like plsql_function */
@@ -1294,11 +1297,12 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 	 * Create the magic FOUND variable.
 	 */
 	var = plisql_build_variable("found", 0,
-								 plisql_build_datatype(BOOLOID,
-														-1,
-														InvalidOid,
-														NULL),
-								 true);
+								plisql_build_datatype(BOOLOID,
+													  -1,
+													  InvalidOid,
+													  NULL),
+								true);
+	var->pkgoid = pkgStruct->oid;
 	function->found_varno = var->dno;
 
 	PG_TRY();
@@ -1311,18 +1315,17 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 			elog(ERROR, "plisql parser returned %d", parse_rc);
 
 		/*
-		 * Have built a global list plisql_referenced_objects
-		 * to store the objects referenced by %TYPE and %ROWTYPE
-		 * in package. All the referenced objects are in
-		 * plisql_referenced_objects list, record the dependencies
-		 * between relation and package.
+		 * Have built a global list plisql_referenced_objects to store the
+		 * objects referenced by %TYPE and %ROWTYPE in package. All the
+		 * referenced objects are in plisql_referenced_objects list, record
+		 * the dependencies between relation and package.
 		 */
 		if (check_referenced_objects &&
 			plisql_referenced_objects != NIL)
 		{
-			ListCell   	*x;
+			ListCell   *x;
 			ObjectAddresses *addrs;
-			ObjectAddress 	myself;
+			ObjectAddress myself;
 			Relation	depRel;
 
 			addrs = new_object_addresses();
@@ -1333,43 +1336,50 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 			{
 				ObjectAddress *obj = (ObjectAddress *) lfirst(x);
 				ObjectAddress referenced;
-				ScanKeyData 	key[3];
-				int 		nkeys;
-				SysScanDesc 	scan;
+				ScanKeyData key[3];
+				int			nkeys;
+				SysScanDesc scan;
 				HeapTuple	tup;
 				bool		isduplicate = false;
 
-				/* Check duplicate dependencies that already been built in CREATE PACKAGE statment */
+				/*
+				 * Check duplicate dependencies that already been built in
+				 * CREATE PACKAGE statment
+				 */
 				ScanKeyInit(&key[0],
-						Anum_pg_depend_refclassid,
-						BTEqualStrategyNumber, F_OIDEQ,
-						ObjectIdGetDatum(obj->classId));
+							Anum_pg_depend_refclassid,
+							BTEqualStrategyNumber, F_OIDEQ,
+							ObjectIdGetDatum(obj->classId));
 				ScanKeyInit(&key[1],
-						Anum_pg_depend_refobjid,
-						BTEqualStrategyNumber, F_OIDEQ,
-						ObjectIdGetDatum(obj->objectId));
+							Anum_pg_depend_refobjid,
+							BTEqualStrategyNumber, F_OIDEQ,
+							ObjectIdGetDatum(obj->objectId));
 
 				if (obj->objectSubId != 0)
 				{
 					/* Consider dependencies of only this sub-object */
 					ScanKeyInit(&key[2],
-							Anum_pg_depend_refobjsubid,
-							BTEqualStrategyNumber, F_INT4EQ,
-							Int32GetDatum(obj->objectSubId));
+								Anum_pg_depend_refobjsubid,
+								BTEqualStrategyNumber, F_INT4EQ,
+								Int32GetDatum(obj->objectSubId));
 					nkeys = 3;
 				}
 				else
 				{
-					/* Consider dependencies of this object and any sub-objects */
+					/*
+					 * Consider dependencies of this object and any
+					 * sub-objects
+					 */
 					nkeys = 2;
 				}
 
 				scan = systable_beginscan(depRel, DependReferenceIndexId, true,
-							  NULL, nkeys, key);
+										  NULL, nkeys, key);
 
 				while (HeapTupleIsValid(tup = systable_getnext(scan)))
 				{
 					Form_pg_depend foundDep = (Form_pg_depend) GETSTRUCT(tup);
+
 					if (foundDep->objid == pkgStruct->oid)
 					{
 						isduplicate = true;
@@ -1446,19 +1456,15 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 		SetUserIdAndSecContext(save_userid, save_sec_context);
 
 	/*
-	 * create package, we doesn't push it
-	 * to the cache, because create package will
-	 * send invalid message to all backends, which
-	 * will result this build invalid, next referencing,
-	 * it will rebuild, that is a problem, if we first
-	 * references a package type and later references its
-	 * function, when we references its type, we doesn't check
-	 * its body status, and get the address of type, but
-	 * when we references its func, we check its body, then
-	 * find its body is invalid, then we rebuild package, it
-	 * will result previous type address is freed.
-	 * it is no problem for not creating, because we will report
-	 * package rebuilding error for not forvalid
+	 * create package, we doesn't push it to the cache, because create package
+	 * will send invalid message to all backends, which will result this build
+	 * invalid, next referencing, it will rebuild, that is a problem, if we
+	 * first references a package type and later references its function, when
+	 * we references its type, we doesn't check its body status, and get the
+	 * address of type, but when we references its func, we check its body,
+	 * then find its body is invalid, then we rebuild package, it will result
+	 * previous type address is freed. it is no problem for not creating,
+	 * because we will report package rebuilding error for not forvalid
 	 */
 	if (!forValidator)
 		PackageCacheInsert(&pkey, item);
@@ -1470,15 +1476,15 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 /*
  * compile a package
  */
-static PackageCacheItem*
+static PackageCacheItem *
 plisql_package_compile(Oid pkgoid,
-								bool forValidator,
-								bool execcheck)
+					   bool forValidator,
+					   bool execcheck)
 {
-	HeapTuple pkgTup;
+	HeapTuple	pkgTup;
 	PackageCacheItem *item;
 	PackageCacheKey pkey;
-	bool	package_valid = false;
+	bool		package_valid = false;
 	PLiSQL_package_status oldstatus = PLISQL_PACKAGE_NO_STATUS;
 
 	/*
@@ -1521,14 +1527,14 @@ plisql_package_compile(Oid pkgoid,
 		newpsource = (PLiSQL_package *) item->source;
 
 		/*
-		 * new status has status and old has status
-		 * we should set package has rebuild
+		 * new status has status and old has status we should set package has
+		 * rebuild
 		 */
 		if (execcheck)
 			newpsource->status = PLISQL_PACKAGE_REBUILD;
 		else if (!forValidator &&
-			newpsource->status == PLISQL_PACKAGE_NO_INIT &&
-			(oldstatus == PLISQL_PACKAGE_STATUSED))
+				 newpsource->status == PLISQL_PACKAGE_NO_INIT &&
+				 (oldstatus == PLISQL_PACKAGE_STATUSED))
 			newpsource->status = PLISQL_PACKAGE_REBUILD;
 	}
 
@@ -1543,18 +1549,18 @@ plisql_package_compile(Oid pkgoid,
  */
 static PackageCacheItem *
 plisql_package_body_compile(Oid bodyoid,
-										bool forValidator,
-										bool execheck)
+							bool forValidator,
+							bool execheck)
 {
-	HeapTuple pkgTup;
-	HeapTuple pkgbodyTup;
+	HeapTuple	pkgTup;
+	HeapTuple	pkgbodyTup;
 	PackageCacheItem *item;
 	PackageCacheItem *olditem;
 	PackageCacheKey pkey;
 	Form_pg_package_body pkgbodyStruct;
-	Oid pkgoid;
-	bool	package_valid = true;
-	bool	package_body_valid = true;
+	Oid			pkgoid;
+	bool		package_valid = true;
+	bool		package_body_valid = true;
 	PLiSQL_package *newpsource;
 
 	/*
@@ -1594,7 +1600,7 @@ plisql_package_body_compile(Oid bodyoid,
 
 	if (!package_body_valid || !package_valid)
 	{
-		bool	hasbody = false;
+		bool		hasbody = false;
 		PLiSQL_package_status oldstatus = PLISQL_PACKAGE_NO_STATUS;
 
 		/* body rely on package, so we rebuild package at best */
@@ -1612,20 +1618,17 @@ plisql_package_body_compile(Oid bodyoid,
 		newpsource = (PLiSQL_package *) item->source;
 
 		/*
-		 * if package rebuild, we set its status to
-		 * PLSQL_PACKAGE_REBUILD when meeting the following
-		 * conditions:
-		 * 1) package or body doesn't replace by this session
-		 * 2) new package has status
-		 * 3) previous has been init
-		 * 4) doesn't create a package body
+		 * if package rebuild, we set its status to PLSQL_PACKAGE_REBUILD when
+		 * meeting the following conditions: 1) package or body doesn't
+		 * replace by this session 2) new package has status 3) previous has
+		 * been init 4) doesn't create a package body
 		 */
 		if (execheck)
 			newpsource->status = PLISQL_PACKAGE_REBUILD;
 		else if (!forValidator &&
-			newpsource->status == PLISQL_PACKAGE_NO_INIT &&
-			oldstatus == PLISQL_PACKAGE_STATUSED &&
-			hasbody)
+				 newpsource->status == PLISQL_PACKAGE_NO_INIT &&
+				 oldstatus == PLISQL_PACKAGE_STATUSED &&
+				 hasbody)
 			newpsource->status = PLISQL_PACKAGE_REBUILD;
 	}
 	/* package body has been compile */
@@ -1657,15 +1660,15 @@ finish:
  * init a block
  */
 static void
-plisql_exec_package_init(FunctionCallInfo fcinfo, PLiSQL_function *func)
+plisql_exec_package_init(FunctionCallInfo fcinfo, PLiSQL_function * func)
 {
 	bool		nonatomic;
 	PLiSQL_execstate *save_cur_estate;
 	ResourceOwner procedure_resowner;
 	int			rc;
-	Oid 		define_useid = InvalidOid;
-	Oid 		save_userid;
-	int 		save_sec_context;
+	Oid			define_useid = InvalidOid;
+	Oid			save_userid;
+	int			save_sec_context;
 	HeapTuple	pkgTup;
 	Form_pg_package pkgStruct;
 	Oid			current_user = GetUserId();
@@ -1687,8 +1690,8 @@ plisql_exec_package_init(FunctionCallInfo fcinfo, PLiSQL_function *func)
 	/* End - SRS-PLSQL-SUBPROC */
 
 	/*
-	 * check wether invoke define, we should
-	 * switch current user for package init
+	 * check wether invoke define, we should switch current user for package
+	 * init
 	 */
 	pkgTup = SearchSysCache1(PKGOID, ObjectIdGetDatum(func->item->pkey));
 	if (!HeapTupleIsValid(pkgTup))
@@ -1705,7 +1708,7 @@ plisql_exec_package_init(FunctionCallInfo fcinfo, PLiSQL_function *func)
 		GetUserIdAndSecContext(&save_userid, &save_sec_context);
 
 		SetUserIdAndSecContext(define_useid,
-							save_sec_context | SECURITY_LOCAL_USERID_CHANGE);
+							   save_sec_context | SECURITY_LOCAL_USERID_CHANGE);
 	}
 
 	/* Must save and restore prior value of cur_estate */
@@ -1728,9 +1731,9 @@ plisql_exec_package_init(FunctionCallInfo fcinfo, PLiSQL_function *func)
 	PG_TRY();
 	{
 		plisql_exec_function(func, fcinfo,
-									NULL, NULL,
-									procedure_resowner,
-									!nonatomic);
+							 NULL, NULL,
+							 procedure_resowner,
+							 !nonatomic);
 	}
 	PG_FINALLY();
 	{
@@ -1764,10 +1767,10 @@ plisql_exec_package_init(FunctionCallInfo fcinfo, PLiSQL_function *func)
  * we first check package'status
  */
 static void
-plisql_check_package_status(PLiSQL_execstate *estate,
-									PLiSQL_pkg_datum *pkgdatum)
+plisql_check_package_status(PLiSQL_execstate * estate,
+							PLiSQL_pkg_datum * pkgdatum)
 {
-	bool isconst = false;
+	bool		isconst = false;
 	PLiSQL_package *newpsource;
 
 	/*
@@ -1779,18 +1782,18 @@ plisql_check_package_status(PLiSQL_execstate *estate,
 	isconst = is_const_datum(estate, (PLiSQL_datum *) pkgdatum);
 
 	/*
-	 * there, if package no valid or has no body
-	 * we should compile package body
+	 * there, if package no valid or has no body we should compile package
+	 * body
 	 */
 	if (!isconst &&
 		(!PackageCacheIsValid(&pkgdatum->item->pkey, false) ||
-		!PACKAGE_HAS_BODY(pkgdatum->item->cachestatus)))
+		 !PACKAGE_HAS_BODY(pkgdatum->item->cachestatus)))
 	{
 		/*
 		 * we should build package body
 		 */
 		PackageCacheItem *newitem;
-		Oid bodyoid = get_package_bodyid(pkgdatum->item->pkey, true);
+		Oid			bodyoid = get_package_bodyid(pkgdatum->item->pkey, true);
 
 		if (OidIsValid(bodyoid))
 			newitem = plisql_package_body_compile(bodyoid, false, true);
@@ -1800,7 +1803,7 @@ plisql_check_package_status(PLiSQL_execstate *estate,
 		newpsource = (PLiSQL_package *) newitem->source;
 
 		if (newpsource->status == PLISQL_PACKAGE_REBUILD ||
-			newpsource->status  == PLISQL_PACKAGE_REBUILD_INIT)
+			newpsource->status == PLISQL_PACKAGE_REBUILD_INIT)
 		{
 			newpsource->status = PLISQL_PACKAGE_NO_INIT;
 			elog(ERROR, "existing state of packages has been discarded");
@@ -1852,9 +1855,9 @@ plisql_check_package_status(PLiSQL_execstate *estate,
  * internel function to check subproc wether has define
  */
 static void
-plisql_check_subproc_define_recurse(PLiSQL_function *function, List **already_checks, yyscan_t yyscanner)
+plisql_check_subproc_define_recurse(PLiSQL_function * function, List **already_checks, yyscan_t yyscanner)
 {
-	int i;
+	int			i;
 
 	for (i = 0; i < function->nsubprocfuncs; i++)
 	{
@@ -1867,23 +1870,23 @@ plisql_check_subproc_define_recurse(PLiSQL_function *function, List **already_ch
 		{
 			if (subproc->function->item != NULL)
 			{
-				int j;
+				int			j;
 				PLiSQL_package *psource = (PLiSQL_package *) subproc->function->item->source;
 
 				for (j = 0; j < psource->last_specialfno; j++)
 				{
 					if (subproc == psource->source.subprocfuncs[j])
 						ereport(ERROR,
-							(errcode(ERRCODE_DATA_EXCEPTION),
-							 errmsg("subprogram or cursor '%s', is declared in a package "
-									"specification and must be defined in the package body",
-									subproc->func_name)));
+								(errcode(ERRCODE_DATA_EXCEPTION),
+								 errmsg("subprogram or cursor '%s', is declared in a package "
+										"specification and must be defined in the package body",
+										subproc->func_name)));
 				}
 			}
 			ereport(ERROR,
 					(errcode(ERRCODE_DATA_EXCEPTION),
 					 errmsg("A subprogram body must be defined for the forward declaration of %s",
-					 subproc->func_name),
+							subproc->func_name),
 					 plisql_scanner_errposition(subproc->location, yyscanner)));
 		}
 		*already_checks = lappend(*already_checks, subproc);
@@ -1896,7 +1899,7 @@ plisql_check_subproc_define_recurse(PLiSQL_function *function, List **already_ch
  * get Tupdesc for record variable
  */
 static TupleDesc
-get_plisql_rec_tupdesc(PLiSQL_rec *rec, bool *tupdesc_needs_release)
+get_plisql_rec_tupdesc(PLiSQL_rec * rec, bool *tupdesc_needs_release)
 {
 	TypeCacheEntry *typentry;
 
@@ -1906,10 +1909,11 @@ get_plisql_rec_tupdesc(PLiSQL_rec *rec, bool *tupdesc_needs_release)
 	{
 		/*
 		 * Package-defined record types use RECORDOID but carry a typmod that
-		 * identifies their blessed TupleDesc in the session record-type cache.
-		 * lookup_rowtype_tupdesc_noerror() returns a refcounted TupleDesc
-		 * registered with CurrentResourceOwner, unlike the typcache-owned
-		 * TupleDesc below, so the caller must release this one.
+		 * identifies their blessed TupleDesc in the session record-type
+		 * cache. lookup_rowtype_tupdesc_noerror() returns a refcounted
+		 * TupleDesc registered with CurrentResourceOwner, unlike the
+		 * typcache-owned TupleDesc below, so the caller must release this
+		 * one.
 		 */
 		if (rec->datatype != NULL && rec->datatype->atttypmod >= 0)
 		{
@@ -1928,12 +1932,12 @@ get_plisql_rec_tupdesc(PLiSQL_rec *rec, bool *tupdesc_needs_release)
 		return NULL;
 
 	/*
-	 * Consult the typcache to see if it's a domain over composite, and in
-	 * any case to get the tupdesc and tupdesc identifier.
+	 * Consult the typcache to see if it's a domain over composite, and in any
+	 * case to get the tupdesc and tupdesc identifier.
 	 */
 	typentry = lookup_type_cache(rec->rectypeid,
-									 TYPECACHE_TUPDESC |
-									 TYPECACHE_DOMAIN_BASE_INFO);
+								 TYPECACHE_TUPDESC |
+								 TYPECACHE_DOMAIN_BASE_INFO);
 	if (typentry->typtype == TYPTYPE_DOMAIN)
 	{
 		typentry = lookup_type_cache(typentry->domainBaseType,
@@ -1957,30 +1961,28 @@ get_plisql_rec_tupdesc(PLiSQL_rec *rec, bool *tupdesc_needs_release)
  * function or package invalid
  */
 static void
-plisql_addpackage_references(PLiSQL_function *func,
-									PackageCacheItem *item)
+plisql_addpackage_references(PLiSQL_function * func,
+							 PackageCacheItem * item)
 {
-	List *pkgcachelist = func->pkgcachelist;
+	List	   *pkgcachelist = func->pkgcachelist;
 	MemoryContext old;
 
 	/*
-	 * if package reference its self like schema.pkg.xxx
-	 * we must not add references
+	 * if package reference its self like schema.pkg.xxx we must not add
+	 * references
 	 *
-	 * Anonymous Blocks, we must not add because its function
-	 * memory is temp
+	 * Anonymous Blocks, we must not add because its function memory is temp
 	 */
 	if ((func->item == NULL &&
-		!OidIsValid(func->fn_oid)) ||
+		 !OidIsValid(func->fn_oid)) ||
 		(func->item != NULL &&
-		func->item->pkey == item->pkey))
+		 func->item->pkey == item->pkey))
 		return;
 
 	/*
-	 * we must make true to alloc in function memory context
-	 * so we force to switch to function memory context, some times
-	 * it maybe come from plsql_compile_tmp_cxt
-	 * for example, when we found pkg.var1%type
+	 * we must make true to alloc in function memory context so we force to
+	 * switch to function memory context, some times it maybe come from
+	 * plsql_compile_tmp_cxt for example, when we found pkg.var1%type
 	 */
 	old = MemoryContextSwitchTo(func->fn_cxt);
 
@@ -2003,13 +2005,13 @@ plisql_addpackage_references(PLiSQL_function *func,
  */
 static PLiSQL_variable *
 plisql_build_package_local_variable(const char *refname, int lineno,
-												List *idents,
-												bool add2namespace,
-												bool missing_ok)
+									List *idents,
+									bool add2namespace,
+									bool missing_ok)
 {
 	PLiSQL_pkg_datum *pkg_datum;
-	int i;
-	PkgVar *pkgvar;
+	int			i;
+	PkgVar	   *pkgvar;
 	MemoryContext old;
 
 	/* first, find this package datums if exists */
@@ -2032,8 +2034,7 @@ plisql_build_package_local_variable(const char *refname, int lineno,
 	plisql_push_compile_global_proper();
 
 	/*
-	 * we should recover gloval variable when
-	 * errors happen
+	 * we should recover gloval variable when errors happen
 	 */
 	PG_TRY();
 	{
@@ -2054,16 +2055,16 @@ plisql_build_package_local_variable(const char *refname, int lineno,
 		return NULL;
 
 	/*
-	 * we must make true to alloc in function memory context
-	 * so we force to switch to function memory context, some times
-	 * it maybe come from plsql_compile_tmp_cxt
-	 * for example, when we found pkg.var1%type
+	 * we must make true to alloc in function memory context so we force to
+	 * switch to function memory context, some times it maybe come from
+	 * plsql_compile_tmp_cxt for example, when we found pkg.var1%type
 	 */
 	old = MemoryContextSwitchTo(plisql_saved_compile[0]->fn_cxt);
 
 	pkg_datum = (PLiSQL_pkg_datum *) palloc(sizeof(PLiSQL_pkg_datum));
 
 	pkg_datum->dtype = PLISQL_DTYPE_PACKAGE_DATUM;
+	pkg_datum->pkgoid = InvalidOid;
 	pkg_datum->lineno = lineno;
 	pkg_datum->refname = pstrdup(refname);
 	pkg_datum->item = pkgvar->item;
@@ -2072,12 +2073,12 @@ plisql_build_package_local_variable(const char *refname, int lineno,
 	plisql_adddatum((PLiSQL_datum *) pkg_datum);
 	if (add2namespace)
 		plisql_ns_additem(PLISQL_NSTYPE_VAR,
-							pkg_datum->dno,
-							refname);
+						  pkg_datum->dno,
+						  refname);
 
 	/* record reference to first level function */
 	plisql_addpackage_references(plisql_saved_compile[0],
-								pkgvar->item);
+								 pkgvar->item);
 
 	pfree(pkgvar);
 
@@ -2096,8 +2097,8 @@ plisql_build_package_local_variable(const char *refname, int lineno,
 static void
 plisql_push_compile_global_proper(void)
 {
-	int i;
-	int neste_level;
+	int			i;
+	int			neste_level;
 
 	/* init plisql_saved_compile_proper */
 	if (plisql_global_proper_alloc == 0)
@@ -2109,7 +2110,7 @@ plisql_push_compile_global_proper(void)
 
 		plisql_global_proper_alloc = 8;
 		plisql_saved_compile_proper = palloc(sizeof(PLiSQL_compile_global_proper) *
-										plisql_global_proper_alloc);
+											 plisql_global_proper_alloc);
 		MemoryContextSwitchTo(old);
 	}
 
@@ -2117,7 +2118,7 @@ plisql_push_compile_global_proper(void)
 	{
 		plisql_global_proper_alloc *= 2;
 		plisql_saved_compile_proper = repalloc(plisql_saved_compile_proper,
-						sizeof(PLiSQL_compile_global_proper) * plisql_global_proper_alloc);
+											   sizeof(PLiSQL_compile_global_proper) * plisql_global_proper_alloc);
 	}
 
 	/* come from plisql.h */
@@ -2129,7 +2130,12 @@ plisql_push_compile_global_proper(void)
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_extra_errors = plisql_extra_errors;
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_check_syntax = plisql_check_syntax;
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_DumpExecTree = plisql_DumpExecTree;
-	//plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_parse_result = plisql_parse_result;
+
+	/*
+	 *
+	 * plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_parse_result
+	 * = plisql_parse_result;
+	 */
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_nDatums = plisql_nDatums;
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_Datums = plisql_Datums;
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].datums_last = datums_last;
@@ -2145,9 +2151,10 @@ plisql_push_compile_global_proper(void)
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_nsubprocFuncs = plisql_nsubprocFuncs;
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].subprocFuncs_alloc = subprocFuncs_alloc;
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].cur_compile_func_level = cur_compile_func_level;
+
 	/*
-	 * there, we must make plisql_saved_compile[0] is valid,
-	 * because we use ite for some place
+	 * there, we must make plisql_saved_compile[0] is valid, because we use
+	 * ite for some place
 	 */
 	neste_level = 1;
 	if (neste_level < cur_compile_func_level)
@@ -2186,8 +2193,8 @@ plisql_push_compile_global_proper(void)
 static void
 plisql_pop_compile_global_proper(void)
 {
-	int i;
-	int neste_level;
+	int			i;
+	int			neste_level;
 
 	if (plisql_curr_global_proper_level-- < 0)
 		elog(ERROR, "compile proper stack wrong");
@@ -2216,9 +2223,10 @@ plisql_pop_compile_global_proper(void)
 	plisql_nsubprocFuncs = plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_nsubprocFuncs;
 	subprocFuncs_alloc = plisql_saved_compile_proper[plisql_curr_global_proper_level].subprocFuncs_alloc;
 	cur_compile_func_level = plisql_saved_compile_proper[plisql_curr_global_proper_level].cur_compile_func_level;
+
 	/*
-	 * there, we must make plisql_saved_compile[0] is valid,
-	 * because we use ite for some place
+	 * there, we must make plisql_saved_compile[0] is valid, because we use
+	 * ite for some place
 	 */
 	neste_level = 1;
 	if (neste_level < cur_compile_func_level)
@@ -2258,12 +2266,12 @@ plisql_pop_compile_global_proper(void)
  */
 PkgEntry *
 plisql_parse_package_entry(const char *refname, int lineno,
-						List *idents, bool add2namespace,
-						bool missing_ok)
+						   List *idents, bool add2namespace,
+						   bool missing_ok)
 {
 	PLiSQL_pkg_datum *pkg_datum;
-	int i;
-	PkgEntry *pkgentry;
+	int			i;
+	PkgEntry   *pkgentry;
 	MemoryContext old;
 
 	/* first, find this package datums if exists */
@@ -2283,16 +2291,16 @@ plisql_parse_package_entry(const char *refname, int lineno,
 
 			pkgentry->type = PKG_VAR;
 			pkgentry->value = (void *) tmp_pkg_datum;
-			return	pkgentry;
+			return pkgentry;
 		}
 	}
 
 	old = MemoryContextSwitchTo(plisql_compile_tmp_cxt);
 	plisql_push_compile_global_proper();
+
 	/*
 	 *
-	 * when errors happend, we should recover
-	 * some global variables
+	 * when errors happend, we should recover some global variables
 	 */
 	PG_TRY();
 	{
@@ -2313,10 +2321,9 @@ plisql_parse_package_entry(const char *refname, int lineno,
 		return NULL;
 
 	/*
-	 * we must make true to alloc in function memory context
-	 * so we force to switch to function memory context, some times
-	 * it maybe come from plisql_compile_tmp_cxt
-	 * for example, when we found pkg.var1%type
+	 * we must make true to alloc in function memory context so we force to
+	 * switch to function memory context, some times it maybe come from
+	 * plisql_compile_tmp_cxt for example, when we found pkg.var1%type
 	 */
 	old = MemoryContextSwitchTo(plisql_saved_compile[0]->fn_cxt);
 
@@ -2325,7 +2332,7 @@ plisql_parse_package_entry(const char *refname, int lineno,
 	{
 		/* record reference to first level function */
 		plisql_addpackage_references(plisql_saved_compile[0],
-									pkgentry->item);
+									 pkgentry->item);
 
 		MemoryContextSwitchTo(old);
 		return pkgentry;
@@ -2336,6 +2343,7 @@ plisql_parse_package_entry(const char *refname, int lineno,
 	pkg_datum = (PLiSQL_pkg_datum *) palloc(sizeof(PLiSQL_pkg_datum));
 
 	pkg_datum->dtype = PLISQL_DTYPE_PACKAGE_DATUM;
+	pkg_datum->pkgoid = InvalidOid;
 	pkg_datum->lineno = lineno;
 	pkg_datum->refname = pstrdup(refname);
 	pkg_datum->item = pkgentry->item;
@@ -2344,12 +2352,12 @@ plisql_parse_package_entry(const char *refname, int lineno,
 	plisql_adddatum((PLiSQL_datum *) pkg_datum);
 	if (add2namespace)
 		plisql_ns_additem(PLISQL_NSTYPE_VAR,
-							pkg_datum->dno,
-							refname);
+						  pkg_datum->dno,
+						  refname);
 
 	/* record reference to first level function */
 	plisql_addpackage_references(plisql_saved_compile[0],
-								pkgentry->item);
+								 pkgentry->item);
 
 	/* recover memory context */
 	MemoryContextSwitchTo(old);
@@ -2368,11 +2376,11 @@ plisql_parse_package_entry(const char *refname, int lineno,
  */
 PLiSQL_type *
 plisql_parse_package_type(TypeName *typeName,
-									parse_pkgtype_flag flag,
-									bool missing_ok)
+						  parse_pkgtype_flag flag,
+						  bool missing_ok)
 {
 	PLiSQL_type *package_type;
-	char	*rawstring;
+	char	   *rawstring;
 
 	Assert(typeName->names != NIL);
 
@@ -2388,10 +2396,10 @@ plisql_parse_package_type(TypeName *typeName,
 		PLiSQL_pkg_datum *var;
 
 		var = (PLiSQL_pkg_datum *) plisql_build_package_local_variable(rawstring,
-												0,
-												typeName->names,
-												true,
-												missing_ok);
+																	   0,
+																	   typeName->names,
+																	   true,
+																	   missing_ok);
 		if (var == NULL)
 		{
 			pfree(rawstring);
@@ -2399,23 +2407,23 @@ plisql_parse_package_type(TypeName *typeName,
 		}
 
 		psource = (PLiSQL_package *) var->item->source;
-		func = (PLiSQL_function *) &psource->source;
+		func = (PLiSQL_function *) & psource->source;
 
-		package_type =  plisql_get_package_datum_rowtype(rawstring, func, var->pkgvar,
+		package_type = plisql_get_package_datum_rowtype(rawstring, func, var->pkgvar,
 														var->dno, flag);
 	}
 	else
 	{
-		PkgType *pkgtype;
+		PkgType    *pkgtype;
 		MemoryContext old;
 
 		/* maybe compile package, so we use SPI_push */
 		old = MemoryContextSwitchTo(plisql_compile_tmp_cxt);
 		plisql_push_compile_global_proper();
+
 		/*
 		 *
-		 * when errors happen, we should recover gloabl
-		 * variables
+		 * when errors happen, we should recover gloabl variables
 		 */
 		PG_TRY();
 		{
@@ -2440,7 +2448,7 @@ plisql_parse_package_type(TypeName *typeName,
 
 		/* record reference to first level function */
 		plisql_addpackage_references(plisql_saved_compile[0],
-									pkgtype->item);
+									 pkgtype->item);
 
 		package_type = (PLiSQL_type *) pkgtype->value;
 		pfree(pkgtype);
@@ -2462,8 +2470,8 @@ plisql_get_package_func(FunctionCallInfo fcinfo, bool forValidator)
 {
 	PLiSQL_function *pfunc;
 	PLiSQL_subproc_function *subprocfunc;
-	FuncExpr *funcexpr;
-	int	fno;
+	FuncExpr   *funcexpr;
+	int			fno;
 	PLiSQL_function *func;
 	PLiSQL_package *psource;
 	PackageCacheItem *item = NULL;
@@ -2478,6 +2486,7 @@ plisql_get_package_func(FunctionCallInfo fcinfo, bool forValidator)
 	if (item == NULL)
 		elog(ERROR, "package %u cache is not found", funcexpr->pkgoid);
 	psource = (PLiSQL_package *) item->source;
+
 	/*
 	 * maybe others already rebuild
 	 */
@@ -2506,7 +2515,7 @@ plisql_get_package_func(FunctionCallInfo fcinfo, bool forValidator)
 	{
 		PackageCacheItem *newitem;
 		PLiSQL_package *newpsource;
-		Oid bodyoid = get_package_bodyid(pfunc->item->pkey, true);
+		Oid			bodyoid = get_package_bodyid(pfunc->item->pkey, true);
 
 		if (!OidIsValid(bodyoid))
 			elog(ERROR, "package \"%s\" has no body", pfunc->fn_signature);
@@ -2536,31 +2545,31 @@ plisql_get_package_func(FunctionCallInfo fcinfo, bool forValidator)
 	/* if not have poly arguments */
 	if (subprocfunc->has_poly_argument)
 	{
-		int nargs;
-		Oid *argtypes;
-		char **argnames;
-		char *argmodes;
+		int			nargs;
+		Oid		   *argtypes;
+		char	  **argnames;
+		char	   *argmodes;
 		PLiSQL_func_hashkey hashkey;
 
 		/* origin has no define */
 		if (subprocfunc->function->action == NULL)
 			elog(ERROR, "subproc function \"%s\" doesn't define",
-				subprocfunc->func_name);
+				 subprocfunc->func_name);
 
 		Assert(subprocfunc->poly_tab != NULL);
 
 		nargs = get_subprocfunc_arg_info_from_arguments(subprocfunc->arg, &argtypes,
 														&argnames, &argmodes);
 		plisql_resolve_polymorphic_argtypes(nargs, argtypes, argmodes,
-										 fcinfo->flinfo->fn_expr,
-										 forValidator,
-										 subprocfunc->func_name);
+											fcinfo->flinfo->fn_expr,
+											forValidator,
+											subprocfunc->func_name);
 
 		/* Make sure any unused bytes of the struct are zero */
 		MemSet(&hashkey, 0, sizeof(PLiSQL_func_hashkey));
 
 		/* get function OID */
-		hashkey.funcOid =  (Oid ) subprocfunc->fno;
+		hashkey.funcOid = (Oid) subprocfunc->fno;
 
 		/* get call context */
 		hashkey.isTrigger = false;
@@ -2571,7 +2580,7 @@ plisql_get_package_func(FunctionCallInfo fcinfo, bool forValidator)
 		hashkey.inputCollation = fcinfo->fncollation;;
 
 		memcpy(hashkey.argtypes, argtypes,
-				   nargs * sizeof(Oid));
+			   nargs * sizeof(Oid));
 		func = plisql_subprocfunc_HashTableLookup(subprocfunc->poly_tab, &hashkey);
 		if (func == NULL)
 		{
@@ -2585,7 +2594,7 @@ plisql_get_package_func(FunctionCallInfo fcinfo, bool forValidator)
 
 	if (func->action == NULL)
 		elog(ERROR, "subproc function \"%s\" doesn't define",
-		func->fn_signature);
+			 func->fn_signature);
 
 	if (psource->status == PLISQL_PACKAGE_NO_INIT)
 	{
@@ -2606,11 +2615,11 @@ plisql_get_package_func(FunctionCallInfo fcinfo, bool forValidator)
  *
  */
 void
-plisql_remove_function_relations(PLiSQL_function *func)
+plisql_remove_function_relations(PLiSQL_function * func)
 {
-	ListCell *lc;
+	ListCell   *lc;
 
-	foreach (lc, func->pkgcachelist)
+	foreach(lc, func->pkgcachelist)
 	{
 		PackageCacheItem *refcache = (PackageCacheItem *) lfirst(lc);
 
@@ -2644,8 +2653,7 @@ plisql_check_package_refcursor_var(int sqlvarno)
 		var = (PLiSQL_var *) plisql_Datums[nse->itemno];
 
 		/*
-		 * maybe PLSQL_pkg_dataum, so there
-		 * we ignore others type datum
+		 * maybe PLSQL_pkg_dataum, so there we ignore others type datum
 		 */
 		if (var->dtype != PLISQL_DTYPE_VAR)
 			continue;
@@ -2653,8 +2661,8 @@ plisql_check_package_refcursor_var(int sqlvarno)
 		if (var->datatype->typoid == REFCURSOROID && var->cursor_explicit_expr == NULL)
 		{
 			/*
-			 * there may be change in further
-			 * to support explicit cursor declare in package specification
+			 * there may be change in further to support explicit cursor
+			 * declare in package specification
 			 */
 			elog(ERROR, "Cursor Variables cannot be declared as part of a package");
 		}
@@ -2670,7 +2678,7 @@ int
 plisql_get_package_last_globaldno(int sqlstate_dno, int sqlerrm_dno)
 {
 	PLiSQL_nsitem *nse;
-	int lastdno = -1;
+	int			lastdno = -1;
 
 	for (nse = plisql_ns_top(); nse != NULL; nse = nse->prev)
 	{
@@ -2685,7 +2693,7 @@ plisql_get_package_last_globaldno(int sqlstate_dno, int sqlerrm_dno)
 			continue;
 
 		Assert(nse->itemno >= 0 && nse->itemno < plisql_nDatums);
-		lastdno =  nse->itemno;
+		lastdno = nse->itemno;
 		break;
 	}
 	/* check lastdno before the global function define */
@@ -2694,7 +2702,7 @@ plisql_get_package_last_globaldno(int sqlstate_dno, int sqlerrm_dno)
 		for (nse = nse->prev; nse != NULL; nse = nse->prev)
 		{
 			if ((nse->itemtype == PLISQL_NSTYPE_SUBPROC_FUNC ||
-				nse->itemtype == PLISQL_NSTYPE_SUBPROC_PROC) &&
+				 nse->itemtype == PLISQL_NSTYPE_SUBPROC_PROC) &&
 				plisql_subprocFuncs[nse->itemno]->function->action != NULL &&
 				plisql_subprocFuncs[nse->itemno]->lastoutvardno <= lastdno)
 				elog(ERROR, "package global var define after function define");
@@ -2755,7 +2763,7 @@ plisql_set_package_compile_status(void)
  * release resource
  */
 void
-plisql_close_package_cursorvar(PLiSQL_var *var)
+plisql_close_package_cursorvar(PLiSQL_var * var)
 {
 	Portal		portal;
 	char	   *curname;
@@ -2786,8 +2794,8 @@ plisql_close_package_cursorvar(PLiSQL_var *var)
 PackageCacheItem *
 get_current_compile_package(PackageCacheKey key)
 {
-	int i;
-	int j;
+	int			i;
+	int			j;
 	PackageCacheItem *item;
 	MemoryContext saved;
 	PLiSQL_package *psource;
@@ -2807,9 +2815,7 @@ get_current_compile_package(PackageCacheKey key)
 		return NULL;
 
 	/*
-	 * init some usefull message
-	 * which plisql_package_parse
-	 * will use
+	 * init some usefull message which plisql_package_parse will use
 	 */
 	item = plisql_saved_compile_proper[i].plisql_saved_compile[0]->item;
 	psource = (PLiSQL_package *) item->source;
@@ -2831,7 +2837,7 @@ get_current_compile_package(PackageCacheKey key)
 			psource->source.datums = palloc(sizeof(PLiSQL_datum *) * psource->source.ndatums);
 		else
 			psource->source.datums = repalloc(psource->source.datums,
-								sizeof(PLiSQL_datum *) * psource->source.ndatums);
+											  sizeof(PLiSQL_datum *) * psource->source.ndatums);
 	}
 	for (j = pkg_ndatums; j < psource->source.ndatums; j++)
 		psource->source.datums[j] = plisql_saved_compile_proper[i].plisql_Datums[j];
@@ -2844,11 +2850,11 @@ get_current_compile_package(PackageCacheKey key)
 		{
 			if (pkg_nsubprocfuncs < psource->source.nsubprocfuncs)
 				psource->source.subprocfuncs = repalloc(psource->source.subprocfuncs,
-						sizeof(PLiSQL_subproc_function *) * psource->source.nsubprocfuncs);
+														sizeof(PLiSQL_subproc_function *) * psource->source.nsubprocfuncs);
 		}
 		else
 			psource->source.subprocfuncs = palloc(sizeof(PLiSQL_subproc_function *) *
-													psource->source.nsubprocfuncs);
+												  psource->source.nsubprocfuncs);
 	}
 	for (j = 0; j < psource->source.nsubprocfuncs; j++)
 		psource->source.subprocfuncs[j] = plisql_saved_compile_proper[i].plisql_subprocFuncs[j];
@@ -2865,10 +2871,10 @@ get_current_compile_package(PackageCacheKey key)
  * minuse package references
  */
 static void
-plisql_remove_function_references(PLiSQL_function *func, PackageCacheItem *item)
+plisql_remove_function_references(PLiSQL_function * func, PackageCacheItem * item)
 {
 	PLiSQL_package *psource = (PLiSQL_package *) item->source;
-	int pre_len = list_length(psource->source.funclist);
+	int			pre_len = list_length(psource->source.funclist);
 
 	psource->source.funclist = list_delete_ptr(psource->source.funclist, (void *) func);
 
@@ -2877,8 +2883,8 @@ plisql_remove_function_references(PLiSQL_function *func, PackageCacheItem *item)
 	psource->source.use_count--;
 
 	/*
-	 * when this item doesn't in hash table and its use_counts is zero,
-	 * we free its memory
+	 * when this item doesn't in hash table and its use_counts is zero, we
+	 * free its memory
 	 */
 	if (!item->intable && psource->source.use_count == 0)
 	{
@@ -2896,9 +2902,9 @@ plisql_remove_function_references(PLiSQL_function *func, PackageCacheItem *item)
  * add package usecounts
  */
 static void
-plisql_addfunction_references(PLiSQL_function *func, PackageCacheItem *item)
+plisql_addfunction_references(PLiSQL_function * func, PackageCacheItem * item)
 {
-	int presize;
+	int			presize;
 	PLiSQL_package *psource = (PLiSQL_package *) item->source;
 	MemoryContext old;
 
@@ -2923,7 +2929,7 @@ Oid
 plisql_top_functin_oid(void *func, bool *is_package)
 {
 	PLiSQL_function *pfunc;
-	Oid func_id;
+	Oid			func_id;
 
 	pfunc = (PLiSQL_function *) func;
 	*is_package = false;
@@ -2951,7 +2957,7 @@ plisql_top_functin_oid(void *func, bool *is_package)
 void
 plisql_package_validator(Oid objectid, bool is_body)
 {
-	int 		rc;
+	int			rc;
 	PackageCacheItem *item;
 
 	/*
@@ -2987,13 +2993,12 @@ plisql_package_validator(Oid objectid, bool is_body)
 PackageCacheItem *
 plisql_package_handle(Oid objectid, bool is_body)
 {
-	int 		rc;
+	int			rc;
 	PackageCacheItem *item;
 
 	/*
-	 * maybe package is compiling, for example,
-	 * a package references its var like schema.pkg.xx
-	 * we should check current compile
+	 * maybe package is compiling, for example, a package references its var
+	 * like schema.pkg.xx we should check current compile
 	 */
 	if (!is_body)
 	{
@@ -3029,9 +3034,9 @@ plisql_package_handle(Oid objectid, bool is_body)
  * cursor var is open
  */
 bool
-plisql_cursor_is_open(PLiSQL_var *var)
+plisql_cursor_is_open(PLiSQL_var * var)
 {
-	bool isopen = false;
+	bool		isopen = false;
 
 	if (var->datatype->typoid == REFCURSOROID)
 		isopen = !var->isnull;
@@ -3044,7 +3049,7 @@ plisql_cursor_is_open(PLiSQL_var *var)
  * get portal name from cursor var
  */
 char *
-plisql_get_portal_from_var(PLiSQL_var *var)
+plisql_get_portal_from_var(PLiSQL_var * var)
 {
 	return TextDatumGetCString(var->value);
 }
@@ -3053,7 +3058,7 @@ plisql_get_portal_from_var(PLiSQL_var *var)
  * get package datum
  */
 PLiSQL_datum *
-plisql_get_datum(PLiSQL_execstate *estate, PLiSQL_datum *pkgdatum)
+plisql_get_datum(PLiSQL_execstate * estate, PLiSQL_datum * pkgdatum)
 {
 	if (pkgdatum->dtype == PLISQL_DTYPE_PACKAGE_DATUM)
 	{
@@ -3072,13 +3077,12 @@ plisql_get_datum(PLiSQL_execstate *estate, PLiSQL_datum *pkgdatum)
  * variable dno
  */
 PLiSQL_datum *
-get_package_datum_bydno(PLiSQL_execstate *estate,
-								Oid pkgoid, int dno)
+get_package_datum_bydno(PLiSQL_execstate * estate,
+						Oid pkgoid, int dno)
 {
 	/*
-	 * there maybe a package function which has polymorphic
-	 * arguments type, its datum dno maybe not in psource
-	 * its datums is added during dynamic comping
+	 * Within a package, the routine and the package source share the same
+	 * entries for package variables.
 	 */
 	if (estate->func->item != NULL &&
 		estate->func->item->pkey == pkgoid)
@@ -3124,11 +3128,11 @@ plisql_get_relevantContext(Oid pkgoid, MemoryContext orig)
  * it is a global var in package
  */
 bool
-is_package_global_var(PLiSQL_var *var)
+is_package_global_var(PLiSQL_var * var)
 {
 	PackageCacheItem *item;
 	PLiSQL_package *psource;
-	bool ret = false;
+	bool		ret = false;
 
 	if (!OidIsValid(var->pkgoid))
 		return false;
@@ -3158,9 +3162,9 @@ is_package_global_var(PLiSQL_var *var)
  * decide wether datum is a const
  */
 bool
-is_const_datum(PLiSQL_execstate *estate, PLiSQL_datum *datum)
+is_const_datum(PLiSQL_execstate * estate, PLiSQL_datum * datum)
 {
-	bool isconst = false;
+	bool		isconst = false;
 
 	switch (datum->dtype)
 	{
@@ -3193,8 +3197,8 @@ is_const_datum(PLiSQL_execstate *estate, PLiSQL_datum *datum)
 
 				if (OidIsValid(recfield->pkgoid))
 					rec = (PLiSQL_rec *) get_package_datum_bydno(estate,
-												recfield->pkgoid,
-												recfield->recparentno);
+																 recfield->pkgoid,
+																 recfield->recparentno);
 				else
 					rec = (PLiSQL_rec *) (estate->datums[recfield->recparentno]);
 				isconst = rec->isconst;
@@ -3208,6 +3212,7 @@ is_const_datum(PLiSQL_execstate *estate, PLiSQL_datum *datum)
 			}
 			break;
 		case PLISQL_DTYPE_EXCEPTION:
+
 			/*
 			 * Exception variables are constant identifiers - they cannot be
 			 * assigned to. Return true to indicate they are constant and
@@ -3229,11 +3234,11 @@ is_const_datum(PLiSQL_execstate *estate, PLiSQL_datum *datum)
  * expand all recfiled of rec
  */
 void
-plisql_expand_rec_field(PLiSQL_rec *rec)
+plisql_expand_rec_field(PLiSQL_rec * rec)
 {
-	bool	  tupdesc_needs_release;
-	TupleDesc tupdesc = get_plisql_rec_tupdesc(rec, &tupdesc_needs_release);
-	int i;
+	bool		tupdesc_needs_release;
+	TupleDesc	tupdesc = get_plisql_rec_tupdesc(rec, &tupdesc_needs_release);
+	int			i;
 
 	if (tupdesc == NULL)
 		return;
@@ -3253,15 +3258,16 @@ plisql_expand_rec_field(PLiSQL_rec *rec)
  * check wether subproc has a action
  */
 void
-plisql_check_subproc_define(PLiSQL_function *function, yyscan_t yyscanner)
+plisql_check_subproc_define(PLiSQL_function * function, yyscan_t yyscanner)
 {
-	List *already_checks = NIL;
+	List	   *already_checks = NIL;
 
 	plisql_check_subproc_define_recurse(function, &already_checks, yyscanner);
 	list_free(already_checks);
 
 	return;
 }
+
 /*
  * like plisql_compile_error_callback
  * we only change error message
@@ -3271,6 +3277,7 @@ plisql_compile_package_error_callback(void *arg)
 {
 	struct compile_error_callback_arg *cbarg = (struct compile_error_callback_arg *) arg;
 	yyscan_t	yyscanner = cbarg->yyscanner;
+
 	if (cbarg->proc_source)
 	{
 		/*
@@ -3297,12 +3304,11 @@ plisql_compile_package_error_callback(void *arg)
  */
 Datum
 package_datumTransfer(Datum value, bool typByVal,
-						int typLen, bool isnull)
+					  int typLen, bool isnull)
 {
 	/*
-	 * special for expand object we should record its read only
-	 * so that, it doesn't been assigned to others use its origin
-	 * value
+	 * special for expand object we should record its read only so that, it
+	 * doesn't been assigned to others use its origin value
 	 */
 	if (!typByVal && typLen == -1 &&
 		VARATT_IS_EXTERNAL_EXPANDED_RW(DatumGetPointer(value)))
@@ -3338,10 +3344,10 @@ plisql_package_compile_for_metadata(Oid pkgoid)
 	MemoryContext oldcontext = CurrentMemoryContext;
 	ResourceOwner oldowner = CurrentResourceOwner;
 	PackageCacheItem *volatile item = NULL;
-	HeapTuple tup;
-	char *namespace;
-	char *path;
-	int nestlevel;
+	HeapTuple	tup;
+	char	   *namespace;
+	char	   *path;
+	int			nestlevel;
 
 	tup = SearchSysCache1(PKGOID, ObjectIdGetDatum(pkgoid));
 	if (!HeapTupleIsValid(tup))
@@ -3367,7 +3373,7 @@ plisql_package_compile_for_metadata(Oid pkgoid)
 	}
 	PG_CATCH();
 	{
-		ErrorData *edata;
+		ErrorData  *edata;
 
 		MemoryContextSwitchTo(oldcontext);
 		edata = CopyErrorData();
@@ -3398,18 +3404,18 @@ plisql_package_compile_for_metadata(Oid pkgoid)
  */
 void
 plisql_get_subprocs_from_package(Oid pkgoid,
-											TupleDesc tupdesc,
-											Tuplestorestate *tupstore)
+								 TupleDesc tupdesc,
+								 Tuplestorestate *tupstore)
 {
 	PackageCacheItem *item;
 	PLiSQL_package *psource;
-	int j;
-	Oid namespaceid;
-	Oid owner;
-	Oid *oids;
-	HeapTuple tup;
+	int			j;
+	Oid			namespaceid;
+	Oid			owner;
+	Oid		   *oids;
+	HeapTuple	tup;
 	Form_pg_package pkg_Form;
-	bool define_invok;
+	bool		define_invok;
 
 	item = PackageCacheLookup(&pkgoid);
 
@@ -3434,28 +3440,29 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 		Datum		values[22];
 		bool		nulls[22];
 		PLiSQL_subproc_function *subproc = psource->source.subprocfuncs[j];
-		oidvector *parameterTypes;
-		Datum	*paramModes;
-		Datum	*paramNames;
-		Datum	*paramTypNames;
-		Datum	*paramDefaults;
+		oidvector  *parameterTypes;
+		Datum	   *paramModes;
+		Datum	   *paramNames;
+		Datum	   *paramTypNames;
+		Datum	   *paramDefaults;
 		ArrayType  *parameterModes;
 		ArrayType  *parameterNames;
 		ArrayType  *parameterTypeNames;
 		ArrayType  *parameterdefaults;
-		ListCell *lc;
-		int nargs;
-		int i = 0;
+		ListCell   *lc;
+		int			nargs;
+		int			i = 0;
 
 		/*
-		 * paramTypeNamesForView is used as TYPE_NAME in SYS.ALL_PACKAGE_ARGUMENTS,
-		 * SYS.USER_PACKAGE_ARGUMENTS, SYS.DBA_PACKAGE_ARGUMENTS views.
+		 * paramTypeNamesForView is used as TYPE_NAME in
+		 * SYS.ALL_PACKAGE_ARGUMENTS, SYS.USER_PACKAGE_ARGUMENTS,
+		 * SYS.DBA_PACKAGE_ARGUMENTS views.
 		 */
-		Datum	*paramTypeNamesForView;
-		Datum	*paramObjectTypes;
-		Datum	*paramDataLengths;
-		Datum	*paramDataPrecisions;
-		Datum	*paramDataScales;
+		Datum	   *paramTypeNamesForView;
+		Datum	   *paramObjectTypes;
+		Datum	   *paramDataLengths;
+		Datum	   *paramDataPrecisions;
+		Datum	   *paramDataScales;
 		ArrayType  *parameterTypeNamesForView;
 		ArrayType  *parameterTypeObjectTypes;
 		ArrayType  *parameterTypeDataLengths;
@@ -3506,7 +3513,7 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 		{
 			int32		typmode = subproc->rettype->atttypmod;
 
-			/* first get the function's returned datatype information*/
+			/* first get the function's returned datatype information */
 			oids[i] = subproc->rettype->typoid;
 			paramModes[i] = CharGetDatum(FUNC_PARAM_OUT);
 			paramNames[i] = CStringGetTextDatum("_NULL_");
@@ -3519,8 +3526,8 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 				paramTypeNamesForView[i] = CStringGetTextDatum("_NULL_");
 
 			if (oids[i] == ORACHARCHAROID ||
-				oids[i] == ORACHARBYTEOID  ||
-				oids[i] == ORAVARCHARCHAROID  ||
+				oids[i] == ORACHARBYTEOID ||
+				oids[i] == ORAVARCHARCHAROID ||
 				oids[i] == ORAVARCHARBYTEOID ||
 				oids[i] == BPCHAROID ||
 				oids[i] == VARCHAROID)
@@ -3536,7 +3543,7 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 				paramDataScales[i] = Int32GetDatum(0);
 			}
 			else if (oids[i] == NUMERICOID ||
-					oids[i] == NUMBEROID)
+					 oids[i] == NUMBEROID)
 			{
 				paramObjectTypes[i] = CStringGetTextDatum("_NULL_");
 				paramDataLengths[i] = Int32GetDatum(0);
@@ -3547,7 +3554,7 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 					paramDataPrecisions[i] = Int32GetDatum(((typmode - VARHDRSZ) >> 16) & 0xffff);
 					/* Scale is stored as an 11-bit signed integer. */
 					paramDataScales[i] = Int32GetDatum(
-						(((typmode - VARHDRSZ) & 0x7ff) ^ 1024) - 1024);
+													   (((typmode - VARHDRSZ) & 0x7ff) ^ 1024) - 1024);
 				}
 				else
 				{
@@ -3570,7 +3577,7 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 			i++;
 		}
 
-		foreach (lc, subproc->arg)
+		foreach(lc, subproc->arg)
 		{
 			PLiSQL_function_argitem *argitem = (PLiSQL_function_argitem *) lfirst(lc);
 			int32		typmode = argitem->type->atttypmod;
@@ -3605,8 +3612,8 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 				paramTypeNamesForView[i] = CStringGetTextDatum("_NULL_");
 
 			if (oids[i] == ORACHARCHAROID ||
-				oids[i] == ORACHARBYTEOID  ||
-				oids[i] == ORAVARCHARCHAROID  ||
+				oids[i] == ORACHARBYTEOID ||
+				oids[i] == ORAVARCHARCHAROID ||
 				oids[i] == ORAVARCHARBYTEOID ||
 				oids[i] == BPCHAROID ||
 				oids[i] == VARCHAROID)
@@ -3622,7 +3629,7 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 				paramDataScales[i] = Int32GetDatum(0);
 			}
 			else if (oids[i] == NUMERICOID ||
-					oids[i] == NUMBEROID)
+					 oids[i] == NUMBEROID)
 			{
 				paramObjectTypes[i] = CStringGetTextDatum("_NULL_");
 				paramDataLengths[i] = Int32GetDatum(0);
@@ -3633,7 +3640,7 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 					paramDataPrecisions[i] = Int32GetDatum(((typmode - VARHDRSZ) >> 16) & 0xffff);
 					/* Scale is stored as an 11-bit signed integer. */
 					paramDataScales[i] = Int32GetDatum(
-						(((typmode - VARHDRSZ) & 0x7ff) ^ 1024) - 1024);
+													   (((typmode - VARHDRSZ) & 0x7ff) ^ 1024) - 1024);
 				}
 				else
 				{
@@ -3657,23 +3664,23 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 		}
 		parameterTypes = buildoidvector(oids, nargs);
 		parameterModes = construct_array(paramModes, nargs, CHAROID,
-										  1, true, TYPALIGN_CHAR);
+										 1, true, TYPALIGN_CHAR);
 		parameterNames = construct_array(paramNames, nargs, TEXTOID,
-										  -1, false, TYPALIGN_INT);
+										 -1, false, TYPALIGN_INT);
 		parameterTypeNames = construct_array(paramTypNames, nargs, TEXTOID,
-										  -1, false, TYPALIGN_INT);
+											 -1, false, TYPALIGN_INT);
 		parameterdefaults = construct_array(paramDefaults, nargs, TEXTOID,
-										  -1, false, TYPALIGN_INT);
+											-1, false, TYPALIGN_INT);
 		parameterTypeNamesForView = construct_array(paramTypeNamesForView, nargs, TEXTOID,
-										  -1, false, TYPALIGN_INT);
+													-1, false, TYPALIGN_INT);
 		parameterTypeObjectTypes = construct_array(paramObjectTypes, nargs, TEXTOID,
-										  -1, false, TYPALIGN_INT);
+												   -1, false, TYPALIGN_INT);
 		parameterTypeDataLengths = construct_array(paramDataLengths, nargs, INT4OID,
-										  sizeof(int32), true, TYPALIGN_INT);
+												   sizeof(int32), true, TYPALIGN_INT);
 		parameterTypeDataPrecisions = construct_array(paramDataPrecisions, nargs, INT4OID,
-										  sizeof(int32), true, TYPALIGN_INT);
+													  sizeof(int32), true, TYPALIGN_INT);
 		parameterTypeDataScales = construct_array(paramDataScales, nargs, INT4OID,
-										  sizeof(int32), true, TYPALIGN_INT);
+												  sizeof(int32), true, TYPALIGN_INT);
 
 		values[11] = PointerGetDatum(parameterTypes);
 		if (parameterTypeNames != NULL)
@@ -3731,16 +3738,16 @@ plisql_get_subprocs_from_package(Oid pkgoid,
  * get subproc arginfo
  */
 int
-plisql_get_subproc_arg_info (FuncExpr *fexpr,
-				Oid **p_argtypes,
-				char ***p_argnames,
-				char **p_argmodes)
+plisql_get_subproc_arg_info(FuncExpr *fexpr,
+							Oid **p_argtypes,
+							char ***p_argnames,
+							char **p_argmodes)
 {
 	PLiSQL_function *function = NULL;
 	PLiSQL_subproc_function *subprocfunc = NULL;
-	ListCell *lc = NULL;
-	int nargs = 0;
-	int	i = 0;
+	ListCell   *lc = NULL;
+	int			nargs = 0;
+	int			i = 0;
 
 	if (FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
 		elog(ERROR, "FuncExpr is not an internal function");
@@ -3763,10 +3770,10 @@ plisql_get_subproc_arg_info (FuncExpr *fexpr,
 	*p_argnames = (char **) palloc(nargs * sizeof(char *));
 	*p_argmodes = (char *) palloc0((nargs + 1) * sizeof(char));
 
-	foreach (lc, subprocfunc->arg)
+	foreach(lc, subprocfunc->arg)
 	{
 		PLiSQL_function_argitem *argitem = (PLiSQL_function_argitem *) lfirst(lc);
-		char argmode;
+		char		argmode;
 
 		(*p_argtypes)[i] = argitem->type->typoid;
 		(*p_argnames)[i] = pstrdup(argitem->argname);
@@ -3798,7 +3805,7 @@ plisql_get_subproc_arg_info (FuncExpr *fexpr,
  * get subproc kind
  */
 char
-plisql_get_subproc_prokind (FuncExpr *fexpr)
+plisql_get_subproc_prokind(FuncExpr *fexpr)
 {
 	PLiSQL_function *function = NULL;
 	PLiSQL_subproc_function *subprocfunc = NULL;
@@ -3824,14 +3831,14 @@ plisql_get_subproc_prokind (FuncExpr *fexpr)
  */
 bool
 plisql_subproc_should_change_return_type(FuncExpr *fexpr,
-					Oid *rettype,
-					int32 *typmod,
-					Oid *collationoid)
+										 Oid *rettype,
+										 int32 *typmod,
+										 Oid *collationoid)
 {
 	PLiSQL_function *function = NULL;
 	PLiSQL_subproc_function *subprocfunc = NULL;
-	Oid	real_retype;
-	int result = false;
+	Oid			real_retype;
+	int			result = false;
 
 	if (FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
 		elog(ERROR, "FuncExpr is not an internal function");
@@ -3851,12 +3858,12 @@ plisql_subproc_should_change_return_type(FuncExpr *fexpr,
 		return false;
 
 	/*
-	 * If there are more than one out-parameters, or only one out-parameter 
-	 * and return type does exist, change the rettype to be record. 
+	 * If there are more than one out-parameters, or only one out-parameter
+	 * and return type does exist, change the rettype to be record.
 	 */
 	if (subprocfunc->noutargs >= 2 ||
 		(subprocfunc->noutargs == 1 &&
-		real_retype != VOIDOID))
+		 real_retype != VOIDOID))
 	{
 		result = true;
 		*rettype = RECORDOID;
@@ -3864,12 +3871,12 @@ plisql_subproc_should_change_return_type(FuncExpr *fexpr,
 		*collationoid = 0;
 	}
 	else if (subprocfunc->noutargs == 1 &&
-		real_retype == VOIDOID)
+			 real_retype == VOIDOID)
 	{
 		/* only one out-parameter, change the rettype to be out-parameter type */
-		ListCell *lc;
+		ListCell   *lc;
 
-		foreach (lc, subprocfunc->arg)
+		foreach(lc, subprocfunc->arg)
 		{
 			PLiSQL_function_argitem *argitem = (PLiSQL_function_argitem *) lfirst(lc);
 
@@ -3950,8 +3957,8 @@ plisql_package_reset_context(Oid pkg_oid)
 
 	/*
 	 * We iterate and free runtime state datum-by-datum rather than calling
-	 * MemoryContextReset(item->ctxt) because pkg_cxt is shared: it holds
-	 * both the compiled form (PLiSQL_package struct, datums array, parsed
+	 * MemoryContextReset(item->ctxt) because pkg_cxt is shared: it holds both
+	 * the compiled form (PLiSQL_package struct, datums array, parsed
 	 * statements, type info) and the runtime variable values.  Resetting the
 	 * context would destroy the compiled form and require a full recompile on
 	 * next access instead of the cheap lazy re-init we want.
@@ -4019,11 +4026,11 @@ plisql_package_reset_context(Oid pkg_oid)
 	}
 
 	/*
-	 * Mark as uninitialized — the full init sequence (default expressions
-	 * + init block) will re-run lazily on next package access, per Oracle
+	 * Mark as uninitialized — the full init sequence (default expressions +
+	 * init block) will re-run lazily on next package access, per Oracle
 	 * RESET_PACKAGE semantics.  This ensures SYSDATE, sequences, cross-pkg
-	 * function calls in defaults are all re-evaluated at re-init time,
-	 * not at reset time.
+	 * function calls in defaults are all re-evaluated at re-init time, not at
+	 * reset time.
 	 */
 	psource->status = PLISQL_PACKAGE_NO_INIT;
 
@@ -4038,7 +4045,7 @@ release_package_func_usecount(FunctionCallInfo fcinfo)
 {
 	PackageCacheItem *item;
 	PLiSQL_package *psource;
-	FuncExpr *funcexpr;
+	FuncExpr   *funcexpr;
 
 	funcexpr = (FuncExpr *) fcinfo->flinfo->fn_expr;
 
@@ -4055,4 +4062,3 @@ release_package_func_usecount(FunctionCallInfo fcinfo)
 
 	return;
 }
-

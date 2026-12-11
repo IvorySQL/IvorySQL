@@ -54,8 +54,8 @@
  * ----------
  */
 
-int	datums_alloc; 
-int	plisql_nDatums;
+int			datums_alloc;
+int			plisql_nDatums;
 PLiSQL_datum **plisql_Datums;
 int			datums_last;
 
@@ -83,7 +83,7 @@ static HTAB *plisql_HashTable = NULL;
 typedef struct
 {
 	const char *label;
-	int	sqlerrstate;
+	int			sqlerrstate;
 } ExceptionLabelMap;
 
 static const ExceptionLabelMap exception_label_map[] = {
@@ -100,28 +100,28 @@ List	   *plisql_referenced_objects = NIL;	/* the elements of list are
  * static prototypes
  * ----------
  */
-static PLiSQL_function *do_compile(FunctionCallInfo fcinfo,
-					HeapTuple procTup,
-					PLiSQL_function *function,
-					PLiSQL_func_hashkey *hashkey,
-					bool forValidator);
+static PLiSQL_function * do_compile(FunctionCallInfo fcinfo,
+									HeapTuple procTup,
+									PLiSQL_function * function,
+									PLiSQL_func_hashkey * hashkey,
+									bool forValidator);
 static Node *plisql_pre_column_ref(ParseState *pstate, ColumnRef *cref);
 static Node *plisql_post_column_ref(ParseState *pstate, ColumnRef *cref, Node *var);
 static Node *plisql_param_ref(ParseState *pstate, ParamRef *pref);
-static Node *resolve_column_ref(ParseState *pstate, PLiSQL_expr *expr,
-					ColumnRef *cref, bool error_if_no_field);
-static Node *make_datum_param(PLiSQL_expr *expr, int dno, int location);
-static PLiSQL_type *build_datatype(HeapTuple typeTup, int32 typmod,
-					Oid collation, TypeName *origtypname);
+static Node *resolve_column_ref(ParseState *pstate, PLiSQL_expr * expr,
+								ColumnRef *cref, bool error_if_no_field);
+static Node *make_datum_param(PLiSQL_expr * expr, int dno, int location);
+static PLiSQL_type * build_datatype(HeapTuple typeTup, int32 typmod,
+									Oid collation, TypeName *origtypname);
 static void compute_function_hashkey(FunctionCallInfo fcinfo,
-					 Form_pg_proc procStruct,
-					 PLiSQL_func_hashkey *hashkey,
-					 bool forValidator,
-					 HeapTuple procTup); 
-static PLiSQL_function *plisql_HashTableLookup(PLiSQL_func_hashkey *func_key);
-static void plisql_HashTableInsert(PLiSQL_function *function,
-					PLiSQL_func_hashkey *func_key);
-static void plisql_HashTableDelete(PLiSQL_function *function);
+									 Form_pg_proc procStruct,
+									 PLiSQL_func_hashkey * hashkey,
+									 bool forValidator,
+									 HeapTuple procTup);
+static PLiSQL_function * plisql_HashTableLookup(PLiSQL_func_hashkey * func_key);
+static void plisql_HashTableInsert(PLiSQL_function * function,
+								   PLiSQL_func_hashkey * func_key);
+static void plisql_HashTableDelete(PLiSQL_function * function);
 static void plisql_add_type_referenced_objects(TypeName *typeName);
 void		delete_function(PLiSQL_function * func);
 
@@ -138,7 +138,7 @@ void		delete_function(PLiSQL_function * func);
 PLiSQL_function *
 plisql_compile(FunctionCallInfo fcinfo, bool forValidator)
 {
-	Oid		funcOid = fcinfo->flinfo->fn_oid;
+	Oid			funcOid = fcinfo->flinfo->fn_oid;
 	HeapTuple	procTup;
 	Form_pg_proc procStruct;
 	PLiSQL_function *function;
@@ -228,8 +228,8 @@ recheck:
 								NameStr(procStruct->proname))));
 
 			/*
-			 * Calculate hashkey if we didn't already; we'll need it to store the
-			 * compiled function.
+			 * Calculate hashkey if we didn't already; we'll need it to store
+			 * the compiled function.
 			 */
 			if (!hashkey_valid)
 				compute_function_hashkey(fcinfo, procStruct, &hashkey,
@@ -348,8 +348,8 @@ do_compile(FunctionCallInfo fcinfo,
 
 	/*
 	 * Do extra syntax checks when validating the function definition. We skip
-	 * this when actually compiling functions for execution, due to performance
-	 * reasons.
+	 * this when actually compiling functions for execution, due to
+	 * performance reasons.
 	 */
 	plisql_check_syntax = forValidator;
 
@@ -370,7 +370,7 @@ do_compile(FunctionCallInfo fcinfo,
 	function->object_method_kind = OBJECT_METHOD_NONE;
 	plisql_curr_compile = function;
 
-    /* format_procedure leaks memory, so run it in temp context */
+	/* format_procedure leaks memory, so run it in temp context */
 	proc_signature = format_procedure(fcinfo->flinfo->fn_oid);
 
 	/*
@@ -378,8 +378,8 @@ do_compile(FunctionCallInfo fcinfo,
 	 * per-function memory context, so it can be reclaimed easily.
 	 */
 	func_cxt = AllocSetContextCreate(TopMemoryContext,
-						 "PL/iSQL function",
-						 ALLOCSET_DEFAULT_SIZES);
+									 "PL/iSQL function",
+									 ALLOCSET_DEFAULT_SIZES);
 	plisql_compile_tmp_cxt = MemoryContextSwitchTo(func_cxt);
 
 	function->fn_signature = pstrdup(proc_signature);
@@ -453,15 +453,15 @@ do_compile(FunctionCallInfo fcinfo,
 			MemoryContextSwitchTo(plisql_compile_tmp_cxt);
 
 			numargs = get_func_arg_info(procTup,
-							&argtypes, &argnames, &argmodes);
+										&argtypes, &argnames, &argmodes);
 
 			get_func_typename_info(procTup,
-							&argtypenames, &rettypename);
+								   &argtypenames, &rettypename);
 
 			plisql_resolve_polymorphic_argtypes(numargs, argtypes, argmodes,
-								 fcinfo->flinfo->fn_expr,
-								 forValidator,
-								 plisql_error_funcname);
+												fcinfo->flinfo->fn_expr,
+												forValidator,
+												plisql_error_funcname);
 
 			in_arg_varnos = palloc_array(int, numargs);
 			if (is_plisql_function)
@@ -479,7 +479,7 @@ do_compile(FunctionCallInfo fcinfo,
 			for (i = 0; i < numargs; i++)
 			{
 				char		buf[32];
-				Oid		argtypeid = argtypes[i];
+				Oid			argtypeid = argtypes[i];
 				char		argmode = argmodes ? argmodes[i] : PROARGMODE_IN;
 				PLiSQL_type *argdtype;
 				PLiSQL_variable *argvariable;
@@ -547,9 +547,9 @@ do_compile(FunctionCallInfo fcinfo,
 				 * for the argument, use that as refname, else use $n name.
 				 */
 				argvariable = plisql_build_variable((argnames &&
-									 argnames[i][0] != '\0') ?
-									 argnames[i] : buf,
-									 0, argdtype, false);
+													 argnames[i][0] != '\0') ?
+													argnames[i] : buf,
+													0, argdtype, false);
 
 				if (argvariable->dtype == PLISQL_DTYPE_VAR)
 				{
@@ -737,12 +737,15 @@ do_compile(FunctionCallInfo fcinfo,
 			 * one.  (In validation mode we arbitrarily assume we are dealing
 			 * with integers.)
 			 *
-			 * Note: errcode is FEATURE_NOT_SUPPORTED as it would always work; 
-			 * if it doesn't we're in some context that fails to make
-			 * the info available.
+			 * Note: errcode is FEATURE_NOT_SUPPORTED as it would always work;
+			 * if it doesn't we're in some context that fails to make the info
+			 * available.
 			 */
 
-			/* If a function has out arguments, change its return type to RECORDOID */
+			/*
+			 * If a function has out arguments, change its return type to
+			 * RECORDOID
+			 */
 			if (num_out_args > 0 &&
 				rettypeid != RECORDOID &&
 				is_plisql_function)
@@ -823,11 +826,11 @@ do_compile(FunctionCallInfo fcinfo,
 				num_out_args == 0)
 			{
 				(void) plisql_build_variable("$0", 0,
-								  build_datatype(typeTup,
-								 -1,
-								 function->fn_input_collation,
-								 NULL),
-								  true);
+											 build_datatype(typeTup,
+															-1,
+															function->fn_input_collation,
+															NULL),
+											 true);
 			}
 
 			ReleaseSysCache(typeTup);
@@ -858,110 +861,110 @@ do_compile(FunctionCallInfo fcinfo,
 
 			/* Add the variable tg_name */
 			var = plisql_build_variable("tg_name", 0,
-							 plisql_build_datatype(NAMEOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(NAMEOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_NAME;
 
 			/* Add the variable tg_when */
 			var = plisql_build_variable("tg_when", 0,
-							 plisql_build_datatype(TEXTOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(TEXTOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_WHEN;
 
 			/* Add the variable tg_level */
 			var = plisql_build_variable("tg_level", 0,
-							 plisql_build_datatype(TEXTOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(TEXTOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_LEVEL;
 
 			/* Add the variable tg_op */
 			var = plisql_build_variable("tg_op", 0,
-							 plisql_build_datatype(TEXTOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(TEXTOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_OP;
 
 			/* Add the variable tg_relid */
 			var = plisql_build_variable("tg_relid", 0,
-							 plisql_build_datatype(OIDOID,
-							-1,
-							InvalidOid,
-							NULL),
-							 true);
+										plisql_build_datatype(OIDOID,
+															  -1,
+															  InvalidOid,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_RELID;
 
 			/* Add the variable tg_relname */
 			var = plisql_build_variable("tg_relname", 0,
-							 plisql_build_datatype(NAMEOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(NAMEOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_TABLE_NAME;
 
 			/* tg_table_name is now preferred to be tg_relname */
 			var = plisql_build_variable("tg_table_name", 0,
-							 plisql_build_datatype(NAMEOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(NAMEOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_TABLE_NAME;
 
 			/* add the variable tg_table_schema */
 			var = plisql_build_variable("tg_table_schema", 0,
-							 plisql_build_datatype(NAMEOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(NAMEOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_TABLE_SCHEMA;
 
 			/* Add the variable tg_nargs */
 			var = plisql_build_variable("tg_nargs", 0,
-							 plisql_build_datatype(INT4OID,
-							-1,
-							InvalidOid,
-							NULL),
-							 true);
+										plisql_build_datatype(INT4OID,
+															  -1,
+															  InvalidOid,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_NARGS;
 
 			/* Add the variable tg_argv */
 			var = plisql_build_variable("tg_argv", 0,
-							 plisql_build_datatype(TEXTARRAYOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(TEXTARRAYOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_ARGV;
@@ -983,22 +986,22 @@ do_compile(FunctionCallInfo fcinfo,
 
 			/* Add the variable tg_event */
 			var = plisql_build_variable("tg_event", 0,
-							 plisql_build_datatype(TEXTOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(TEXTOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_EVENT;
 
 			/* Add the variable tg_tag */
 			var = plisql_build_variable("tg_tag", 0,
-							 plisql_build_datatype(TEXTOID,
-							-1,
-							function->fn_input_collation,
-							NULL),
-							 true);
+										plisql_build_datatype(TEXTOID,
+															  -1,
+															  function->fn_input_collation,
+															  NULL),
+										true);
 			Assert(var->dtype == PLISQL_DTYPE_VAR);
 			var->dtype = PLISQL_DTYPE_PROMISE;
 			((PLiSQL_var *) var)->promise = PLISQL_PROMISE_TG_TAG;
@@ -1018,11 +1021,11 @@ do_compile(FunctionCallInfo fcinfo,
 	 * Create the magic FOUND variable.
 	 */
 	var = plisql_build_variable("found", 0,
-					 plisql_build_datatype(BOOLOID,
-					-1,
-					InvalidOid,
-					NULL),
-					 true);
+								plisql_build_datatype(BOOLOID,
+													  -1,
+													  InvalidOid,
+													  NULL),
+								true);
 	function->found_varno = var->dno;
 
 	PG_TRY();
@@ -1095,11 +1098,10 @@ do_compile(FunctionCallInfo fcinfo,
 	if (check_referenced_objects)
 	{
 		/*
-		 * we have built a global list plisql_referenced_objects
-		 * to store the objects referenced by %TYPE and %ROWTYPE
-		 * in function body. Consider whether there are
-		 * referenced objects in the function arguments datatype
-		 * and the function returned datatype.
+		 * we have built a global list plisql_referenced_objects to store the
+		 * objects referenced by %TYPE and %ROWTYPE in function body. Consider
+		 * whether there are referenced objects in the function arguments
+		 * datatype and the function returned datatype.
 		 *
 		 */
 		argtypenames = NULL;
@@ -1305,8 +1307,8 @@ plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
 	 * its own memory context, so it can be reclaimed easily.
 	 */
 	func_cxt = AllocSetContextCreate(CurrentMemoryContext,
-						 "PL/iSQL inline code context",
-						 ALLOCSET_DEFAULT_SIZES);
+									 "PL/iSQL inline code context",
+									 ALLOCSET_DEFAULT_SIZES);
 	plisql_compile_tmp_cxt = MemoryContextSwitchTo(func_cxt);
 
 	function->fn_signature = pstrdup(func_name);
@@ -1318,8 +1320,8 @@ plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
 	function->print_strict_params = plisql_print_strict_params;
 
 	/*
-	 * don't do extra validation for inline code 
-	 * as we don't want to add spam at runtime.
+	 * don't do extra validation for inline code as we don't want to add spam
+	 * at runtime.
 	 */
 	function->extra_warnings = 0;
 	function->extra_errors = 0;
@@ -1361,8 +1363,8 @@ plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
 	}
 	else
 	{
-		int16	typlen;
-		bool	typbyval;
+		int16		typlen;
+		bool		typbyval;
 
 		function->fn_rettype = initial_rettype;
 		function->fn_retset = false;
@@ -1409,9 +1411,9 @@ plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
 
 			/* Create datatype info */
 			argdtype = plisql_build_datatype(argtypeid,
-								param->ptypmod,
-								function->fn_input_collation,
-								NULL);
+											 param->ptypmod,
+											 function->fn_input_collation,
+											 NULL);
 
 			/* Disallow pseudotype argument */
 			if (argdtype->ttype != PLISQL_TTYPE_SCALAR &&
@@ -1452,11 +1454,11 @@ plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
 	 * Create the magic FOUND variable.
 	 */
 	var = plisql_build_variable("found", 0,
-					 plisql_build_datatype(BOOLOID,
-					-1,
-					InvalidOid,
-					NULL),
-					 true);
+								plisql_build_datatype(BOOLOID,
+													  -1,
+													  InvalidOid,
+													  NULL),
+								true);
 	function->found_varno = var->dno;
 
 	/*
@@ -1636,8 +1638,8 @@ plisql_parser_setup(struct ParseState *pstate, PLiSQL_expr * expr)
 	 * Gate this on the *currently-being-compiled* function actually being a
 	 * WITH-clause inline subprogram.  Without this gate, lexical scope leaks:
 	 * a regular catalog PL/iSQL function called from inside a WITH-clause
-	 * frame would see the WITH-clause names because the globals are still
-	 * set across the nested call.  WITH names must remain local to the SQL
+	 * frame would see the WITH-clause names because the globals are still set
+	 * across the nested call.  WITH names must remain local to the SQL
 	 * statement that defines them and to the inline subprograms themselves.
 	 */
 	if (plisql_active_with_func_entries != NIL &&
@@ -1661,11 +1663,11 @@ plisql_pre_column_ref(ParseState *pstate, ColumnRef *cref)
 	 * Even when resolve_option is not PLISQL_RESOLVE_VARIABLE, we need to
 	 * check if the identifier is ROWNUM or ROWID and exists as a PL/iSQL
 	 * variable. This is necessary because the SQL parser would otherwise
-	 * convert these to pseudocolumn references before the post-columnref
-	 * hook has a chance to resolve them as variables.
+	 * convert these to pseudocolumn references before the post-columnref hook
+	 * has a chance to resolve them as variables.
 	 *
-	 * This matches Oracle behavior where ROWNUM/ROWID can be used as
-	 * variable names in PL/SQL.
+	 * This matches Oracle behavior where ROWNUM/ROWID can be used as variable
+	 * names in PL/SQL.
 	 */
 	if (compatible_db == ORA_PARSER && list_length(cref->fields) == 1)
 	{
@@ -1871,8 +1873,8 @@ resolve_column_ref(ParseState *pstate, PLiSQL_expr * expr,
 	}
 
 	nse = plisql_ns_lookup(expr->ns, false,
-					name1, name2, name3,
-					&nnames);
+						   name1, name2, name3,
+						   &nnames);
 	/* maybe a package var */
 	if (nse == NULL)
 	{
@@ -1906,23 +1908,12 @@ resolve_column_ref(ParseState *pstate, PLiSQL_expr * expr,
 			if (nnames == nnames_field)
 			{
 				/* colname could be a field in this record */
-				PLiSQL_rec *rec = (PLiSQL_rec *) estate->datums[nse->itemno];
-				int			i;
+				PLiSQL_recfield *fld;
 
-				/* search for a datum referencing this field */
-				i = rec->firstfield;
-				while (i >= 0)
-				{
-					PLiSQL_recfield *fld = (PLiSQL_recfield *) estate->datums[i];
-
-					Assert(fld->dtype == PLISQL_DTYPE_RECFIELD &&
-						   fld->recparentno == nse->itemno);
-					if (strcmp(fld->fieldname, colname) == 0)
-					{
-						return make_datum_param(expr, i, cref->location);
-					}
-					i = fld->nextfield;
-				}
+				fld = plisql_find_recfield(estate->datums, estate->ndatums,
+										   nse->itemno, colname);
+				if (fld != NULL)
+					return make_datum_param(expr, fld->dno, cref->location);
 
 				/*
 				 * Ideally we'd never get here, because a RECFIELD datum
@@ -1940,97 +1931,86 @@ resolve_column_ref(ParseState *pstate, PLiSQL_expr * expr,
 							(errcode(ERRCODE_SYNTAX_ERROR),
 							 errmsg("field name \"%s\" is a reserved key word",
 									colname),
-                             errhint("Use double quotes to quote it."),
+							 errhint("Use double quotes to quote it."),
 							 parser_errposition(pstate, cref->location)));
 			}
 			else if (nnames == 1 && name3 != NULL)
 			{
 				/*
-				 * "v.field.subfield" as a read: v matched unqualified as
-				 * the record itself (nnames == 1, not block-qualified), so
-				 * name2 names a first-level field of v and name3 names a
-				 * field of THAT field's own composite value. Core SQL's
+				 * "v.field.subfield" as a read: v matched unqualified as the
+				 * record itself (nnames == 1, not block-qualified), so name2
+				 * names a first-level field of v and name3 names a field of
+				 * THAT field's own composite value. Core SQL's
 				 * assignment-target machinery already handles this kind of
 				 * multi-level indirection natively when v.field is an
 				 * assignment target; this is the read-side (expression)
 				 * equivalent, which plisql must build for itself since it
 				 * hands the whole expression to the core parser as a
-				 * ColumnRef. Find/build the first-level RECFIELD, and if
-				 * its own type is a resolvable composite, wrap it in a
-				 * FieldSelect for the second-level field instead of giving
-				 * up (which would surface as a generic "invalid
-				 * identifier" even though the type is fully known).
+				 * ColumnRef. Find/build the first-level RECFIELD, and if its
+				 * own type is a resolvable composite, wrap it in a
+				 * FieldSelect for the second-level field instead of giving up
+				 * (which would surface as a generic "invalid identifier" even
+				 * though the type is fully known).
 				 */
-				PLiSQL_rec *rec = (PLiSQL_rec *) estate->datums[nse->itemno];
-				int			i;
+				PLiSQL_recfield *fld;
 
-				i = rec->firstfield;
-				while (i >= 0)
+				fld = plisql_find_recfield(estate->datums, estate->ndatums,
+										   nse->itemno, name2);
+				if (fld != NULL)
 				{
-					PLiSQL_recfield *fld = (PLiSQL_recfield *) estate->datums[i];
+					Oid			ftypeid;
+					int32		ftypmod;
+					Oid			fcollation;
 
-					Assert(fld->dtype == PLISQL_DTYPE_RECFIELD &&
-						   fld->recparentno == nse->itemno);
-					if (strcmp(fld->fieldname, name2) == 0)
+					plisql_exec_get_datum_type_info(estate,
+													(PLiSQL_datum *) fld,
+													&ftypeid, &ftypmod, &fcollation);
+
+					if (type_is_rowtype(ftypeid))
 					{
-						Oid			ftypeid;
-						int32		ftypmod;
-						Oid			fcollation;
+						TupleDesc	tupdesc;
+						int			attnum;
 
-						plisql_exec_get_datum_type_info(estate,
-														(PLiSQL_datum *) fld,
-														&ftypeid, &ftypmod, &fcollation);
-
-						if (type_is_rowtype(ftypeid))
+						/*
+						 * noError: ftypeid/ftypmod may be a rowtype whose
+						 * structure isn't resolvable here (e.g. an anonymous
+						 * RECORDOID with no blessed typmod) without that
+						 * being a real error -- fall through to "not
+						 * composite, or no matching subfield" instead of
+						 * erroring out of the parse.
+						 */
+						tupdesc = lookup_rowtype_tupdesc_noerror(ftypeid, ftypmod, true);
+						if (tupdesc != NULL)
 						{
-							TupleDesc	tupdesc;
-							int			attnum;
-
-							/*
-							 * noError: ftypeid/ftypmod may be a rowtype
-							 * whose structure isn't resolvable here (e.g.
-							 * an anonymous RECORDOID with no blessed
-							 * typmod) without that being a real error --
-							 * fall through to "not composite, or no
-							 * matching subfield" instead of erroring out
-							 * of the parse.
-							 */
-							tupdesc = lookup_rowtype_tupdesc_noerror(ftypeid, ftypmod, true);
-							if (tupdesc != NULL)
+							for (attnum = 0; attnum < tupdesc->natts; attnum++)
 							{
-								for (attnum = 0; attnum < tupdesc->natts; attnum++)
+								Form_pg_attribute attr = TupleDescAttr(tupdesc, attnum);
+
+								if (attr->attisdropped)
+									continue;
+								if (strcmp(NameStr(attr->attname), name3) == 0)
 								{
-									Form_pg_attribute attr = TupleDescAttr(tupdesc, attnum);
+									FieldSelect *fselect = makeNode(FieldSelect);
 
-									if (attr->attisdropped)
-										continue;
-									if (strcmp(NameStr(attr->attname), name3) == 0)
-									{
-										FieldSelect *fselect = makeNode(FieldSelect);
-
-										/*
-										 * Only now, with a confirmed match,
-										 * register this datum in
-										 * expr->paramnos -- registering it
-										 * earlier would leave a stray unused
-										 * paramno set if no subfield matched.
-										 */
-										fselect->arg = (Expr *) make_datum_param(expr, i, cref->location);
-										fselect->fieldnum = attr->attnum;
-										fselect->resulttype = attr->atttypid;
-										fselect->resulttypmod = attr->atttypmod;
-										fselect->resultcollid = attr->attcollation;
-										ReleaseTupleDesc(tupdesc);
-										return (Node *) fselect;
-									}
+									/*
+									 * Only now, with a confirmed match,
+									 * register this datum in expr->paramnos
+									 * -- registering it earlier would leave a
+									 * stray unused paramno set if no subfield
+									 * matched.
+									 */
+									fselect->arg = (Expr *) make_datum_param(expr, fld->dno, cref->location);
+									fselect->fieldnum = attr->attnum;
+									fselect->resulttype = attr->atttypid;
+									fselect->resulttypmod = attr->atttypmod;
+									fselect->resultcollid = attr->attcollation;
+									ReleaseTupleDesc(tupdesc);
+									return (Node *) fselect;
 								}
-								ReleaseTupleDesc(tupdesc);
 							}
+							ReleaseTupleDesc(tupdesc);
 						}
-						/* not composite, or no matching subfield */
-						break;
 					}
-					i = fld->nextfield;
 				}
 			}
 			break;
@@ -2074,10 +2054,10 @@ make_datum_param(PLiSQL_expr * expr, int dno, int location)
 	param->paramkind = PARAM_EXTERN;
 	param->paramid = dno + 1;
 	plisql_exec_get_datum_type_info(estate,
-					 datum,
-					 &param->paramtype,
-					 &param->paramtypmod,
-					 &param->paramcollid);
+									datum,
+									&param->paramtype,
+									&param->paramtypmod,
+									&param->paramcollid);
 	param->location = location;
 
 	return (Node *) param;
@@ -2201,8 +2181,8 @@ plisql_parse_word(char *paramname, char *word1, const char *yytxt, bool lookup,
 		plisql_IdentifierLookup != IDENTIFIER_LOOKUP_DECLARE &&
 		!is_compile_standard_package() &&
 		plisql_ns_lookup(plisql_ns_top(), false,
-					   word1, NULL, NULL,
-					   NULL) == NULL)
+						 word1, NULL, NULL,
+						 NULL) == NULL)
 	{
 		PkgEntry   *entry;
 		size_t		len = 8 + strlen(word1) + 2;
@@ -2243,7 +2223,8 @@ plisql_parse_word(char *paramname, char *word1, const char *yytxt, bool lookup,
 	}
 
 	/*
-	 * Nothing found - up to now it's a word without any special meaning for us.
+	 * Nothing found - up to now it's a word without any special meaning for
+	 * us.
 	 */
 	word->ident = word1;
 	word->quoted = (yytxt[0] == '"');
@@ -2384,7 +2365,7 @@ plisql_parse_tripword(char *paramname, char *word1, char *word2, char *word3,
 {
 	PLiSQL_nsitem *ns;
 	List	   *idents;
-	int	nnames;
+	int			nnames;
 
 	/*
 	 * We should do nothing in DECLARE sections.  In SQL expressions, we need
@@ -2396,12 +2377,12 @@ plisql_parse_tripword(char *paramname, char *word1, char *word2, char *word3,
 	if (plisql_IdentifierLookup != IDENTIFIER_LOOKUP_DECLARE)
 	{
 		/*
-		 * Do a lookup in the current namespace stack.  
-		 * Must find a record reference, else ignore.
+		 * Do a lookup in the current namespace stack.  Must find a record
+		 * reference, else ignore.
 		 */
 		ns = plisql_ns_lookup(plisql_ns_top(), false,
-					   paramname, word2, word3,
-					   &nnames);
+							  paramname, word2, word3,
+							  &nnames);
 		if (ns != NULL)
 		{
 			switch (ns->itemtype)
@@ -2516,8 +2497,8 @@ plisql_parse_wordtype(char *ident)
 	 * Do a lookup in the current namespace stack
 	 */
 	nse = plisql_ns_lookup(plisql_ns_top(), false,
-					ident, NULL, NULL,
-					NULL);
+						   ident, NULL, NULL,
+						   NULL);
 
 	if (nse != NULL)
 	{
@@ -2541,9 +2522,9 @@ plisql_parse_wordtype(char *ident)
 
 				/*
 				 * A "TYPE ... IS RECORD" declaration isn't a variable, so
-				 * "rec_t%TYPE" (where rec_t names the declaration itself,
-				 * not a variable of that type) doesn't resolve here; fall
-				 * through to the "does not exist" error below.
+				 * "rec_t%TYPE" (where rec_t names the declaration itself, not
+				 * a variable of that type) doesn't resolve here; fall through
+				 * to the "does not exist" error below.
 				 */
 				break;
 			default:
@@ -2606,10 +2587,10 @@ plisql_parse_cwordtype(List *idents)
 		 * Do a lookup in the current namespace stack
 		 */
 		nse = plisql_ns_lookup(plisql_ns_top(), false,
-						strVal(linitial(idents)),
-						strVal(lsecond(idents)),
-						NULL,
-						&nnames);
+							   strVal(linitial(idents)),
+							   strVal(lsecond(idents)),
+							   NULL,
+							   &nnames);
 
 		if (nse != NULL && nse->itemtype == PLISQL_NSTYPE_VAR)
 		{
@@ -2643,8 +2624,8 @@ plisql_parse_cwordtype(List *idents)
 		 * First word could also be a table name
 		 */
 		relvar = makeRangeVar(NULL,
-					  strVal(linitial(idents)),
-					  -1);
+							  strVal(linitial(idents)),
+							  -1);
 		fldname = strVal(lsecond(idents));
 	}
 	else
@@ -2688,7 +2669,7 @@ plisql_parse_cwordtype(List *idents)
 	attrStruct = (Form_pg_attribute) GETSTRUCT(attrtup);
 
 	typetup = SearchSysCache1(TYPEOID,
-					  ObjectIdGetDatum(attrStruct->atttypid));
+							  ObjectIdGetDatum(attrStruct->atttypid));
 	if (!HeapTupleIsValid(typetup))
 		elog(ERROR, "cache lookup failed for type %u", attrStruct->atttypid);
 
@@ -2704,9 +2685,9 @@ plisql_parse_cwordtype(List *idents)
 	typeName->row_type = false;
 
 	dtype = build_datatype(typetup,
-				   attrStruct->atttypmod,
-				   attrStruct->attcollation,
-				   typeName);
+						   attrStruct->atttypmod,
+						   attrStruct->attcollation,
+						   typeName);
 
 	/*
 	 * declare a variable which datatype is table.column%TYPE or
@@ -2744,16 +2725,16 @@ done:
 PLiSQL_type *
 plisql_parse_wordrowtype(char *ident)
 {
-	Oid		classOid;
-	Oid		typOid;
-	PLiSQL_type	*result;
-	TypeName	*typname;
+	Oid			classOid;
+	Oid			typOid;
+	PLiSQL_type *result;
+	TypeName   *typname;
 	bool		missing_ok = false;
 	TypeName   *typeName;
 	ObjectAddress *refobj;
-    MemoryContext oldCxt;
+	MemoryContext oldCxt;
 
-    /* Avoid memory leaks in long-term function context */
+	/* Avoid memory leaks in long-term function context */
 	oldCxt = MemoryContextSwitchTo(plisql_compile_tmp_cxt);
 
 	typname = typeStringToTypeName(ident, NULL);
@@ -2773,7 +2754,7 @@ plisql_parse_wordrowtype(char *ident)
 	result = plisql_parse_package_type(typname, parse_by_var_rowtype, missing_ok);
 	if (result != NULL)
 	{
-        MemoryContextSwitchTo(oldCxt);
+		MemoryContextSwitchTo(oldCxt);
 		pfree(typname);
 		return result;
 	}
@@ -2807,7 +2788,7 @@ plisql_parse_wordrowtype(char *ident)
 	 */
 	if (check_referenced_objects)
 	{
-        MemoryContextSwitchTo(oldCxt);
+		MemoryContextSwitchTo(oldCxt);
 
 		refobj = (ObjectAddress *) palloc(sizeof(ObjectAddress));
 		refobj->classId = RelationRelationId;
@@ -2815,14 +2796,15 @@ plisql_parse_wordrowtype(char *ident)
 		refobj->objectSubId = InvalidAttrNumber;
 		plisql_referenced_objects = lappend(plisql_referenced_objects, (void *) refobj);
 
-        MemoryContextSwitchTo(plisql_compile_tmp_cxt);  // åˆ‡æ¢å›ž tmp_cxt ç»§ç»­
+		MemoryContextSwitchTo(plisql_compile_tmp_cxt);
+		/* å ˆ ‡æ  ¢å › žtmp_cxt ç » §ç » ­ */
 	}
 
 	typeName = makeTypeName(ident);
 	typeName->pct_type = false;
 	typeName->row_type = true;
 
-    MemoryContextSwitchTo(oldCxt);
+	MemoryContextSwitchTo(oldCxt);
 
 	/* Build and return the row type struct */
 	return plisql_build_datatype(typOid, -1, InvalidOid,
@@ -2896,6 +2878,31 @@ plisql_parse_cwordrowtype(List *idents)
 }
 
 /*
+ * Only declarations in the package namespace have session-lifetime values.
+ * Cursor arguments have a transient namespace of their own, but share the
+ * lifetime of the cursor declaration.
+ */
+static Oid
+package_variable_oid(void)
+{
+	PLiSQL_nsitem *nse;
+
+	if (plisql_compile_packageitem == NULL ||
+		plisql_curr_compile != &plisql_compile_packageitem->source ||
+		plisql_IdentifierLookup != IDENTIFIER_LOOKUP_DECLARE)
+		return InvalidOid;
+
+	for (nse = plisql_ns_top(); nse != NULL; nse = nse->prev)
+	{
+		if (nse->itemtype == PLISQL_NSTYPE_LABEL &&
+			nse->itemno != PLISQL_LABEL_OTHER && nse->prev != NULL)
+			return InvalidOid;
+	}
+
+	return plisql_compile_packageitem->source.fn_oid;
+}
+
+/*
  * plisql_build_variable - build a datum-array entry of a given
  * datatype
  *
@@ -2928,7 +2935,8 @@ plisql_build_variable(const char *refname, int lineno, PLiSQL_type * dtype,
 				var->value = 0;
 				var->isnull = true;
 				var->freeval = false;
-				var->pkgoid = (plisql_compile_packageitem == NULL ? InvalidOid : plisql_compile_packageitem->source.fn_oid);
+				var->pkgoid = package_variable_oid();
+				var->declaring_func = plisql_curr_compile;
 
 				plisql_adddatum((PLiSQL_datum *) var);
 				if (add2namespace)
@@ -2944,8 +2952,8 @@ plisql_build_variable(const char *refname, int lineno, PLiSQL_type * dtype,
 				PLiSQL_rec *rec;
 
 				rec = plisql_build_record(refname, lineno,
-							   dtype, dtype->typoid,
-							   add2namespace);
+										  dtype, dtype->typoid,
+										  add2namespace);
 				result = (PLiSQL_variable *) rec;
 				break;
 			}
@@ -2982,21 +2990,21 @@ plisql_build_record(const char *refname, int lineno,
 	/* other fields are left as 0, might be changed by caller */
 	rec->datatype = dtype;
 	rec->rectypeid = rectypeid;
-	rec->firstfield = -1;
 	rec->erh = NULL;
 	plisql_adddatum((PLiSQL_datum *) rec);
 	if (add2namespace)
 		plisql_ns_additem(PLISQL_NSTYPE_REC, rec->dno, rec->refname);
 
-	rec->pkgoid = (plisql_compile_packageitem == NULL ? InvalidOid : plisql_compile_packageitem->source.fn_oid);
+	rec->pkgoid = package_variable_oid();
+	rec->declaring_func = plisql_curr_compile;
 
 	/*
-	 * there, if we compile package, and build a rec like table%rowtype
-	 * but other function or package first reference it first filed and then
+	 * there, if we compile package, and build a rec like table%rowtype but
+	 * other function or package first reference it first filed and then
 	 * lookup it in package, but its doesn't find, because compile package
-	 * doesn't references it, should we add datum during execution?
-	 * this is not good, so we add all recfiled in compile.
-	 * maybe it can expand out of package
+	 * doesn't references it, should we add datum during execution? this is
+	 * not good, so we add all recfiled in compile. maybe it can expand out of
+	 * package
 	 */
 	if (OidIsValid(rec->pkgoid))
 		plisql_expand_rec_field(rec);
@@ -3012,7 +3020,7 @@ PLiSQL_row *
 build_row_from_vars(PLiSQL_variable * *vars, int numvars)
 {
 	PLiSQL_row *row;
-	int	i;
+	int			i;
 
 	row = palloc0_object(PLiSQL_row);
 	row->dtype = PLISQL_DTYPE_ROW;
@@ -3080,42 +3088,51 @@ build_row_from_vars(PLiSQL_variable * *vars, int numvars)
 }
 
 /*
+ * Find a record field in the caller's datum table. Nested routines share
+ * record declarations, but their tables can contain different field datums.
+ */
+PLiSQL_recfield *
+plisql_find_recfield(PLiSQL_datum * *datums, int ndatums, int recparentno,
+					 const char *fldname)
+{
+	int			i;
+
+	/* A field datum is always added after its parent record. */
+	for (i = recparentno + 1; i < ndatums; i++)
+	{
+		PLiSQL_recfield *fld;
+
+		if (datums[i]->dtype != PLISQL_DTYPE_RECFIELD)
+			continue;
+
+		fld = (PLiSQL_recfield *) datums[i];
+		if (fld->recparentno == recparentno && strcmp(fld->fieldname, fldname) == 0)
+			return fld;
+	}
+	return NULL;
+}
+
+/*
  * Build a RECFIELD datum for the named field of the specified record variable
- *
- * If there's already such a datum, just return it; we don't need duplicate one
  */
 PLiSQL_recfield *
 plisql_build_recfield(PLiSQL_rec * rec, const char *fldname)
 {
 	PLiSQL_recfield *recfield;
-	int			i;
 
-	/* search for an existing datum referencing this field */
-	i = rec->firstfield;
-	while (i >= 0)
-	{
-		PLiSQL_recfield *fld = (PLiSQL_recfield *) plisql_Datums[i];
+	recfield = plisql_find_recfield(plisql_Datums, plisql_nDatums, rec->dno,
+									fldname);
+	if (recfield != NULL)
+		return recfield;
 
-		Assert(fld->dtype == PLISQL_DTYPE_RECFIELD &&
-			   fld->recparentno == rec->dno);
-		if (strcmp(fld->fieldname, fldname) == 0)
-			return fld;
-		i = fld->nextfield;
-	}
-
-	/* nope, so make a new one */
 	recfield = palloc0_object(PLiSQL_recfield);
 	recfield->dtype = PLISQL_DTYPE_RECFIELD;
 	recfield->fieldname = pstrdup(fldname);
 	recfield->recparentno = rec->dno;
 	recfield->rectupledescid = INVALID_TUPLEDESC_IDENTIFIER;
-	recfield->pkgoid = (plisql_compile_packageitem == NULL ? InvalidOid : plisql_compile_packageitem->source.fn_oid);
+	recfield->pkgoid = rec->pkgoid;
 
 	plisql_adddatum((PLiSQL_datum *) recfield);
-
-	/* now we can link it into the parent's chain */
-	recfield->nextfield = rec->firstfield;
-	rec->firstfield = recfield->dno;
 
 	return recfield;
 }
@@ -3134,7 +3151,7 @@ plisql_build_recfield(PLiSQL_rec * rec, const char *fldname)
  */
 PLiSQL_type *
 plisql_build_datatype(Oid typeOid, int32 typmod,
-			   Oid collation, TypeName *origtypname)
+					  Oid collation, TypeName *origtypname)
 {
 	HeapTuple	typeTup;
 	PLiSQL_type *typ;
@@ -3238,11 +3255,11 @@ build_datatype(HeapTuple typeTup, int32 typmod,
 		TypeCacheEntry *typentry;
 
 		typentry = lookup_type_cache(typ->typoid,
-						 TYPECACHE_TUPDESC |
-						 TYPECACHE_DOMAIN_BASE_INFO);
+									 TYPECACHE_TUPDESC |
+									 TYPECACHE_DOMAIN_BASE_INFO);
 		if (typentry->typtype == TYPTYPE_DOMAIN)
 			typentry = lookup_type_cache(typentry->domainBaseType,
-							 TYPECACHE_TUPDESC);
+										 TYPECACHE_TUPDESC);
 		if (typentry->tupDesc == NULL)
 			ereport(ERROR,
 					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
@@ -3283,8 +3300,8 @@ plisql_build_datatype_arrayof(PLiSQL_type * dtype)
 	Oid			array_typeid;
 
 	/*
-	 * If it's already an array type, use it as-is: 
-	 * Postgres doesn't do nested arrays.
+	 * If it's already an array type, use it as-is: Postgres doesn't do nested
+	 * arrays.
 	 */
 	if (dtype->typisarray)
 		return dtype;
@@ -3311,17 +3328,17 @@ plisql_build_datatype_arrayof(PLiSQL_type * dtype)
 int
 plisql_recognize_err_condition(const char *condname, bool allow_sqlstate)
 {
-	int	i;
+	int			i;
 
 	if (allow_sqlstate)
 	{
 		if (strlen(condname) == 5 &&
 			strspn(condname, "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ") == 5)
 			return MAKE_SQLSTATE(condname[0],
-						 condname[1],
-						 condname[2],
-						 condname[3],
-						 condname[4]);
+								 condname[1],
+								 condname[2],
+								 condname[3],
+								 condname[4]);
 	}
 
 	for (i = 0; exception_label_map[i].label != NULL; i++)
@@ -3347,12 +3364,13 @@ plisql_recognize_err_condition(const char *condname, bool allow_sqlstate)
 PLiSQL_condition *
 plisql_parse_err_condition(char *condname)
 {
-	int		i;
+	int			i;
 	PLiSQL_condition *new;
 	PLiSQL_condition *prev;
 
 	/* First check for user-defined exceptions */
 	PLiSQL_exception_var *exc = plisql_lookup_exception(condname);
+
 	if (exc != NULL)
 	{
 		new = palloc_object(PLiSQL_condition);
@@ -3405,7 +3423,7 @@ plisql_start_datums(void)
 	plisql_nDatums = 0;
 	/* This is short-lived, so needn't allocate in function's cxt */
 	plisql_Datums = MemoryContextAlloc(plisql_compile_tmp_cxt,
-						sizeof(PLiSQL_datum *) * datums_alloc);
+									   sizeof(PLiSQL_datum *) * datums_alloc);
 	/* datums_last tracks what's been seen by plisql_add_initdatums() */
 	datums_last = 0;
 }
@@ -3442,10 +3460,10 @@ plisql_finish_datums(PLiSQL_function * function)
 	/*
 	 * maybe compile a package body which function->ndatums is not null
 	 *
-	 * Package-body compilation seeds plisql_Datums from function->datums
-	 * (see package_body_init()); every other function->item != NULL target
-	 * starts with zero datums. So when the count is unchanged here, it's
-	 * already the same array we'd be copying back -- skip re-copying it.
+	 * Package-body compilation seeds plisql_Datums from function->datums (see
+	 * package_body_init()); every other function->item != NULL target starts
+	 * with zero datums. So when the count is unchanged here, it's already the
+	 * same array we'd be copying back -- skip re-copying it.
 	 */
 	if (function->item != NULL)
 	{
@@ -3455,7 +3473,7 @@ plisql_finish_datums(PLiSQL_function * function)
 		{
 			if (function->ndatums != 0)
 				function->datums = repalloc(function->datums,
-									sizeof(PLiSQL_datum *) * plisql_nDatums);
+											sizeof(PLiSQL_datum *) * plisql_nDatums);
 			else
 				function->datums = palloc_array(PLiSQL_datum *, plisql_nDatums);
 			function->ndatums = plisql_nDatums;
@@ -3480,6 +3498,9 @@ plisql_finish_datums(PLiSQL_function * function)
 	for (i = 0; i < function->ndatums; i++)
 	{
 		/* This must agree with copy_plisql_datums on what is copiable */
+		if (OidIsValid(function->datums[i]->pkgoid))
+			continue;
+
 		switch (function->datums[i]->dtype)
 		{
 			case PLISQL_DTYPE_VAR:
@@ -3508,23 +3529,23 @@ plisql_finish_datums(PLiSQL_function * function)
 static bool
 plisql_datum_belongs_to_subproc(int datum_idx)
 {
-	int		j;
+	int			j;
 
 	for (j = 0; j < plisql_nsubprocFuncs; j++)
 	{
 		PLiSQL_subproc_function *subproc = plisql_subprocFuncs[j];
 
 		/*
-		 * Skip subprocs that don't have a function body yet (forward declarations).
-		 * Also skip if lastoutvardno is 0 (not yet set).
+		 * Skip subprocs that don't have a function body yet (forward
+		 * declarations). Also skip if lastoutvardno is 0 (not yet set).
 		 */
 		if (subproc->function == NULL || subproc->lastoutvardno == 0)
 			continue;
 
 		/*
 		 * Check if datum_idx falls within [lastassignvardno, lastoutvardno).
-		 * lastassignvardno is set before building subproc args.
-		 * lastoutvardno is set after the subproc body is fully compiled.
+		 * lastassignvardno is set before building subproc args. lastoutvardno
+		 * is set after the subproc body is fully compiled.
 		 */
 		if (datum_idx >= subproc->lastassignvardno &&
 			datum_idx < subproc->lastoutvardno)
@@ -3626,10 +3647,10 @@ plisql_add_initdatums(int **varnos)
  */
 static void
 compute_function_hashkey(FunctionCallInfo fcinfo,
-			 Form_pg_proc procStruct,
-			 PLiSQL_func_hashkey *hashkey,
-			 bool forValidator, 
-			 HeapTuple procTup) 
+						 Form_pg_proc procStruct,
+						 PLiSQL_func_hashkey * hashkey,
+						 bool forValidator,
+						 HeapTuple procTup)
 {
 	/* Make sure any unused bytes of the struct are zero */
 	MemSet(hashkey, 0, sizeof(PLiSQL_func_hashkey));
@@ -3669,13 +3690,13 @@ compute_function_hashkey(FunctionCallInfo fcinfo,
 		Datum		protypenames;
 		bool		isNull;
 		Datum	   *elems;
-		int	nelems;
-		char **argtypenames = NULL;
-		int i;
+		int			nelems;
+		char	  **argtypenames = NULL;
+		int			i;
 
 		protypenames = SysCacheGetAttr(PROCOID, procTup,
-							Anum_pg_proc_protypenames,
-							&isNull);
+									   Anum_pg_proc_protypenames,
+									   &isNull);
 		if (!isNull)
 		{
 			deconstruct_array(DatumGetArrayTypeP(protypenames),
@@ -3730,11 +3751,11 @@ compute_function_hashkey(FunctionCallInfo fcinfo,
 
 		/* resolve any polymorphic argument types */
 		plisql_resolve_polymorphic_argtypes(procStruct->pronargs,
-							 hashkey->argtypes,
-							 NULL,
-							 fcinfo->flinfo->fn_expr,
-							 forValidator,
-							 NameStr(procStruct->proname));
+											hashkey->argtypes,
+											NULL,
+											fcinfo->flinfo->fn_expr,
+											forValidator,
+											NameStr(procStruct->proname));
 	}
 }
 
@@ -3752,19 +3773,19 @@ compute_function_hashkey(FunctionCallInfo fcinfo,
  */
 void
 plisql_resolve_polymorphic_argtypes(int numargs,
-					 Oid *argtypes, char *argmodes,
-					 Node *call_expr, bool forValidator,
-					 const char *proname)
+									Oid *argtypes, char *argmodes,
+									Node *call_expr, bool forValidator,
+									const char *proname)
 {
-	int		i;
+	int			i;
 
 	if (!forValidator)
 	{
-		int		inargno;
+		int			inargno;
 
 		/* normal case, pass to standard routine */
 		if (!resolve_polymorphic_argtypes(numargs, argtypes, argmodes,
-						  call_expr))
+										  call_expr))
 			ereport(ERROR,
 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 					 errmsg("could not determine actual argument "
@@ -3780,8 +3801,8 @@ plisql_resolve_polymorphic_argtypes(int numargs,
 				continue;
 			if (argtypes[i] == RECORDOID || argtypes[i] == RECORDARRAYOID)
 			{
-				Oid	resolvedtype = get_call_expr_argtype(call_expr,
-										 inargno);
+				Oid			resolvedtype = get_call_expr_argtype(call_expr,
+																 inargno);
 
 				if (OidIsValid(resolvedtype))
 					argtypes[i] = resolvedtype;
@@ -3858,9 +3879,9 @@ plisql_HashTableInit(void)
 	ctl.keysize = sizeof(PLiSQL_func_hashkey);
 	ctl.entrysize = sizeof(plisql_HashEnt);
 	plisql_HashTable = hash_create("PLiSQL function hash",
-					FUNCS_PER_USER,
-					&ctl,
-					HASH_ELEM | HASH_BLOBS);
+								   FUNCS_PER_USER,
+								   &ctl,
+								   HASH_ELEM | HASH_BLOBS);
 }
 
 static PLiSQL_function *
@@ -3869,9 +3890,9 @@ plisql_HashTableLookup(PLiSQL_func_hashkey * func_key)
 	plisql_HashEnt *hentry;
 
 	hentry = (plisql_HashEnt *) hash_search(plisql_HashTable,
-						 func_key,
-						 HASH_FIND,
-						 NULL);
+											func_key,
+											HASH_FIND,
+											NULL);
 	if (hentry)
 		return hentry->function;
 	else
@@ -3879,16 +3900,16 @@ plisql_HashTableLookup(PLiSQL_func_hashkey * func_key)
 }
 
 static void
-plisql_HashTableInsert(PLiSQL_function *function,
-			PLiSQL_func_hashkey *func_key)
+plisql_HashTableInsert(PLiSQL_function * function,
+					   PLiSQL_func_hashkey * func_key)
 {
 	plisql_HashEnt *hentry;
 	bool		found;
 
 	hentry = (plisql_HashEnt *) hash_search(plisql_HashTable,
-						 func_key,
-						 HASH_ENTER,
-						 &found);
+											func_key,
+											HASH_ENTER,
+											&found);
 	if (found)
 		elog(WARNING, "trying to insert a function that already exists");
 
@@ -3907,9 +3928,9 @@ plisql_HashTableDelete(PLiSQL_function * function)
 		return;
 
 	hentry = (plisql_HashEnt *) hash_search(plisql_HashTable,
-						 function->fn_hashkey,
-						 HASH_REMOVE,
-						 NULL);
+											function->fn_hashkey,
+											HASH_REMOVE,
+											NULL);
 	if (hentry == NULL)
 		elog(WARNING, "trying to delete function that does not exist");
 
@@ -4016,7 +4037,7 @@ plisql_compile_inline_internal(char *proc_source)
 	function->fn_nargs = 0;
 
 	/*
-	 * If we only parse an anonymous block, set the prokind to 
+	 * If we only parse an anonymous block, set the prokind to
 	 * PROKIND_ANONYMOUS_BLOCK_ONLY_PARSE,
 	 */
 	function->fn_prokind = PROKIND_ANONYMOUS_BLOCK_ONLY_PARSE;

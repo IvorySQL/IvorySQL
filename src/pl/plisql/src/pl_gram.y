@@ -3859,12 +3859,13 @@ mark_expr_as_assignment_source(PLiSQL_expr *expr, PLiSQL_datum *target)
 	{
 		expr->target_param = target->dno;
 		/*
-		 * For now, assume the target is local to the nearest enclosing
-		 * exception block.  That's correct if the function contains no
-		 * exception blocks; otherwise we'll update this later.
+		 * A captured or package variable can outlive this invocation.
+		 * For a variable declared in this invocation, assume for now that
+		 * it is local to the nearest enclosing exception block.  We'll
+		 * refine that classification if the function has exception blocks.
 		 */
-		expr->target_is_local = true;
-
+		expr->target_is_local = !OidIsValid(target->pkgoid) &&
+			((PLiSQL_var *) target)->declaring_func == expr->func;
 	}
 	else
 	{
