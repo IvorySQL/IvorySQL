@@ -132,4 +132,45 @@ my $check5 = q{SELECT to_char(d, 'SYYYY-MM-DD HH24:MI:SS') FROM dt WHERE id = 5}
 is($node_subscriber->safe_psql('postgres', $check5, connect_to_oraport => 1),
 	'2061-01-02 03:04:05', 'replicated in binary mode');
 
+# Domain constraints must be checked with the subscriber's own NLS settings,
+# not with the lossless formats used to read the values: with DD-MON-RR,
+# to_char(VALUE) is 9 characters long on both sides.
+$node_publisher->safe_psql('postgres', q{
+CREATE TABLE dom (id int PRIMARY KEY, d date);
+INSERT INTO dom VALUES
+  (1, to_date('2060-07-08 09:10:11', 'YYYY-MM-DD HH24:MI:SS'));
+CREATE PUBLICATION pub_dom FOR TABLE dom;
+}, connect_to_oraport => 1);
+$node_subscriber->safe_psql('postgres', q{
+CREATE DOMAIN rr_date AS date NOT NULL CHECK (length(to_char(VALUE)) = 9);
+CREATE TABLE dom (id int PRIMARY KEY, d rr_date);
+}, connect_to_oraport => 1);
+$node_subscriber->safe_psql('postgres',
+	"CREATE SUBSCRIPTION sub_dom CONNECTION '$pubconn' PUBLICATION pub_dom");
+$node_subscriber->wait_for_subscription_sync($node_publisher, 'sub_dom');
+$node_publisher->safe_psql('postgres', q{
+INSERT INTO dom VALUES
+  (2, to_date('2061-01-02 03:04:05', 'YYYY-MM-DD HH24:MI:SS'));
+UPDATE dom SET d = d + 1 WHERE id = 1;
+}, connect_to_oraport => 1);
+$node_publisher->wait_for_catchup('sub_dom');
+$node_subscriber->safe_psql('postgres', q{
+ALTER SUBSCRIPTION sub_dom DISABLE;
+ALTER SUBSCRIPTION sub_dom SET (binary = true);
+ALTER SUBSCRIPTION sub_dom ENABLE;
+}, connect_to_oraport => 1);
+$node_publisher->safe_psql('postgres', q{
+INSERT INTO dom VALUES
+  (3, to_date('2062-03-04 05:06:07', 'YYYY-MM-DD HH24:MI:SS'));
+}, connect_to_oraport => 1);
+$node_publisher->wait_for_catchup('sub_dom');
+is( $node_subscriber->safe_psql(
+		'postgres',
+		q{SELECT id, to_char(d, 'YYYY-MM-DD HH24:MI:SS') FROM dom ORDER BY id},
+		connect_to_oraport => 1),
+	qq{1|2060-07-09 09:10:11
+2|2061-01-02 03:04:05
+3|2062-03-04 05:06:07},
+	'domain constraints see the subscriber NLS settings');
+
 done_testing();

@@ -256,6 +256,7 @@
 #include "access/xact.h"
 #include "catalog/indexing.h"
 #include "catalog/pg_inherits.h"
+#include "catalog/pg_type.h"
 #include "catalog/pg_subscription.h"
 #include "catalog/pg_subscription_rel.h"
 #include "commands/subscriptioncmds.h"
@@ -291,6 +292,7 @@
 #include "utils/acl.h"
 #include "utils/guc.h"
 #include "utils/inval.h"
+#include "utils/builtins.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/pg_lsn.h"
@@ -1016,6 +1018,44 @@ slot_fill_defaults(LogicalRepRelMapEntry *rel, EState *estate,
 }
 
 /*
+ * IvorySQL: check the constraints of domain columns received in "tupleData".
+ *
+ * slot_store_data() and slot_modify_data() read the values with the lossless
+ * NLS formats in effect.  A domain's input function would also check the
+ * domain's constraints under those formats, and a constraint that formats a
+ * date with the session's settings (to_char(VALUE), for example) would then
+ * see a different string than on the publisher and reject the row.  So the
+ * columns are read with the base type's input function, and the constraints
+ * are checked here, after the subscriber's own settings are back, like
+ * triggers see them.
+ */
+static void
+check_domain_columns(TupleTableSlot *slot, LogicalRepRelMapEntry *rel,
+					 LogicalRepTupleData *tupleData)
+{
+	int			natts = slot->tts_tupleDescriptor->natts;
+
+	for (int i = 0; i < natts; i++)
+	{
+		Form_pg_attribute att = TupleDescAttr(slot->tts_tupleDescriptor, i);
+		int			remoteattnum = rel->attrmap->attnums[i];
+
+		if (att->attisdropped || remoteattnum < 0 ||
+			remoteattnum >= tupleData->ncols)
+			continue;
+		if (tupleData->colstatus[remoteattnum] != LOGICALREP_COLUMN_TEXT &&
+			tupleData->colstatus[remoteattnum] != LOGICALREP_COLUMN_BINARY)
+			continue;
+		if (get_typtype(att->atttypid) != TYPTYPE_DOMAIN)
+			continue;
+
+		apply_error_callback_arg.remote_attnum = remoteattnum;
+		domain_check(slot->tts_values[i], false, att->atttypid, NULL, NULL);
+		apply_error_callback_arg.remote_attnum = -1;
+	}
+}
+
+/*
  * Store tuple data into slot.
  *
  * Incoming data can be either text or binary format.
@@ -1063,16 +1103,22 @@ slot_store_data(TupleTableSlot *slot, LogicalRepRelMapEntry *rel,
 				Oid			typinput;
 				Oid			typioparam;
 
-				getTypeInputInfo(att->atttypid, &typinput, &typioparam);
+				int32		typmod = att->atttypmod;
+				Oid			basetype = getBaseTypeAndTypmod(att->atttypid, &typmod);
+
+				/* See check_domain_columns() */
+				getTypeInputInfo(basetype, &typinput, &typioparam);
 				slot->tts_values[i] =
 					OidInputFunctionCall(typinput, colvalue->data,
-										 typioparam, att->atttypmod);
+										 typioparam, typmod);
 				slot->tts_isnull[i] = false;
 			}
 			else if (tupleData->colstatus[remoteattnum] == LOGICALREP_COLUMN_BINARY)
 			{
 				Oid			typreceive;
 				Oid			typioparam;
+				int32		typmod = att->atttypmod;
+				Oid			basetype;
 
 				/*
 				 * In some code paths we may be asked to re-parse the same
@@ -1080,10 +1126,12 @@ slot_store_data(TupleTableSlot *slot, LogicalRepRelMapEntry *rel,
 				 */
 				colvalue->cursor = 0;
 
-				getTypeBinaryInputInfo(att->atttypid, &typreceive, &typioparam);
+				/* See check_domain_columns() */
+				basetype = getBaseTypeAndTypmod(att->atttypid, &typmod);
+				getTypeBinaryInputInfo(basetype, &typreceive, &typioparam);
 				slot->tts_values[i] =
 					OidReceiveFunctionCall(typreceive, colvalue,
-										   typioparam, att->atttypmod);
+										   typioparam, typmod);
 
 				/* Trouble if it didn't eat the whole buffer */
 				if (colvalue->cursor != colvalue->len)
@@ -1120,6 +1168,8 @@ slot_store_data(TupleTableSlot *slot, LogicalRepRelMapEntry *rel,
 	}
 
 	AtEOXact_GUC(true, nestlevel);
+
+	check_domain_columns(slot, rel, tupleData);
 
 	ExecStoreVirtualTuple(slot);
 }
@@ -1188,16 +1238,22 @@ slot_modify_data(TupleTableSlot *slot, TupleTableSlot *srcslot,
 				Oid			typinput;
 				Oid			typioparam;
 
-				getTypeInputInfo(att->atttypid, &typinput, &typioparam);
+				int32		typmod = att->atttypmod;
+				Oid			basetype = getBaseTypeAndTypmod(att->atttypid, &typmod);
+
+				/* See check_domain_columns() */
+				getTypeInputInfo(basetype, &typinput, &typioparam);
 				slot->tts_values[i] =
 					OidInputFunctionCall(typinput, colvalue->data,
-										 typioparam, att->atttypmod);
+										 typioparam, typmod);
 				slot->tts_isnull[i] = false;
 			}
 			else if (tupleData->colstatus[remoteattnum] == LOGICALREP_COLUMN_BINARY)
 			{
 				Oid			typreceive;
 				Oid			typioparam;
+				int32		typmod = att->atttypmod;
+				Oid			basetype;
 
 				/*
 				 * In some code paths we may be asked to re-parse the same
@@ -1205,10 +1261,12 @@ slot_modify_data(TupleTableSlot *slot, TupleTableSlot *srcslot,
 				 */
 				colvalue->cursor = 0;
 
-				getTypeBinaryInputInfo(att->atttypid, &typreceive, &typioparam);
+				/* See check_domain_columns() */
+				basetype = getBaseTypeAndTypmod(att->atttypid, &typmod);
+				getTypeBinaryInputInfo(basetype, &typreceive, &typioparam);
 				slot->tts_values[i] =
 					OidReceiveFunctionCall(typreceive, colvalue,
-										   typioparam, att->atttypmod);
+										   typioparam, typmod);
 
 				/* Trouble if it didn't eat the whole buffer */
 				if (colvalue->cursor != colvalue->len)
@@ -1231,6 +1289,8 @@ slot_modify_data(TupleTableSlot *slot, TupleTableSlot *srcslot,
 	}
 
 	AtEOXact_GUC(true, nestlevel);
+
+	check_domain_columns(slot, rel, tupleData);
 
 	/* And finally, declare that "slot" contains a valid virtual tuple */
 	ExecStoreVirtualTuple(slot);
