@@ -343,6 +343,30 @@ begin
 end;
 /
 
+-- FCOPY must use the same line boundaries as GET_LINE.
+DECLARE
+    payload bytea := convert_to(E'header\rfirst\r\n\rlast\nfooter', 'UTF8');
+    obj oid := lo_from_bytea(0, payload);
+BEGIN
+    -- Export the exact input bytes, independently of the platform's text mode.
+    PERFORM lo_export(obj, 'regress_fcopy_lines.src');
+    PERFORM lo_unlink(obj);
+    utl_file.fcopy('data_directory', 'regress_fcopy_lines.src',
+                   'data_directory', 'regress_fcopy_lines.dst', 2, 4);
+    RAISE NOTICE 'selected lines: %',
+        pg_read_binary_file('regress_fcopy_lines.dst') = convert_to(E'first\r\n\rlast\n', 'UTF8');
+    utl_file.fcopy('data_directory', 'regress_fcopy_lines.src',
+                   'data_directory', 'regress_fcopy_lines.dst', 5, 5);
+    RAISE NOTICE 'unterminated last line: %',
+        pg_read_binary_file('regress_fcopy_lines.dst') = convert_to('footer', 'UTF8');
+    utl_file.fcopy('data_directory', 'regress_fcopy_lines.src',
+                   'data_directory', 'regress_fcopy_lines.dst');
+    RAISE NOTICE 'whole file unchanged: %', pg_read_binary_file('regress_fcopy_lines.dst') = payload;
+    utl_file.fremove('data_directory', 'regress_fcopy_lines.src');
+    utl_file.fremove('data_directory', 'regress_fcopy_lines.dst');
+END;
+/
+
 -- clean up
 delete from sys.utl_file_directory where dirname = 'data_directory';
 /
