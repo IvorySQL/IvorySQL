@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.20)
+project(ivorysql_http LANGUAGES C)
+
+set(PG_CONFIG "" CACHE FILEPATH "pg_config from the target IvorySQL installation")
+set(HTTP_SOURCE_DIR "" CACHE PATH "Path to the upstream pgsql-http 1.7.2 source")
+if(NOT EXISTS "${PG_CONFIG}" OR NOT EXISTS "${HTTP_SOURCE_DIR}/http--1.7.sql")
+  message(FATAL_ERROR "Set PG_CONFIG and HTTP_SOURCE_DIR to the target SDK and pgsql-http source")
+endif()
+
+function(sdk_path option output)
+  execute_process(COMMAND "${PG_CONFIG}" "--${option}" COMMAND_ERROR_IS_FATAL ANY
+                  OUTPUT_VARIABLE path OUTPUT_STRIP_TRAILING_WHITESPACE)
+  file(TO_CMAKE_PATH "${path}" path)
+  set(${output} "${path}" PARENT_SCOPE)
+endfunction()
+
+sdk_path(includedir-server server_include)
+sdk_path(pkglibdir module_dir)
+sdk_path(sharedir share_dir)
+file(STRINGS "${server_include}/pg_config.h" ivory_version REGEX "^#define PACKAGE_IVORYSQL_VERSION ")
+if(NOT ivory_version)
+  message(FATAL_ERROR "PG_CONFIG must select an IvorySQL server SDK")
+endif()
+
+find_package(CURL REQUIRED)
+add_library(http MODULE "${HTTP_SOURCE_DIR}/http.c")
+set_target_properties(http PROPERTIES PREFIX "" C_STANDARD 11 C_STANDARD_REQUIRED YES)
+target_include_directories(http PRIVATE "${server_include}")
+target_link_libraries(http PRIVATE CURL::libcurl)
+
+if(WIN32)
+  if(NOT MSVC)
+    message(FATAL_ERROR "Use the MSVC toolchain matching the IvorySQL SDK")
+  endif()
+  sdk_path(libdir sdk_lib)
+  sdk_path(includedir client_include)
+  find_package(RXSpencer CONFIG REQUIRED)
+  target_include_directories(http BEFORE PRIVATE "${server_include}/port/win32_msvc"
+                             "${server_include}/port/win32")
+  target_include_directories(http PRIVATE "${client_include}")
+  target_compile_definitions(http PRIVATE strcasecmp=_stricmp strncasecmp=_strnicmp)
+  target_compile_options(http PRIVATE "/FI${CMAKE_CURRENT_SOURCE_DIR}/win32-exports.h")
+  target_link_libraries(http PRIVATE "${sdk_lib}/postgres.lib" rxspencer)
+endif()
+
+install(TARGETS http LIBRARY DESTINATION "${module_dir}")
+file(GLOB extension_sql CONFIGURE_DEPENDS "${HTTP_SOURCE_DIR}/http--*.sql")
+install(FILES "${HTTP_SOURCE_DIR}/http.control" ${extension_sql} DESTINATION "${share_dir}/extension")
