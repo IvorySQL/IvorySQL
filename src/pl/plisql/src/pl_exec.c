@@ -8235,6 +8235,7 @@ exec_move_row_from_fields(PLiSQL_execstate * estate,
 			int			vtd_natts = var_tupdesc->natts;
 			Datum	   *newvalues;
 			bool	   *newnulls;
+			bool		skip_invisible;
 
 			/*
 			 * Need workspace arrays.  If vtd_natts is small enough, use local
@@ -8256,6 +8257,40 @@ exec_move_row_from_fields(PLiSQL_execstate * estate,
 				newnulls = (bool *) (chunk + vtd_natts * sizeof(Datum));
 			}
 
+			/*
+			 * Oracle leaves invisible columns out of a table's %ROWTYPE, so
+			 * "SELECT * INTO rec" (which returns only the visible columns)
+			 * fills the record's visible fields in order.  If the source row
+			 * has exactly as many columns as the target rowtype has visible
+			 * columns, but fewer than its total, skip the invisible fields
+			 * (leaving them NULL) instead of shifting values into them.
+			 */
+			skip_invisible = false;
+			if (tupdesc != NULL)
+			{
+				int			src_live = 0;
+				int			dst_live = 0;
+				int			dst_visible = 0;
+
+				for (anum = 0; anum < td_natts; anum++)
+				{
+					if (!TupleDescAttr(tupdesc, anum)->attisdropped)
+						src_live++;
+				}
+				for (fnum = 0; fnum < vtd_natts; fnum++)
+				{
+					Form_pg_attribute vattr = TupleDescAttr(var_tupdesc, fnum);
+
+					if (vattr->attisdropped)
+						continue;
+					dst_live++;
+					if (!vattr->attisinvisible)
+						dst_visible++;
+				}
+				skip_invisible = (dst_visible < dst_live &&
+								  src_live == dst_visible);
+			}
+
 			/* Walk over destination columns */
 			anum = 0;
 			for (fnum = 0; fnum < vtd_natts; fnum++)
@@ -8270,6 +8305,14 @@ exec_move_row_from_fields(PLiSQL_execstate * estate,
 				{
 					/* expanded_record_set_fields should ignore this column */
 					continue;	/* skip dropped column in record */
+				}
+
+				if (skip_invisible && attr->attisinvisible)
+				{
+					/* no source value for an invisible field; leave it NULL */
+					newvalues[fnum] = (Datum) 0;
+					newnulls[fnum] = true;
+					continue;
 				}
 
 				while (anum < td_natts &&
