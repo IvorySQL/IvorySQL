@@ -1057,7 +1057,6 @@ typedef struct NUMProc
 /* Return flags for DCH_from_char() */
 #define DCH_DATED	0x01
 #define DCH_TIMED	0x02
-#define DCH_ZONED	0x04
 
 /*
  * These macros are used in NUM_processor() and its subsidiary routines.
@@ -5642,7 +5641,15 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 		pfree(fmt_str);
 
 		if (flags)
+		{
 			*flags = DCH_datetime_type(format);
+			for (FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+			{
+				if (n->type == NODE_TYPE_ACTION &&
+					n->key->id >= DCH_FF1 && n->key->id <= DCH_FF)
+					*flags |= ORA_DCH_FF;
+			}
+		}
 
 		if (!incache)
 		{
