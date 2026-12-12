@@ -6514,3 +6514,250 @@ DROP SCHEMA shared_ns cascade;
 NOTICE:  drop cascades to package shared_ns.victim_pkg
 DROP ROLE role_owner;
 DROP ROLE role_attacker;
+-- Renaming preserves callable package specifications and bodies with END names.
+CREATE PACKAGE rename_named AS
+  FUNCTION f RETURN INTEGER;
+END rename_named;
+/
+CREATE PACKAGE BODY rename_named AS
+  FUNCTION f RETURN INTEGER AS
+  BEGIN
+    RETURN 7;
+  END f;
+END rename_named;
+/
+CREATE PACKAGE rename_spec_only AS
+  FUNCTION f RETURN INTEGER;
+END rename_spec_only;
+/
+CREATE PACKAGE BODY rename_spec_only AS
+  FUNCTION f RETURN INTEGER AS
+  BEGIN
+    RETURN 11;
+  END f;
+END;
+/
+CREATE TEMP TABLE rename_identity AS
+SELECT p.oid, p.pkgowner, p.pkgacl, p.pkgsrc, b.oid AS body_oid, b.bodysrc
+FROM pg_package p JOIN pg_package_body b ON b.pkgoid = p.oid
+WHERE p.pkgname = 'rename_named';
+BEGIN;
+ALTER PACKAGE rename_named RENAME TO rename_in_transaction;
+SELECT p.pkgname = 'rename_in_transaction' AS renamed_in_transaction
+FROM pg_package p JOIN rename_identity saved ON saved.oid = p.oid;
+ renamed_in_transaction 
+------------------------
+ t
+(1 row)
+
+ROLLBACK;
+SELECT p.pkgname = 'rename_named' AND p.pkgsrc = saved.pkgsrc
+       AND b.bodysrc = saved.bodysrc AS rollback_restored_sources
+FROM pg_package p JOIN rename_identity saved ON saved.oid = p.oid
+JOIN pg_package_body b ON b.pkgoid = p.oid;
+ rollback_restored_sources 
+---------------------------
+ t
+(1 row)
+
+-- A conflicting name must leave the package name and both sources unchanged.
+ALTER PACKAGE rename_named RENAME TO rename_spec_only;
+ERROR:  package rename_spec_only already exists in schema "public"
+SELECT p.pkgname = 'rename_named' AND p.pkgsrc = saved.pkgsrc
+       AND b.bodysrc = saved.bodysrc AS conflict_preserved_sources
+FROM pg_package p JOIN rename_identity saved ON saved.oid = p.oid
+JOIN pg_package_body b ON b.pkgoid = p.oid;
+ conflict_preserved_sources 
+----------------------------
+ t
+(1 row)
+
+ALTER PACKAGE rename_named RENAME TO rename_named_new;
+SELECT rename_named_new.f() = 7 AS named_package_callable;
+ named_package_callable 
+------------------------
+ t
+(1 row)
+
+SELECT p.pkgowner = saved.pkgowner
+       AND p.pkgacl IS NOT DISTINCT FROM saved.pkgacl
+       AND b.oid = saved.body_oid AS identity_preserved
+FROM pg_package p JOIN rename_identity saved ON saved.oid = p.oid
+JOIN pg_package_body b ON b.pkgoid = p.oid;
+ identity_preserved 
+--------------------
+ t
+(1 row)
+
+SET quote_all_identifiers = on;
+ALTER PACKAGE rename_spec_only RENAME TO rename_spec_new;
+RESET quote_all_identifiers;
+SELECT rename_spec_new.f() = 11 AS named_spec_callable;
+ named_spec_callable 
+---------------------
+ t
+(1 row)
+
+-- A named body with an initialization block also survives a rename.
+CREATE PACKAGE rename_body_only AS
+  FUNCTION f RETURN INTEGER;
+END;
+/
+CREATE PACKAGE BODY rename_body_only AS
+  body_value INTEGER;
+  FUNCTION f RETURN INTEGER AS
+  BEGIN
+    RETURN body_value;
+  END f;
+BEGIN
+  body_value := 13;
+END rename_body_only;
+/
+ALTER PACKAGE rename_body_only RENAME TO rename_body_new;
+SELECT rename_body_new.f() = 13 AS named_body_callable;
+ named_body_callable 
+---------------------
+ t
+(1 row)
+
+-- The no-END-name case keeps its existing behavior.
+CREATE PACKAGE rename_unnamed AS
+  FUNCTION f RETURN INTEGER;
+END;
+/
+CREATE PACKAGE BODY rename_unnamed AS
+  FUNCTION f RETURN INTEGER AS
+  BEGIN
+    RETURN 17;
+  END;
+END;
+/
+ALTER PACKAGE rename_unnamed RENAME TO rename_unnamed_new;
+SELECT rename_unnamed_new.f() = 17 AS unnamed_package_callable;
+ unnamed_package_callable 
+--------------------------
+ t
+(1 row)
+
+-- Quoted identifiers, q-quoted strings, nested labels and comments are distinct.
+CREATE PACKAGE "Rename""Old" AS
+  FUNCTION f RETURN VARCHAR2;
+END "Rename""Old";
+/
+CREATE PACKAGE BODY "Rename""Old" AS
+  FUNCTION f RETURN VARCHAR2 AS
+  BEGIN
+    RETURN q'[END "Rename""Old"; 'nested';]';
+  END f;
+END /* END "Rename""Old"; keep this comment */ "Rename""Old";
+/
+CREATE TEMP TABLE rename_quoted_source AS
+SELECT p.oid, p.pkgsrc, b.bodysrc
+FROM pg_package p JOIN pg_package_body b ON b.pkgoid = p.oid
+WHERE p.pkgname = 'Rename"Old';
+ALTER PACKAGE "Rename""Old" RENAME TO "Rename""New";
+SELECT "Rename""New".f() = q'[END "Rename""Old"; 'nested';]' AS quoted_package_callable;
+ quoted_package_callable 
+-------------------------
+ t
+(1 row)
+
+SELECT p.pkgsrc = left(saved.pkgsrc, -length('"Rename""Old"')) || '"Rename""New"'
+       AS spec_source_preserved,
+       b.bodysrc = left(saved.bodysrc, -length('"Rename""Old"')) || '"Rename""New"'
+       AS body_source_preserved
+FROM pg_package p JOIN rename_quoted_source saved ON saved.oid = p.oid
+JOIN pg_package_body b ON b.pkgoid = p.oid;
+ spec_source_preserved | body_source_preserved 
+-----------------------+-----------------------
+ t                     | t
+(1 row)
+
+-- INTERCHANGE maps a quoted lowercase name to an uppercase catalog name.
+SET ivorysql.identifier_case_switch = interchange;
+CREATE PACKAGE "rename_lower" AS
+  FUNCTION f RETURN INTEGER;
+END "rename_lower";
+/
+CREATE PACKAGE BODY "rename_lower" AS
+  FUNCTION f RETURN INTEGER AS
+  BEGIN
+    RETURN 23;
+  END f;
+END "rename_lower";
+/
+ALTER PACKAGE "rename_lower" RENAME TO "renamed_lower";
+SELECT "renamed_lower".f() = 23 AS interchange_package_callable;
+ interchange_package_callable 
+------------------------------
+ t
+(1 row)
+
+DROP PACKAGE "renamed_lower";
+RESET ivorysql.identifier_case_switch;
+-- Renaming must not weaken the existing label validation.
+SET check_function_bodies = off;
+CREATE PACKAGE rename_unchecked AS $$FUNCTION f RETURN TEXT; END rename_unchecked$$;
+/
+CREATE PACKAGE BODY rename_unchecked AS
+$$FUNCTION f RETURN TEXT AS BEGIN RETURN 'unterminated; END f; END rename_unchecked$$;
+/
+CREATE PACKAGE rename_bad_escape AS $$FUNCTION f RETURN TEXT; END rename_bad_escape$$;
+/
+CREATE PACKAGE BODY rename_bad_escape AS
+$$FUNCTION f RETURN TEXT AS BEGIN RETURN E'\uZZZZ'; END f; END rename_bad_escape$$;
+/
+RESET check_function_bodies;
+CREATE TEMP TABLE rename_unchecked_sources AS
+SELECT p.oid, b.bodysrc FROM pg_package p JOIN pg_package_body b ON b.pkgoid = p.oid
+WHERE p.pkgname IN ('rename_unchecked', 'rename_bad_escape');
+ALTER PACKAGE rename_unchecked RENAME TO rename_unchecked_new;
+ALTER PACKAGE rename_bad_escape RENAME TO rename_bad_escape_new;
+SELECT count(*) = 2 AND bool_and(b.bodysrc = saved.bodysrc) AS invalid_sources_preserved
+FROM pg_package p JOIN rename_unchecked_sources saved ON saved.oid = p.oid
+JOIN pg_package_body b ON b.pkgoid = p.oid;
+ invalid_sources_preserved 
+---------------------------
+ t
+(1 row)
+
+DROP PACKAGE rename_unchecked_new;
+DROP PACKAGE rename_bad_escape_new;
+DROP TABLE rename_unchecked_sources;
+-- Creating a package still checks its top-level and nested END names.
+CREATE PACKAGE rename_bad_label AS
+  FUNCTION f RETURN INTEGER;
+END wrong_package_name;
+/
+ERROR:  end label "wrong_package_name" differs from block's label "rename_bad_label"
+LINE 2: END wrong_package_name
+            ^
+QUERY:  FUNCTION f RETURN INTEGER;
+END wrong_package_name
+CREATE PACKAGE rename_bad_nested AS
+  FUNCTION f RETURN INTEGER;
+END rename_bad_nested;
+/
+CREATE PACKAGE BODY rename_bad_nested AS
+  FUNCTION f RETURN INTEGER AS
+  BEGIN
+    RETURN 19;
+  END wrong_function_name;
+END rename_bad_nested;
+/
+ERROR:  end label "wrong_function_name" differs from block's label "f"
+LINE 4:   END wrong_function_name;
+              ^
+QUERY:  FUNCTION f RETURN INTEGER AS
+  BEGIN
+    RETURN 19;
+  END wrong_function_name;
+END rename_bad_nested
+DROP PACKAGE rename_named_new;
+DROP PACKAGE rename_spec_new;
+DROP PACKAGE rename_body_new;
+DROP PACKAGE rename_unnamed_new;
+DROP PACKAGE "Rename""New";
+DROP PACKAGE rename_bad_nested;
+DROP TABLE rename_identity;
+DROP TABLE rename_quoted_source;

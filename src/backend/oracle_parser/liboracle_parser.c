@@ -24,6 +24,8 @@
 
 #include "postgres.h"
 #include "fmgr.h"
+#include "miscadmin.h"
+#include "lib/stringinfo.h"
 
 #include "catalog/pg_type.h"
 #include "oracle_parser/ora_keywords.h"
@@ -33,6 +35,7 @@
 #include "ora_gramparse.h"
 #include "parser/parser.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "oracle_parser/ora_parser_hook.h"
 #include "parser/scansup.h"
 #include "utils/ora_compatible.h"
@@ -49,6 +52,7 @@ static raw_parser_hook_type prev_raw_parser = NULL;
 static get_keywords_hook_type prev_pg_get_keywords = NULL;
 static fill_in_constant_lengths_hook_type prev_fill_in_contant_lengths = NULL;
 static quote_identifier_hook_type prev_quote_identifier = NULL;
+static rename_package_source_hook_type prev_rename_package_source = NULL;
 
 void _PG_init(void);
 void _PG_fini(void);
@@ -59,6 +63,11 @@ static List * oracle_raw_parser(const char *str, RawParseMode mode);
 static Datum oracle_pg_get_keywords(PG_FUNCTION_ARGS);
 static void oracle_fill_in_constant_lengths(void *jjstate, const char *query, int query_loc);
 static const char * oracle_quote_identifier(const char *ident);
+static const char *oracle_quote_identifier_internal(const char *ident,
+													bool quote_all);
+static char *oracle_rename_package_source(const char *source,
+										  const char *old_name,
+										  const char *new_name);
 
 /*
  * Module load callback
@@ -70,11 +79,13 @@ _PG_init(void)
 	prev_pg_get_keywords 		  = get_keywords_hook;
 	prev_fill_in_contant_lengths  = fill_in_constant_lengths_hook;
 	prev_quote_identifier 		  = quote_identifier_hook;
+	prev_rename_package_source = rename_package_source_hook;
 
 	ora_raw_parser 			  	  = oracle_raw_parser;
 	get_keywords_hook 			  = oracle_pg_get_keywords;
 	fill_in_constant_lengths_hook = oracle_fill_in_constant_lengths;
 	quote_identifier_hook		  = oracle_quote_identifier;
+	rename_package_source_hook = oracle_rename_package_source;
 }
 
 /*
@@ -87,6 +98,102 @@ _PG_fini(void)
 	get_keywords_hook 			  = prev_pg_get_keywords;
 	fill_in_constant_lengths_hook = prev_fill_in_contant_lengths;
 	quote_identifier_hook		  = prev_quote_identifier;
+	rename_package_source_hook = prev_rename_package_source;
+}
+
+/*
+ * Locate the final package END label with the Oracle lexer.  In particular,
+ * quoted identifiers and q-quoted strings cannot be scanned as PostgreSQL
+ * tokens or rewritten with a textual search for the old package name.
+ */
+static char *
+oracle_rename_package_source(const char *source, const char *old_name,
+							 const char *new_name)
+{
+	ora_core_yy_extra_type yyextra;
+	ora_core_yyscan_t yyscanner;
+	ora_core_YYSTYPE yylval;
+	int			location;
+	int			token;
+	int			last_token = 0;
+	int			label_location = -1;
+	int			label_length = 0;
+	char	   *result = NULL;
+
+	yyscanner = ora_scanner_init(source, &yyextra,
+								 &OraScanKeywords, OraScanKeywordTokens);
+	while ((token = ora_core_yylex(&yylval, &location, yyscanner)) != 0)
+	{
+		const char *raw_token = yyextra.scanbuf + location;
+		int			length = strlen(raw_token);
+		const char *identifier = NULL;
+
+		CHECK_FOR_INTERRUPTS();
+
+		/* The stored source normally omits the final semicolon. */
+		if (token == ';' && label_location >= 0 && last_token != ';')
+		{
+			last_token = token;
+			continue;
+		}
+
+		label_location = -1;
+		if (last_token == END_P)
+		{
+			if (token == IDENT)
+				identifier = yylval.str;
+			else if (ScanKeywordLookup(raw_token, &OraScanKeywords) >= 0)
+				identifier = yylval.keyword;
+
+			if (identifier != NULL && strcmp(identifier, old_name) == 0)
+			{
+				label_location = location;
+				label_length = length;
+			}
+		}
+		last_token = token;
+	}
+	ora_scanner_finish(yyscanner);
+
+	if (label_location >= 0)
+	{
+		StringInfoData buf;
+		const char *quoted_name = oracle_quote_identifier_internal(new_name, false);
+		const char *name = new_name;
+		const char *ptr;
+		char	   *switched_name = NULL;
+
+		/* Only quoted names need the inverse mapping used by quoteOneName(). */
+		if (quoted_name != new_name &&
+			compatible_db == ORA_PARSER && enable_case_switch &&
+			identifier_case_switch == INTERCHANGE &&
+			!identifier_case_from_pg_dump)
+		{
+			switched_name = identifier_case_transform(new_name, strlen(new_name));
+			name = switched_name;
+		}
+
+		initStringInfo(&buf);
+		appendBinaryStringInfo(&buf, source, label_location);
+		if (quoted_name == new_name)
+			appendStringInfoString(&buf, new_name);
+		else
+		{
+			appendStringInfoChar(&buf, '"');
+			for (ptr = name; *ptr; ptr++)
+			{
+				if (*ptr == '"')
+					appendStringInfoChar(&buf, '"');
+				appendStringInfoChar(&buf, *ptr);
+			}
+			appendStringInfoChar(&buf, '"');
+		}
+		appendStringInfoString(&buf, source + label_location + label_length);
+		if (switched_name != NULL)
+			pfree(switched_name);
+		result = buf.data;
+	}
+	return result;
 }
 
 /*
@@ -1419,6 +1526,12 @@ oracle_fill_in_constant_lengths(void *jjstate, const char *query,
 static const char *
 oracle_quote_identifier(const char *ident)
 {
+	return oracle_quote_identifier_internal(ident, quote_all_identifiers);
+}
+
+static const char *
+oracle_quote_identifier_internal(const char *ident, bool quote_all)
+{
 	/*
 	 * Can avoid quoting if ident starts with a lowercase letter or underscore
 	 * and contains only lowercase letters, digits, underscores, and the
@@ -1457,7 +1570,7 @@ oracle_quote_identifier(const char *ident)
 		}
 	}
 
-	if (quote_all_identifiers)
+	if (quote_all)
 		safe = false;
 
 	if (safe)
