@@ -421,6 +421,33 @@ select regexp_replace('australia', '(.)', '\1 ') from dual;
 
 select regexp_replace('515.123.4444 515.123.4888','([[:digit:]]{3})\.([[:digit:]]{3})\.([[:digit:]]{4})','(\1) \2-\3') from dual;
 
+-- Zero-length matches with occurrence > 1 must not double-count matches past search_start
+select regexp_replace('abc', '$', 'X', 1, 1) from dual;
+select regexp_replace('abc', '$', 'X', 1, 2) from dual;
+select regexp_replace('a' || chr(10) || 'b', '$', 'X', 1, 1, 'm') from dual;
+select regexp_replace('a' || chr(10) || 'b', '$', 'X', 1, 2, 'm') from dual;
+select regexp_replace('a' || chr(10) || 'b', '$', 'X', 1, 3, 'm') from dual;
+select regexp_replace('a' || chr(10) || 'b' || chr(10) || 'c', '^', 'X', 1, 2, 'm') from dual;
+select regexp_replace('a' || chr(10) || 'b' || chr(10) || 'c', '^', 'X', 1, 3, 'm') from dual;
+select regexp_replace('a' || chr(10) || 'b' || chr(10) || 'c', '^', 'X', 1, 4, 'm') from dual;
+select regexp_replace('abc', '(?=b)', 'X', 1, 1) from dual;
+select regexp_replace('abc', '(?=b)', 'X', 1, 2) from dual;
+select regexp_replace('ab cd', '\m', 'X', 1, 2) from dual;
+select regexp_replace('ab cd', '\m', 'X', 1, 3) from dual;
+select regexp_replace('abc', 'b*', 'X', 1, 3) from dual;
+select regexp_replace('a1b2c3d4', '[0-9]', 'X', 1, 2) from dual;
+
+-- Start position past the end of source_char leaves source_char unchanged
+select regexp_replace('abc', '$', 'X', 3) from dual;
+select regexp_replace('abc', '$', 'X', 4) from dual;
+select regexp_replace('abc', '.*', 'X', 4) from dual;
+
+-- Multibyte zero-length matches and character-based start position
+select regexp_replace('中文', '$', 'X', 1, 2) from dual;
+select regexp_replace('中' || chr(10) || '文', '$', 'X', 1, 2, 'm') from dual;
+select regexp_replace('中文', '$', 'X', 2) from dual;
+select regexp_replace('中文', '$', 'X', 3) from dual;
+
 /*
  * regexp_substr
  */
