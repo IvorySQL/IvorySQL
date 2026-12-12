@@ -4,6 +4,49 @@
 -- The main features is compatible with Oracle SQL*PLUS client command.
 --
 \set EXECUTE_RUN_PREPARE off
+-- SET TIMING and \timing share one client setting. Toggle to inspect it
+-- without including elapsed times in the expected output.
+\set QUIET off
+SET TIMING ON
+\if false
+SET TIMING OFF
+\endif
+\timing
+Timing is off.
+\timing on
+Timing is on.
+set timi = off;
+\timing
+Timing is on.
+SET TIMING OFF
+\set QUIET on
+SET timing.sample TO 'server';
+SELECT current_setting('timing.sample') AS sample \gset
+\echo :sample
+server
+SET TIMING invalid
+Usage: SET TIMING [=] {ON | OFF}
+-- A timing command inside pending SQL must never make \g reuse the
+-- previous query. Sending this buffer should report a syntax error.
+SELECT 'previous' AS marker \gset
+SELECT (42
+\timing off
+SET TIMING OFF
+\p
+SELECT (42
+SET TIMING OFF
+\g
+ERROR:  syntax error at or near "SET"
+LINE 2: SET TIMING OFF
+        ^
+-- Lines resembling timing commands inside an Oracle quoted string are data.
+SELECT q'[begin
+SET TIMING ON
+end]' AS quoted \gset
+\echo :quoted
+begin
+SET TIMING ON
+end
 --
 -- VAR[IABLE] command
 --
