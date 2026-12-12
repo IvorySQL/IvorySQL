@@ -53,12 +53,10 @@ endif
 foreach version : ['1.0', '1.0--1.1']
   custom_target('ivorysql_ora--' + version + '.sql',
     output: 'ivorysql_ora--' + version + '.sql',
-    command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson', version],
-    depend_files: version == '1.0--1.1' ? files(
-      'src/builtin_functions/builtin_functions--1.0--1.1.sql',
-      'src/sysview/sysview--1.0--1.1.sql',
-      'src/sysview/dual--1.0--1.1.sql',
-    ) : [],
+    command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson',
+              '--depfile', '@DEPFILE@', version],
+    depfile: 'ivorysql_ora--' + version + '.d',
+    depend_files: files('gensql.pl', 'ivorysql_ora_merge_sqls'),
     capture: true,
     install: true,
     install_dir: contrib_data_args['install_dir'],
