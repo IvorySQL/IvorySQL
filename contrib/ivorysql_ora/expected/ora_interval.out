@@ -349,3 +349,14 @@ CREATE INDEX test_dsinterval_brin on TEST_DSINTERVAL USING brin (a);
 -- drop table
 DROP TABLE TEST_YMINTERVAL;
 DROP TABLE TEST_DSINTERVAL;
+-- numtodsinterval rejects an unknown unit with its own name in the message
+SELECT numtodsinterval(1,'week');
+ERROR:  illegal argument for function numtodsinterval
+SELECT numtodsinterval(1,'xyz');
+ERROR:  illegal argument for function numtodsinterval
+SELECT numtodsinterval(1,'day');
+        numtodsinterval        
+-------------------------------
+ +000000001 00:00:00.000000000
+(1 row)
+

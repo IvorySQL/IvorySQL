@@ -172,3 +172,11 @@ CREATE INDEX test_dsinterval_brin on TEST_DSINTERVAL USING brin (a);
 DROP TABLE TEST_YMINTERVAL;
 
 DROP TABLE TEST_DSINTERVAL;
+
+
+-- numtodsinterval rejects an unknown unit with its own name in the message
+SELECT numtodsinterval(1,'week');
+
+SELECT numtodsinterval(1,'xyz');
+
+SELECT numtodsinterval(1,'day');
