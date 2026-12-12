@@ -480,6 +480,20 @@ trim1(PG_FUNCTION_ARGS)
 	PG_RETURN_VARCHAR_P(ret);
 }
 
+/* Oracle limits the pattern to 512 bytes in the source character set. */
+static text *
+ora_regexp_pattern(FunctionCallInfo fcinfo)
+{
+	text	   *pattern = PG_GETARG_TEXT_PP(1);
+
+	if (VARSIZE_ANY_EXHDR(pattern) > 512)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_REGULAR_EXPRESSION),
+				 errmsg("regular expression pattern exceeds 512 bytes")));
+
+	return pattern;
+}
+
 #define MATCHPARAM(ch) (ch == 'i' || ch == 'c' || ch == 'n' || ch == 'm' || ch == 'x')
 
 /*
@@ -528,7 +542,7 @@ ora_regexp_replace(PG_FUNCTION_ARGS)
 		if(PG_ARGISNULL(1))
 			PG_RETURN_TEXT_P(PG_GETARG_TEXT_PP(0));
 		else
-			pattern_arg = PG_GETARG_TEXT_PP(1);	
+			pattern_arg = ora_regexp_pattern(fcinfo);
 	}
 
 	if (PG_NARGS() >= 3 && !PG_ARGISNULL(2))
@@ -634,7 +648,7 @@ ora_regexp_substr(PG_FUNCTION_ARGS)
 		if(PG_ARGISNULL(0) || PG_ARGISNULL(1))
 			PG_RETURN_NULL();
 		else
-			pattern_arg = PG_GETARG_TEXT_PP(1);
+			pattern_arg = ora_regexp_pattern(fcinfo);
 	}
 
 	if (PG_NARGS() >= 3 )
@@ -745,7 +759,7 @@ ora_regexp_instr(PG_FUNCTION_ARGS)
 		if(PG_ARGISNULL(0) || PG_ARGISNULL(1))
 			PG_RETURN_NULL();
 		else
-			pattern_arg = PG_GETARG_TEXT_PP(1);
+			pattern_arg = ora_regexp_pattern(fcinfo);
 	}
 
 	if (PG_NARGS() >= 3)
@@ -865,7 +879,7 @@ ora_regexp_like(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 
 	s = PG_GETARG_TEXT_PP(0);
-	p = PG_GETARG_TEXT_PP(1);
+	p = ora_regexp_pattern(fcinfo);
 
 	/* This helper implements independent Oracle m/n options and defaults. */
 	ora_parse_re_flags(&flags, in_flag);
@@ -954,7 +968,7 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 
 	s = PG_GETARG_TEXT_PP(0);
-	p = PG_GETARG_TEXT_PP(1);
+	p = ora_regexp_pattern(fcinfo);
 	src_text_len = VARSIZE_ANY_EXHDR(s);
 
 	/* Compile RE */
