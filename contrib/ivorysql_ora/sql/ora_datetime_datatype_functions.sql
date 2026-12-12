@@ -839,3 +839,13 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+
+-- precision outside [0, 9] must raise an error (ORA-30088), not be clamped silently
+SELECT current_timestamp(10);
+
+SELECT localtimestamp(10);
+
+SELECT sys.current_timestamp(-1);
+
+SELECT sys.localtimestamp(-1);
