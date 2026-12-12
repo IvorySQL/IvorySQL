@@ -2457,6 +2457,30 @@ drop table t_bug589;
 
 drop table t_bug0000331;
 
+--
+-- DECODE with scalar subqueries as the test expression or as a search value
+--
+create table t_decode_sub(id number, code varchar2(10));
+insert into t_decode_sub values (1, 'A');
+insert into t_decode_sub values (2, 'B');
+insert into t_decode_sub values (3, NULL);
+select decode((select 1 from dual), 1, 'one', 'other') from dual;
+select decode((select 2 from dual), 1, 'one', 2, 'two', 'other') from dual;
+select decode((select null from dual), null, 'null', 'not null') from dual;
+select decode(1, (select 1 from dual), 'match', 'no match') from dual;
+select decode(2, 1, 'one', (select 2 from dual), 'two', 'other') from dual;
+select decode(1, 1 + (select 0 from dual), 'match') from dual;
+select o.id,
+       decode((select i.code from t_decode_sub i where i.id = o.id),
+              'A', 'alpha', 'B', 'beta', null, 'none', 'other') as name
+  from t_decode_sub o order by o.id;
+-- a NULL expression matches a search value that evaluates to NULL
+select decode(cast(NULL as number), (select cast(NULL as number) from dual), 'match', 'other') from dual;
+select decode(cast(NULL as number), (select 1 from dual), 'match', 'other') from dual;
+select o.id, decode(cast(NULL as varchar2(10)), o.code, 'null code', 'has code') as name
+  from t_decode_sub o order by o.id;
+drop table t_decode_sub;
+
 reset nls_date_format;
 reset nls_timestamp_format;
 reset nls_timestamp_tz_format;
