@@ -4285,6 +4285,7 @@ transformUpdateRowTargetList(ParseState *pstate, List *origTlist)
 {
 	List	   *tlist = NIL;
 	RTEPermissionInfo *target_perminfo = NULL;
+	TupleDesc	tupdesc = RelationGetDescr(pstate->p_target_relation);
 	ListCell   *tl;
 	int			nattrs;
 	int			nvalues;
@@ -4321,7 +4322,12 @@ transformUpdateRowTargetList(ParseState *pstate, List *origTlist)
 
 	location = ((ResTarget *) lfirst_node(ResTarget, list_head(origTlist)))->location;
 
-	nattrs = RelationGetNumberOfAttributes(pstate->p_target_relation);
+	nattrs = 0;
+	for (attrno = 1; attrno <= tupdesc->natts; attrno++)
+	{
+		if (!TupleDescAttr(tupdesc, attrno - 1)->attisdropped)
+			nattrs++;
+	}
 	nvalues = list_length(tlist);
 
 	if (nattrs > nvalues)
@@ -4338,28 +4344,31 @@ transformUpdateRowTargetList(ParseState *pstate, List *origTlist)
 				 parser_errposition(pstate,
 									location)));
 
-	if (pstate->p_next_resno <= RelationGetNumberOfAttributes(pstate->p_target_relation))
-		pstate->p_next_resno = RelationGetNumberOfAttributes(pstate->p_target_relation) + 1;
+	if (pstate->p_next_resno <= tupdesc->natts)
+		pstate->p_next_resno = tupdesc->natts + 1;
 
 	target_perminfo = pstate->p_target_nsitem->p_perminfo;
 
-	attrno = 0;
-	foreach(tl, tlist)
+	tl = list_head(tlist);
+	for (attrno = 1; attrno <= tupdesc->natts; attrno++)
 	{
-		TargetEntry *tle = (TargetEntry *) lfirst(tl);
-		Form_pg_attribute att;
+		Form_pg_attribute att = TupleDescAttr(tupdesc, attrno - 1);
+		TargetEntry *tle;
 
-		att = TupleDescAttr(pstate->p_target_relation->rd_att, attrno);
+		if (att->attisdropped)
+			continue;
+
+		tle = lfirst_node(TargetEntry, tl);
 		updateTargetListEntry(pstate, tle, NameStr(att->attname),
-							  attrno + 1,
+							  attrno,
 							  NIL,
 							  location);
 
 		/* Mark the target column as requiring update permissions */
-		target_perminfo->updatedCols = bms_add_member(target_perminfo->updatedCols, attrno - FirstLowInvalidHeapAttributeNumber);
+		target_perminfo->updatedCols = bms_add_member(target_perminfo->updatedCols,
+													  attrno - FirstLowInvalidHeapAttributeNumber);
 
-		attrno++;
-
+		tl = lnext(tlist, tl);
 	}
 
 	return tlist;
