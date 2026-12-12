@@ -541,6 +541,36 @@ is(
 	't',
 	'restored MAP method drives comparison');
 
+# A package and its body precede COPY data in this archive. Load the script
+# through psql so it has to enter COPY mode at the right statement boundary.
+$node->safe_psql('testdb',
+	q{CREATE SCHEMA pkg_copy;
+	  CREATE PACKAGE pkg_copy.p AS FUNCTION val RETURN integer; END;
+/
+	  CREATE PACKAGE BODY pkg_copy.p AS
+	    FUNCTION val RETURN integer IS BEGIN RETURN 42; END;
+	  END;
+/
+	  CREATE TABLE pkg_copy.t (n integer);
+	  INSERT INTO pkg_copy.t VALUES (11);},
+	connect_to_oraport => 1);
+my $copy_archive = "$tempdir/pkg_copy.dump";
+my $copy_script = "$tempdir/pkg_copy.sql";
+$node->command_ok(
+	['pg_dump', '-p', $node->oraport, '-Fc', '-n', 'pkg_copy', '-f',
+	 $copy_archive, 'testdb'],
+	'dump a package and table data to a custom archive');
+$node->command_ok(['pg_restore', '-f', $copy_script, $copy_archive],
+	'write archive as a SQL script');
+$node->safe_psql('postgres', 'CREATE DATABASE pkg_copy_restore');
+$node->command_ok(
+	['psql', '-X', '-v', 'ON_ERROR_STOP=1', '-p', $node->oraport, '-d',
+	 'pkg_copy_restore', '-f', $copy_script],
+	'load archive script containing COPY after a package');
+is($node->safe_psql('pkg_copy_restore',
+		'SELECT pkg_copy.p.val(), n FROM pkg_copy.t', connect_to_oraport => 1),
+	'42|11', 'archive script restores both the package body and the row');
+
 #########################################
 # Stop the database instance, which will be removed at the end of the tests.
 
