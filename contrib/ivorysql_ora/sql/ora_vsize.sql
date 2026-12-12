@@ -15,6 +15,13 @@ SELECT vsize('abc') = lengthb('abc') AS same_as_lengthb;
 -- multibyte data
 SELECT vsize('你好'::text);
 
+-- An explicit BYTE cast may leave no complete character for VSIZE to measure.
+SELECT CAST('中' AS VARCHAR2(2 BYTE)) IS NULL AS empty_prefix,
+       vsize(CAST('中' AS VARCHAR2(2 BYTE))) IS NULL AS null_size,
+       vsize(CAST('中' AS VARCHAR2(3 BYTE))) AS exact_fit,
+       vsize(CAST('A中' AS VARCHAR2(2 BYTE))) AS ascii_prefix,
+       vsize(CAST('中' AS VARCHAR2(1 CHAR))) AS char_semantics;
+
 -- numeric data
 SELECT vsize(0::number);
 SELECT vsize(1::number);

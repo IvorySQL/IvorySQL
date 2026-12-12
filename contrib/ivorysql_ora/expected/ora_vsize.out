@@ -47,6 +47,17 @@ SELECT vsize('你好'::text);
      6
 (1 row)
 
+-- An explicit BYTE cast may leave no complete character for VSIZE to measure.
+SELECT CAST('中' AS VARCHAR2(2 BYTE)) IS NULL AS empty_prefix,
+       vsize(CAST('中' AS VARCHAR2(2 BYTE))) IS NULL AS null_size,
+       vsize(CAST('中' AS VARCHAR2(3 BYTE))) AS exact_fit,
+       vsize(CAST('A中' AS VARCHAR2(2 BYTE))) AS ascii_prefix,
+       vsize(CAST('中' AS VARCHAR2(1 CHAR))) AS char_semantics;
+ empty_prefix | null_size | exact_fit | ascii_prefix | char_semantics 
+--------------+-----------+-----------+--------------+----------------
+ t            | t         |         3 |            1 |              3
+(1 row)
+
 -- numeric data
 SELECT vsize(0::number);
  vsize 
