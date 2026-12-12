@@ -51,14 +51,19 @@ if host_system == 'windows'
 endif
 
 foreach version : ['1.0', '1.0--1.1']
-  custom_target('ivorysql_ora--' + version + '.sql',
-    output: 'ivorysql_ora--' + version + '.sql',
-    command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson', version],
-    depend_files: version == '1.0--1.1' ? files(
+  sql_file = 'ivorysql_ora--@0@.sql'.format(version)
+  sql_dependencies = files('src/builtin_packages/dbms_transaction/dbms_transaction--@0@.sql'.format(version))
+  if version == '1.0--1.1'
+    sql_dependencies += files(
       'src/builtin_functions/builtin_functions--1.0--1.1.sql',
       'src/sysview/sysview--1.0--1.1.sql',
       'src/sysview/dual--1.0--1.1.sql',
-    ) : [],
+    )
+  endif
+  custom_target(sql_file,
+    output: sql_file,
+    command: [perl, files('gensql.pl'), 'meson', version],
+    depend_files: sql_dependencies,
     capture: true,
     install: true,
     install_dir: contrib_data_args['install_dir'],
