@@ -2147,3 +2147,28 @@ SELECT sys.current_timestamp(-1);
 ERROR:  timestamp(-1) precision must be between 0 and 9
 SELECT sys.localtimestamp(-1);
 ERROR:  timestamp(-1) precision must be between 0 and 9
+-- a runtime-empty format yields NULL instead of an internal error
+SELECT sys.to_char(sysdate, repeat('x',0)) FROM dual;
+ to_char 
+---------
+ 
+(1 row)
+
+SELECT sys.to_char(systimestamp, repeat('x',0)) FROM dual;
+ to_char 
+---------
+ 
+(1 row)
+
+SELECT sys.to_char(sysdate, repeat('x',0), repeat('x',0)) FROM dual;
+ to_char 
+---------
+ 
+(1 row)
+
+SELECT sys.to_char(systimestamp, repeat('x',0), repeat('x',0)) FROM dual;
+ to_char 
+---------
+ 
+(1 row)
+
