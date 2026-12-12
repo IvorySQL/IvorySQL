@@ -41,7 +41,8 @@ ivorysql_ora_sources = files(
   'src/builtin_packages/dbms_scheduler/dbms_scheduler.c',
   'src/builtin_packages/dbms_scheduler/scheduler_calendar.c',
   'src/builtin_packages/dbms_scheduler/scheduler_launcher.c',
-  'src/builtin_packages/dbms_scheduler/scheduler_worker.c'
+  'src/builtin_packages/dbms_scheduler/scheduler_worker.c',
+  'src/builtin_packages/dbms_obfuscation_toolkit/dbms_obfuscation_toolkit.c'
 )
 
 if host_system == 'windows'
@@ -55,10 +56,32 @@ foreach version : ['1.0', '1.0--1.1']
     output: 'ivorysql_ora--' + version + '.sql',
     command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson', version],
     depend_files: version == '1.0--1.1' ? files(
+      'gensql.pl',
+      'ivorysql_ora_merge_sqls',
       'src/builtin_functions/builtin_functions--1.0--1.1.sql',
       'src/sysview/sysview--1.0--1.1.sql',
       'src/sysview/dual--1.0--1.1.sql',
-    ) : [],
+    ) : files(
+      'gensql.pl',
+      'ivorysql_ora_merge_sqls',
+      'src/datatype/datatype--1.0.sql',
+      'src/builtin_functions/builtin_functions--1.0.sql',
+      'src/builtin_packages/dbms_output/dbms_output--1.0.sql',
+      'src/builtin_packages/utl_file/utl_file--1.0.sql',
+      'src/sysview/sysview--1.0.sql',
+      'src/xml_functions/xml_functions--1.0.sql',
+      'src/builtin_packages/dbms_utility/dbms_utility--1.0.sql',
+      'src/builtin_packages/dbms_lock/dbms_lock--1.0.sql',
+      'src/builtin_packages/utl_raw/utl_raw--1.0.sql',
+      'src/builtin_packages/utl_encode/utl_encode--1.0.sql',
+      'src/builtin_packages/utl_url/utl_url--1.0.sql',
+      'src/builtin_packages/dbms_session/dbms_session--1.0.sql',
+      'src/builtin_packages/dbms_transaction/dbms_transaction--1.0.sql',
+      'src/builtin_packages/dbms_random/dbms_random--1.0.sql',
+      'src/builtin_packages/utl_match/utl_match--1.0.sql',
+      'src/builtin_packages/dbms_scheduler/dbms_scheduler--1.0.sql',
+      'src/builtin_packages/dbms_obfuscation_toolkit/dbms_obfuscation_toolkit--1.0.sql',
+    ),
     capture: true,
     install: true,
     install_dir: contrib_data_args['install_dir'],
