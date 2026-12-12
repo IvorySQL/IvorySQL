@@ -839,3 +839,10 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+
+-- Verify oradate-to-date cast helper is parallel safe.
+SELECT count(*) = 1 AS oradate_date_parallel_safe
+FROM pg_catalog.pg_proc
+WHERE oid = 'sys.oradate_date(sys.oradate)'::regprocedure
+  AND proparallel = 's';
