@@ -116,7 +116,7 @@ RETURN
          WHEN 1700 /*numeric*/ THEN
               CASE WHEN $2 = -1
                    THEN null
-                   ELSE nullif((($2 - 4) >> 16) & 0xFFFF, 0)
+                   ELSE (($2 - 4) >> 16) & 0xFFFF
                    END
          WHEN 700 /*float4*/ THEN 24 /*FLT_MANT_DIG*/
          WHEN 701 /*float8*/ THEN 53 /*DBL_MANT_DIG*/
@@ -144,7 +144,7 @@ RETURN
        WHEN $1 IN (1700) THEN
             CASE WHEN $2 = -1
                  THEN null
-                 ELSE ((($2 - 4) & 2047) # 1024) - 1024
+                 ELSE ($2 - 4) & 0xFFFF
                  END
        ELSE null
   END;
@@ -333,7 +333,7 @@ CREATE VIEW attributes AS
 
            CAST(
              _pg_numeric_scale(_pg_truetypid(a, t), _pg_truetypmod(a, t))
-             AS integer)
+             AS cardinal_number)
              AS numeric_scale,
 
            CAST(
@@ -710,7 +710,7 @@ CREATE VIEW columns AS
 
            CAST(
              _pg_numeric_scale(_pg_truetypid(a, t), _pg_truetypmod(a, t))
-             AS integer)
+             AS cardinal_number)
              AS numeric_scale,
 
            CAST(
@@ -1005,7 +1005,7 @@ CREATE VIEW domains AS
 
            CAST(
              _pg_numeric_scale(t.typbasetype, t.typtypmod)
-             AS integer)
+             AS cardinal_number)
              AS numeric_scale,
 
            CAST(

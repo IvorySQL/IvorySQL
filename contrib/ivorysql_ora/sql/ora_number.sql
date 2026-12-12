@@ -971,7 +971,7 @@ SELECT CAST(123.456 AS NUMBER(*, +2)) FROM dual;
 SELECT CAST(123.456 AS NUMERIC(*, +2)) FROM dual;
 
 
--- Information schema must preserve signed numeric scales.
+-- Check signed NUMERIC scales in the Oracle dictionary.
 CREATE TABLE number_star_info (
     a NUMERIC(*, 2),
     b NUMERIC(*, 0),
@@ -980,11 +980,10 @@ CREATE TABLE number_star_info (
     e NUMERIC
 );
 
-SELECT column_name, numeric_precision, numeric_scale
-FROM information_schema.columns
-WHERE table_schema = current_schema()
-  AND lower(table_name) = 'number_star_info'
-ORDER BY ordinal_position;
+SELECT column_name, data_precision, data_scale
+FROM sys.all_tab_columns
+WHERE upper(table_name) = 'NUMBER_STAR_INFO'
+ORDER BY column_id;
 
 DROP TABLE number_star_info;
 

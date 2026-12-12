@@ -43,6 +43,7 @@
 #include "utils/float.h"
 #include "utils/guc.h"
 #include "utils/numeric.h"
+#include "utils/ora_compatible.h"
 #include "utils/pg_lsn.h"
 #include "utils/sortsupport.h"
 
@@ -627,8 +628,11 @@ static void accum_sum_combine(NumericSumAccum *accum, NumericSumAccum *accum2);
 Numeric
 numeric_bitand(Numeric arg1, Numeric arg2)
 {
-	int64		i1, i2;
-	NumericVar	num1, num2, result;
+	int64		i1,
+				i2;
+	NumericVar	num1,
+				num2,
+				result;
 	Numeric		res;
 
 	if (NUMERIC_IS_NAN(arg1) || NUMERIC_IS_NAN(arg2))
@@ -641,7 +645,7 @@ numeric_bitand(Numeric arg1, Numeric arg2)
 	set_var_from_num(arg1, &num1);
 	set_var_from_num(arg2, &num2);
 
-	if (!numericvar_to_int64(&num1, &i1) )
+	if (!numericvar_to_int64(&num1, &i1))
 	{
 		if (NUMERIC_POS == num1.sign)
 			i1 = PG_INT64_MAX;
@@ -649,7 +653,7 @@ numeric_bitand(Numeric arg1, Numeric arg2)
 			i1 = PG_INT64_MIN;
 	}
 
-	if (!numericvar_to_int64(&num2, &i2) )
+	if (!numericvar_to_int64(&num2, &i2))
 	{
 		if (NUMERIC_POS == num2.sign)
 			i2 = PG_INT64_MAX;
@@ -1374,7 +1378,8 @@ numerictypmodin(PG_FUNCTION_ARGS)
 	 * Oracle NUMBER(*, s) specifies a scale but no precision. Reserve
 	 * precision zero internally for this case.
 	 */
-	if (ARR_ELEMTYPE(ta) == CSTRINGOID &&
+	if (compatible_db == ORA_PARSER &&
+		ARR_ELEMTYPE(ta) == CSTRINGOID &&
 		ARR_NDIM(ta) == 1 &&
 		ARR_DIMS(ta)[0] == 2 &&
 		!array_contains_nulls(ta))
