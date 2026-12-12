@@ -682,3 +682,152 @@ QUERY:  FUNCTION bad_ref RETURN NUMBER IS
 END test_rowtype_trailing_user
 DROP PACKAGE test_rowtype_trailing_user;
 DROP PACKAGE test_rowtype_trailing_types;
+--
+-- SELECT INTO / FETCH INTO / RETURNING INTO / assignment into a variable of
+-- a "TYPE ... IS RECORD" type must keep the declared fields and assign the
+-- values by position, converting them to the declared field types.  The
+-- column names of the source row must not matter.
+--
+CREATE TABLE rec_assign_emp (empno int, ename varchar2(10), sal number);
+INSERT INTO rec_assign_emp VALUES (7, 'SMITH', 800);
+-- field names differ from the column names
+DECLARE
+  TYPE emp_rt IS RECORD (id int, name varchar2(10), pay number);
+  r emp_rt;
+BEGIN
+  SELECT empno, ename, sal INTO r FROM rec_assign_emp WHERE empno = 7;
+  RAISE NOTICE 'id=% name=% pay=%', r.id, r.name, r.pay;
+END;
+/
+NOTICE:  id=7 name=SMITH pay=800
+-- select-list aliases that name other fields are ignored: still positional
+DECLARE
+  TYPE rt IS RECORD (x int, y int);
+  r rt;
+BEGIN
+  SELECT 1 AS y, 2 AS x INTO r FROM dual;
+  RAISE NOTICE 'x=% y=%', r.x, r.y;
+END;
+/
+NOTICE:  x=1 y=2
+-- unnamed select-list items
+DECLARE
+  TYPE rt IS RECORD (x int, y int);
+  r rt;
+BEGIN
+  SELECT 1, 2 INTO r FROM dual;
+  RAISE NOTICE 'x=% y=%', r.x, r.y;
+END;
+/
+NOTICE:  x=1 y=2
+-- values are converted to the declared field types
+DECLARE
+  TYPE rt IS RECORD (n int, s varchar2(5));
+  r rt;
+BEGIN
+  SELECT 2.6, 123 INTO r FROM dual;
+  RAISE NOTICE 'n=% s=%', r.n, r.s;
+END;
+/
+NOTICE:  n=3 s=123
+-- and the declared field length is enforced
+DECLARE
+  TYPE rt IS RECORD (code varchar2(3));
+  r rt;
+BEGIN
+  SELECT 'ABCDEFG' INTO r FROM dual;
+  RAISE NOTICE 'code=%', r.code;
+END;
+/
+ERROR:  value too long for type varchar2(3 byte)
+CONTEXT:  PL/iSQL function inline_code_block line 5 at SQL statement
+-- FETCH INTO
+DECLARE
+  TYPE emp_rt IS RECORD (id int, name varchar2(10), pay number);
+  r emp_rt;
+  CURSOR c IS SELECT empno, ename, sal FROM rec_assign_emp;
+BEGIN
+  OPEN c;
+  FETCH c INTO r;
+  CLOSE c;
+  RAISE NOTICE 'id=% name=% pay=%', r.id, r.name, r.pay;
+END;
+/
+NOTICE:  id=7 name=SMITH pay=800
+-- assigning a %ROWTYPE record and a function result
+CREATE FUNCTION rec_assign_f RETURN rec_assign_emp%ROWTYPE AS
+  e rec_assign_emp%ROWTYPE;
+BEGIN
+  SELECT * INTO e FROM rec_assign_emp;
+  RETURN e;
+END;
+/
+DECLARE
+  TYPE emp_rt IS RECORD (id int, name varchar2(10), pay number);
+  r emp_rt;
+  q emp_rt;
+  e rec_assign_emp%ROWTYPE;
+BEGIN
+  SELECT * INTO e FROM rec_assign_emp;
+  r := e;
+  RAISE NOTICE 'id=% name=% pay=%', r.id, r.name, r.pay;
+  q := rec_assign_f();
+  RAISE NOTICE 'id=% name=% pay=%', q.id, q.name, q.pay;
+END;
+/
+NOTICE:  id=7 name=SMITH pay=800
+NOTICE:  id=7 name=SMITH pay=800
+-- RETURNING INTO
+DECLARE
+  TYPE rt IS RECORD (x int, y varchar2(5));
+  r rt;
+BEGIN
+  INSERT INTO rec_assign_emp VALUES (8, 'JONES', 900) RETURNING empno, ename INTO r;
+  RAISE NOTICE 'x=% y=%', r.x, r.y;
+END;
+/
+NOTICE:  x=8 y=JONES
+-- package-level variable of a package record type
+CREATE OR REPLACE PACKAGE rec_assign_pkg IS
+  TYPE rt IS RECORD (id int, name varchar2(10));
+  g rt;
+  PROCEDURE p;
+END;
+/
+CREATE OR REPLACE PACKAGE BODY rec_assign_pkg IS
+  PROCEDURE p IS
+  BEGIN
+    SELECT empno, ename INTO g FROM rec_assign_emp WHERE empno = 7;
+    RAISE NOTICE 'id=% name=%', g.id, g.name;
+  END;
+END;
+/
+CALL rec_assign_pkg.p();
+NOTICE:  id=7 name=SMITH
+-- a local function returning the record type, and an OUT parameter of it
+DECLARE
+  TYPE rt IS RECORD (a int, b varchar2(5));
+  r rt;
+  s rt;
+  FUNCTION f RETURN rt IS
+    x rt;
+  BEGIN
+    SELECT 1 AS q, 'w' AS z INTO x FROM dual;
+    RETURN x;
+  END;
+  PROCEDURE p(o OUT rt) IS
+  BEGIN
+    SELECT 3, 'v' INTO o FROM dual;
+  END;
+BEGIN
+  r := f();
+  RAISE NOTICE 'a=% b=%', r.a, r.b;
+  p(s);
+  RAISE NOTICE 'a=% b=%', s.a, s.b;
+END;
+/
+NOTICE:  a=1 b=w
+NOTICE:  a=3 b=v
+DROP PACKAGE rec_assign_pkg;
+DROP FUNCTION rec_assign_f;
+DROP TABLE rec_assign_emp;
