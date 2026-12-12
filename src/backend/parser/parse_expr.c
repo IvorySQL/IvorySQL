@@ -3200,11 +3200,33 @@ transformCoalesceExpr(ParseState *pstate, CoalesceExpr *c)
 	foreach(args, newargs)
 	{
 		Node	   *e = (Node *) lfirst(args);
-		Node	   *newe;
+		Node	   *newe = NULL;
 
-		newe = coerce_to_common_type(pstate, e,
-									 newc->coalescetype,
-									 "COALESCE");
+		/*
+		 * In Oracle, NVL converts the second argument to the data type of a
+		 * character first argument.  There is no implicit cast from numeric
+		 * or datetime types to text, so use an assignment cast for a text
+		 * result, as the implicit casts to VARCHAR2 already allow.
+		 */
+		if (compatible_db == ORA_PARSER &&
+			getBaseType(newc->coalescetype) == TEXTOID)
+		{
+			Oid			etype = exprType(e);
+
+			if (etype != UNKNOWNOID && etype != newc->coalescetype &&
+				!can_coerce_type(1, &etype, &newc->coalescetype,
+								 COERCION_IMPLICIT))
+				newe = coerce_to_target_type(pstate, e, etype,
+											 newc->coalescetype, -1,
+											 COERCION_ASSIGNMENT,
+											 COERCE_IMPLICIT_CAST,
+											 exprLocation(e));
+		}
+
+		if (newe == NULL)
+			newe = coerce_to_common_type(pstate, e,
+										 newc->coalescetype,
+										 "COALESCE");
 		newcoercedargs = lappend(newcoercedargs, newe);
 	}
 
