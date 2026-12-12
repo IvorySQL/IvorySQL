@@ -285,6 +285,69 @@ SELECT test_uaf_nonsimple_query() AS result FROM dual;
 (1 row)
 
 DROP FUNCTION test_uaf_nonsimple_query;
+-- Multi-row SRF queries (ProjectSet & FunctionScan) with local array in a
+-- function declaring a nested subprogram, plus read-only subscript loop
+CREATE OR REPLACE FUNCTION test_uaf_srf_multirow() RETURN TEXT AS
+    v_arr  INT[] := ARRAY[10, 20, 30, 40, 50];
+    v_o1   TEXT;
+    v_o2   TEXT;
+    v_sum  INT := 0;
+    FUNCTION helper RETURN INT IS BEGIN RETURN 1; END;
+BEGIN
+    v_arr[1] := 11;
+    SELECT string_agg(x::text, ',') INTO v_o1
+      FROM (SELECT unnest(v_arr) x FROM dual) s;
+    SELECT string_agg(x::text, ',') INTO v_o2
+      FROM unnest(v_arr) x;
+    FOR i IN 1..array_length(v_arr, 1) LOOP
+        v_sum := v_sum + v_arr[i];
+    END LOOP;
+    RETURN v_o1 || '|' || v_o2 || '|' || v_sum::text;
+END;
+/
+SELECT test_uaf_srf_multirow() AS result FROM dual;
+              result               
+-----------------------------------
+ 11,20,30,40,50|11,20,30,40,50|151
+(1 row)
+
+DROP FUNCTION test_uaf_srf_multirow;
+-- Trigger promise parameters (TG_NAME via plisql_param_eval_generic and
+-- TG_ARGV via plisql_param_eval_generic_ro) alongside nested subprogram calls
+CREATE TABLE test_uaf_trig_tbl(id INT, info TEXT);
+CREATE OR REPLACE FUNCTION test_uaf_trig_fn() RETURNS TRIGGER AS $$
+DECLARE
+    v_name_ok  BOOLEAN;
+    v_argv_out TEXT;
+    FUNCTION get_expected_name RETURN NAME IS
+    BEGIN
+        RETURN 'test_uaf_trig'::name;
+    END;
+    FUNCTION get_extra_arg RETURN TEXT IS
+    BEGIN
+        RETURN 'extra';
+    END;
+BEGIN
+    v_name_ok := (TG_NAME = get_expected_name());
+    v_argv_out := array_append(TG_ARGV, get_extra_arg())::text;
+    NEW.info := v_name_ok::text || '|' || v_argv_out;
+    RETURN NEW;
+END;
+$$ LANGUAGE plisql;
+/
+CREATE TRIGGER test_uaf_trig
+    BEFORE INSERT ON test_uaf_trig_tbl
+    FOR EACH ROW EXECUTE PROCEDURE test_uaf_trig_fn('arg1', 'arg2');
+INSERT INTO test_uaf_trig_tbl(id) VALUES (1);
+SELECT id, info FROM test_uaf_trig_tbl;
+ id |             info             
+----+------------------------------
+  1 | true|[0:2]={arg1,arg2,extra}
+(1 row)
+
+DROP TRIGGER test_uaf_trig ON test_uaf_trig_tbl;
+DROP FUNCTION test_uaf_trig_fn();
+DROP TABLE test_uaf_trig_tbl;
 -- Package globals mutated mid-expression (both inside package and from standalone function)
 CREATE OR REPLACE PACKAGE pkg_param_eval_uaf IS
     TYPE rec_t IS RECORD (s TEXT, n INT);
@@ -318,29 +381,43 @@ CREATE OR REPLACE PACKAGE BODY pkg_param_eval_uaf IS
         v1 TEXT;
         v2 TEXT;
         v3 TEXT;
+        v4 TEXT;
+        v_sum INT := 0;
     BEGIN
         g_rec.s := 'abcdef';
         g_rec.n := 1;
         v1 := substr(g_rec.s, 1, mutate_rec());
         g_iv := INTERVAL '5 03:00:00' DAY TO SECOND;
         v2 := (g_iv + mutate_iv())::text;
-        g_arr := ARRAY[10, 20, 30];
+        g_arr := ARRAY[10, 20, 30, 40];
         g_arr[1] := 11;
+        FOR i IN 1..array_length(g_arr, 1) LOOP
+            v_sum := v_sum + g_arr[i];
+        END LOOP;
+        SELECT string_agg(x::text, ',') INTO v4
+          FROM (SELECT unnest(g_arr) x FROM dual) s;
         v3 := array_append(g_arr, mutate_arr())::text;
-        RETURN v1 || '|' || v2 || '|' || v3;
+        RETURN v1 || '|' || v2 || '|' || v3 || '|' || v4 || '|' || v_sum::text;
     END;
 END;
 /
 SELECT pkg_param_eval_uaf.run_in_pkg() AS result FROM dual;
-                     result                      
--------------------------------------------------
- abc|+000000005 04:00:00.000000000|{11,20,30,40}
+                               result                               
+--------------------------------------------------------------------
+ abc|+000000005 04:00:00.000000000|{11,20,30,40,40}|11,20,30,40|101
 (1 row)
 
+CREATE OR REPLACE FUNCTION test_ext_pkg_mutator() RETURN INT AS
+BEGIN
+    pkg_param_eval_uaf.g_arr := ARRAY[777, 666];
+    RETURN 50;
+END;
+/
 CREATE OR REPLACE FUNCTION test_standalone_pkg_param_uaf() RETURN TEXT AS
     v1 TEXT;
     v2 TEXT;
     v3 TEXT;
+    v4 TEXT;
 BEGIN
     pkg_param_eval_uaf.g_rec.s := 'abcdef';
     pkg_param_eval_uaf.g_rec.n := 1;
@@ -350,14 +427,18 @@ BEGIN
     pkg_param_eval_uaf.g_arr := ARRAY[10, 20, 30];
     pkg_param_eval_uaf.g_arr[1] := 11;
     v3 := array_append(pkg_param_eval_uaf.g_arr, pkg_param_eval_uaf.mutate_arr())::text;
-    RETURN v1 || '|' || v2 || '|' || v3;
+    pkg_param_eval_uaf.g_arr := ARRAY[1, 2, 3];
+    pkg_param_eval_uaf.g_arr[1] := 9;
+    v4 := array_append(pkg_param_eval_uaf.g_arr, test_ext_pkg_mutator())::text;
+    RETURN v1 || '|' || v2 || '|' || v3 || '|' || v4;
 END;
 /
 SELECT test_standalone_pkg_param_uaf() AS result FROM dual;
-                     result                      
--------------------------------------------------
- abc|+000000005 04:00:00.000000000|{11,20,30,40}
+                           result                           
+------------------------------------------------------------
+ abc|+000000005 04:00:00.000000000|{11,20,30,40}|{9,2,3,50}
 (1 row)
 
 DROP FUNCTION test_standalone_pkg_param_uaf;
+DROP FUNCTION test_ext_pkg_mutator;
 DROP PACKAGE pkg_param_eval_uaf;

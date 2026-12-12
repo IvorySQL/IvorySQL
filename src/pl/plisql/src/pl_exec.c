@@ -283,6 +283,13 @@ typedef struct count_param_references_context
 	Param	   *last_param;
 } count_param_references_context;
 
+/* State struct for exec_analyze_simple_expr_calls */
+typedef struct simple_expr_call_info
+{
+	bool		has_subproc;
+	bool		has_user_call;
+} simple_expr_call_info;
+
 
 /************************************************************
  * Local function forward declarations
@@ -373,7 +380,9 @@ static void exec_save_simple_expr(PLiSQL_expr * expr, CachedPlan *cplan);
 static void exec_check_rw_parameter(PLiSQL_expr * expr, int paramid);
 static bool count_param_references(Node *node,
 								   count_param_references_context *context);
-static bool expr_contains_subproc_call(Node *node, void *context);
+static bool func_is_user_defined(Oid funcid, void *context);
+static bool exec_analyze_simple_expr_calls(Node *node,
+										   simple_expr_call_info *info);
 static void exec_check_assignable(PLiSQL_execstate * estate, int dno);
 static bool exec_eval_simple_expr(PLiSQL_execstate * estate,
 								  PLiSQL_expr * expr,
@@ -6943,6 +6952,8 @@ exec_eval_simple_expr(PLiSQL_execstate * estate,
 		 * alone however, as that cannot move.
 		 */
 		expr->expr_simple_expr = NULL;
+		expr->expr_simple_has_subproc = false;
+		expr->expr_simple_has_user_call = false;
 		expr->expr_rwopt = PLISQL_RWOPT_UNKNOWN;
 		expr->expr_rw_param = NULL;
 		expr->expr_simple_plan = NULL;
@@ -6980,6 +6991,8 @@ exec_eval_simple_expr(PLiSQL_execstate * estate,
 			ReleaseCachedPlan(cplan, CurrentResourceOwner);
 			/* Mark expression as non-simple, and fail */
 			expr->expr_simple_expr = NULL;
+			expr->expr_simple_has_subproc = false;
+			expr->expr_simple_has_user_call = false;
 			expr->expr_rw_param = NULL;
 			return false;
 		}
@@ -7400,39 +7413,49 @@ plisql_param_compile(ParamListInfo params, Param *param,
 /*
  * Return true if a pass-by-reference parameter value might be freed or
  * overwritten while the enclosing expression is still being evaluated.
- * This happens either when the datum belongs to a package (any function call
- * in the expression can mutate or reset package state) or when the current
- * PL/iSQL function has nested subprograms in scope (a nested subprogram call
- * copies enclosing-scope variables back to the parent frame on exit, freeing
- * the parent's previous storage).
+ *
+ * For simple expressions, this decision is precomputed at plan time in
+ * exec_save_simple_expr():
+ * - local variables/records/promises can only be freed mid-expression by a
+ *   nested subprogram call (FUNC_FROM_SUBPROCFUNC) copying out enclosing-scope
+ *   variables;
+ * - package datums can be mutated or reset by any user-defined, package,
+ *   subprogram, or WITH-clause call in the expression.
+ * Pure read-only expressions (such as looping over g_arr[i], v_arr[i], or
+ * g_rec.field) therefore keep O(1) zero-copy evaluation without flattening
+ * expanded objects.
+ *
+ * For non-simple SQL queries, fall back conservatively to copying whenever a
+ * package datum or a function with nested subprograms is involved.
  */
 static inline bool
-plisql_param_needs_copy(PLiSQL_execstate * estate, Oid pkgoid)
+plisql_param_needs_copy(PLiSQL_execstate * estate, PLiSQL_expr * expr,
+						bool is_pkg)
 {
-	return OidIsValid(pkgoid) || estate->func->nsubprocfuncs > 0;
+	if (expr != NULL && expr->expr_simple_expr != NULL)
+		return is_pkg ? expr->expr_simple_has_user_call :
+			expr->expr_simple_has_subproc;
+
+	return is_pkg || estate->func->nsubprocfuncs > 0;
 }
 
 /*
- * Copy a pass-by-reference parameter value into the expression's per-tuple
- * memory context (flattening any expanded object via datumCopy) so that it
- * stays valid for the lifetime of the current expression evaluation even if
- * the underlying variable or record storage is freed mid-expression.
+ * Copy a pass-by-reference parameter value into CurrentMemoryContext
+ * (flattening any expanded object via datumCopy) so that it stays valid for
+ * the lifetime expected by the active expression evaluation even if the
+ * underlying variable or record storage is freed mid-expression.
+ *
+ * Callers of ExecEvalExpr() switch CurrentMemoryContext to the exact memory
+ * context that owns expression results: get_eval_mcontext(estate) for simple
+ * expressions, argContext for SRF arguments in ProjectSet/FunctionScan (which
+ * must survive across multiple output rows while ecxt_per_tuple_memory is
+ * reset per row), perTableCxt for TableFuncScan, and ecxt_per_tuple_memory
+ * for ordinary per-tuple executor projections/quals.
  */
 static inline Datum
-plisql_copy_param_datum(PLiSQL_execstate * estate, ExprContext *econtext,
-						Datum value, int16 typlen)
+plisql_copy_param_datum(Datum value, int16 typlen)
 {
-	MemoryContext evalcxt;
-	MemoryContext oldcxt;
-	Datum		copied;
-
-	evalcxt = (econtext && econtext->ecxt_per_tuple_memory) ?
-		econtext->ecxt_per_tuple_memory : get_eval_mcontext(estate);
-	oldcxt = MemoryContextSwitchTo(evalcxt);
-	copied = datumCopy(value, false, typlen);
-	MemoryContextSwitchTo(oldcxt);
-
-	return copied;
+	return datumCopy(value, false, typlen);
 }
 
 /*
@@ -7454,6 +7477,7 @@ plisql_param_eval_var_check(ExprState *state, ExprEvalStep *op,
 {
 	ParamListInfo params;
 	PLiSQL_execstate *estate;
+	PLiSQL_expr *expr = (PLiSQL_expr *) op->d.cparam.paramarg;
 	int			dno = op->d.cparam.paramid - 1;
 	PLiSQL_var *var;
 
@@ -7473,7 +7497,6 @@ plisql_param_eval_var_check(ExprState *state, ExprEvalStep *op,
 	if (!var->isnull &&
 		VARATT_IS_EXTERNAL_EXPANDED_RW(DatumGetPointer(var->value)))
 	{
-		PLiSQL_expr *expr = (PLiSQL_expr *) op->d.cparam.paramarg;
 		Param	   *param = (Param *) op->d.cparam.paramarg2;
 
 		/*
@@ -7526,14 +7549,14 @@ plisql_param_eval_var_check(ExprState *state, ExprEvalStep *op,
 	/*
 	 * Otherwise, continue to postpone that decision, and execute an inlined
 	 * version of exec_eval_datum().  Although this value could potentially
-	 * need MakeExpandedObjectReadOnly, we know it doesn't right now.  When
-	 * nested subprograms are in scope, still copy the varlena into the
-	 * expression's per-tuple memory context so a mid-expression subprogram
-	 * copy-out cannot leave a dangling pointer (e.g. "v := substr(v, 1, f())").
+	 * need MakeExpandedObjectReadOnly, we know it doesn't right now.  When a
+	 * nested subprogram call in this expression could reallocate the variable,
+	 * copy the varlena into CurrentMemoryContext so a mid-expression
+	 * subprogram copy-out cannot leave a dangling pointer (e.g.
+	 * "v := substr(v, 1, f())").
 	 */
-	if (!var->isnull && plisql_param_needs_copy(estate, InvalidOid))
-		*op->resvalue = plisql_copy_param_datum(estate, econtext,
-												var->value, -1);
+	if (!var->isnull && plisql_param_needs_copy(estate, expr, false))
+		*op->resvalue = plisql_copy_param_datum(var->value, -1);
 	else
 		*op->resvalue = var->value;
 	*op->resnull = var->isnull;
@@ -7614,6 +7637,7 @@ plisql_param_eval_var(ExprState *state, ExprEvalStep *op,
 {
 	ParamListInfo params;
 	PLiSQL_execstate *estate;
+	PLiSQL_expr *expr = (PLiSQL_expr *) op->d.cparam.paramarg;
 	int			dno = op->d.cparam.paramid - 1;
 	PLiSQL_var *var;
 	Oid			pkgoid = op->d.cparam.pkgoid;
@@ -7645,9 +7669,8 @@ plisql_param_eval_var(ExprState *state, ExprEvalStep *op,
 	 */
 	if (!var->isnull && !var->datatype->typbyval &&
 		var->datatype->typlen != -1 &&
-		plisql_param_needs_copy(estate, pkgoid))
-		*op->resvalue = plisql_copy_param_datum(estate, econtext,
-												var->value,
+		plisql_param_needs_copy(estate, expr, OidIsValid(pkgoid)))
+		*op->resvalue = plisql_copy_param_datum(var->value,
 												var->datatype->typlen);
 	else
 		*op->resvalue = var->value;
@@ -7669,6 +7692,7 @@ plisql_param_eval_var_ro(ExprState *state, ExprEvalStep *op,
 {
 	ParamListInfo params;
 	PLiSQL_execstate *estate;
+	PLiSQL_expr *expr = (PLiSQL_expr *) op->d.cparam.paramarg;
 	int			dno = op->d.cparam.paramid - 1;
 	PLiSQL_var *var;
 	Oid			pkgoid = op->d.cparam.pkgoid;
@@ -7692,13 +7716,13 @@ plisql_param_eval_var_ro(ExprState *state, ExprEvalStep *op,
 
 	/*
 	 * Inlined version of exec_eval_datum() ... and while we're at it, force
-	 * expanded datums to read-only (or copy/flatten them into the expression's
-	 * per-tuple memory context when a nested subprogram copy-out or package
+	 * expanded datums to read-only (or copy/flatten them into
+	 * CurrentMemoryContext when a nested subprogram copy-out or package
 	 * mutation could free the variable's storage mid-expression).
 	 */
-	if (!var->isnull && plisql_param_needs_copy(estate, pkgoid))
-		*op->resvalue = plisql_copy_param_datum(estate, econtext,
-												var->value, -1);
+	if (!var->isnull &&
+		plisql_param_needs_copy(estate, expr, OidIsValid(pkgoid)))
+		*op->resvalue = plisql_copy_param_datum(var->value, -1);
 	else
 		*op->resvalue = MakeExpandedObjectReadOnly(var->value,
 												   var->isnull,
@@ -7721,6 +7745,7 @@ plisql_param_eval_recfield(ExprState *state, ExprEvalStep *op,
 {
 	ParamListInfo params;
 	PLiSQL_execstate *estate;
+	PLiSQL_expr *expr = (PLiSQL_expr *) op->d.cparam.paramarg;
 	int			dno = op->d.cparam.paramid - 1;
 	PLiSQL_recfield *recfield;
 	PLiSQL_rec *rec;
@@ -7795,13 +7820,15 @@ plisql_param_eval_recfield(ExprState *state, ExprEvalStep *op,
 						format_type_be(op->d.cparam.paramtype))));
 
 	/*
-	 * Copy pass-by-reference field values into the expression's per-tuple
-	 * memory context so they remain valid if a nested subprogram copy-out or
-	 * package mutation frees the enclosing expanded record mid-expression.
+	 * Copy pass-by-reference field values into CurrentMemoryContext so they
+	 * remain valid if a nested subprogram copy-out or package mutation frees
+	 * the enclosing expanded record mid-expression.
 	 */
 	if (!*op->resnull &&
-		(plisql_param_needs_copy(estate, pkgoid) ||
-		 OidIsValid(recfield->pkgoid) || OidIsValid(rec->pkgoid)))
+		plisql_param_needs_copy(estate, expr,
+								OidIsValid(pkgoid) ||
+								OidIsValid(recfield->pkgoid) ||
+								OidIsValid(rec->pkgoid)))
 	{
 		bool		typbyval;
 		int16		typlen;
@@ -7819,8 +7846,7 @@ plisql_param_eval_recfield(ExprState *state, ExprEvalStep *op,
 			get_typlenbyval(recfield->finfo.ftypeid, &typlen, &typbyval);
 
 		if (!typbyval)
-			*op->resvalue = plisql_copy_param_datum(estate, econtext,
-													*op->resvalue, typlen);
+			*op->resvalue = plisql_copy_param_datum(*op->resvalue, typlen);
 	}
 }
 
@@ -7836,6 +7862,7 @@ plisql_param_eval_generic(ExprState *state, ExprEvalStep *op,
 {
 	ParamListInfo params;
 	PLiSQL_execstate *estate;
+	PLiSQL_expr *expr = (PLiSQL_expr *) op->d.cparam.paramarg;
 	int			dno = op->d.cparam.paramid - 1;
 	PLiSQL_datum *datum;
 	Oid			datumtype;
@@ -7872,9 +7899,8 @@ plisql_param_eval_generic(ExprState *state, ExprEvalStep *op,
 
 	if (!*op->resnull && datum->dtype == PLISQL_DTYPE_PROMISE &&
 		!((PLiSQL_var *) datum)->datatype->typbyval &&
-		plisql_param_needs_copy(estate, pkgoid))
-		*op->resvalue = plisql_copy_param_datum(estate, econtext,
-												*op->resvalue,
+		plisql_param_needs_copy(estate, expr, OidIsValid(pkgoid)))
+		*op->resvalue = plisql_copy_param_datum(*op->resvalue,
 												((PLiSQL_var *) datum)->datatype->typlen);
 }
 
@@ -7890,6 +7916,7 @@ plisql_param_eval_generic_ro(ExprState *state, ExprEvalStep *op,
 {
 	ParamListInfo params;
 	PLiSQL_execstate *estate;
+	PLiSQL_expr *expr = (PLiSQL_expr *) op->d.cparam.paramarg;
 	int			dno = op->d.cparam.paramid - 1;
 	PLiSQL_datum *datum;
 	Oid			datumtype;
@@ -7925,14 +7952,14 @@ plisql_param_eval_generic_ro(ExprState *state, ExprEvalStep *op,
 						format_type_be(op->d.cparam.paramtype))));
 
 	/*
-	 * Force the value to read-only, or copy/flatten it into the expression's
-	 * per-tuple memory context when a nested subprogram copy-out or package
+	 * Force the value to read-only, or copy/flatten it into
+	 * CurrentMemoryContext when a nested subprogram copy-out or package
 	 * mutation could free the underlying expanded record or promise storage
 	 * mid-expression.
 	 */
-	if (!*op->resnull && plisql_param_needs_copy(estate, pkgoid))
-		*op->resvalue = plisql_copy_param_datum(estate, econtext,
-												*op->resvalue, -1);
+	if (!*op->resnull &&
+		plisql_param_needs_copy(estate, expr, OidIsValid(pkgoid)))
+		*op->resvalue = plisql_copy_param_datum(*op->resvalue, -1);
 	else
 		*op->resvalue = MakeExpandedObjectReadOnly(*op->resvalue,
 												   *op->resnull,
@@ -9303,6 +9330,8 @@ exec_simple_check_plan(PLiSQL_execstate * estate, PLiSQL_expr * expr)
 	 * Initialize to "not simple", and reset R/W optimizability.
 	 */
 	expr->expr_simple_expr = NULL;
+	expr->expr_simple_has_subproc = false;
+	expr->expr_simple_has_user_call = false;
 	expr->expr_rwopt = PLISQL_RWOPT_UNKNOWN;
 	expr->expr_rw_param = NULL;
 
@@ -9485,6 +9514,19 @@ exec_save_simple_expr(PLiSQL_expr * expr, CachedPlan *cplan)
 	expr->expr_simple_typmod = exprTypmod((Node *) tle_expr);
 	/* We also want to remember if it is immutable or not */
 	expr->expr_simple_mutable = contain_mutable_functions((Node *) tle_expr);
+
+	/*
+	 * Precompute whether evaluating this simple expression can invoke a
+	 * nested subprogram or any user/package code that could mutate or free
+	 * parameter storage mid-expression.
+	 */
+	{
+		simple_expr_call_info call_info = {false, false};
+
+		(void) exec_analyze_simple_expr_calls((Node *) tle_expr, &call_info);
+		expr->expr_simple_has_subproc = call_info.has_subproc;
+		expr->expr_simple_has_user_call = call_info.has_user_call;
+	}
 }
 
 /*
@@ -9560,7 +9602,7 @@ exec_check_rw_parameter(PLiSQL_expr * expr, int paramid)
 	 * before the subprogram runs) nor INPLACE (whose R/W expanded object can
 	 * be freed by subprogram copy-out) is safe in that case.
 	 */
-	if (expr_contains_subproc_call((Node *) sexpr, NULL))
+	if (expr->expr_simple_has_subproc)
 		return;
 
 	/*
@@ -9746,18 +9788,67 @@ count_param_references(Node *node, count_param_references_context *context)
 }
 
 /*
- * Check whether an expression tree contains any call to a PL/iSQL nested
- * subprogram.
+ * check_functions_in_node callback: return true if funcid is user-defined
+ * (or extension-defined, e.g. PL/iSQL/SQL/C functions that could mutate
+ * package state).
  */
 static bool
-expr_contains_subproc_call(Node *node, void *context)
+func_is_user_defined(Oid funcid, void *context)
+{
+	return (funcid >= FirstNormalObjectId);
+}
+
+/*
+ * Inspect a simple expression tree to determine whether it can invoke a
+ * nested PL/iSQL subprogram (FUNC_FROM_SUBPROCFUNC) or any user/package code
+ * that could mutate or free parameter storage mid-expression.
+ */
+static bool
+exec_analyze_simple_expr_calls(Node *node, simple_expr_call_info *info)
 {
 	if (node == NULL)
 		return false;
-	if (IsA(node, FuncExpr) &&
-		((FuncExpr *) node)->function_from == FUNC_FROM_SUBPROCFUNC)
-		return true;
-	return expression_tree_walker(node, expr_contains_subproc_call, context);
+
+	if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *fexpr = (FuncExpr *) node;
+
+		if (fexpr->function_from == FUNC_FROM_SUBPROCFUNC)
+		{
+			info->has_subproc = true;
+			info->has_user_call = true;
+		}
+		else if (!FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
+			info->has_user_call = true;
+	}
+
+	if (!info->has_user_call)
+	{
+		if (check_functions_in_node(node, func_is_user_defined, NULL))
+			info->has_user_call = true;
+		else if (IsA(node, CoerceToDomain) ||
+				 IsA(node, SubPlan) ||
+				 IsA(node, AlternativeSubPlan) ||
+				 IsA(node, SubLink) ||
+				 IsA(node, Query))
+			info->has_user_call = true;
+		else if (IsA(node, SubscriptingRef))
+		{
+			Oid			subfunc = get_typsubscript(((SubscriptingRef *) node)->refcontainertype,
+												   NULL);
+
+			if (subfunc >= FirstNormalObjectId)
+				info->has_user_call = true;
+		}
+		else if (IsA(node, MinMaxExpr) &&
+				 ((MinMaxExpr *) node)->minmaxtype >= FirstNormalObjectId)
+			info->has_user_call = true;
+	}
+
+	if (info->has_subproc && info->has_user_call)
+		return true;			/* nothing left to discover */
+
+	return expression_tree_walker(node, exec_analyze_simple_expr_calls, info);
 }
 
 /*
