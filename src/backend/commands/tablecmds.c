@@ -5598,6 +5598,92 @@ ATPrepCmd(List **wqueue, Relation rel, AlterTableCmd *cmd,
 	tab->subcmds[pass] = lappend(tab->subcmds[pass], cmd);
 }
 
+static List **at_deferred_visible_rels = NULL;
+static MemoryContext at_deferred_visible_mcxt = NULL;
+
+/*
+ * CheckRelationHasVisibleColumn
+ *
+ * Verify that a regular or partitioned table does not end up with only
+ * invisible live user columns (zero live columns remains permitted).
+ */
+void
+CheckRelationHasVisibleColumn(Oid relid)
+{
+	HeapTuple	reltup;
+	char		relkind;
+	Relation	attr_rel;
+	SysScanDesc scan;
+	HeapTuple	chk_tuple;
+	ScanKeyData key[1];
+	bool		has_visible_cols = false;
+	bool		has_invisible_cols = false;
+
+	reltup = SearchSysCache1(RELOID, ObjectIdGetDatum(relid));
+	if (!HeapTupleIsValid(reltup))
+		return;
+	relkind = ((Form_pg_class) GETSTRUCT(reltup))->relkind;
+	ReleaseSysCache(reltup);
+
+	if (relkind != RELKIND_RELATION && relkind != RELKIND_PARTITIONED_TABLE)
+		return;
+
+	attr_rel = table_open(AttributeRelationId, AccessShareLock);
+
+	ScanKeyInit(&key[0],
+				Anum_pg_attribute_attrelid,
+				BTEqualStrategyNumber, F_OIDEQ,
+				ObjectIdGetDatum(relid));
+
+	scan = systable_beginscan(attr_rel, AttributeRelidNumIndexId, true,
+							  NULL, 1, key);
+
+	while ((chk_tuple = systable_getnext(scan)) != NULL)
+	{
+		Form_pg_attribute attr = (Form_pg_attribute) GETSTRUCT(chk_tuple);
+
+		if (attr->attnum <= 0 || attr->attisdropped)
+			continue;
+		if (attr->attisinvisible)
+			has_invisible_cols = true;
+		else
+		{
+			has_visible_cols = true;
+			break;
+		}
+	}
+
+	systable_endscan(scan);
+	table_close(attr_rel, AccessShareLock);
+
+	if (has_invisible_cols && !has_visible_cols)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("table must have at least one column that is not invisible")));
+}
+
+/*
+ * ATDeferVisibleColumnCheck
+ *
+ * If an ALTER TABLE pass sequence is active, record relid to be validated
+ * after all subcommand passes finish (so DROP COLUMN + ADD COLUMN or
+ * DROP COLUMN + MODIFY VISIBLE in the same ALTER TABLE succeeds).
+ */
+bool
+ATDeferVisibleColumnCheck(Oid relid)
+{
+	MemoryContext oldcontext;
+
+	if (at_deferred_visible_rels == NULL)
+		return false;
+
+	oldcontext = MemoryContextSwitchTo(at_deferred_visible_mcxt);
+	*at_deferred_visible_rels = list_append_unique_oid(*at_deferred_visible_rels,
+													   relid);
+	MemoryContextSwitchTo(oldcontext);
+	return true;
+}
+
 /*
  * ATRewriteCatalogs
  *
@@ -5610,6 +5696,9 @@ ATRewriteCatalogs(List **wqueue, LOCKMODE lockmode,
 				  AlterTableUtilityContext *context)
 {
 	ListCell   *ltab;
+	List	   *deferred_visible_rels = NIL;
+	List	  **prev_deferred_visible_rels = at_deferred_visible_rels;
+	MemoryContext prev_deferred_visible_mcxt = at_deferred_visible_mcxt;
 
 	/*
 	 * We process all the tables "in parallel", one pass at a time.  This is
@@ -5618,44 +5707,65 @@ ATRewriteCatalogs(List **wqueue, LOCKMODE lockmode,
 	 * re-adding of the foreign key constraint to the other table).  Work can
 	 * only be propagated into later passes, however.
 	 */
-	for (AlterTablePass pass = 0; pass < AT_NUM_PASSES; pass++)
+	at_deferred_visible_rels = &deferred_visible_rels;
+	at_deferred_visible_mcxt = CurrentMemoryContext;
+	PG_TRY();
 	{
-		/* Go through each table that needs to be processed */
-		foreach(ltab, *wqueue)
+		for (AlterTablePass pass = 0; pass < AT_NUM_PASSES; pass++)
 		{
-			AlteredTableInfo *tab = (AlteredTableInfo *) lfirst(ltab);
-			List	   *subcmds = tab->subcmds[pass];
-			ListCell   *lcmd;
-
-			if (subcmds == NIL)
-				continue;
-
-			/*
-			 * Open the relation and store it in tab.  This allows subroutines
-			 * close and reopen, if necessary.  Appropriate lock was obtained
-			 * by phase 1, needn't get it again.
-			 */
-			tab->rel = relation_open(tab->relid, NoLock);
-
-			foreach(lcmd, subcmds)
-				ATExecCmd(wqueue, tab,
-						  lfirst_node(AlterTableCmd, lcmd),
-						  lockmode, pass, context);
-
-			/*
-			 * After the ALTER TYPE or SET EXPRESSION pass, do cleanup work
-			 * (this is not done in ATExecAlterColumnType since it should be
-			 * done only once if multiple columns of a table are altered).
-			 */
-			if (pass == AT_PASS_ALTER_TYPE || pass == AT_PASS_SET_EXPRESSION)
-				ATPostAlterTypeCleanup(wqueue, tab, lockmode);
-
-			if (tab->rel)
+			/* Go through each table that needs to be processed */
+			foreach(ltab, *wqueue)
 			{
-				relation_close(tab->rel, NoLock);
-				tab->rel = NULL;
+				AlteredTableInfo *tab = (AlteredTableInfo *) lfirst(ltab);
+				List	   *subcmds = tab->subcmds[pass];
+				ListCell   *lcmd;
+
+				if (subcmds == NIL)
+					continue;
+
+				/*
+				 * Open the relation and store it in tab.  This allows subroutines
+				 * close and reopen, if necessary.  Appropriate lock was obtained
+				 * by phase 1, needn't get it again.
+				 */
+				tab->rel = relation_open(tab->relid, NoLock);
+
+				foreach(lcmd, subcmds)
+					ATExecCmd(wqueue, tab,
+							  lfirst_node(AlterTableCmd, lcmd),
+							  lockmode, pass, context);
+
+				/*
+				 * After the ALTER TYPE or SET EXPRESSION pass, do cleanup work
+				 * (this is not done in ATExecAlterColumnType since it should be
+				 * done only once if multiple columns of a table are altered).
+				 */
+				if (pass == AT_PASS_ALTER_TYPE || pass == AT_PASS_SET_EXPRESSION)
+					ATPostAlterTypeCleanup(wqueue, tab, lockmode);
+
+				if (tab->rel)
+				{
+					relation_close(tab->rel, NoLock);
+					tab->rel = NULL;
+				}
 			}
 		}
+	}
+	PG_FINALLY();
+	{
+		at_deferred_visible_rels = prev_deferred_visible_rels;
+		at_deferred_visible_mcxt = prev_deferred_visible_mcxt;
+	}
+	PG_END_TRY();
+
+	if (deferred_visible_rels != NIL)
+	{
+		ListCell   *lc;
+
+		CommandCounterIncrement();
+		foreach(lc, deferred_visible_rels)
+			CheckRelationHasVisibleColumn(lfirst_oid(lc));
+		list_free(deferred_visible_rels);
 	}
 
 	/* Check to see if a toast table must be added. */

@@ -204,6 +204,7 @@ deleteObjectsInList(ObjectAddresses *targetObjects, Relation *depRel,
 					int flags)
 {
 	int			i;
+	List	   *checked_rels = NIL;
 
 	/*
 	 * Keep track of objects for event triggers, if necessary.
@@ -244,7 +245,26 @@ deleteObjectsInList(ObjectAddresses *targetObjects, Relation *depRel,
 			(thisextra->flags & DEPFLAG_ORIGINAL))
 			continue;
 
+		if (thisobj->classId == RelationRelationId &&
+			thisobj->objectSubId > 0)
+			checked_rels = list_append_unique_oid(checked_rels,
+												  thisobj->objectId);
+
 		deleteOneObject(thisobj, depRel, flags);
+	}
+
+	if (checked_rels != NIL)
+	{
+		ListCell   *lc;
+
+		foreach(lc, checked_rels)
+		{
+			Oid			relid = lfirst_oid(lc);
+
+			if (!ATDeferVisibleColumnCheck(relid))
+				CheckRelationHasVisibleColumn(relid);
+		}
+		list_free(checked_rels);
 	}
 }
 
