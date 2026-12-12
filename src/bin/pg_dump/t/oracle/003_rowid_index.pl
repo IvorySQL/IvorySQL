@@ -20,6 +20,7 @@ $node->safe_psql(
 CREATE SCHEMA rowid_schema;
 CREATE TABLE rowid_schema.tb1_tioro019161645 (a int, b int) WITH ROWID;
 CREATE TABLE rowid_schema.t2 (a int, b int) WITH ROWID;
+CREATE TABLE rowid_schema.commented_rowid (a int) WITH ROWID;
 INSERT INTO rowid_schema.tb1_tioro019161645 VALUES (11, 22), (33, 44);
 INSERT INTO rowid_schema.t2 VALUES (21, 31), (41, 51);
 },
@@ -46,6 +47,22 @@ my $expected_data =
   $node->safe_psql('rowid_source', $data_query, connect_to_oraport => 1);
 my $source_oid = $node->safe_psql('rowid_source',
 	q{SELECT 'rowid_schema.tb1_tioro019161645'::regclass::oid});
+
+my $comment_ddl = $node->safe_psql('rowid_source', q{
+SELECT pg_catalog.format('COMMENT ON INDEX %s IS %L',
+                         indexrelid::regclass, 'ROWID index migration note')
+  FROM pg_catalog.pg_index
+ WHERE indrelid = 'rowid_schema.commented_rowid'::regclass
+});
+$node->safe_psql('rowid_source', $comment_ddl, connect_to_oraport => 1);
+
+my $comment_query = q{
+SELECT count(*),
+       count(*) FILTER (WHERE pg_catalog.obj_description(indexrelid, 'pg_class')
+                              = 'ROWID index migration note')
+  FROM pg_catalog.pg_index
+ WHERE indrelid = 'rowid_schema.commented_rowid'::regclass
+};
 
 my $index_query = q{
 SELECT i.relname
@@ -96,6 +113,8 @@ SELECT 'rowid_schema.tb1_tioro019161645'::regclass::oid,
 			"$label uses the restored table OIDs and keeps the user index");
 		is($node->safe_psql($label, $data_query, connect_to_oraport => 1),
 			$expected_data, "$label restored the inserted rows");
+		is($node->safe_psql($label, $comment_query), '1|1',
+			"$label keeps one ROWID index and preserves its comment");
 	}
 }
 
