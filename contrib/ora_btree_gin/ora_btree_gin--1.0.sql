@@ -387,3 +387,91 @@ AS
 	FUNCTION		4		sys.gin_btree_consistent(internal, int2, anyelement, int4, internal, internal),
 	FUNCTION		5		sys.gin_compare_prefix_oradate(sys.oradate, sys.oradate, int2, internal),
 STORAGE		sys.oradate;
+
+--
+--
+--
+-- yminterval ops
+--
+--
+--
+-- define the GIN support methods
+
+CREATE FUNCTION sys.gin_yminterval_cmp(sys.yminterval, sys.yminterval)
+RETURNS int4
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_extract_value_yminterval(sys.yminterval, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_compare_prefix_yminterval(sys.yminterval, sys.yminterval, int2, internal)
+RETURNS int4
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_extract_query_yminterval(sys.yminterval, internal, int2, internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE OPERATOR CLASS sys.gin_yminterval_ops
+DEFAULT FOR TYPE sys.yminterval USING gin
+AS
+	OPERATOR		1		<,
+	OPERATOR		2		<=,
+	OPERATOR		3		=,
+	OPERATOR		4		>=,
+	OPERATOR		5		>,
+	FUNCTION		1		sys.gin_yminterval_cmp(sys.yminterval, sys.yminterval),
+	FUNCTION		2		sys.gin_extract_value_yminterval(sys.yminterval, internal),
+	FUNCTION		3		sys.gin_extract_query_yminterval(sys.yminterval, internal, int2, internal, internal),
+	FUNCTION		4		sys.gin_btree_consistent(internal, int2, anyelement, int4, internal, internal),
+	FUNCTION		5		sys.gin_compare_prefix_yminterval(sys.yminterval, sys.yminterval, int2, internal),
+STORAGE		sys.yminterval;
+
+--
+--
+--
+-- dsinterval ops
+--
+--
+--
+-- define the GIN support methods
+
+CREATE FUNCTION sys.gin_dsinterval_cmp(sys.dsinterval, sys.dsinterval)
+RETURNS int4
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_extract_value_dsinterval(sys.dsinterval, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_compare_prefix_dsinterval(sys.dsinterval, sys.dsinterval, int2, internal)
+RETURNS int4
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_extract_query_dsinterval(sys.dsinterval, internal, int2, internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE OPERATOR CLASS sys.gin_dsinterval_ops
+DEFAULT FOR TYPE sys.dsinterval USING gin
+AS
+	OPERATOR		1		<,
+	OPERATOR		2		<=,
+	OPERATOR		3		=,
+	OPERATOR		4		>=,
+	OPERATOR		5		>,
+	FUNCTION		1		sys.gin_dsinterval_cmp(sys.dsinterval, sys.dsinterval),
+	FUNCTION		2		sys.gin_extract_value_dsinterval(sys.dsinterval, internal),
+	FUNCTION		3		sys.gin_extract_query_dsinterval(sys.dsinterval, internal, int2, internal, internal),
+	FUNCTION		4		sys.gin_btree_consistent(internal, int2, anyelement, int4, internal, internal),
+	FUNCTION		5		sys.gin_compare_prefix_dsinterval(sys.dsinterval, sys.dsinterval, int2, internal),
+STORAGE		sys.dsinterval;
