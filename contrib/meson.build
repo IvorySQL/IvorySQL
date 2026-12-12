@@ -78,3 +78,7 @@ subdir('uuid-ossp')
 subdir('vacuumlo')
 subdir('gb18030_2022')
 subdir('xml2')
+
+if get_option('pg_bigm')
+  subdir('pg_bigm')
+endif
