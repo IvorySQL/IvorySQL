@@ -740,15 +740,88 @@ CREATE TYPE BODY object_type_acl_ns.acl_obj_type AS
     END;
 END;
 /
+-- Verify default privileges applied only to real_pkg, not to acl_obj_type.
+SELECT p.pkgname,
+       p.pkgtypeoid <> 0 AS is_object_type,
+       p.pkgacl IS NULL AS acl_is_null,
+       COALESCE(EXISTS (
+           SELECT 1 FROM aclexplode(p.pkgacl) a
+           WHERE a.grantee = 'object_type_pkg_role'::regrole
+             AND a.privilege_type = 'EXECUTE'
+       ), false) AS has_role_acl
+FROM pg_package AS p
+JOIN pg_namespace AS n ON n.oid = p.pkgnamespace
+WHERE n.nspname = 'object_type_acl_ns'
+ORDER BY p.pkgname;
+-- Remove the default grant on real_pkg before testing schema-wide GRANT/REVOKE.
+REVOKE EXECUTE ON PACKAGE object_type_acl_ns.real_pkg FROM object_type_pkg_role;
+SELECT p.pkgname,
+       p.pkgtypeoid <> 0 AS is_object_type,
+       p.pkgacl IS NULL AS acl_is_null,
+       COALESCE(EXISTS (
+           SELECT 1 FROM aclexplode(p.pkgacl) a
+           WHERE a.grantee = 'object_type_pkg_role'::regrole
+             AND a.privilege_type = 'EXECUTE'
+       ), false) AS has_role_acl
+FROM pg_package AS p
+JOIN pg_namespace AS n ON n.oid = p.pkgnamespace
+WHERE n.nspname = 'object_type_acl_ns'
+ORDER BY p.pkgname;
 GRANT EXECUTE ON ALL PACKAGES IN SCHEMA object_type_acl_ns TO object_type_pkg_role;
 SELECT p.pkgname,
        p.pkgtypeoid <> 0 AS is_object_type,
-       p.pkgacl IS NULL AS acl_is_null
+       p.pkgacl IS NULL AS acl_is_null,
+       COALESCE(EXISTS (
+           SELECT 1 FROM aclexplode(p.pkgacl) a
+           WHERE a.grantee = 'object_type_pkg_role'::regrole
+             AND a.privilege_type = 'EXECUTE'
+       ), false) AS has_role_acl
 FROM pg_package AS p
 JOIN pg_namespace AS n ON n.oid = p.pkgnamespace
 WHERE n.nspname = 'object_type_acl_ns'
 ORDER BY p.pkgname;
 REVOKE EXECUTE ON ALL PACKAGES IN SCHEMA object_type_acl_ns FROM object_type_pkg_role;
+SELECT p.pkgname,
+       p.pkgtypeoid <> 0 AS is_object_type,
+       p.pkgacl IS NULL AS acl_is_null,
+       COALESCE(EXISTS (
+           SELECT 1 FROM aclexplode(p.pkgacl) a
+           WHERE a.grantee = 'object_type_pkg_role'::regrole
+             AND a.privilege_type = 'EXECUTE'
+       ), false) AS has_role_acl
+FROM pg_package AS p
+JOIN pg_namespace AS n ON n.oid = p.pkgnamespace
+WHERE n.nspname = 'object_type_acl_ns'
+ORDER BY p.pkgname;
+-- Non-owner access to static object methods in both SQL and PL/iSQL must be
+-- governed by USAGE on the type, not EXECUTE on the hidden package row.
+GRANT USAGE ON SCHEMA object_type_acl_ns TO object_type_pkg_role;
+REVOKE ALL ON TYPE object_type_acl_ns.acl_obj_type FROM PUBLIC;
+SET ROLE object_type_pkg_role;
+SELECT object_type_acl_ns.acl_obj_type.ping() FROM dual;
+DO $$
+DECLARE
+    v varchar2(20);
+BEGIN
+    v := object_type_acl_ns.acl_obj_type.ping();
+    RAISE NOTICE 'plisql=%', v;
+END;
+$$;
+RESET ROLE;
+GRANT USAGE ON TYPE object_type_acl_ns.acl_obj_type TO object_type_pkg_role;
+SET ROLE object_type_pkg_role;
+SELECT object_type_acl_ns.acl_obj_type.ping() FROM dual;
+DO $$
+DECLARE
+    v varchar2(20);
+BEGIN
+    v := object_type_acl_ns.acl_obj_type.ping();
+    RAISE NOTICE 'plisql=%', v;
+END;
+$$;
+RESET ROLE;
+REVOKE USAGE ON TYPE object_type_acl_ns.acl_obj_type FROM object_type_pkg_role;
+REVOKE USAGE ON SCHEMA object_type_acl_ns FROM object_type_pkg_role;
 -- Verify schema-qualified object static method lookup and CREATE OR REPLACE
 -- TYPE BODY still work normally after all rejected package DDL.
 SELECT object_type_acl_ns.acl_obj_type.ping() FROM dual;
