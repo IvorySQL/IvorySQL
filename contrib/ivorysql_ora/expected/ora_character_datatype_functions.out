@@ -4074,3 +4074,137 @@ select to_single_byte(NULL);
  
 (1 row)
 
+-- Negative byte offsets on packed, inline, compressed and external values.
+SET ivorysql.compatible_mode=pg;
+-- Run in a UTF8 database, before and after the patch, and compare exact output.
+-- Table columns retain toasted datums at the function call (no folded constants).
+CREATE TEMP TABLE substrb_size_inline (id integer, v varchar);
+ALTER TABLE substrb_size_inline ALTER COLUMN v SET STORAGE PLAIN;
+INSERT INTO substrb_size_inline VALUES (1, 'abcdefTAIL'),
+    (2, U&'\4E2D\6587\4E2D\6587TAIL'),
+    (3, repeat('abcdef', 64) || 'TAIL'),
+    (4, repeat(U&'\4E2D\6587', 64) || 'TAIL');
+CREATE TEMP TABLE substrb_size_compressed (id integer, v varchar);
+ALTER TABLE substrb_size_compressed ALTER COLUMN v SET STORAGE EXTENDED;
+ALTER TABLE substrb_size_compressed ALTER COLUMN v SET COMPRESSION pglz;
+INSERT INTO substrb_size_compressed VALUES
+    (1, repeat('abcdef', 2000) || 'TAIL'),
+    (2, repeat(U&'\4E2D\6587', 2000) || 'TAIL');
+CREATE TEMP TABLE substrb_size_external (id integer, v varchar);
+ALTER TABLE substrb_size_external ALTER COLUMN v SET STORAGE EXTERNAL;
+INSERT INTO substrb_size_external VALUES
+    (1, repeat('abcdef', 2000) || 'TAIL'),
+    (2, repeat(U&'\4E2D\6587', 2000) || 'TAIL');
+-- Validate the intended storage forms without platform-dependent byte sizes.
+SELECT bool_and(pg_column_compression(v) = 'pglz') AS compressed
+FROM substrb_size_compressed;
+ compressed 
+------------
+ t
+(1 row)
+
+SELECT bool_and(pg_column_compression(v) IS NULL AND
+                pg_column_size(v) = octet_length(v) AND octet_length(v) > 8192) AS external
+FROM substrb_size_external;
+ external 
+----------
+ t
+(1 row)
+
+-- Avoid a UNION of inputs before SUBSTRB: each function consumes its table column.
+CREATE TEMP VIEW substrb_size_results AS
+SELECT 'inline' AS storage, id, x.label, x.result
+FROM substrb_size_inline t CROSS JOIN LATERAL (VALUES
+  ('tail4', sys.substrb(t.v, -4, 4)),
+  ('tail10', sys.substrb(t.v, -10, 10)),
+  ('tail_omitted', sys.substrb(t.v, -10)),
+  ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
+  ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
+  ('large_negative', sys.substrb(t.v, -1000000000, 10)),
+  ('positive', sys.substrb(t.v, 1, 6))) x(label, result)
+UNION ALL
+SELECT 'compressed', id, x.label, x.result
+FROM substrb_size_compressed t CROSS JOIN LATERAL (VALUES
+  ('tail4', sys.substrb(t.v, -4, 4)),
+  ('tail10', sys.substrb(t.v, -10, 10)),
+  ('tail_omitted', sys.substrb(t.v, -10)),
+  ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
+  ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
+  ('large_negative', sys.substrb(t.v, -1000000000, 10)),
+  ('positive', sys.substrb(t.v, 1, 6))) x(label, result)
+UNION ALL
+SELECT 'external', id, x.label, x.result
+FROM substrb_size_external t CROSS JOIN LATERAL (VALUES
+  ('tail4', sys.substrb(t.v, -4, 4)),
+  ('tail10', sys.substrb(t.v, -10, 10)),
+  ('tail_omitted', sys.substrb(t.v, -10)),
+  ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
+  ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
+  ('large_negative', sys.substrb(t.v, -1000000000, 10)),
+  ('positive', sys.substrb(t.v, 1, 6))) x(label, result);
+SELECT storage, id, label, result IS NULL AS is_null,
+       octet_length(result) AS bytes, encode(convert_to(result, 'UTF8'), 'hex') AS hex
+FROM substrb_size_results ORDER BY storage, id, label;
+  storage   | id |     label      | is_null | bytes |         hex          
+------------+----+----------------+---------+-------+----------------------
+ compressed |  1 | at_start       | f       |     6 | 616263646566
+ compressed |  1 | before_start   | t       |       | 
+ compressed |  1 | large_negative | t       |       | 
+ compressed |  1 | positive       | f       |     6 | 616263646566
+ compressed |  1 | tail10         | f       |    10 | 6162636465665441494c
+ compressed |  1 | tail4          | f       |     4 | 5441494c
+ compressed |  1 | tail_omitted   | f       |    10 | 6162636465665441494c
+ compressed |  2 | at_start       | f       |     6 | e4b8ade69687
+ compressed |  2 | before_start   | t       |       | 
+ compressed |  2 | large_negative | t       |       | 
+ compressed |  2 | positive       | f       |     6 | e4b8ade69687
+ compressed |  2 | tail10         | f       |    10 | e4b8ade696875441494c
+ compressed |  2 | tail4          | f       |     4 | 5441494c
+ compressed |  2 | tail_omitted   | f       |    10 | e4b8ade696875441494c
+ external   |  1 | at_start       | f       |     6 | 616263646566
+ external   |  1 | before_start   | t       |       | 
+ external   |  1 | large_negative | t       |       | 
+ external   |  1 | positive       | f       |     6 | 616263646566
+ external   |  1 | tail10         | f       |    10 | 6162636465665441494c
+ external   |  1 | tail4          | f       |     4 | 5441494c
+ external   |  1 | tail_omitted   | f       |    10 | 6162636465665441494c
+ external   |  2 | at_start       | f       |     6 | e4b8ade69687
+ external   |  2 | before_start   | t       |       | 
+ external   |  2 | large_negative | t       |       | 
+ external   |  2 | positive       | f       |     6 | e4b8ade69687
+ external   |  2 | tail10         | f       |    10 | e4b8ade696875441494c
+ external   |  2 | tail4          | f       |     4 | 5441494c
+ external   |  2 | tail_omitted   | f       |    10 | e4b8ade696875441494c
+ inline     |  1 | at_start       | f       |     6 | 616263646566
+ inline     |  1 | before_start   | t       |       | 
+ inline     |  1 | large_negative | t       |       | 
+ inline     |  1 | positive       | f       |     6 | 616263646566
+ inline     |  1 | tail10         | f       |    10 | 6162636465665441494c
+ inline     |  1 | tail4          | f       |     4 | 5441494c
+ inline     |  1 | tail_omitted   | f       |    10 | 6162636465665441494c
+ inline     |  2 | at_start       | f       |     6 | e4b8ade69687
+ inline     |  2 | before_start   | t       |       | 
+ inline     |  2 | large_negative | t       |       | 
+ inline     |  2 | positive       | f       |     6 | e4b8ade69687
+ inline     |  2 | tail10         | f       |    10 | e4b8ade696875441494c
+ inline     |  2 | tail4          | f       |     4 | 5441494c
+ inline     |  2 | tail_omitted   | f       |    10 | e4b8ade696875441494c
+ inline     |  3 | at_start       | f       |     6 | 616263646566
+ inline     |  3 | before_start   | t       |       | 
+ inline     |  3 | large_negative | t       |       | 
+ inline     |  3 | positive       | f       |     6 | 616263646566
+ inline     |  3 | tail10         | f       |    10 | 6162636465665441494c
+ inline     |  3 | tail4          | f       |     4 | 5441494c
+ inline     |  3 | tail_omitted   | f       |    10 | 6162636465665441494c
+ inline     |  4 | at_start       | f       |     6 | e4b8ade69687
+ inline     |  4 | before_start   | t       |       | 
+ inline     |  4 | large_negative | t       |       | 
+ inline     |  4 | positive       | f       |     6 | e4b8ade69687
+ inline     |  4 | tail10         | f       |    10 | e4b8ade696875441494c
+ inline     |  4 | tail4          | f       |     4 | 5441494c
+ inline     |  4 | tail_omitted   | f       |    10 | e4b8ade696875441494c
+(56 rows)
+
+DROP VIEW substrb_size_results;
+DROP TABLE substrb_size_inline, substrb_size_compressed, substrb_size_external;
+RESET ivorysql.compatible_mode;

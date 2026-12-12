@@ -1558,3 +1558,71 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+-- Negative byte offsets on packed, inline, compressed and external values.
+SET ivorysql.compatible_mode=pg;
+-- Run in a UTF8 database, before and after the patch, and compare exact output.
+-- Table columns retain toasted datums at the function call (no folded constants).
+CREATE TEMP TABLE substrb_size_inline (id integer, v varchar);
+ALTER TABLE substrb_size_inline ALTER COLUMN v SET STORAGE PLAIN;
+INSERT INTO substrb_size_inline VALUES (1, 'abcdefTAIL'),
+    (2, U&'\4E2D\6587\4E2D\6587TAIL'),
+    (3, repeat('abcdef', 64) || 'TAIL'),
+    (4, repeat(U&'\4E2D\6587', 64) || 'TAIL');
+CREATE TEMP TABLE substrb_size_compressed (id integer, v varchar);
+ALTER TABLE substrb_size_compressed ALTER COLUMN v SET STORAGE EXTENDED;
+ALTER TABLE substrb_size_compressed ALTER COLUMN v SET COMPRESSION pglz;
+INSERT INTO substrb_size_compressed VALUES
+    (1, repeat('abcdef', 2000) || 'TAIL'),
+    (2, repeat(U&'\4E2D\6587', 2000) || 'TAIL');
+CREATE TEMP TABLE substrb_size_external (id integer, v varchar);
+ALTER TABLE substrb_size_external ALTER COLUMN v SET STORAGE EXTERNAL;
+INSERT INTO substrb_size_external VALUES
+    (1, repeat('abcdef', 2000) || 'TAIL'),
+    (2, repeat(U&'\4E2D\6587', 2000) || 'TAIL');
+
+-- Validate the intended storage forms without platform-dependent byte sizes.
+SELECT bool_and(pg_column_compression(v) = 'pglz') AS compressed
+FROM substrb_size_compressed;
+SELECT bool_and(pg_column_compression(v) IS NULL AND
+                pg_column_size(v) = octet_length(v) AND octet_length(v) > 8192) AS external
+FROM substrb_size_external;
+
+-- Avoid a UNION of inputs before SUBSTRB: each function consumes its table column.
+CREATE TEMP VIEW substrb_size_results AS
+SELECT 'inline' AS storage, id, x.label, x.result
+FROM substrb_size_inline t CROSS JOIN LATERAL (VALUES
+  ('tail4', sys.substrb(t.v, -4, 4)),
+  ('tail10', sys.substrb(t.v, -10, 10)),
+  ('tail_omitted', sys.substrb(t.v, -10)),
+  ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
+  ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
+  ('large_negative', sys.substrb(t.v, -1000000000, 10)),
+  ('positive', sys.substrb(t.v, 1, 6))) x(label, result)
+UNION ALL
+SELECT 'compressed', id, x.label, x.result
+FROM substrb_size_compressed t CROSS JOIN LATERAL (VALUES
+  ('tail4', sys.substrb(t.v, -4, 4)),
+  ('tail10', sys.substrb(t.v, -10, 10)),
+  ('tail_omitted', sys.substrb(t.v, -10)),
+  ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
+  ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
+  ('large_negative', sys.substrb(t.v, -1000000000, 10)),
+  ('positive', sys.substrb(t.v, 1, 6))) x(label, result)
+UNION ALL
+SELECT 'external', id, x.label, x.result
+FROM substrb_size_external t CROSS JOIN LATERAL (VALUES
+  ('tail4', sys.substrb(t.v, -4, 4)),
+  ('tail10', sys.substrb(t.v, -10, 10)),
+  ('tail_omitted', sys.substrb(t.v, -10)),
+  ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
+  ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
+  ('large_negative', sys.substrb(t.v, -1000000000, 10)),
+  ('positive', sys.substrb(t.v, 1, 6))) x(label, result);
+SELECT storage, id, label, result IS NULL AS is_null,
+       octet_length(result) AS bytes, encode(convert_to(result, 'UTF8'), 'hex') AS hex
+FROM substrb_size_results ORDER BY storage, id, label;
+DROP VIEW substrb_size_results;
+DROP TABLE substrb_size_inline, substrb_size_compressed, substrb_size_external;
+
+RESET ivorysql.compatible_mode;
