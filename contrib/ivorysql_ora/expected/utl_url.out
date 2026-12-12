@@ -447,3 +447,49 @@ ERROR:  UTL_URL.UNESCAPE: truncated escape code sequence in URL
 DETAIL:  A "%" at position 4 is not followed by two hexadecimal digits.
 CONTEXT:  PL/iSQL function sys.utl_url.unescape line 11 at RETURN
 PL/iSQL function inline_code_block line 4 at assignment
+-- Literal runs around decoded groups, including output buffer growth.
+SELECT n,
+       utl_url.unescape(repeat('a', n), 'UTF8') = repeat('a', n) AS literal,
+       utl_url.unescape(repeat('a', n) || '%20%2F' || repeat('z', n), 'UTF8') =
+           repeat('a', n) || ' /' || repeat('z', n) AS mixed,
+       utl_url.unescape('%41' || repeat('b', n) || '%43', 'UTF8') =
+           'A' || repeat('b', n) || 'C' AS ends
+FROM (VALUES (1), (1023), (1024), (2048)) AS sizes(n);
+  n   | literal | mixed | ends 
+------+---------+-------+------
+    1 | t       | t     | t
+ 1023 | t       | t     | t
+ 1024 | t       | t     | t
+ 2048 | t       | t     | t
+(4 rows)
+
+-- Literal UTF8 bytes must stay separate from LATIN1-decoded groups.
+SELECT utl_url.unescape('中文/caf%E9/path/中文/%E0fin', 'LATIN1') =
+       '中文/café/path/中文/àfin' AS latin1_groups,
+       utl_url.unescape('prefix/%E4%B8%AD/middle/%C3%A9/suffix', 'UTF8') =
+       'prefix/中/middle/é/suffix' AS utf8_groups;
+ latin1_groups | utf8_groups 
+---------------+-------------
+ t             | t
+(1 row)
+
+-- Escape error details retain original byte offsets after long literal runs.
+SELECT utl_url.unescape(repeat('a', 1024) || '%', 'UTF8');
+ERROR:  UTL_URL.UNESCAPE: truncated escape code sequence in URL
+DETAIL:  A "%" at position 1025 is not followed by two hexadecimal digits.
+CONTEXT:  PL/iSQL function sys.utl_url.unescape line 11 at RETURN
+SELECT utl_url.unescape('中文/plain%2G', 'UTF8');
+ERROR:  UTL_URL.UNESCAPE: badly formed escape code sequence in URL
+DETAIL:  The escape code sequence at position 13 is not "%" followed by two hexadecimal digits.
+CONTEXT:  PL/iSQL function sys.utl_url.unescape line 11 at RETURN
+SELECT utl_url.unescape('prefix%41/middle%2', 'UTF8');
+ERROR:  UTL_URL.UNESCAPE: truncated escape code sequence in URL
+DETAIL:  A "%" at position 17 is not followed by two hexadecimal digits.
+CONTEXT:  PL/iSQL function sys.utl_url.unescape line 11 at RETURN
+-- A literal boundary must not join incomplete UTF8 groups.
+SELECT utl_url.unescape('prefix/%E4%B8literal%AD', 'UTF8');
+ERROR:  invalid byte sequence for encoding "UTF8": 0xe4 0xb8
+CONTEXT:  PL/iSQL function sys.utl_url.unescape line 11 at RETURN
+SELECT utl_url.unescape('prefix/%00/suffix', 'UTF8');
+ERROR:  UTL_URL.UNESCAPE: escaped NUL character (%00) is not supported
+CONTEXT:  PL/iSQL function sys.utl_url.unescape line 11 at RETURN

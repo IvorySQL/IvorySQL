@@ -252,7 +252,7 @@ ivorysql_utl_url_unescape(PG_FUNCTION_ARGS)
 	src_len = strlen(src);
 
 	/*
-	 * Walk the URL byte by byte.  Literal characters are already in the
+	 * Walk the URL, copying literal runs.  Literal characters are in the
 	 * database encoding and are appended to the output directly; %XX
 	 * decoded bytes are accumulated in a separate buffer and flushed
 	 * (converted from url_charset to the database encoding) whenever a
@@ -307,10 +307,13 @@ ivorysql_utl_url_unescape(PG_FUNCTION_ARGS)
 		}
 		else
 		{
+			const char *next_escape;
+			int			literal_len;
+
 			/*
-			 * Literal character: flush any accumulated %XX bytes (which
+			 * Literal run: flush any accumulated %XX bytes (which
 			 * are in url_charset) through the charset conversion before
-			 * appending this byte, which is already in the database
+			 * appending the run, which is already in the database
 			 * encoding.
 			 */
 			if (pending_len > 0)
@@ -336,8 +339,20 @@ ivorysql_utl_url_unescape(PG_FUNCTION_ARGS)
 				appendBinaryStringInfo(&out, converted, converted_len);
 				pending_len = 0;
 			}
-			appendStringInfoChar(&out, src[i]);
-			i++;
+			/* Avoid a span search and bulk append for a single literal byte. */
+			if (i + 1 == src_len || src[i + 1] == '%')
+			{
+				appendStringInfoCharMacro(&out, src[i]);
+				i++;
+			}
+			else
+			{
+				/* Copy up to the next escape, preserving its byte offset. */
+				next_escape = memchr(src + i, '%', src_len - i);
+				literal_len = next_escape ? next_escape - (src + i) : src_len - i;
+				appendBinaryStringInfo(&out, src + i, literal_len);
+				i += literal_len;
+			}
 		}
 	}
 
