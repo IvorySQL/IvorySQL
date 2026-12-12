@@ -212,6 +212,8 @@ static void preprocess_pub_all_objtype_list(List *all_objects_list,
 static void preprocess_pubobj_list(List *pubobjspec_list,
 								   ora_core_yyscan_t yyscanner);
 static Node *makeRecursiveViewSelect(char *relname, List *aliases, Node *query);
+static char *makeViewStmtLiteral(const char *scanbuf, int start, int checkloc,
+								 int checkopt, int endloc);
 static void determineLanguage(List *options);
 static AlterTableCmd *makeModifyColumnTypeOrVisibilityCmd(char *colname,
 												  TypeName *typeName,
@@ -638,6 +640,7 @@ static bool oracleJoinOpExists(const Node *expr);
 %type <str>		OptTableSpace OptConsTableSpace
 %type <rolespec> OptTableSpaceOwner
 %type <ival>	opt_check_option
+%type <list>	ora_view_options
 
 %type <str>		opt_provider security_label
 
@@ -13624,12 +13627,11 @@ opt_transaction_chain:
  *
  *****************************************************************************/
 
-ViewStmt: CREATE OptTemp OptViewForce VIEW qualified_name opt_column_list opt_reloptions
+ViewStmt: CREATE OptTemp OptViewForce VIEW qualified_name opt_column_list ora_view_options
 				AS SelectStmt opt_check_option
 				{
 					ViewStmt   *n = makeNode(ViewStmt);
 
-					char	*stmt_iteral = NULL;
 					n->view = $5;
 					n->view->relpersistence = $2;
 					n->aliases = $6;
@@ -13642,38 +13644,18 @@ ViewStmt: CREATE OptTemp OptViewForce VIEW qualified_name opt_column_list opt_re
 					/*
 					 * Save the source text of the force view definition in ViewStmt to avoid
 					 * incorrectly obtaining the view definition when using a multi-statement
-					 * parser tree.
-					 *
-					 * When opt_check_option is non-empty (e.g. WITH READ ONLY), bison may
-					 * perform a default reduce for ViewStmt without advancing yylloc past the
-					 * last token of opt_check_option.  In that case yylloc points to the
-					 * start of ONLY, not to ';', and the naïve capture truncates the text.
-					 * For WITH READ ONLY we reconstruct the clause from @10 (start of WITH)
-					 * rather than relying on yylloc.
+					 * parser tree.  See makeViewStmtLiteral() for how the trailing
+					 * WITH ... clause is handled.
 					 */
-					{
-						const char *scanbuf = pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf;
-
-						if (n->readOnly)
-						{
-							stmt_iteral = pnstrdup(scanbuf + @1, @10 - @1);
-							n->stmt_literal = psprintf("%sWITH READ ONLY;", stmt_iteral);
-						}
-						else
-						{
-							stmt_iteral = pnstrdup(scanbuf + @1, yylloc - @1);
-							n->stmt_literal = psprintf("%s;", stmt_iteral);
-						}
-						pfree(stmt_iteral);
-					}
+					n->stmt_literal = makeViewStmtLiteral(pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf,
+														   @1, @10, $10, yylloc);
 					$$ = (Node *) n;
 				}
-		| CREATE OR REPLACE OptTemp OptViewForce VIEW qualified_name opt_column_list opt_reloptions
+		| CREATE OR REPLACE OptTemp OptViewForce VIEW qualified_name opt_column_list ora_view_options
 				AS SelectStmt opt_check_option
 				{
 					ViewStmt   *n = makeNode(ViewStmt);
 
-					char	*stmt_iteral = NULL;
 					n->view = $7;
 					n->view->relpersistence = $4;
 					n->aliases = $8;
@@ -13686,24 +13668,37 @@ ViewStmt: CREATE OptTemp OptViewForce VIEW qualified_name opt_column_list opt_re
 					/*
 					 * Save the source text of the force view definition in ViewStmt to avoid
 					 * incorrectly obtaining the view definition when using a multi-statement
-					 * parser tree.  Same yylloc truncation issue as for the non-OR-REPLACE
-					 * variant above; fix by reconstructing WITH READ ONLY from @12.
+					 * parser tree.  See makeViewStmtLiteral() for how the trailing
+					 * WITH ... clause is handled.
 					 */
-					{
-						const char *scanbuf = pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf;
+					n->stmt_literal = makeViewStmtLiteral(pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf,
+														   @1, @12, $12, yylloc);
+					$$ = (Node *) n;
+				}
+		/*
+		 * Oracle: CREATE [OR REPLACE] EDITIONABLE | NONEDITIONABLE VIEW.  The
+		 * prefix is opt_or_replace (not the explicit OR REPLACE above) so that
+		 * the parser makes the same reduction as for CREATE ... EDITIONABLE
+		 * FUNCTION/PROCEDURE/PACKAGE.  There are no editions, so the keyword is
+		 * accepted and has no effect.  The FORCE/NOFORCE spellings are handled
+		 * in OptViewForce.
+		 */
+		| CREATE opt_or_replace ora_editioned VIEW qualified_name opt_column_list ora_view_options
+				AS SelectStmt opt_check_option
+				{
+					ViewStmt   *n = makeNode(ViewStmt);
 
-						if (n->readOnly)
-						{
-							stmt_iteral = pnstrdup(scanbuf + @1, @12 - @1);
-							n->stmt_literal = psprintf("%sWITH READ ONLY;", stmt_iteral);
-						}
-						else
-						{
-							stmt_iteral = pnstrdup(scanbuf + @1, yylloc - @1);
-							n->stmt_literal = psprintf("%s;", stmt_iteral);
-						}
-						pfree(stmt_iteral);
-					}
+					n->view = $5;
+					n->view->relpersistence = RELPERSISTENCE_PERMANENT;
+					n->aliases = $6;
+					n->query = $9;
+					n->replace = $2;
+					n->force = false;
+					n->options = $7;
+					n->readOnly = ($10 == READ_ONLY_OPTION);
+					n->withCheckOption = n->readOnly ? NO_CHECK_OPTION : $10;
+					n->stmt_literal = makeViewStmtLiteral(pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf,
+														   @1, @10, $10, yylloc);
 					$$ = (Node *) n;
 				}
 		| CREATE OptTemp RECURSIVE VIEW qualified_name '(' columnList ')' opt_reloptions
@@ -13752,18 +13747,53 @@ ViewStmt: CREATE OptTemp OptViewForce VIEW qualified_name opt_column_list opt_re
 				}
 		;
 
+/*
+ * View options before AS: PostgreSQL's WITH (reloptions), and Oracle's
+ * DEFAULT COLLATION clause.  Only USING_NLS_COMP, the Oracle default that
+ * DBMS_METADATA writes for every view, is accepted; it has no effect because
+ * Oracle collations are not implemented.
+ */
+ora_view_options:
+		opt_reloptions							{ $$ = $1; }
+		| opt_reloptions DEFAULT COLLATION ColId
+			{
+				if (pg_strcasecmp($4, "using_nls_comp") != 0)
+					ereport(ERROR,
+							(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+							 errmsg("DEFAULT COLLATION %s is not supported for views", $4),
+							 errhint("Only DEFAULT COLLATION USING_NLS_COMP is supported."),
+							 parser_errposition(@4)));
+				$$ = $1;
+			}
+		;
+
+/*
+ * Oracle's subquery_restriction_clause may name the constraint:
+ * WITH { READ ONLY | CHECK OPTION } [ CONSTRAINT constraint ].  View
+ * constraints are not stored, so the name is accepted and discarded.
+ */
 opt_check_option:
 		WITH CHECK OPTION				{ $$ = CASCADED_CHECK_OPTION; }
+		| WITH CHECK OPTION CONSTRAINT name	{ $$ = CASCADED_CHECK_OPTION; }
 		| WITH CASCADED CHECK OPTION	{ $$ = CASCADED_CHECK_OPTION; }
 		| WITH LOCAL CHECK OPTION		{ $$ = LOCAL_CHECK_OPTION; }
 		| WITH READ ONLY				{ $$ = READ_ONLY_OPTION; }
+		| WITH READ ONLY CONSTRAINT name	{ $$ = READ_ONLY_OPTION; }
 		| /* EMPTY */					{ $$ = NO_CHECK_OPTION; }
 		;
 
+/*
+ * [ [NO] FORCE ] [ EDITIONABLE | NONEDITIONABLE ]; the edition keyword has no
+ * effect (there are no editions).  The form without FORCE/NOFORCE is a
+ * separate ViewStmt production.
+ */
 OptViewForce:
 		NO FORCE				{ $$ = false; }
 		| NOFORCE				{ $$ = false; }
 		| FORCE					{ $$ = true; }
+		| NO FORCE ora_editioned	{ $$ = false; }
+		| NOFORCE ora_editioned	{ $$ = false; }
+		| FORCE ora_editioned		{ $$ = true; }
 		| /* EMPTY */			{ $$ = false; }
 		;
 
@@ -24323,6 +24353,60 @@ static bool
 oracleJoinOpExists(const Node *expr)
 {
 	return oracleJoinOpMarkerWalker((Node *) expr, NULL);
+}
+
+/*
+ * makeViewStmtLiteral
+ *	Build the source text of a CREATE VIEW statement that is kept for FORCE
+ *	views and recompiled later.
+ *
+ * start is the location of CREATE, checkloc the location of the trailing
+ * WITH ... clause (opt_check_option) and endloc the current yylloc.
+ *
+ * When opt_check_option is non-empty bison may reduce ViewStmt by default
+ * without reading the token after the clause, so yylloc can still point at
+ * the clause's last token and cutting the text at yylloc would drop it (for
+ * example "... WITH CHECK" without OPTION, which then fails to parse when
+ * the view is compiled).  Therefore the text is cut at the start of the
+ * clause and the clause is re-emitted in its canonical spelling; this also
+ * drops an Oracle "CONSTRAINT name", which is not stored anyway.
+ */
+static char *
+makeViewStmtLiteral(const char *scanbuf, int start, int checkloc,
+					int checkopt, int endloc)
+{
+	char	   *head;
+	char	   *result;
+	const char *clause;
+
+	switch (checkopt)
+	{
+		case READ_ONLY_OPTION:
+			clause = "WITH READ ONLY";
+			break;
+		case LOCAL_CHECK_OPTION:
+			clause = "WITH LOCAL CHECK OPTION";
+			break;
+		case CASCADED_CHECK_OPTION:
+			clause = "WITH CHECK OPTION";
+			break;
+		default:
+			clause = NULL;
+			break;
+	}
+
+	if (clause == NULL || checkloc < 0)
+	{
+		head = pnstrdup(scanbuf + start, endloc - start);
+		result = psprintf("%s;", head);
+	}
+	else
+	{
+		head = pnstrdup(scanbuf + start, checkloc - start);
+		result = psprintf("%s%s;", head, clause);
+	}
+	pfree(head);
+	return result;
 }
 
 /*----------
