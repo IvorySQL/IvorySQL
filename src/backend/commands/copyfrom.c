@@ -29,6 +29,7 @@
 #include "access/tupconvert.h"
 #include "access/xact.h"
 #include "catalog/namespace.h"
+#include "catalog/pg_type.h"
 #include "commands/copyapi.h"
 #include "commands/copyfrom_internal.h"
 #include "commands/progress.h"
@@ -1929,6 +1930,101 @@ BeginCopyFrom(ParseState *pstate,
 	MemoryContextSwitchTo(oldcontext);
 
 	return cstate;
+}
+
+/*
+ * IvorySQL: input function used by CopyFromUseLosslessNls() for domain
+ * columns.  It calls the base type's input function, as domain_in() does,
+ * but leaves the domain's constraints to NextCopyFrom().
+ */
+typedef struct LosslessNlsBaseInput
+{
+	FmgrInfo	flinfo;			/* base type's input function */
+	Oid			typioparam;
+	int32		typmod;
+} LosslessNlsBaseInput;
+
+static Datum
+lossless_nls_base_in(PG_FUNCTION_ARGS)
+{
+	LosslessNlsBaseInput *base = (LosslessNlsBaseInput *) fcinfo->flinfo->fn_extra;
+	char	   *string = PG_ARGISNULL(0) ? NULL : PG_GETARG_CSTRING(0);
+	Datum		value;
+
+	(void) InputFunctionCallSafe(&base->flinfo, string, base->typioparam,
+								 base->typmod, fcinfo->context, &value);
+	if (string == NULL)
+		PG_RETURN_NULL();
+	return value;
+}
+
+/*
+ * IvorySQL: read the input's Oracle-compatible datetime values with the
+ * lossless NLS formats (IVY_LOSSLESS_NLS_*_FORMAT) instead of the session's.
+ * Only the input functions see these formats; triggers, defaults and
+ * constraints keep seeing the session's own settings.
+ */
+void
+CopyFromUseLosslessNls(CopyFromState cstate)
+{
+	TupleDesc	tupDesc = RelationGetDescr(cstate->rel);
+	ListCell   *cur;
+
+	/* The binary format does not depend on the NLS formats */
+	if (cstate->opts.format == COPY_FORMAT_BINARY)
+		return;
+
+	cstate->lossless_nls = true;
+
+	/*
+	 * A domain's input function checks the domain's constraints, which must
+	 * see the session's own settings too.  Read domain columns with the base
+	 * type's input function instead; NextCopyFrom() checks the constraints
+	 * once the session's formats are back.
+	 */
+	foreach(cur, cstate->attnumlist)
+	{
+		int			attnum = lfirst_int(cur);
+		Form_pg_attribute att = TupleDescAttr(tupDesc, attnum - 1);
+		LosslessNlsBaseInput *base;
+		FmgrInfo   *finfo;
+		Oid			func_oid;
+		Oid			domain_in_oid;
+
+		if (get_typtype(att->atttypid) != TYPTYPE_DOMAIN)
+			continue;
+
+		if (cstate->lossless_domains == NULL)
+		{
+			cstate->lossless_domains = (bool *)
+				MemoryContextAllocZero(cstate->copycontext,
+									   tupDesc->natts * sizeof(bool));
+			cstate->lossless_domain_extra = (void **)
+				MemoryContextAllocZero(cstate->copycontext,
+									   tupDesc->natts * sizeof(void *));
+		}
+
+		/* Same base type and typmod as domain_in() */
+		base = (LosslessNlsBaseInput *)
+			MemoryContextAllocZero(cstate->copycontext,
+								   sizeof(LosslessNlsBaseInput));
+		base->typmod = -1;
+		getTypeInputInfo(getBaseTypeAndTypmod(att->atttypid, &base->typmod),
+						 &func_oid, &base->typioparam);
+		fmgr_info_cxt(func_oid, &base->flinfo, cstate->copycontext);
+
+		finfo = &cstate->in_functions[attnum - 1];
+		domain_in_oid = finfo->fn_oid;
+		MemSet(finfo, 0, sizeof(FmgrInfo));
+		finfo->fn_addr = lossless_nls_base_in;
+		finfo->fn_oid = domain_in_oid;	/* for error messages */
+		finfo->fn_nargs = 3;
+		finfo->fn_strict = false;
+		finfo->fn_extra = base;
+		finfo->fn_mcxt = cstate->copycontext;
+
+		cstate->lossless_domains[attnum - 1] = true;
+	}
 }
 
 /*

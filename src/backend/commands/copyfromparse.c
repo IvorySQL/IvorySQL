@@ -75,6 +75,7 @@
 #include "port/pg_bswap.h"
 #include "port/simd.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "utils/rel.h"
 #include "utils/wait_event.h"
 
@@ -903,7 +904,43 @@ NextCopyFrom(CopyFromState cstate, ExprContext *econtext,
 	MemSet(cstate->defaults, false, num_phys_attrs * sizeof(bool));
 
 	/* Get one row from source */
-	if (!cstate->routine->CopyFromOneRow(cstate, econtext, values, nulls))
+	if (cstate->lossless_nls)
+	{
+		int			nestlevel = UseLosslessNlsFormats();
+		bool		found;
+
+		found = cstate->routine->CopyFromOneRow(cstate, econtext, values,
+												nulls);
+		AtEOXact_GUC(true, nestlevel);
+		if (!found)
+			return false;
+
+		/*
+		 * Check the constraints of domain columns, which were read with the
+		 * base type's input function (see CopyFromUseLosslessNls()), with the
+		 * session's own settings.
+		 */
+		if (cstate->lossless_domains &&
+			!(cstate->escontext && cstate->escontext->error_occurred))
+		{
+			ListCell   *cur;
+
+			foreach(cur, cstate->attnumlist)
+			{
+				int			m = lfirst_int(cur) - 1;
+
+				if (!cstate->lossless_domains[m])
+					continue;
+				cstate->cur_attname = NameStr(TupleDescAttr(tupDesc, m)->attname);
+				domain_check_constraints(values[m], nulls[m],
+										 TupleDescAttr(tupDesc, m)->atttypid,
+										 &cstate->lossless_domain_extra[m],
+										 cstate->copycontext);
+			}
+			cstate->cur_attname = NULL;
+		}
+	}
+	else if (!cstate->routine->CopyFromOneRow(cstate, econtext, values, nulls))
 		return false;
 
 	/*

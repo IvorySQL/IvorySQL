@@ -100,6 +100,10 @@ typedef struct CopyFromStateData
 	Oid		   *typioparams;	/* array of element types for in_functions */
 	ErrorSaveContext *escontext;	/* soft error trapped during in_functions
 									 * execution */
+	bool		lossless_nls;	/* IvorySQL: read with lossless NLS formats */
+	bool	   *lossless_domains;	/* IvorySQL: domain columns read with the
+									 * base type's input function */
+	void	  **lossless_domain_extra;	/* domain check cache */
 	uint64		num_errors;		/* total number of rows which contained soft
 								 * errors */
 	int		   *defmap;			/* array of default att numbers related to

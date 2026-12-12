@@ -31,6 +31,8 @@ extern void domain_check(Datum value, bool isnull, Oid domainType,
 extern bool domain_check_safe(Datum value, bool isnull, Oid domainType,
 							  void **extra, MemoryContext mcxt,
 							  Node *escontext);
+extern void domain_check_constraints(Datum value, bool isnull, Oid domainType,
+									 void **extra, MemoryContext mcxt);
 extern int	errdatatype(Oid datatypeOid);
 extern int	errdomainconstraint(Oid datatypeOid, const char *conname);
 
