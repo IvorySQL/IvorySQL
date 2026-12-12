@@ -31,16 +31,22 @@
 #include "fmgr.h"
 #include "varatt.h"
 
+#include <math.h>
+
 #include "access/detoast.h"
+#include "catalog/namespace.h"
 #include "common/unicode_norm.h"
 #include "lib/stringinfo.h"
 #include "mb/pg_wchar.h"
 #include "miscadmin.h"
+#include "nodes/miscnodes.h"
 #include "regex/regex.h"
 #include "utils/builtins.h"
 #include "utils/fmgrprotos.h"
+#include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/numeric.h"
+#include "utils/syscache.h"
 
 
 #include "../include/common_datatypes.h"
@@ -71,6 +77,8 @@ PG_FUNCTION_INFO_V1(ora_regexp_like_no_flags);
 PG_FUNCTION_INFO_V1(ora_regexp_count);
 PG_FUNCTION_INFO_V1(ora_substr_no_length);
 PG_FUNCTION_INFO_V1(ora_substr);
+PG_FUNCTION_INFO_V1(ora_substr_num_no_length);
+PG_FUNCTION_INFO_V1(ora_substr_num);
 PG_FUNCTION_INFO_V1(ora_substrb_no_length);
 PG_FUNCTION_INFO_V1(ora_substrb);
 PG_FUNCTION_INFO_V1(ora_replace);
@@ -1095,6 +1103,237 @@ ora_substr_no_length(PG_FUNCTION_ARGS)
 
 	PG_RETURN_TEXT_P(result);
 }
+
+
+/*
+ * Oracle SUBSTR accepts every numeric datatype for its position and length
+ * arguments, and converts such an argument the way Oracle converts NUMBER:
+ * fractional digits are truncated toward zero, and a value outside the range
+ * of a 32-bit integer simply falls outside the string instead of raising an
+ * overflow error.
+ *
+ * sys.substr is overloaded below for the numeric arguments Oracle accepts:
+ * TEXT signatures cover every combination of smallint, integer, bigint,
+ * numeric and NUMBER, and the float8 signatures are backed by the same
+ * implementation for calls whose first argument is itself numeric.  VARCHAR2
+ * is deliberately not used as a parameter type: BYTEA has an implicit cast to
+ * VARCHAR2 but none to TEXT or NUMBER, so a VARCHAR2 signature would silently
+ * accept substr(bytea, bigint[, bigint]) where Oracle compatibility and the
+ * previous release both raise "function does not exist".  Because one C
+ * routine serves all of those overloads, it reads each argument according to
+ * the type declared by the overload that resolved the call.
+ */
+static Oid
+ora_number_type_oid(void)
+{
+	static Oid	number_oid = InvalidOid;
+
+	if (!OidIsValid(number_oid))
+	{
+		Oid			namespace_oid = get_namespace_oid("sys", true);
+
+		if (OidIsValid(namespace_oid))
+			number_oid = GetSysCacheOid2(TYPENAMENSP, Anum_pg_type_oid,
+										 CStringGetDatum("number"),
+										 ObjectIdGetDatum(namespace_oid));
+		if (!OidIsValid(number_oid))
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_OBJECT),
+					 errmsg("Oracle NUMBER type is not available")));
+	}
+
+	return number_oid;
+}
+
+/*
+ * Truncate a Numeric position/length argument toward zero and convert it to
+ * int32, reporting whether a finite value falls below PG_INT32_MIN (-1) or
+ * above PG_INT32_MAX (+1).  NaN and Infinity raise an error matching
+ * numeric_int4_safe().
+ */
+static int
+ora_substr_numeric_to_int32(Datum num_datum, int32 *out)
+{
+	Numeric		num = DatumGetNumeric(num_datum);
+	Numeric		truncated;
+	ErrorSaveContext escontext = {T_ErrorSaveContext};
+	int32		val;
+
+	if (numeric_is_nan(num))
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("cannot convert NaN to integer")));
+	if (numeric_is_inf(num))
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("cannot convert infinity to integer")));
+
+	truncated = DatumGetNumeric(DirectFunctionCall2(numeric_trunc,
+													NumericGetDatum(num),
+													Int32GetDatum(0)));
+	val = numeric_int4_safe(truncated, (Node *) &escontext);
+	if (!escontext.error_occurred)
+	{
+		*out = val;
+		return 0;
+	}
+
+	if (DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+										  NumericGetDatum(truncated),
+										  NumericGetDatum(int64_to_numeric(0)))) < 0)
+		return -1;
+
+	return 1;
+}
+
+/*
+ * Float positions and lengths are truncated toward zero as well.  The error
+ * texts are the ones PostgreSQL uses when a float8 is cast to integer.
+ */
+static int
+ora_substr_float8_to_int32(float8 value, int32 *out)
+{
+	if (isnan(value))
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("cannot convert NaN to integer")));
+	if (isinf(value))
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("cannot convert infinity to integer")));
+
+	value = trunc(value);
+	if (value < (float8) PG_INT32_MIN)
+		return -1;
+	if (value > (float8) PG_INT32_MAX)
+		return 1;
+
+	*out = (int32) value;
+	return 0;
+}
+
+/*
+ * Convert one position/length argument according to the type declared by the
+ * overload that resolved the call.
+ */
+static int
+ora_substr_number_arg(FunctionCallInfo fcinfo, int argno, int32 *out)
+{
+	Datum		datum = PG_GETARG_DATUM(argno);
+	Oid			typoid = get_fn_expr_argtype(fcinfo->flinfo, argno);
+
+	switch (typoid)
+	{
+		case INT2OID:
+			*out = (int32) DatumGetInt16(datum);
+			return 0;
+		case INT4OID:
+			*out = DatumGetInt32(datum);
+			return 0;
+		case INT8OID:
+			{
+				int64		value = DatumGetInt64(datum);
+
+				if (value < PG_INT32_MIN)
+					return -1;
+				if (value > PG_INT32_MAX)
+					return 1;
+				*out = (int32) value;
+				return 0;
+			}
+		case FLOAT4OID:
+			return ora_substr_float8_to_int32((float8) DatumGetFloat4(datum),
+											  out);
+		case FLOAT8OID:
+			return ora_substr_float8_to_int32(DatumGetFloat8(datum), out);
+		case NUMERICOID:
+			return ora_substr_numeric_to_int32(datum, out);
+		default:
+			if (typoid == ora_number_type_oid())
+				return ora_substr_numeric_to_int32(datum, out);
+
+			/* Never interpret an unknown type as a Numeric pointer. */
+			ereport(ERROR,
+					(errcode(ERRCODE_DATATYPE_MISMATCH),
+					 errmsg("sys.substr: unsupported numeric argument type %u",
+							typoid)));
+			return 0;			/* keep compiler quiet */
+	}
+}
+
+/*
+ * Return the string argument of sys.substr as a text datum.  The overloads
+ * declare TEXT here, which is varlena text already; the float8/numeric/number
+ * overloads convert their first argument to text through its output function,
+ * which is what the SQL cast did.
+ */
+static Datum
+ora_substr_string_arg(FunctionCallInfo fcinfo)
+{
+	Oid			typoid = get_fn_expr_argtype(fcinfo->flinfo, 0);
+	Datum		datum = PG_GETARG_DATUM(0);
+
+	if (typoid == TEXTOID)
+		return datum;
+
+	if (OidIsValid(typoid))
+	{
+		Oid			outfunc;
+		bool		isvarlena;
+		char	   *str;
+
+		getTypeOutputInfo(typoid, &outfunc, &isvarlena);
+		str = OidOutputFunctionCall(outfunc, datum);
+		return PointerGetDatum(cstring_to_text(str));
+	}
+
+	ereport(ERROR,
+			(errcode(ERRCODE_DATATYPE_MISMATCH),
+			 errmsg("cannot determine the first argument type of sys.substr")));
+	return datum;				/* keep compiler quiet */
+}
+
+Datum
+ora_substr_num(PG_FUNCTION_ARGS)
+{
+	int32		start = 0;
+	int32		length = 0;
+	int			start_cmp;
+	int			len_cmp;
+	text	   *result;
+
+	start_cmp = ora_substr_number_arg(fcinfo, 1, &start);
+	len_cmp = ora_substr_number_arg(fcinfo, 2, &length);
+
+	if (start_cmp != 0 || len_cmp < 0)
+		PG_RETURN_NULL();
+
+	result = ora_substr_internal(ora_substr_string_arg(fcinfo), start, length,
+								 len_cmp > 0);
+	if (result == NULL)
+		PG_RETURN_NULL();
+
+	PG_RETURN_TEXT_P(result);
+}
+
+Datum
+ora_substr_num_no_length(PG_FUNCTION_ARGS)
+{
+	int32		start = 0;
+	int			start_cmp;
+	text	   *result;
+
+	start_cmp = ora_substr_number_arg(fcinfo, 1, &start);
+	if (start_cmp != 0)
+		PG_RETURN_NULL();
+
+	result = ora_substr_internal(ora_substr_string_arg(fcinfo), start, 0, true);
+	if (result == NULL)
+		PG_RETURN_NULL();
+
+	PG_RETURN_TEXT_P(result);
+}
+
 
 /***********************************************************************
  * ora_substrb
