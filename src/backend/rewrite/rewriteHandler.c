@@ -3158,8 +3158,14 @@ relation_is_updatable(Oid reloid,
 		return events;
 	}
 
-	/* Check if this is an automatically updatable view */
-	if (rel->rd_rel->relkind == RELKIND_VIEW)
+	/*
+	 * Check if this is an automatically updatable view.  Views defined WITH
+	 * READ ONLY are never automatically updatable (they can still report
+	 * events handled by explicit DO INSTEAD rules or INSTEAD OF triggers
+	 * checked above).
+	 */
+	if (rel->rd_rel->relkind == RELKIND_VIEW &&
+		!RelationIsReadOnlyView(rel))
 	{
 		Query	   *viewquery = get_view_query(rel);
 

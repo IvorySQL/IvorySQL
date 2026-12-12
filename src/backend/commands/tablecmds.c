@@ -18051,6 +18051,7 @@ ATExecSetRelOptions(Relation rel, List *defList, AlterTableType operation,
 		List	   *view_options = untransformRelOptions(newOptions);
 		ListCell   *cell;
 		bool		check_option = false;
+		bool		read_only = false;
 
 		foreach(cell, view_options)
 		{
@@ -18058,7 +18059,14 @@ ATExecSetRelOptions(Relation rel, List *defList, AlterTableType operation,
 
 			if (strcmp(defel->defname, "check_option") == 0)
 				check_option = true;
+			else if (strcmp(defel->defname, "read_only") == 0)
+				read_only = defGetBoolean(defel);
 		}
+
+		if (read_only && check_option)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("WITH READ ONLY and WITH CHECK OPTION are mutually exclusive")));
 
 		/*
 		 * If the check option is specified, look to see if the view is

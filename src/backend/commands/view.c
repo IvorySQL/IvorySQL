@@ -43,6 +43,59 @@
 #include "utils/regproc.h"
 
 static void checkViewColumns(TupleDesc newdesc, TupleDesc olddesc);
+static bool viewBoolOptionIsTrue(DefElem *defel);
+static bool checkViewReadOnlyAndCheckOption(List *options, bool has_read_only,
+											bool has_check_option);
+
+/*
+ * Return true if a DefElem for a boolean view option evaluates to true.
+ * Invalid values return false so view_reloptions() reports its standard error.
+ */
+static bool
+viewBoolOptionIsTrue(DefElem *defel)
+{
+	bool		val;
+
+	if (defel->arg == NULL)
+		return true;
+	if (IsA(defel->arg, Boolean))
+		return boolVal(defel->arg);
+	if (IsA(defel->arg, Integer))
+		return intVal(defel->arg) == 1;
+	if (IsA(defel->arg, String) && parse_bool(strVal(defel->arg), &val))
+		return val;
+	return false;
+}
+
+/*
+ * Reject views that enable both read_only and check_option (whether supplied
+ * via WITH READ ONLY / WITH CHECK OPTION clauses or WITH (...) reloptions).
+ * Returns true if check_option is present.
+ */
+static bool
+checkViewReadOnlyAndCheckOption(List *options, bool has_read_only,
+								bool has_check_option)
+{
+	ListCell   *cell;
+
+	foreach(cell, options)
+	{
+		DefElem    *defel = (DefElem *) lfirst(cell);
+
+		if (strcmp(defel->defname, "check_option") == 0)
+			has_check_option = true;
+		else if (strcmp(defel->defname, "read_only") == 0 &&
+				 viewBoolOptionIsTrue(defel))
+			has_read_only = true;
+	}
+
+	if (has_read_only && has_check_option)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("WITH READ ONLY and WITH CHECK OPTION are mutually exclusive")));
+
+	return has_check_option;
+}
 
 /*---------------------------------------------------------------------
  * DefineVirtualRelation
@@ -470,11 +523,18 @@ DefineView(ViewStmt *stmt, const char *queryString,
 	RawStmt    *rawstmt;
 	Query	   *viewParse;
 	RangeVar   *view;
-	ListCell   *cell;
 	bool		check_option;
 	bool		compile_failed = false;
 	ObjectAddress address;
 	ObjectAddress temp_object;
+
+	/*
+	 * Reject mutually exclusive read_only and check_option combinations up
+	 * front so FORCE views do not store conflicting options in a placeholder.
+	 */
+	(void) checkViewReadOnlyAndCheckOption(stmt->options,
+										   stmt->readOnly,
+										   stmt->withCheckOption != NO_CHECK_OPTION);
 
 	/*
 	 * Run parse analysis to convert the raw parse tree to a Query.  Note this
@@ -625,18 +685,10 @@ DefineView(ViewStmt *stmt, const char *queryString,
 	}
 
 	/*
-	 * Check that the view is auto-updatable if WITH CHECK OPTION was
-	 * specified.
+	 * Validate mutual exclusion between read_only and check_option, and check
+	 * whether the view must be auto-updatable for WITH CHECK OPTION.
 	 */
-	check_option = false;
-
-	foreach(cell, stmt->options)
-	{
-		DefElem    *defel = (DefElem *) lfirst(cell);
-
-		if (strcmp(defel->defname, "check_option") == 0)
-			check_option = true;
-	}
+	check_option = checkViewReadOnlyAndCheckOption(stmt->options, false, false);
 
 	/*
 	 * If the check option is specified, look to see if the view is actually
@@ -888,7 +940,6 @@ compile_force_view_internal(ViewStmt *stmt, const char *queryString, Oid viewoid
 	RawStmt    *rawstmt;
 	Query	   *viewParse;
 	RangeVar   *view;
-	ListCell   *cell;
 	bool		check_option;
 	ObjectAddress temp_object;
 
@@ -960,17 +1011,10 @@ compile_force_view_internal(ViewStmt *stmt, const char *queryString, Oid viewoid
 	}
 
 	/*
-	 * Validate auto-updatability if WITH CHECK OPTION is present.
+	 * Validate mutual exclusion between read_only and check_option, and check
+	 * auto-updatability if WITH CHECK OPTION is present.
 	 */
-	check_option = false;
-
-	foreach(cell, stmt->options)
-	{
-		DefElem    *defel = (DefElem *) lfirst(cell);
-
-		if (strcmp(defel->defname, "check_option") == 0)
-			check_option = true;
-	}
+	check_option = checkViewReadOnlyAndCheckOption(stmt->options, false, false);
 
 	if (check_option)
 	{
