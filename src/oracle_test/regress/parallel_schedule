@@ -186,7 +186,7 @@ test: emptystring_to_null
 
 test: ora_package
 
-test: ora_force_view ora_read_only_view
+test: ora_force_view ora_read_only_view ora_concat_mode
 
 # ----------
 # Oracle ROWNUM pseudocolumn
