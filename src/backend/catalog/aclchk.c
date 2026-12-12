@@ -756,7 +756,7 @@ objectNamesToOids(ObjectType objtype, List *objnames, bool is_grant)
 				List	   *pkgname = (List *) lfirst(cell);
 				Oid			relOid;
 
-				relOid = LookupPackageByNames(castNode(List, pkgname), false);
+				relOid = LookupUserPackageByNames(castNode(List, pkgname), false);
 				objects = lappend_oid(objects, relOid);
 			}
 			break;
@@ -903,7 +903,7 @@ objectsInSchemaToOids(ObjectType objtype, List *nspnames)
 					HeapTuple	tuple;
 
 					ScanKeyInit(&key[0],
-								Anum_pg_proc_pronamespace,
+								Anum_pg_package_pkgnamespace,
 								BTEqualStrategyNumber, F_OIDEQ,
 								ObjectIdGetDatum(namespaceId));
 
@@ -912,9 +912,17 @@ objectsInSchemaToOids(ObjectType objtype, List *nspnames)
 
 					while ((tuple = heap_getnext(scan, ForwardScanDirection)) != NULL)
 					{
-						Oid			oid = ((Form_pg_package) GETSTRUCT(tuple))->oid;
+						Form_pg_package pkgForm = (Form_pg_package) GETSTRUCT(tuple);
 
-						objects = lappend_oid(objects, oid);
+						/*
+						 * Skip internal method namespaces backing Oracle
+						 * object types; access is governed by USAGE on the
+						 * type, not EXECUTE on the hidden package.
+						 */
+						if (OidIsValid(pkgForm->pkgtypeoid))
+							continue;
+
+						objects = lappend_oid(objects, pkgForm->oid);
 					}
 
 					table_endscan(scan);

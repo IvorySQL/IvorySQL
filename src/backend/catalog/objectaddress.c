@@ -1263,7 +1263,7 @@ get_object_address(ObjectType objtype, Node *object,
 				break;
 			case OBJECT_PACKAGE:
 				address.classId = PackageRelationId;
-				address.objectId = LookupPackageByNames(castNode(List, object), missing_ok);
+				address.objectId = LookupUserPackageByNames(castNode(List, object), missing_ok);
 				address.objectSubId = 0;
 				break;
 			case OBJECT_PACKAGE_BODY:
