@@ -99,10 +99,11 @@ static void put_lines(FILE *fd, int lines);
 static FILE *do_put(PG_FUNCTION_ARGS);
 static size_t
 do_write(PG_FUNCTION_ARGS, int n, FILE *fd,
-	size_t max_linesize, int encoding);
+	size_t max_linesize, int encoding, size_t *put_bytes);
 static FILE *
 get_file_handle_from_slot(uint32 sid, size_t *max_linesize, int *encoding);
 static void do_flush(FILE *fd);
+static void reset_put_bytes(FILE *fd);
 static char *
 encode_text(int encoding, text *t, size_t *length);
 void
@@ -191,10 +192,12 @@ typedef struct FileSlot
 	FILE	*fd;
 	int		max_linesize;
 	int		encoding;
+	size_t		put_bytes;
 	uint32	id;
 } FileSlot;
 
 #define MAX_SLOTS		50			/* Oracle 10g supports 50 files */
+#define MAX_PUT_BYTES	32767	/* Maximum bytes in consecutive PUT calls */
 #define INVALID_SLOTID	0			/* invalid slot id */
 
 static FileSlot	slots[MAX_SLOTS];	/* initialized with zeros */
@@ -233,6 +236,7 @@ reserve_slot(FILE *fd, int max_linesize, int encoding)
 		slots[i].fd = fd;
 		slots[i].max_linesize = max_linesize;
 		slots[i].encoding = encoding;
+		slots[i].put_bytes = 0;
 
 		return slots[i].id;
 	}
@@ -260,6 +264,7 @@ free_slot(uint32 sid)
 			slots[i].fd = NULL;
 			slots[i].max_linesize = 0;
 			slots[i].encoding = 0;
+			slots[i].put_bytes = 0;
 
 			return fd;
 		}
@@ -802,6 +807,8 @@ ora_utl_file_new_line(PG_FUNCTION_ARGS)
 	lines = PG_GETARG_IF_EXISTS(1, INT32, 1);
 
 	put_lines(fd, lines);
+	if (lines > 0)
+		reset_put_bytes(fd);
 
 	PG_RETURN_BOOL(true);
 }
@@ -902,7 +909,7 @@ ora_utl_file_putf(PG_FUNCTION_ARGS)
 			}
 			else if (fpt[1] == 's' && ++cur_par <= 5 && !PG_ARGISNULL(cur_par + 1))
 			{
-				cur_len += do_write(fcinfo, cur_par + 1, fd, max_linesize - cur_len, encoding);
+				cur_len += do_write(fcinfo, cur_par + 1, fd, max_linesize - cur_len, encoding, NULL);
 			}
 			fpt++; format_length--;
 			continue;
@@ -912,6 +919,7 @@ ora_utl_file_putf(PG_FUNCTION_ARGS)
 			CHECK_ERRNO_PUT();
 	}
 
+	reset_put_bytes(fd);
 	PG_RETURN_BOOL(true);
 }
 
@@ -926,6 +934,7 @@ ora_utl_file_put_line(PG_FUNCTION_ARGS)
 	autoflush = PG_GETARG_IF_EXISTS(2, BOOL, false);
 
 	put_lines(fd, 1);
+	reset_put_bytes(fd);
 
 	if (autoflush)
 		do_flush(fd);
@@ -949,6 +958,7 @@ Datum ora_utl_file_put_raw(PG_FUNCTION_ARGS)
 
 		if (fwrite(buf, 1, len, fd) != len)
 			CHECK_ERRNO_PUT();
+		reset_put_bytes(fd);
 
 		autoflush = PG_GETARG_IF_EXISTS(2, BOOL, false);
 		if (autoflush)
@@ -1275,22 +1285,37 @@ do_put(PG_FUNCTION_ARGS)
 	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), &max_linesize, &encoding);
 
 	NOT_NULL_ARG(1);
-	do_write(fcinfo, 1, fd, max_linesize, encoding);
+	for (int i = 0; i < MAX_SLOTS; i++)
+	{
+		if (slots[i].fd == fd)
+		{
+			size_t		remaining = MAX_PUT_BYTES - slots[i].put_bytes;
+
+			do_write(fcinfo, 1, fd, Min(max_linesize, remaining), encoding,
+					 &slots[i].put_bytes);
+			break;
+		}
+	}
 	return fd;
 }
 
 /* fwrite(encode(args[n], encoding), fd) */
 static size_t
-do_write(PG_FUNCTION_ARGS, int n, FILE *fd, size_t max_linesize, int encoding)
+do_write(PG_FUNCTION_ARGS, int n, FILE *fd, size_t max_linesize, int encoding,
+		 size_t *put_bytes)
 {
 	text	*arg = PG_GETARG_TEXT_P(n);
 	char	*str;
 	size_t	len;
+	size_t		written;
 
 	str = encode_text(encoding, arg, &len);
 	CHECK_LENGTH(len);
 
-	if (fwrite(str, 1, len, fd) != len)
+	written = fwrite(str, 1, len, fd);
+	if (put_bytes != NULL)
+		*put_bytes += written;
+	if (written != len)
 		CHECK_ERRNO_PUT();
 
 	if (VARDATA(arg) != str)
@@ -1337,6 +1362,20 @@ do_flush(FILE *fd)
 			CUSTOM_EXCEPTION(INVALID_OPERATION, "File could not be opened or operated on as requested.");
 		else
 			STRERROR_EXCEPTION(WRITE_ERROR);
+	}
+	reset_put_bytes(fd);
+}
+
+static void
+reset_put_bytes(FILE *fd)
+{
+	for (int i = 0; i < MAX_SLOTS; i++)
+	{
+		if (slots[i].fd == fd)
+		{
+			slots[i].put_bytes = 0;
+			return;
+		}
 	}
 }
 
