@@ -905,7 +905,7 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 	int32		position = 0;
 	text	   *match_param = NULL;
 	regex_t    *re;
-	regmatch_t	pmatch[10];
+	regmatch_t	pmatch[1];
 	int			src_text_len;
 	int			search_start;
 	int			occurrence_cnt = 0;
@@ -976,7 +976,7 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 									data_len,
 									search_start,
 									NULL,		/* no details */
-									REGEXP_REPLACE_BACKREF_CNT,
+									lengthof(pmatch),
 									pmatch,
 									0);
 
