@@ -3302,6 +3302,64 @@ plisql_build_datatype_arrayof(PLiSQL_type * dtype)
 }
 
 /*
+ * plisql_param_datatype
+ *		Return the datatype to use for a formal parameter declared as dtype.
+ *
+ * In Oracle the parameters of an explicit cursor have the characteristics
+ * of IN subprogram parameters and their datatype carries no constraint, so
+ * the size, precision or scale of an anchored (%TYPE) or sized declaration
+ * is not inherited.  Strip the type modifier of scalar types.
+ */
+PLiSQL_type *
+plisql_param_datatype(PLiSQL_type * dtype)
+{
+	PLiSQL_type *result;
+
+	if (dtype == NULL ||
+		dtype->ttype != PLISQL_TTYPE_SCALAR ||
+		dtype->atttypmod < 0)
+		return dtype;
+
+	result = palloc_object(PLiSQL_type);
+	memcpy(result, dtype, sizeof(PLiSQL_type));
+	result->atttypmod = -1;
+
+	return result;
+}
+
+/*
+ * plisql_subproc_param_datatype
+ *		Return the datatype to use for a formal parameter of a nested or
+ *		package subprogram declared as dtype.
+ *
+ * Oracle does not let a formal parameter of a character type inherit the
+ * length of an anchored (%TYPE) or sized declaration: an unconstrained
+ * CHAR parameter is not CHAR(1), and a VARCHAR2(3) %TYPE parameter accepts
+ * longer values.  The precision and scale of numeric types are kept,
+ * because Oracle does apply them to %TYPE parameters (an OUT parameter
+ * anchored to NUMBER(5,2) rounds 1.239 to 1.24).  Other types keep their
+ * modifier as before.
+ */
+PLiSQL_type *
+plisql_subproc_param_datatype(PLiSQL_type * dtype)
+{
+	char		typcategory;
+	bool		typispreferred;
+
+	if (dtype == NULL ||
+		dtype->ttype != PLISQL_TTYPE_SCALAR ||
+		dtype->atttypmod < 0)
+		return dtype;
+
+	get_type_category_preferred(getBaseType(dtype->typoid),
+								&typcategory, &typispreferred);
+	if (typcategory != TYPCATEGORY_STRING)
+		return dtype;
+
+	return plisql_param_datatype(dtype);
+}
+
+/*
  *	plisql_recognize_err_condition
  *		Check condition name and translate it to SQLSTATE.
  *

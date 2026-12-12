@@ -327,7 +327,7 @@ plisql_build_variable_from_funcargs(PLiSQL_subproc_function * subprocfunc, bool 
 			argdtype = plisql_build_datatype(argtypes[i], -1,
 											 function->fn_input_collation, NULL);
 		else
-			argdtype = argitem->type;
+			argdtype = plisql_subproc_param_datatype(argitem->type);
 
 		/* Disallow pseudotype argument */
 		/* (note we already replaced polymorphic types) */

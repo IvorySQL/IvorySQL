@@ -1171,7 +1171,8 @@ decl_cursor_arg : decl_varname decl_datatype
 					{
 						$$ = (PLiSQL_datum *)
 							plisql_build_variable($1.name, $1.lineno,
-												   $2, true);
+												   plisql_param_datatype($2),
+												   true);
 					}
 				;
 
