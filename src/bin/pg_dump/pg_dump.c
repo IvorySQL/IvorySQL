@@ -9651,6 +9651,7 @@ getTableAttrs(Archive *fout, TableInfo *tblinfo, int numTables)
 	PQExpBuffer tbloids = createPQExpBuffer();
 	PQExpBuffer checkoids = createPQExpBuffer();
 	PQExpBuffer invalidnotnulloids = NULL;
+	PQExpBuffer scale_oids = createPQExpBuffer();
 	PGresult   *res;
 	int			ntups;
 	int			curtblindx;
@@ -9658,6 +9659,7 @@ getTableAttrs(Archive *fout, TableInfo *tblinfo, int numTables)
 	int			i_attnum;
 	int			i_attname;
 	int			i_atttypname;
+	int			i_scale_only;
 	int			i_attstattarget;
 	int			i_attstorage;
 	int			i_typstorage;
@@ -9750,6 +9752,12 @@ getTableAttrs(Archive *fout, TableInfo *tblinfo, int numTables)
 						 "a.attlen,\n"
 						 "a.attalign,\n"
 						 "a.attislocal,\n");
+	/* Precision zero is reserved for NUMBER(*,s) and its numeric aliases. */
+	appendPQExpBuffer(q,
+					  "(a.atttypmod >= %d AND ((a.atttypmod - %d) >> 16) = 0 "
+					  "AND t.oid IN (%u, %u, %u, %u)) AS scale_only,\n",
+					  VARHDRSZ, VARHDRSZ, NUMERICOID, NUMBEROID,
+					  NUMERICARRAYOID, NUMBERARRAYOID);
 	if (hasOracleRefTypeCatalog(fout))
 		appendPQExpBufferStr(q,
 							 "CASE WHEN t.typrefbase <> 0 THEN "
@@ -9912,6 +9920,7 @@ getTableAttrs(Archive *fout, TableInfo *tblinfo, int numTables)
 	i_attnum = PQfnumber(res, "attnum");
 	i_attname = PQfnumber(res, "attname");
 	i_atttypname = PQfnumber(res, "atttypname");
+	i_scale_only = PQfnumber(res, "scale_only");
 	i_attstattarget = PQfnumber(res, "attstattarget");
 	i_attstorage = PQfnumber(res, "attstorage");
 	i_typstorage = PQfnumber(res, "typstorage");
@@ -10025,6 +10034,13 @@ getTableAttrs(Archive *fout, TableInfo *tblinfo, int numTables)
 			tbinfo->attlen[j] = atoi(PQgetvalue(res, r, i_attlen));
 			tbinfo->attalign[j] = *(PQgetvalue(res, r, i_attalign));
 			tbinfo->attislocal[j] = (PQgetvalue(res, r, i_attislocal)[0] == 't');
+			if (PQgetvalue(res, r, i_scale_only)[0] == 't' &&
+				(tbinfo->relkind == RELKIND_RELATION ||
+				 tbinfo->relkind == RELKIND_PARTITIONED_TABLE ||
+				 tbinfo->relkind == RELKIND_FOREIGN_TABLE) &&
+				shouldPrintColumn(dopt, tbinfo, j) &&
+				(!OidIsValid(tbinfo->reloftype) || dopt->binary_upgrade))
+				tbinfo->has_scale_only_numeric = true;
 
 			/* Handle not-null constraint name and flags */
 			determineNotNullFlags(fout, res, r,
@@ -10049,6 +10065,13 @@ getTableAttrs(Archive *fout, TableInfo *tblinfo, int numTables)
 				hasdefaults = true;
 		}
 
+		if (db_mode == DB_PG && dopt->dumpSchema && tbinfo->has_scale_only_numeric)
+		{
+			if (scale_oids->len > 0)
+				appendPQExpBufferChar(scale_oids, ',');
+			appendPQExpBuffer(scale_oids, "%u", tbinfo->dobj.catId.oid);
+		}
+
 		if (hasdefaults)
 		{
 			/* Collect OIDs of interesting tables that have defaults */
@@ -10063,6 +10086,39 @@ getTableAttrs(Archive *fout, TableInfo *tblinfo, int numTables)
 		appendPQExpBufferChar(invalidnotnulloids, '}');
 
 	PQclear(res);
+
+	/*
+	 * These CREATE TABLEs will be parsed in Oracle mode.  If the dump
+	 * connection uses the PG port, reformat built-in types in one batch
+	 * so e.g. timestamp remains pg_catalog.timestamp, not sys.oratimestamp.
+	 */
+	if (scale_oids->len > 0)
+	{
+		printfPQExpBuffer(q,
+						  "SELECT a.attrelid, a.attnum, "
+						  "pg_catalog.format_type(a.atttypid, a.atttypmod) "
+						  "FROM pg_catalog.pg_attribute a "
+						  "JOIN pg_catalog.pg_type t ON t.oid = a.atttypid "
+						  "WHERE a.attrelid = ANY ('{%s}'::pg_catalog.oid[]) "
+						  "AND a.attnum > 0 AND NOT a.attisdropped "
+						  "AND t.typnamespace = 'pg_catalog'::pg_catalog.regnamespace",
+						  scale_oids->data);
+		ExecuteSqlStatement(fout, "SET LOCAL ivorysql.compatible_mode = oracle");
+		res = ExecuteSqlQuery(fout, q->data, PGRES_TUPLES_OK);
+		ExecuteSqlStatement(fout, "SET LOCAL ivorysql.compatible_mode = pg");
+		for (int r = 0; r < PQntuples(res); r++)
+		{
+			TableInfo  *tbinfo = findTableByOid(atooid(PQgetvalue(res, r, 0)));
+			int			j = atoi(PQgetvalue(res, r, 1)) - 1;
+
+			if (!tbinfo || j < 0 || j >= tbinfo->numatts)
+				pg_fatal("invalid attribute for scale-only numeric table");
+			free(tbinfo->atttypnames[j]);
+			tbinfo->atttypnames[j] = pg_strdup(PQgetvalue(res, r, 2));
+		}
+		PQclear(res);
+	}
+	destroyPQExpBuffer(scale_oids);
 
 	/*
 	 * Now get info about column defaults.  This is skipped for a data-only
@@ -18134,6 +18190,7 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 		char	   *ftoptions = NULL;
 		char	   *srvname = NULL;
 		const char *foreign = "";
+		PQExpBuffer outer = NULL;
 
 		/*
 		 * Set reltypename, and collect any relkind-specific data that we
@@ -18206,6 +18263,13 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 		if (dopt->binary_upgrade)
 			binary_upgrade_set_pg_class_oids(fout, q,
 											 tbinfo->dobj.catId.oid);
+
+		/* Keep any binary-upgrade commands outside the dynamic statement. */
+		if (tbinfo->has_scale_only_numeric)
+		{
+			outer = q;
+			q = createPQExpBuffer();
+		}
 
 		/*
 		 * PostgreSQL 18 has disabled UNLOGGED for partitioned tables, so
@@ -18499,6 +18563,33 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 		}
 		else
 			appendPQExpBufferStr(q, ";\n");
+
+		/*
+		 * As for FORCE VIEW, parse the DDL only after changing mode.  Put the
+		 * switch in the table entry so parallel workers and plain restores
+		 * behave alike.  Restore the setting even in a single transaction.
+		 */
+		if (outer)
+		{
+			PQExpBuffer body = createPQExpBuffer();
+
+			appendPQExpBufferStr(body,
+				"DECLARE\n"
+				"    saved_mode text := pg_catalog.current_setting('ivorysql.compatible_mode');\n"
+				"BEGIN\n"
+				"    PERFORM pg_catalog.set_config('ivorysql.compatible_mode', 'oracle', true);\n"
+				"    EXECUTE ");
+			appendStringLiteralAH(body, q->data, fout);
+			appendPQExpBufferStr(body, ";\n"
+				"    PERFORM pg_catalog.set_config('ivorysql.compatible_mode', saved_mode, true);\n"
+				"END;");
+			destroyPQExpBuffer(q);
+			q = outer;
+			appendPQExpBufferStr(q, "DO ");
+			appendStringLiteralAH(q, body->data, fout);
+			appendPQExpBufferStr(q, " LANGUAGE plpgsql;\n");
+			destroyPQExpBuffer(body);
+		}
 
 		/* Materialized views can depend on extensions */
 		if (tbinfo->relkind == RELKIND_MATVIEW)
