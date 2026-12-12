@@ -1944,3 +1944,51 @@ SELECT to_number('1e-0') AS exp_minus_zero;
 (1 row)
 
 /* End - to_number scientific notation */
+/* Begin - FLOAT(p) accepts binary precision 1 to 126 */
+/* Oracle: FLOAT(p), p from 1 to 126 binary digits; plain FLOAT is FLOAT(126) */
+CREATE TABLE ora_float_prec (f1 float(1), f24 float(24), f25 float(25),
+                             f53 float(53), f54 float(54), f126 float(126), fd float);
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute
+  WHERE attrelid = 'ora_float_prec'::regclass AND attnum > 0 ORDER BY attnum;
+ attname |    format_type    
+---------+-------------------
+ f1      | pg_catalog.float4
+ f24     | pg_catalog.float4
+ f25     | pg_catalog.float8
+ f53     | pg_catalog.float8
+ f54     | pg_catalog.float8
+ f126    | pg_catalog.float8
+ fd      | pg_catalog.float8
+(7 rows)
+
+INSERT INTO ora_float_prec VALUES (1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5);
+SELECT f54, f126, fd FROM ora_float_prec;
+ f54 | f126 | fd  
+-----+------+-----
+ 1.5 |  1.5 | 1.5
+(1 row)
+
+SELECT CAST(2.25 AS float(126)) AS cast126, CAST(2.25 AS float(100)) AS cast100 FROM dual;
+ cast126 | cast100 
+---------+---------
+    2.25 |    2.25
+(1 row)
+
+DECLARE
+  v float(126) := 2.5;
+BEGIN
+  raise notice 'v = %', v * 2;
+END;
+/
+NOTICE:  v = 5
+/* out of range */
+CREATE TABLE ora_float_bad (f float(127));
+ERROR:  precision for type float must be less than 127 bits
+LINE 2: CREATE TABLE ora_float_bad (f float(127));
+                                            ^
+CREATE TABLE ora_float_bad (f float(0));
+ERROR:  precision for type float must be at least 1 bit
+LINE 1: CREATE TABLE ora_float_bad (f float(0));
+                                            ^
+DROP TABLE ora_float_prec;
+/* End - FLOAT(p) accepts binary precision 1 to 126 */

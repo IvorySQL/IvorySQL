@@ -17480,12 +17480,18 @@ opt_float:	'(' Iconst ')'
 								 parser_errposition(@2)));
 					else if ($2 <= 24)
 						$$ = SystemTypeName("float4");
-					else if ($2 <= 53)
+					/*
+					 * Oracle allows FLOAT(p) with p from 1 to 126 binary
+					 * digits; plain FLOAT means FLOAT(126).  Plain FLOAT is
+					 * already mapped to float8, so map every precision above
+					 * 24 bits to float8 as well.
+					 */
+					else if ($2 <= 126)
 						$$ = SystemTypeName("float8");
 					else
 						ereport(ERROR,
 								(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-								 errmsg("precision for type float must be less than 54 bits"),
+								 errmsg("precision for type float must be less than 127 bits"),
 								 parser_errposition(@2)));
 				}
 			| /*EMPTY*/

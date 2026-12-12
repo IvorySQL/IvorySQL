@@ -1002,3 +1002,24 @@ SELECT to_number('1e0') AS exp_zero;
 SELECT to_number('1e+0') AS exp_plus_zero;
 SELECT to_number('1e-0') AS exp_minus_zero;
 /* End - to_number scientific notation */
+
+/* Begin - FLOAT(p) accepts binary precision 1 to 126 */
+/* Oracle: FLOAT(p), p from 1 to 126 binary digits; plain FLOAT is FLOAT(126) */
+CREATE TABLE ora_float_prec (f1 float(1), f24 float(24), f25 float(25),
+                             f53 float(53), f54 float(54), f126 float(126), fd float);
+SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute
+  WHERE attrelid = 'ora_float_prec'::regclass AND attnum > 0 ORDER BY attnum;
+INSERT INTO ora_float_prec VALUES (1.5, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5);
+SELECT f54, f126, fd FROM ora_float_prec;
+SELECT CAST(2.25 AS float(126)) AS cast126, CAST(2.25 AS float(100)) AS cast100 FROM dual;
+DECLARE
+  v float(126) := 2.5;
+BEGIN
+  raise notice 'v = %', v * 2;
+END;
+/
+/* out of range */
+CREATE TABLE ora_float_bad (f float(127));
+CREATE TABLE ora_float_bad (f float(0));
+DROP TABLE ora_float_prec;
+/* End - FLOAT(p) accepts binary precision 1 to 126 */
