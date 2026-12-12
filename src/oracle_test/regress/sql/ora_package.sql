@@ -796,6 +796,7 @@ DROP PACKAGE regress_pkg_body_edition;
 CREATE PACKAGE regress_cursor_prefix IS
   CURSOR c IS SELECT 18 AS n FROM dual;
   CURSOR c_arg(p_n integer) IS SELECT p_n AS n FROM dual;
+  CURSOR c_pair(p_n integer, p_m integer) IS SELECT p_n AS n, p_m AS m FROM dual;
   FUNCTION fetch_private RETURN integer;
 END;
 /
@@ -814,6 +815,7 @@ END;
 /
 DECLARE
   n integer;
+  m integer;
 BEGIN
   OPEN regress_cursor_prefix.c;
   FETCH regress_cursor_prefix.c INTO n;
@@ -827,7 +829,19 @@ BEGIN
   FETCH regress_cursor_prefix.c_arg INTO n;
   CLOSE regress_cursor_prefix.c_arg;
   RAISE NOTICE 'public cursor reopened = %', n;
+  OPEN regress_cursor_prefix.c_pair(11, p_m => 22);
+  FETCH regress_cursor_prefix.c_pair INTO n, m;
+  CLOSE regress_cursor_prefix.c_pair;
+  RAISE NOTICE 'mixed cursor arguments = %, %', n, m;
+  OPEN regress_cursor_prefix.c_pair(p_m => 44, p_n => 33);
+  FETCH regress_cursor_prefix.c_pair INTO n, m;
+  CLOSE regress_cursor_prefix.c_pair;
+  RAISE NOTICE 'named cursor arguments = %, %', n, m;
   RAISE NOTICE 'private cursor = %', regress_cursor_prefix.fetch_private();
+END;
+/
+BEGIN
+  OPEN regress_cursor_prefix.c_pair(p_n => 55, 66); -- error
 END;
 /
 DROP PACKAGE regress_cursor_prefix;
