@@ -60,42 +60,60 @@ static plisql_get_context_fn get_exception_context_fn = NULL;
 static plisql_get_message_fn get_exception_message_fn = NULL;
 static plisql_get_sqlerrcode_fn get_exception_sqlerrcode_fn = NULL;
 static plisql_get_call_stack_fn get_call_stack_fn = NULL;
-static bool lookup_attempted = false;
 
 /*
  * Look up the plisql API functions dynamically.
- * All lookups are attempted once and cached.
+ *
+ * Retry any still-unresolved pointers on subsequent calls so that invoking a
+ * DBMS_UTILITY C helper before plisql.so has been loaded into the backend does
+ * not permanently cache NULL function pointers for the rest of the session.
+ * Once all symbols are resolved, return immediately without calling dlsym().
  */
 static void
 lookup_plisql_functions(void)
 {
-	if (lookup_attempted)
+	if (get_exception_context_fn != NULL &&
+		get_exception_message_fn != NULL &&
+		get_exception_sqlerrcode_fn != NULL &&
+		get_call_stack_fn != NULL)
 		return;
-
-	lookup_attempted = true;
 
 #ifndef WIN32
 	{
 		/*
-		* Use RTLD_DEFAULT to search all loaded shared objects.
-		* plisql.so should already be loaded when these functions are called
-		* from within a PL/iSQL context.
-		*/
-		void *fn = dlsym(RTLD_DEFAULT, "plisql_get_current_exception_context");
-		if (fn != NULL)
-			get_exception_context_fn = (plisql_get_context_fn) fn;
+		 * Use RTLD_DEFAULT to search all loaded shared objects.
+		 * plisql.so should already be loaded when these functions are called
+		 * from within a PL/iSQL context.
+		 */
+		void *fn;
 
-		fn = dlsym(RTLD_DEFAULT, "plisql_get_current_exception_message");
-		if (fn != NULL)
-			get_exception_message_fn = (plisql_get_message_fn) fn;
+		if (get_exception_context_fn == NULL)
+		{
+			fn = dlsym(RTLD_DEFAULT, "plisql_get_current_exception_context");
+			if (fn != NULL)
+				get_exception_context_fn = (plisql_get_context_fn) fn;
+		}
 
-		fn = dlsym(RTLD_DEFAULT, "plisql_get_current_exception_sqlerrcode");
-		if (fn != NULL)
-			get_exception_sqlerrcode_fn = (plisql_get_sqlerrcode_fn) fn;
+		if (get_exception_message_fn == NULL)
+		{
+			fn = dlsym(RTLD_DEFAULT, "plisql_get_current_exception_message");
+			if (fn != NULL)
+				get_exception_message_fn = (plisql_get_message_fn) fn;
+		}
 
-		fn = dlsym(RTLD_DEFAULT, "plisql_get_call_stack");
-		if (fn != NULL)
-			get_call_stack_fn = (plisql_get_call_stack_fn) fn;
+		if (get_exception_sqlerrcode_fn == NULL)
+		{
+			fn = dlsym(RTLD_DEFAULT, "plisql_get_current_exception_sqlerrcode");
+			if (fn != NULL)
+				get_exception_sqlerrcode_fn = (plisql_get_sqlerrcode_fn) fn;
+		}
+
+		if (get_call_stack_fn == NULL)
+		{
+			fn = dlsym(RTLD_DEFAULT, "plisql_get_call_stack");
+			if (fn != NULL)
+				get_call_stack_fn = (plisql_get_call_stack_fn) fn;
+		}
 	}
 #endif
 	/* On Windows, function pointers remain NULL - features require plisql */
