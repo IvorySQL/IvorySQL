@@ -16,9 +16,13 @@ use File::Find;
 use File::Basename;
 use Tie::File;
 
-my $pgdg      = 'IvorySQL Global Development Team';
-my $cc        = 'Copyright \(c\)';
-my $ccliteral = 'Copyright (c)';
+my $pgdg = 'IvorySQL Global Development Team';
+
+# IvorySQL notices appear both in the classic PostgreSQL form,
+# "Copyright (c) YYYY, IvorySQL Global Development Team", and in the
+# Apache-style form without "(c)" or the comma.  Capture the prefix and
+# separator so an update preserves the style of each notice.
+my $notice = qr/(Copyright(?: \(c\))? )(\d{4})(?:-(\d{4}))?(,? )($pgdg)/i;
 
 # year-1900 is what localtime(time) puts in element 5
 my $year = 1900 + ${ [ localtime(time) ] }[5];
@@ -52,19 +56,28 @@ sub wanted
 	{
 
 		# We only care about lines with a copyright notice.
-		next unless $line =~ m/$cc.*$pgdg/i;
-
-		# Skip line if it already matches the current year; if not
-		# we get $year-$year, e.g. 2012-2012.
-		next if $line =~ m/$cc $year, $pgdg/i;
-
-		# Skip already-updated lines too, to avoid unnecessary
-		# file updates.
-		next if $line =~ m/$cc \d{4}-$year, $pgdg/i;
+		next unless $line =~ m/$notice/;
 
 		# Apply the update, relying on Tie::File to write the file.
-		$line =~ s/$cc (\d{4})-\d{4}, $pgdg/$ccliteral $1-$year, $pgdg/i;
-		$line =~ s/$cc (\d{4}), $pgdg/$ccliteral $1-$year, $pgdg/i;
+		# Notices already ending in the current year (or a future
+		# year) are left alone, which also keeps the update
+		# idempotent and avoids producing "$year-$year".
+		my $updated = $line;
+		$updated =~ s/($notice)/
+			my ($whole, $prefix, $first, $last, $sep, $owner) =
+			  ($1, $2, $3, $4, $5, $6);
+			$last = $first if !defined $last;
+
+			# Ending in the current or a future year: return the
+			# original match verbatim, so an explicit equal-endpoint
+			# range ("$year-$year") is preserved, not collapsed.
+			$last < $year
+			  ? "$prefix$first-$year$sep$owner"
+			  : $whole;
+		/ge;
+
+		# Avoid rewriting files whose notices are already current.
+		$line = $updated if $updated ne $line;
 	}
 	untie @lines;
 	return;
