@@ -427,6 +427,7 @@ typedef struct
 	int			dd;
 	int			ddd;
 	int			mm;
+	bool		mm_given;
 	int			ms;
 	int			year;
 	int			bc;
@@ -3890,6 +3891,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				}
 				if (from_char_parse_int(&out->mm, &s, n, escontext) < 0)
 					return;
+				out->mm_given = true;
 				SKIP_THth(s, n->suffix);
 				if (ORA_PARSER == compatible_db)
 				{
@@ -5486,9 +5488,9 @@ final_datetime_check(TmFromChar *out)
 {
 	/*
 	 * Oracle types can still use NLS formats in PG mode, where DCH_from_char
-	 * skips its month range check. Zero represents an unspecified month.
+	 * skips its month range check. An omitted month has no value to check.
 	 */
-	if (out->mm != 0 && (out->mm < 1 || out->mm > MONTHS_PER_YEAR))
+	if (out->mm_given && (out->mm < 1 || out->mm > MONTHS_PER_YEAR))
 		ereport(ERROR,
 				(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
 				 errmsg("The value of month is invalid.")));

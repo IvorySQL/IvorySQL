@@ -824,6 +824,10 @@ CREATE TEMP TABLE pg_parser_nls_timestamptz(a timestamp with time zone);
 SET ivorysql.compatible_mode = pg;
 SET NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM';
 INSERT INTO pg_parser_nls_timestamptz VALUES ('2019-08-22 11:11:11');
+\set VERBOSITY terse
+INSERT INTO pg_parser_nls_timestamptz VALUES ('2019-00-22 11:11:11');
+\echo :SQLSTATE
+\set VERBOSITY default
 INSERT INTO pg_parser_nls_timestamptz VALUES ('08-19-22 11:11:11');
 \echo :SQLSTATE
 INSERT INTO pg_parser_nls_timestamptz VALUES ('08-19-2022 11:11:11');
