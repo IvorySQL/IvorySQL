@@ -23,6 +23,31 @@
 
 static char *constructConnStr(const char **keywords, const char **values);
 
+bool
+parseConnectionPortMode(const char *mode)
+{
+	if (pg_strcasecmp(mode, "oracle") == 0)
+		return true;
+	if (pg_strcasecmp(mode, "pg") == 0)
+		return false;
+	pg_fatal("unrecognized database mode: %s", mode);
+}
+
+void
+applyConnectionPortMode(bool oracle_port, const char *explicit_port)
+{
+	const char *port;
+
+	if (!oracle_port || explicit_port != NULL)
+		return;
+
+	/* Use libpq's environment fallback so service and conninfo ports win. */
+	port = getenv("PGPORT");
+	if ((port == NULL || port[0] == '\0') &&
+		setenv("PGPORT", DEF_ORAPORT_STR, 1) != 0)
+		pg_fatal("could not set environment variable \"%s\": %m", "PGPORT");
+}
+
 /*
  * ConnectDatabase
  *
