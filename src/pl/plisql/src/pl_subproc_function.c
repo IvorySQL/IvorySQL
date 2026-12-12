@@ -107,6 +107,14 @@ static subprocFuncCandidateList plisql_getFuncCandidateListFromFunname(char *fun
 static int	plisql_func_match_argtypes(int nargs, Oid *input_typeids,
 									   subprocFuncCandidateList raw_candidates,
 									   subprocFuncCandidateList * candidates);
+static int	plisql_func_match_family(int nargs, Oid *input_typeids,
+									 subprocFuncCandidateList raw_candidates,
+									 subprocFuncCandidateList *candidates);
+static bool plisql_candidates_cross_category(int nargs, Oid *input_typeids,
+											 subprocFuncCandidateList candidates);
+static Oid	plisql_numeric_rank_type(Oid input_type, int argno,
+									 subprocFuncCandidateList candidates);
+static bool plisql_same_family(Oid input_type, Oid target_type);
 static subprocFuncCandidateList plisql_func_select_candidate(int nargs,
 															 Oid *input_typeids,
 															 subprocFuncCandidateList candidates);
@@ -1564,11 +1572,41 @@ plisql_get_subprocfunc_detail(ParseState *pstate,
 	{
 		subprocFuncCandidateList current_candidates;
 		int			ncandidates;
+		subprocFuncCandidateList family_candidates;
+		int			nfamily;
+
+		/*
+		 * PL/SQL resolves an overloaded call within the data type family of
+		 * each argument before it considers converting to another family: a
+		 * numeric argument goes to the NUMBER overload rather than the
+		 * VARCHAR2 one, although both are implicit casts here.  Collect the
+		 * candidates that keep every known argument in its own type
+		 * category through an implicit cast.  Assignment-only casts (such as
+		 * NUMBER -> INTEGER, which is int4 here and would round or overflow)
+		 * are not used.  This must run before plisql_func_match_argtypes(),
+		 * which relinks the raw candidate list.
+		 */
+		nfamily = plisql_func_match_family(nargs, argtypes, raw_candidates,
+										   &family_candidates);
 
 		ncandidates = plisql_func_match_argtypes(nargs,
 												 argtypes,
 												 raw_candidates,
 												 &current_candidates);
+
+		/*
+		 * If the implicit-cast candidates include one that would move an
+		 * argument into another type category while a same-category
+		 * candidate exists, resolve among the same-category candidates only.
+		 * Calls with no implicit candidate at all are left alone.
+		 */
+		if (nfamily > 0 && ncandidates > 0 &&
+			plisql_candidates_cross_category(nargs, argtypes,
+											 current_candidates))
+		{
+			current_candidates = family_candidates;
+			ncandidates = nfamily;
+		}
 
 		/* Single match: use it */
 		if (ncandidates == 1)
@@ -2219,6 +2257,154 @@ plisql_func_match_argtypes(int nargs,
 
 
 /*
+ * Collect, as copies, the candidates whose known arguments all stay in their
+ * own type category (exact type, or same category reachable by an implicit
+ * cast).  A string literal of unknown type stays in the string family and
+ * must be implicitly coercible.  Returns the number of candidates found;
+ * zero if there is no known-type argument.
+ */
+static int
+plisql_func_match_family(int nargs, Oid *input_typeids,
+						 subprocFuncCandidateList raw_candidates,
+						 subprocFuncCandidateList *candidates)
+{
+	subprocFuncCandidateList current_candidate;
+	int			nfamily = 0;
+	bool		has_known = false;
+	int			i;
+
+	*candidates = NULL;
+
+	for (i = 0; i < nargs; i++)
+	{
+		if (input_typeids[i] != UNKNOWNOID)
+			has_known = true;
+	}
+	if (!has_known)
+		return 0;
+
+	for (current_candidate = raw_candidates;
+		 current_candidate != NULL;
+		 current_candidate = current_candidate->next)
+	{
+		bool		keep = true;
+
+		for (i = 0; i < nargs && keep; i++)
+		{
+			Oid			input = input_typeids[i];
+			Oid			target = current_candidate->args[i];
+
+			if (input == target)
+				continue;
+			if (input == UNKNOWNOID)
+			{
+				keep = plisql_same_family(input, target) &&
+					can_coerce_type(1, &input, &target, COERCION_IMPLICIT);
+				continue;
+			}
+			if (getBaseType(input) == target)
+				continue;
+			keep = plisql_same_family(input, target) &&
+				can_coerce_type(1, &input, &target, COERCION_IMPLICIT);
+		}
+
+		if (keep)
+		{
+			Size		sz = offsetof(struct _subprocFuncCandidateList, args) +
+				nargs * sizeof(Oid);
+			subprocFuncCandidateList copy = palloc(sz);
+
+			memcpy(copy, current_candidate, sz);
+			copy->next = *candidates;
+			*candidates = copy;
+			nfamily++;
+		}
+	}
+
+	return nfamily;
+}
+
+/*
+ * Does any candidate move an argument into another type category?
+ */
+static bool
+plisql_candidates_cross_category(int nargs, Oid *input_typeids,
+								 subprocFuncCandidateList candidates)
+{
+	subprocFuncCandidateList current_candidate;
+	int			i;
+
+	for (current_candidate = candidates;
+		 current_candidate != NULL;
+		 current_candidate = current_candidate->next)
+	{
+		for (i = 0; i < nargs; i++)
+		{
+			Oid			input = input_typeids[i];
+			Oid			target = current_candidate->args[i];
+
+			if (input == target)
+				continue;
+			if (!plisql_same_family(input, target))
+				return true;
+		}
+	}
+	return false;
+}
+
+/*
+ * Is target_type in the data type family of input_type?  Type categories
+ * stand in for the PL/SQL families.  A string literal (still of type unknown
+ * here) is a VARCHAR2 in PL/SQL, so it belongs to the string family.
+ */
+static bool
+plisql_same_family(Oid input_type, Oid target_type)
+{
+	TYPCATEGORY input_category;
+
+	if (input_type == UNKNOWNOID)
+		input_category = TYPCATEGORY_STRING;
+	else
+		input_category = TypeCategory(getBaseType(input_type));
+
+	return input_category == TypeCategory(getBaseType(target_type));
+}
+
+/*
+ * PL/SQL looks for a matching numeric parameter in the order PLS_INTEGER,
+ * NUMBER, BINARY_FLOAT, BINARY_DOUBLE.  For an exact numeric argument
+ * (integer types, NUMERIC, NUMBER) return the first of NUMBER, BINARY_FLOAT
+ * and BINARY_DOUBLE used by a candidate at position argno; that type, not
+ * the category's preferred BINARY_DOUBLE, is the one to favor.  Returns
+ * InvalidOid if the ordinary preferred-type rule applies.
+ */
+static Oid
+plisql_numeric_rank_type(Oid input_type, int argno,
+						 subprocFuncCandidateList candidates)
+{
+	static const Oid rank[] = {NUMBEROID, BINARY_FLOATOID, BINARY_DOUBLEOID};
+	subprocFuncCandidateList current_candidate;
+	int			r;
+
+	if (input_type != INT2OID && input_type != INT4OID &&
+		input_type != INT8OID && input_type != NUMERICOID &&
+		input_type != NUMBEROID)
+		return InvalidOid;
+
+	for (r = 0; r < lengthof(rank); r++)
+	{
+		for (current_candidate = candidates;
+			 current_candidate != NULL;
+			 current_candidate = current_candidate->next)
+		{
+			if (current_candidate->args[argno] == rank[r])
+				return rank[r];
+		}
+	}
+	return InvalidOid;
+}
+
+/*
  * Similar to func_select_candidate.
  */
 static subprocFuncCandidateList
@@ -2241,6 +2427,7 @@ plisql_func_select_candidate(int nargs,
 				current_category;
 	bool		current_is_preferred;
 	bool		slot_has_preferred_type[FUNC_MAX_ARGS];
+	Oid			slot_rank_type[FUNC_MAX_ARGS];
 	bool		resolved_unknowns;
 
 	/* protect local fixed-size arrays */
@@ -2331,7 +2518,11 @@ plisql_func_select_candidate(int nargs,
 	 * keep the full set of candidates.
 	 */
 	for (i = 0; i < nargs; i++) /* avoid repeated lookups */
+	{
 		slot_category[i] = TypeCategory(input_base_typeids[i]);
+		slot_rank_type[i] = plisql_numeric_rank_type(input_base_typeids[i],
+													 i, candidates);
+	}
 	ncandidates = 0;
 	nbestMatch = 0;
 	last_candidate = NULL;
@@ -2346,7 +2537,9 @@ plisql_func_select_candidate(int nargs,
 			if (input_base_typeids[i] != UNKNOWNOID)
 			{
 				if (current_typeids[i] == input_base_typeids[i] ||
-					IsPreferredType(slot_category[i], current_typeids[i]))
+					(OidIsValid(slot_rank_type[i]) ?
+					 current_typeids[i] == slot_rank_type[i] :
+					 IsPreferredType(slot_category[i], current_typeids[i])))
 					nmatch++;
 			}
 		}
