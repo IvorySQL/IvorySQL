@@ -307,6 +307,8 @@ typedef struct Result
 	ResultType	result_type;
 	Node	   *resconstantqual;
 	Bitmapset  *relids;
+	/* IvorySQL: number the returned rows for ROWNUM (see ExecResult()) */
+	bool		rownum_counter;
 } Result;
 
 /* ----------------
