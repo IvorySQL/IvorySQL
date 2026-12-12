@@ -247,3 +247,13 @@ SELECT bool_and(utl_match.edit_distance(x, y) = 1
                 AND utl_match.edit_distance_similarity(x, y) =
                     round(100 * (n - 1)::numeric / n)) AS matches
 FROM inputs;
+
+-- A 64-byte pattern does not cap the distance or the number of input bytes.
+WITH inputs AS (
+    SELECT repeat('a', 64) AS x, repeat('b', 1025) AS y
+)
+SELECT utl_match.edit_distance(x, y) AS forward_ed,
+       utl_match.edit_distance(y, x) AS reverse_ed,
+       utl_match.edit_distance_similarity(x, y) AS forward_pct,
+       utl_match.edit_distance_similarity(y, x) AS reverse_pct
+FROM inputs;
