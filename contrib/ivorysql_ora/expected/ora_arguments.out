@@ -168,6 +168,68 @@ FROM all_arguments WHERE package_name = 'ARGS_TYPES_PKG' AND object_name = 'ROW_
  ROW_ARG     | ARGS_TYPES | TABLE            | PL/SQL RECORD | 0
 (1 row)
 
+-- Scale-only NUMBER metadata for package arguments and return values.
+CREATE TABLE args_star_types(
+    a NUMBER(*, 2),
+    b NUMBER(*, 0),
+    c NUMBER(*, -2)
+);
+CREATE PACKAGE args_star_pkg AS
+  FUNCTION f(a args_star_types.a%TYPE,
+             b args_star_types.b%TYPE,
+             c args_star_types.c%TYPE)
+    RETURN args_star_types.a%TYPE;
+END;
+/
+SELECT argument_name, position, data_precision, data_scale
+FROM all_arguments
+WHERE package_name = 'ARGS_STAR_PKG'
+ORDER BY position;
+ argument_name | position | data_precision | data_scale 
+---------------+----------+----------------+------------
+               | 0        |                | 2
+ A             | 1        |                | 2
+ B             | 2        |                | 0
+ C             | 3        |                | -2
+(4 rows)
+
+-- Standalone routine metadata for scale-only NUMBER.
+ALTER TABLE args_star_types ADD COLUMN d NUMBER(6, -2);
+ALTER TABLE args_star_types ADD COLUMN e NUMBER;
+CREATE FUNCTION args_star_f(
+    a args_star_types.a%TYPE,
+    b args_star_types.b%TYPE,
+    c args_star_types.c%TYPE,
+    d args_star_types.d%TYPE,
+    e args_star_types.e%TYPE
+) RETURN args_star_types.c%TYPE IS
+BEGIN
+    RETURN c;
+END;
+/
+NOTICE:  type reference args_star_types.a%TYPE converted to number
+NOTICE:  type reference args_star_types.b%TYPE converted to number
+NOTICE:  type reference args_star_types.c%TYPE converted to number
+NOTICE:  type reference args_star_types.d%TYPE converted to number
+NOTICE:  type reference args_star_types.e%TYPE converted to number
+NOTICE:  type reference args_star_types.c%TYPE converted to number
+SELECT argument_name, position, data_precision, data_scale
+FROM all_arguments
+WHERE object_name = 'ARGS_STAR_F'
+ORDER BY position;
+ argument_name | position | data_precision | data_scale 
+---------------+----------+----------------+------------
+               | 0        |                | -2
+ A             | 1        |                | 2
+ B             | 2        |                | 0
+ C             | 3        |                | -2
+ D             | 4        | 6              | -2
+ E             | 5        |                | 
+(6 rows)
+
+DROP FUNCTION args_star_f;
+DROP PACKAGE args_star_pkg;
+DROP TABLE args_star_types;
 -- A replacement specification must invalidate cached argument metadata.
 CREATE PACKAGE args_replace AS PROCEDURE p(a NUMBER); END;
 /

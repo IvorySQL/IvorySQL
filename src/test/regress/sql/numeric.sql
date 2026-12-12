@@ -1199,6 +1199,9 @@ SELECT * FROM pg_input_error_info('0x1234.567', 'numeric');
 -- Test precision and scale typemods
 --
 
+-- Star precision is only accepted in Oracle mode.
+CREATE TABLE num_star_test (a numeric('*', 2));
+
 CREATE TABLE num_typemod_test (
   millions numeric(3, -6),
   thousands numeric(3, -3),
