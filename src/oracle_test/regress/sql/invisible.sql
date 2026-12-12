@@ -109,6 +109,20 @@ DROP TABLE htest2 CASCADE;
 
 -- a table can NOT have all columns invisible
 CREATE TABLE htest3 (a serial INVISIBLE, b int INVISIBLE);
+CREATE TABLE invisible_order_all (a int INVISIBLE, b int INVISIBLE, c int INVISIBLE);
+
+-- The position of a visible column must not affect table creation.
+CREATE TABLE invisible_order_first (a int, b int INVISIBLE, c int INVISIBLE);
+CREATE TABLE invisible_order_middle (a int INVISIBLE, b int, c int INVISIBLE);
+CREATE TABLE invisible_order_last (a int INVISIBLE, b int INVISIBLE, c int);
+INSERT INTO invisible_order_last (a, b, c) VALUES (1, 2, 3);
+SELECT * FROM invisible_order_last;
+SELECT a, b, c FROM invisible_order_last;
+CREATE TABLE invisible_order_child () INHERITS (invisible_order_last);
+INSERT INTO invisible_order_child (a, b, c) VALUES (4, 5, 6);
+SELECT * FROM ONLY invisible_order_child;
+DROP TABLE invisible_order_child, invisible_order_first,
+    invisible_order_middle, invisible_order_last;
 
 CREATE TABLE htest3 (a serial, b int);
 ALTER TABLE htest3
