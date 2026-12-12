@@ -235,3 +235,19 @@ SELECT sys.ora_utl_match_edit_distance(left_value, right_value) = 0 AS ed,
        sys.ora_utl_match_jaro_winkler_similarity(left_value, right_value) = 100 AS jws
 FROM utl_match_equal_input;
 DROP TABLE utl_match_equal_input;
+
+-- Long common prefix/suffix: only the differing middle counts, and a
+-- string that is a prefix of the other costs just the length difference.
+SELECT UTL_MATCH.EDIT_DISTANCE(repeat('a', 3000) || 'b' || repeat('c', 3000),
+                               repeat('a', 3000) || 'x' || repeat('c', 3000));
+SELECT UTL_MATCH.EDIT_DISTANCE('x' || repeat('a', 3000),
+                               'y' || repeat('a', 3000));
+SELECT UTL_MATCH.EDIT_DISTANCE(repeat('a', 3000) || 'x',
+                               repeat('a', 3000) || 'y');
+SELECT UTL_MATCH.EDIT_DISTANCE(repeat('a', 3000), repeat('a', 3500));
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a', 3000) || 'b' || repeat('c', 3000),
+                                          repeat('a', 3000) || 'x' || repeat('c', 3000));
+-- Overlapping affixes must not be trimmed twice.
+SELECT UTL_MATCH.EDIT_DISTANCE('aaa', 'aa');
+SELECT UTL_MATCH.EDIT_DISTANCE('aaaa', 'aa');
+SELECT UTL_MATCH.EDIT_DISTANCE('abab', 'baba');

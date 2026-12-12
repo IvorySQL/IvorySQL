@@ -736,3 +736,58 @@ FROM utl_match_equal_input;
 (1 row)
 
 DROP TABLE utl_match_equal_input;
+
+-- Long common prefix/suffix: only the differing middle counts, and a
+-- string that is a prefix of the other costs just the length difference.
+SELECT UTL_MATCH.EDIT_DISTANCE(repeat('a', 3000) || 'b' || repeat('c', 3000),
+                               repeat('a', 3000) || 'x' || repeat('c', 3000));
+ edit_distance 
+---------------
+             1
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE('x' || repeat('a', 3000),
+                               'y' || repeat('a', 3000));
+ edit_distance 
+---------------
+             1
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE(repeat('a', 3000) || 'x',
+                               repeat('a', 3000) || 'y');
+ edit_distance 
+---------------
+             1
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE(repeat('a', 3000), repeat('a', 3500));
+ edit_distance 
+---------------
+           500
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a', 3000) || 'b' || repeat('c', 3000),
+                                          repeat('a', 3000) || 'x' || repeat('c', 3000));
+ edit_distance_similarity 
+--------------------------
+                      100
+(1 row)
+
+-- Overlapping affixes must not be trimmed twice.
+SELECT UTL_MATCH.EDIT_DISTANCE('aaa', 'aa');
+ edit_distance 
+---------------
+             1
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE('aaaa', 'aa');
+ edit_distance 
+---------------
+             2
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE('abab', 'baba');
+ edit_distance 
+---------------
+             2
+(1 row)
