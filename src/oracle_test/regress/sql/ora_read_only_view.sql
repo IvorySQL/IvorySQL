@@ -102,28 +102,46 @@ ORDER BY table_name, column_name;
 CREATE VIEW bad_opt1 WITH (check_option = local) AS SELECT a, b FROM t_ro WITH READ ONLY;
 CREATE VIEW bad_opt2 WITH (read_only = true) AS SELECT a, b FROM t_ro WITH CHECK OPTION;
 CREATE VIEW bad_opt3 WITH (read_only = true, check_option = local) AS SELECT a, b FROM t_ro;
+CREATE VIEW bad_opt4 WITH (read_only = yes, check_option = local) AS SELECT a, b FROM t_ro;
+CREATE VIEW bad_opt5 WITH (read_only = 'yes', check_option = local) AS SELECT a, b FROM t_ro;
+CREATE VIEW bad_opt6 WITH (read_only = 1, check_option = local) AS SELECT a, b FROM t_ro;
+CREATE VIEW bad_opt7 WITH (read_only = y, check_option = local) AS SELECT a, b FROM t_ro;
+CREATE VIEW bad_opt_invalid WITH (read_only = 'invalid', check_option = local) AS SELECT a, b FROM t_ro;
 CREATE FORCE VIEW bad_force_opt WITH (check_option = local) AS SELECT * FROM nonexistent_for_ro_opt WITH READ ONLY;
 
--- read_only = false does not conflict with check_option
+-- read_only = false / no does not conflict with check_option
 CREATE VIEW ro_false_ck WITH (read_only = false) AS SELECT a, b FROM t_ro WITH CHECK OPTION;
 SELECT relname, reloptions FROM pg_class WHERE relname = 'ro_false_ck';
+CREATE VIEW ro_no_ck WITH (read_only = no, check_option = local) AS SELECT a, b FROM t_ro;
+SELECT relname, reloptions FROM pg_class WHERE relname = 'ro_no_ck';
 
--- ALTER VIEW must also enforce mutual exclusion
+-- ALTER VIEW must also enforce mutual exclusion across all boolean reloption spellings
 ALTER VIEW ro_view SET (check_option = local);
 CREATE VIEW ck_view AS SELECT a, b FROM t_ro WHERE a > 0 WITH CHECK OPTION;
 ALTER VIEW ck_view SET (read_only = true);
--- Setting read_only = false on a check_option view is allowed
+ALTER VIEW ck_view SET (read_only = yes);
+ALTER VIEW ck_view SET (read_only = '1');
+-- Setting read_only = false / 'no' on a check_option view is allowed, and retained
+-- non-true spellings must not break unrelated ALTERs
 ALTER VIEW ck_view SET (read_only = false);
+ALTER VIEW ck_view SET (read_only = 'no');
+ALTER VIEW ck_view SET (security_barrier = true);
 -- Clearing read_only allows setting check_option, and clearing check_option allows setting read_only
 ALTER VIEW ro_view RESET (read_only);
 SELECT pg_relation_is_updatable('ro_view'::regclass, false) AS ro_after_reset;
 ALTER VIEW ro_view SET (check_option = local);
+ALTER VIEW ro_view RESET (check_option);
+ALTER VIEW ro_view SET (read_only = 'yes');
+ALTER VIEW ro_view SET (security_barrier = true);
+ALTER VIEW ro_view SET (check_option = local);
+ALTER VIEW ro_view SET (read_only = 'no', check_option = local);
 ALTER VIEW ro_view RESET (check_option);
 ALTER VIEW ro_view SET (read_only = true);
 SELECT pg_relation_is_updatable('ro_view'::regclass, false) AS ro_after_re_enable;
 
 -- Cleanup
 DROP VIEW IF EXISTS view_over_ro;
+DROP VIEW IF EXISTS ro_no_ck;
 DROP VIEW IF EXISTS ro_false_ck;
 DROP VIEW IF EXISTS ck_view;
 DROP VIEW IF EXISTS ro_view;

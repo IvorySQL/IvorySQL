@@ -23,6 +23,7 @@
 #include "catalog/namespace.h"
 #include "catalog/pg_force_view.h"
 #include "catalog/pg_rewrite.h"		
+#include "commands/defrem.h"
 #include "commands/tablecmds.h"
 #include "commands/view.h"
 #include "miscadmin.h"
@@ -48,8 +49,10 @@ static bool checkViewReadOnlyAndCheckOption(List *options, bool has_read_only,
 											bool has_check_option);
 
 /*
- * Return true if a DefElem for a boolean view option evaluates to true.
- * Invalid values return false so view_reloptions() reports its standard error.
+ * Return true if a DefElem for a boolean view option evaluates to true using
+ * the same textual serialization and parse_bool() semantics as
+ * transformRelOptions() / view_reloptions().  Invalid values return false so
+ * view_reloptions() reports its standard error.
  */
 static bool
 viewBoolOptionIsTrue(DefElem *defel)
@@ -58,11 +61,7 @@ viewBoolOptionIsTrue(DefElem *defel)
 
 	if (defel->arg == NULL)
 		return true;
-	if (IsA(defel->arg, Boolean))
-		return boolVal(defel->arg);
-	if (IsA(defel->arg, Integer))
-		return intVal(defel->arg) == 1;
-	if (IsA(defel->arg, String) && parse_bool(strVal(defel->arg), &val))
+	if (parse_bool(defGetString(defel), &val))
 		return val;
 	return false;
 }

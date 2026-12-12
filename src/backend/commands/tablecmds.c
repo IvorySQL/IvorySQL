@@ -17981,6 +17981,7 @@ ATExecSetRelOptions(Relation rel, List *defList, AlterTableType operation,
 	bool		repl_null[Natts_pg_class];
 	bool		repl_repl[Natts_pg_class];
 	const char *const validnsps[] = HEAP_RELOPT_NAMESPACES;
+	ViewOptions *view_opts = NULL;
 
 	if (defList == NIL && operation != AT_ReplaceRelOptions)
 		return;					/* nothing to do */
@@ -18027,7 +18028,7 @@ ATExecSetRelOptions(Relation rel, List *defList, AlterTableType operation,
 			(void) partitioned_table_reloptions(newOptions, true);
 			break;
 		case RELKIND_VIEW:
-			(void) view_reloptions(newOptions, true);
+			view_opts = (ViewOptions *) view_reloptions(newOptions, true);
 			break;
 		case RELKIND_INDEX:
 		case RELKIND_PARTITIONED_INDEX:
@@ -18045,25 +18046,12 @@ ATExecSetRelOptions(Relation rel, List *defList, AlterTableType operation,
 	}
 
 	/* Special-case validation of view options */
-	if (rel->rd_rel->relkind == RELKIND_VIEW)
+	if (rel->rd_rel->relkind == RELKIND_VIEW && view_opts != NULL)
 	{
-		Query	   *view_query = get_view_query(rel);
-		List	   *view_options = untransformRelOptions(newOptions);
-		ListCell   *cell;
-		bool		check_option = false;
-		bool		read_only = false;
+		bool		check_option = (view_opts->check_option !=
+									VIEW_OPTION_CHECK_OPTION_NOT_SET);
 
-		foreach(cell, view_options)
-		{
-			DefElem    *defel = (DefElem *) lfirst(cell);
-
-			if (strcmp(defel->defname, "check_option") == 0)
-				check_option = true;
-			else if (strcmp(defel->defname, "read_only") == 0)
-				read_only = defGetBoolean(defel);
-		}
-
-		if (read_only && check_option)
+		if (view_opts->read_only && check_option)
 			ereport(ERROR,
 					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 					 errmsg("WITH READ ONLY and WITH CHECK OPTION are mutually exclusive")));
@@ -18074,6 +18062,7 @@ ATExecSetRelOptions(Relation rel, List *defList, AlterTableType operation,
 		 */
 		if (check_option)
 		{
+			Query	   *view_query = get_view_query(rel);
 			const char *view_updatable_error =
 			view_query_is_auto_updatable(view_query, true);
 
