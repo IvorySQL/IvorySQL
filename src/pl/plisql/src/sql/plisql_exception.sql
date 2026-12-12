@@ -354,6 +354,127 @@ SELECT 'SQLERRM with package EXCEPTION test passed (issue #1151)' AS result;
 
 DROP PACKAGE test_sqlerrm_with_exc;
 
+--
+-- Test 13: Reject %TYPE / %ROWTYPE / type / dotted references on EXCEPTION
+-- variables cleanly instead of misreading PLiSQL_exception_var as PLiSQL_var.
+--
+
+-- Test 13a: Unqualified local exception %TYPE, %ROWTYPE, type, and dotted access
+DECLARE
+  e EXCEPTION;
+  v e%TYPE;
+BEGIN
+  NULL;
+END;
+/
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+
+DECLARE
+  e EXCEPTION;
+  v e%ROWTYPE;
+BEGIN
+  NULL;
+END;
+/
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+
+DECLARE
+  e EXCEPTION;
+  v e;
+BEGIN
+  NULL;
+END;
+/
+
+DECLARE
+  e EXCEPTION;
+BEGIN
+  IF e.isopen THEN
+    NULL;
+  END IF;
+END;
+/
+
+-- Test 13b: Label-qualified local exception %TYPE, %ROWTYPE, type, and dotted access
+<<lbl>>
+DECLARE
+  e EXCEPTION;
+  v lbl.e%TYPE;
+BEGIN
+  NULL;
+END;
+/
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+
+<<lbl>>
+DECLARE
+  e EXCEPTION;
+  v lbl.e%ROWTYPE;
+BEGIN
+  NULL;
+END;
+/
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+
+<<lbl>>
+DECLARE
+  e EXCEPTION;
+  v lbl.e;
+BEGIN
+  NULL;
+END;
+/
+
+<<lbl>>
+DECLARE
+  e EXCEPTION;
+BEGIN
+  IF lbl.e.isopen THEN
+    NULL;
+  END IF;
+END;
+/
+
+-- Test 13c: Package exception %TYPE, %ROWTYPE, type reference, and dotted access
+CREATE OR REPLACE PACKAGE test_exc_pcttype_pkg IS
+  e EXCEPTION;
+END test_exc_pcttype_pkg;
+/
+
+DECLARE
+  v test_exc_pcttype_pkg.e%TYPE;
+BEGIN
+  NULL;
+END;
+/
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+
+DECLARE
+  v test_exc_pcttype_pkg.e%ROWTYPE;
+BEGIN
+  NULL;
+END;
+/
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+
+DECLARE
+  v test_exc_pcttype_pkg.e;
+BEGIN
+  NULL;
+END;
+/
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+
+BEGIN
+  IF test_exc_pcttype_pkg.e.isopen THEN
+    NULL;
+  END IF;
+END;
+/
+\echo 'sqlstate:' :LAST_ERROR_SQLSTATE
+
+DROP PACKAGE test_exc_pcttype_pkg;
+
 -- Cleanup
 DROP PACKAGE test_pragma_init;
 DROP PACKAGE test_pragma_raise;

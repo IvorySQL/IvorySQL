@@ -113,6 +113,8 @@ static Node *resolve_column_ref(ParseState *pstate, PLiSQL_expr *expr,
 static Node *make_datum_param(PLiSQL_expr *expr, int dno, int location);
 static PLiSQL_type *build_datatype(HeapTuple typeTup, int32 typmod,
 					Oid collation, TypeName *origtypname);
+static PLiSQL_type *resolve_var_wordtype(PLiSQL_datum *datum,
+										 const char *ident);
 static void compute_function_hashkey(FunctionCallInfo fcinfo,
 					 Form_pg_proc procStruct,
 					 PLiSQL_func_hashkey *hashkey,
@@ -2499,6 +2501,155 @@ plisql_parse_tripword(char *paramname, char *word1, char *word2, char *word3,
 
 
 /* ----------
+ * resolve_var_wordtype		Resolve %TYPE for a PLISQL_NSTYPE_VAR datum.
+ *
+ * PLISQL_NSTYPE_VAR namespace entries can refer to several datum kinds
+ * besides PLISQL_DTYPE_VAR (such as PLISQL_DTYPE_PROMISE,
+ * PLISQL_DTYPE_RECFIELD for implicit object-method attributes,
+ * PLISQL_DTYPE_PACKAGE_DATUM, and PLISQL_DTYPE_EXCEPTION).  Always dispatch
+ * on datum->dtype rather than casting blindly to PLiSQL_var *.
+ *
+ * Must be called in the caller's long-term compile memory context so any
+ * newly built PLiSQL_type survives past plisql_compile_tmp_cxt cleanup.
+ * ----------
+ */
+static PLiSQL_type *
+resolve_var_wordtype(PLiSQL_datum *datum, const char *ident)
+{
+	switch (datum->dtype)
+	{
+		case PLISQL_DTYPE_VAR:
+		case PLISQL_DTYPE_PROMISE:
+			{
+				PLiSQL_var *var = (PLiSQL_var *) datum;
+				PLiSQL_type *dtype = var->datatype;
+
+				/*
+				 * Set the not null attribute of variable with notnull
+				 * attribute of dtype. For example, name has a NOT NULL
+				 * constraint, surname inherits the NOT NULL constraint.
+				 * DECLARE name     VARCHAR(25) NOT NULL := 'Smith'; surname
+				 * name%TYPE; BEGIN END;
+				 */
+				dtype->notnull = var->notnull;
+				return dtype;
+			}
+		case PLISQL_DTYPE_RECFIELD:
+			{
+				PLiSQL_recfield *recfield = (PLiSQL_recfield *) datum;
+				PLiSQL_rec *rec;
+				TupleDesc	tupdesc = NULL;
+				bool		tupdesc_needs_release = false;
+				int			i;
+
+				if (recfield->recparentno < 0 ||
+					recfield->recparentno >= plisql_nDatums ||
+					plisql_Datums[recfield->recparentno]->dtype != PLISQL_DTYPE_REC)
+					elog(ERROR, "record field \"%s\" has invalid parent datum %d",
+						 recfield->fieldname, recfield->recparentno);
+
+				rec = (PLiSQL_rec *) plisql_Datums[recfield->recparentno];
+
+				if (rec->erh != NULL)
+				{
+					tupdesc = expanded_record_get_tupdesc(rec->erh);
+				}
+				else if (rec->rectypeid == RECORDOID)
+				{
+					if (rec->datatype != NULL && rec->datatype->atttypmod >= 0)
+					{
+						tupdesc = lookup_rowtype_tupdesc_noerror(RECORDOID,
+																 rec->datatype->atttypmod,
+																 true);
+						tupdesc_needs_release = (tupdesc != NULL);
+					}
+				}
+				else if (OidIsValid(rec->rectypeid))
+				{
+					TypeCacheEntry *typentry;
+
+					typentry = lookup_type_cache(rec->rectypeid,
+												 TYPECACHE_TUPDESC |
+												 TYPECACHE_DOMAIN_BASE_INFO);
+					if (typentry->typtype == TYPTYPE_DOMAIN)
+						typentry = lookup_type_cache(typentry->domainBaseType,
+													 TYPECACHE_TUPDESC);
+					if (typentry->tupDesc == NULL)
+						ereport(ERROR,
+								(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+								 errmsg("type %s is not composite",
+										format_type_be(rec->rectypeid))));
+					tupdesc = typentry->tupDesc;
+				}
+
+				if (tupdesc == NULL)
+					ereport(ERROR,
+							(errcode(ERRCODE_UNDEFINED_OBJECT),
+							 errmsg("record \"%s\" has no fields",
+									rec->refname)));
+
+				for (i = 0; i < tupdesc->natts; i++)
+				{
+					Form_pg_attribute attr = TupleDescAttr(tupdesc, i);
+
+					if (!attr->attisdropped &&
+						namestrcmp(&attr->attname, recfield->fieldname) == 0)
+					{
+						Oid			atttypid = attr->atttypid;
+						int32		atttypmod = attr->atttypmod;
+						Oid			attcollation = attr->attcollation;
+
+						if (tupdesc_needs_release)
+							ReleaseTupleDesc(tupdesc);
+
+						return plisql_build_datatype(atttypid,
+													 atttypmod,
+													 attcollation,
+													 NULL);
+					}
+				}
+
+				if (tupdesc_needs_release)
+					ReleaseTupleDesc(tupdesc);
+				ereport(ERROR,
+						(errcode(ERRCODE_UNDEFINED_COLUMN),
+						 errmsg("record \"%s\" has no field \"%s\"",
+								rec->refname, recfield->fieldname)));
+			}
+			break;
+		case PLISQL_DTYPE_PACKAGE_DATUM:
+			{
+				PLiSQL_pkg_datum *pkgdatum = (PLiSQL_pkg_datum *) datum;
+				PLiSQL_package *psource = (PLiSQL_package *) pkgdatum->item->source;
+				PLiSQL_function *function = (PLiSQL_function *) &psource->source;
+
+				return plisql_get_package_datum_rowtype(ident, function,
+														pkgdatum->pkgvar,
+														pkgdatum->dno,
+														parse_by_var_type);
+			}
+		case PLISQL_DTYPE_EXCEPTION:
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("cannot use %%TYPE on exception \"%s\"", ident)));
+			break;
+		case PLISQL_DTYPE_REC:
+			return ((PLiSQL_rec *) datum)->datatype;
+		case PLISQL_DTYPE_ROW:
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("cannot use %%TYPE on \"%s\"", ident)));
+			break;
+		default:
+			elog(ERROR, "unrecognized data type: %d", datum->dtype);
+			break;
+	}
+
+	return NULL;				/* keep compiler quiet */
+}
+
+
+/* ----------
  * plisql_parse_wordtype	The scanner found word%TYPE. word should be
  *				a pre-existing variable name.
  *
@@ -2524,17 +2675,7 @@ plisql_parse_wordtype(char *ident)
 		switch (nse->itemtype)
 		{
 			case PLISQL_NSTYPE_VAR:
-
-				/*
-				 * Set the not null attribute of variable with notnull
-				 * attribute of dtype. For example, name has a NOT NULL
-				 * constraint, surname inherits the NOT NULL constraint.
-				 * DECLARE name     VARCHAR(25) NOT NULL := 'Smith'; surname
-				 * name%TYPE; BEGIN END;
-				 */
-				dtype = ((PLiSQL_var *) (plisql_Datums[nse->itemno]))->datatype;
-				dtype->notnull = ((PLiSQL_var *) (plisql_Datums[nse->itemno]))->notnull;
-				return dtype;
+				return resolve_var_wordtype(plisql_Datums[nse->itemno], ident);
 			case PLISQL_NSTYPE_REC:
 				return ((PLiSQL_rec *) (plisql_Datums[nse->itemno]))->datatype;
 			case PLISQL_NSTYPE_ROWTYPE:
@@ -2613,15 +2754,11 @@ plisql_parse_cwordtype(List *idents)
 
 		if (nse != NULL && nse->itemtype == PLISQL_NSTYPE_VAR)
 		{
-			dtype = ((PLiSQL_var *) (plisql_Datums[nse->itemno]))->datatype;
+			char	   *identname = NameListToString(idents);
 
-			/*
-			 * Set the not null attribute of variable with not null attribute
-			 * of dtype. For example, name has a NOT NULL constraint, surname
-			 * gets the NOT NULL constraint. DECLARE name	  VARCHAR(25) NOT
-			 * NULL := 'Steven'; surname  name%TYPE; BEGIN END;
-			 */
-			dtype->notnull = ((PLiSQL_var *) (plisql_Datums[nse->itemno]))->notnull;
+			MemoryContextSwitchTo(oldCxt);
+			dtype = resolve_var_wordtype(plisql_Datums[nse->itemno],
+										 identname);
 			goto done;
 		}
 		else if (nse != NULL && nse->itemtype == PLISQL_NSTYPE_REC &&
@@ -2746,12 +2883,22 @@ plisql_parse_wordrowtype(char *ident)
 {
 	Oid		classOid;
 	Oid		typOid;
+	PLiSQL_nsitem *nse;
 	PLiSQL_type	*result;
 	TypeName	*typname;
 	bool		missing_ok = false;
 	TypeName   *typeName;
 	ObjectAddress *refobj;
     MemoryContext oldCxt;
+
+	/* Reject %ROWTYPE on a local exception before package/relation lookup */
+	nse = plisql_ns_lookup(plisql_ns_top(), false,
+						   ident, NULL, NULL, NULL);
+	if (nse != NULL && nse->itemtype == PLISQL_NSTYPE_VAR &&
+		plisql_Datums[nse->itemno]->dtype == PLISQL_DTYPE_EXCEPTION)
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("cannot use %%ROWTYPE on exception \"%s\"", ident)));
 
     /* Avoid memory leaks in long-term function context */
 	oldCxt = MemoryContextSwitchTo(plisql_compile_tmp_cxt);
@@ -2843,6 +2990,26 @@ plisql_parse_cwordrowtype(List *idents)
 	MemoryContext oldCxt;
 	PLiSQL_type *result;
 	TypeName   *typeName;
+
+	/* Reject %ROWTYPE on a label-qualified local exception */
+	if (list_length(idents) == 2)
+	{
+		PLiSQL_nsitem *nse;
+		int			nnames;
+
+		nse = plisql_ns_lookup(plisql_ns_top(), false,
+							   strVal(linitial(idents)),
+							   strVal(lsecond(idents)),
+							   NULL,
+							   &nnames);
+		if (nse != NULL && nse->itemtype == PLISQL_NSTYPE_VAR &&
+			nnames == 2 &&
+			plisql_Datums[nse->itemno]->dtype == PLISQL_DTYPE_EXCEPTION)
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("cannot use %%ROWTYPE on exception \"%s\"",
+							NameListToString(idents))));
+	}
 
 	result = plisql_parse_package_type(makeTypeNameFromNameList(idents),
 									   parse_by_var_rowtype, false);
