@@ -157,6 +157,106 @@ ALTER OPERATOR FAMILY sys.gin_oravarchar2_ops USING gin ADD
 --
 --
 --
+-- orachar ops (sys.oracharchar and sys.oracharbyte)
+--
+--
+--
+-- define the GIN support methods
+
+CREATE FUNCTION sys.gin_orachar_consistent(internal, int2, anyelement, int4, internal, internal)
+RETURNS bool
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_orachar_cmp(sys.oracharchar, sys.oracharchar)
+RETURNS int4
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_extract_value_orachar(sys.oracharchar, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_compare_prefix_orachar(sys.oracharchar, sys.oracharchar, int2, internal)
+RETURNS int4
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_extract_query_orachar(sys.oracharchar, internal, int2, internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_orachar_cmp(sys.oracharbyte, sys.oracharbyte)
+RETURNS int4
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_extract_value_orachar(sys.oracharbyte, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_compare_prefix_orachar(sys.oracharbyte, sys.oracharbyte, int2, internal)
+RETURNS int4
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION sys.gin_extract_query_orachar(sys.oracharbyte, internal, int2, internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C STRICT IMMUTABLE PARALLEL SAFE;
+
+CREATE OPERATOR FAMILY sys.gin_orachar_ops USING gin;
+
+CREATE OPERATOR CLASS sys.gin_oracharchar_ops
+DEFAULT FOR TYPE sys.oracharchar USING gin FAMILY sys.gin_orachar_ops
+AS
+	OPERATOR		1		<  (sys.oracharchar, sys.oracharchar),
+	OPERATOR		2		<= (sys.oracharchar, sys.oracharchar),
+	OPERATOR		3		=  (sys.oracharchar, sys.oracharchar),
+	OPERATOR		4		>= (sys.oracharchar, sys.oracharchar),
+	OPERATOR		5		>  (sys.oracharchar, sys.oracharchar),
+	FUNCTION		1		sys.gin_orachar_cmp(sys.oracharchar, sys.oracharchar),
+	FUNCTION		2		sys.gin_extract_value_orachar(sys.oracharchar, internal),
+	FUNCTION		3		sys.gin_extract_query_orachar(sys.oracharchar, internal, int2, internal, internal),
+	FUNCTION		4		sys.gin_orachar_consistent(internal, int2, anyelement, int4, internal, internal),
+	FUNCTION		5		sys.gin_compare_prefix_orachar(sys.oracharchar, sys.oracharchar, int2, internal),
+STORAGE			sys.oracharchar;
+
+CREATE OPERATOR CLASS sys.gin_oracharbyte_ops
+DEFAULT FOR TYPE sys.oracharbyte USING gin FAMILY sys.gin_orachar_ops
+AS
+	OPERATOR		1		<  (sys.oracharbyte, sys.oracharbyte),
+	OPERATOR		2		<= (sys.oracharbyte, sys.oracharbyte),
+	OPERATOR		3		=  (sys.oracharbyte, sys.oracharbyte),
+	OPERATOR		4		>= (sys.oracharbyte, sys.oracharbyte),
+	OPERATOR		5		>  (sys.oracharbyte, sys.oracharbyte),
+	FUNCTION		1		sys.gin_orachar_cmp(sys.oracharbyte, sys.oracharbyte),
+	FUNCTION		2		sys.gin_extract_value_orachar(sys.oracharbyte, internal),
+	FUNCTION		3		sys.gin_extract_query_orachar(sys.oracharbyte, internal, int2, internal, internal),
+	FUNCTION		4		sys.gin_orachar_consistent(internal, int2, anyelement, int4, internal, internal),
+	FUNCTION		5		sys.gin_compare_prefix_orachar(sys.oracharbyte, sys.oracharbyte, int2, internal),
+STORAGE			sys.oracharbyte;
+
+ALTER OPERATOR FAMILY sys.gin_orachar_ops USING gin ADD
+	-- Cross data type comparison
+	OPERATOR		1		<  (sys.oracharchar, sys.oracharbyte),
+	OPERATOR		2		<= (sys.oracharchar, sys.oracharbyte),
+	OPERATOR		3		=  (sys.oracharchar, sys.oracharbyte),
+	OPERATOR		4		>= (sys.oracharchar, sys.oracharbyte),
+	OPERATOR		5		>  (sys.oracharchar, sys.oracharbyte),
+	-- Cross data type comparison
+	OPERATOR		1		<  (sys.oracharbyte, sys.oracharchar),
+	OPERATOR		2		<= (sys.oracharbyte, sys.oracharchar),
+	OPERATOR		3		=  (sys.oracharbyte, sys.oracharchar),
+	OPERATOR		4		>= (sys.oracharbyte, sys.oracharchar),
+	OPERATOR		5		>  (sys.oracharbyte, sys.oracharchar);
+
+--
+--
+--
 -- binary_float ops
 --
 --
