@@ -1002,3 +1002,38 @@ SELECT to_number('1e0') AS exp_zero;
 SELECT to_number('1e+0') AS exp_plus_zero;
 SELECT to_number('1e-0') AS exp_minus_zero;
 /* End - to_number scientific notation */
+
+/* Begin - ROUND/TRUNC with a NUMBER decimal-places argument */
+CREATE TABLE round_trunc_places (val number, places number, places2 number(2));
+INSERT INTO round_trunc_places VALUES (123.456, 2, 2), (123.456, 0, 0),
+  (-123.456, -1, -1), (15.79, 1, 1), (-2.5, 0, 0);
+SELECT val, places, round(val, places) AS r, trunc(val, places) AS t,
+       round(val, places2) AS r2, trunc(val, places2) AS t2
+  FROM round_trunc_places ORDER BY places, val;
+SELECT round(123.456::number, 1::number) AS r, trunc(123.456::number, 1::number) AS t;
+SELECT round(123.456, 2::number) AS r, trunc(15.79, -1::number) AS t;
+SELECT pg_typeof(round(1.5::number, 0::number)) AS rt, pg_typeof(trunc(1.5::number, 0::number)) AS tt;
+SELECT round(1.5::number, NULL::number) AS r, trunc(NULL::number, 1::number) AS t;
+DO $$
+DECLARE
+  v number := 123.456;
+  s number := 2;
+BEGIN
+  RAISE NOTICE 'round=% trunc=%', round(v, s), trunc(v, s);
+END $$;
+/* integer place counts keep resolving as before */
+SELECT round(123.456::number, 2) AS r, trunc(123.456::number, 2) AS t,
+       round(123.456, 2) AS r_lit, trunc('1.55', 1) AS t_text;
+/* a fractional place count is truncated toward zero */
+SELECT round(15.193::number, 1.9::number) AS r_pos, trunc(15.79::number, 1.9::number) AS t_pos,
+       round(15.193::number, -1.9::number) AS r_neg, trunc(15.79::number, -1.9::number) AS t_neg,
+       round(15.193::number, -0.5::number) AS r_half;
+/* a smallint place count is not ambiguous */
+CREATE TABLE round_trunc_int2 (val number, places smallint);
+INSERT INTO round_trunc_int2 VALUES (123.456, 2), (-123.456, -1);
+SELECT val, places, round(val, places) AS r, trunc(val, places) AS t
+  FROM round_trunc_int2 ORDER BY places;
+SELECT round(123.456::number, 2::smallint) AS r, trunc(123.456::number, 2::smallint) AS t;
+DROP TABLE round_trunc_int2;
+DROP TABLE round_trunc_places;
+/* End - ROUND/TRUNC with a NUMBER decimal-places argument */
