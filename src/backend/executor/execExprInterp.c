@@ -3356,7 +3356,7 @@ ExecEvalNextValueExpr(ExprState *state, ExprEvalStep *op)
 void
 ExecEvalRownum(ExprState *state, ExprEvalStep *op)
 {
-	PlanState  *planstate;
+	PlanState  *planstate = NULL;
 	EState	   *estate = NULL;
 	int64		rownum_value = 1;  /* default */
 
@@ -3366,6 +3366,25 @@ ExecEvalRownum(ExprState *state, ExprEvalStep *op)
 		planstate = state->parent;
 		if (planstate)
 			estate = planstate->state;
+	}
+
+	/*
+	 * A ROWNUM condition evaluated by a join's own quals applies to the
+	 * join's output rows: the candidate row gets the number following the
+	 * rows the join has already returned.  The estate-level counter is
+	 * advanced by the scans below the join and does not number joined rows.
+	 */
+	if (planstate != NULL &&
+		(IsA(planstate, NestLoopState) ||
+		 IsA(planstate, MergeJoinState) ||
+		 IsA(planstate, HashJoinState)) &&
+		((JoinState *) planstate)->js_rownum_qual &&
+		(state == planstate->qual ||
+		 state == ((JoinState *) planstate)->joinqual))
+	{
+		*op->resvalue = Int64GetDatum(((JoinState *) planstate)->js_rownum + 1);
+		*op->resnull = false;
+		return;
 	}
 
 	/*

@@ -1655,6 +1655,9 @@ ExecReScanMergeJoin(MergeJoinState *node)
 {
 	PlanState  *outerPlan = outerPlanState(node);
 	PlanState  *innerPlan = innerPlanState(node);
+	/* restart Oracle ROWNUM numbering of this join's output rows */
+	node->js.js_rownum = 0;
+
 
 	ExecClearTuple(node->mj_MarkedTupleSlot);
 
