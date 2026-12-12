@@ -267,6 +267,217 @@ ORDER BY constraint_name, table_name, column_name;
 
 DROP TABLE t_dba_cons_cols;
 
+-- The three *_CONS_COLUMNS views must report one row per constraint column:
+-- no synthesized duplicate for a NOT NULL column that a primary key already
+-- covers, and no system column reported as a NOT NULL constraint.
+CREATE TABLE t_cons_consistency (
+    a INT PRIMARY KEY,
+    b INT NOT NULL,
+    c INT,
+    d INT CONSTRAINT nn_d NOT NULL,
+    e INT CHECK (e > 0)
+);
+
+SELECT constraint_name, table_name, column_name, position
+FROM sys.dba_cons_columns
+WHERE table_name = 'T_CONS_CONSISTENCY'
+ORDER BY constraint_name, position;
+
+-- Compare by column name, not SELECT *: USER_CONS_COLUMNS keeps its 1.1
+-- column order (owner, table_name, constraint_name, column_name, position),
+-- so a positional comparison would report the column order as a row
+-- difference.
+SELECT 'dba_minus_all' AS diff, * FROM (
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.dba_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
+    EXCEPT ALL
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.all_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
+) s
+UNION ALL
+SELECT 'all_minus_dba' AS diff, * FROM (
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.all_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
+    EXCEPT ALL
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.dba_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
+) s
+UNION ALL
+SELECT 'dba_minus_user' AS diff, * FROM (
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.dba_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
+    EXCEPT ALL
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.user_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
+) s
+UNION ALL
+SELECT 'user_minus_dba' AS diff, * FROM (
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.user_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
+    EXCEPT ALL
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.dba_cons_columns WHERE table_name = 'T_CONS_CONSISTENCY'
+) s
+ORDER BY diff;
+
+-- The 1.2 definitions keep the column names, order and types the 1.1 views
+-- had.  That is what lets the 1.1 -> 1.2 upgrade use CREATE OR REPLACE VIEW
+-- and keep ACLs, comments and dependent objects instead of dropping them.
+SELECT c.relname AS view_name, a.attnum, a.attname,
+       pg_catalog.format_type(a.atttypid, a.atttypmod) AS column_type
+FROM pg_catalog.pg_attribute a
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'sys'
+  AND c.relname IN ('user_cons_columns', 'all_cons_columns',
+                    'dba_cons_columns')
+  AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY c.relname, a.attnum;
+
+-- Replay the 1.1 -> 1.2 upgrade script on the installed views.  The upgrade
+-- replaces the same definitions with CREATE OR REPLACE VIEW, so a shape or
+-- definition drift between sysview--1.0.sql and the upgrade fails here.
+\getenv abs_srcdir PG_ABS_SRCDIR
+\set upgrade_script :abs_srcdir '/src/sysview/sysview--1.1--1.2.sql'
+\set ECHO none
+\i :upgrade_script
+\set ECHO all
+
+SELECT c.relname AS view_name, a.attnum, a.attname,
+       pg_catalog.format_type(a.atttypid, a.atttypmod) AS column_type
+FROM pg_catalog.pg_attribute a
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE n.nspname = 'sys'
+  AND c.relname IN ('user_cons_columns', 'all_cons_columns',
+                    'dba_cons_columns')
+  AND a.attnum > 0 AND NOT a.attisdropped
+ORDER BY c.relname, a.attnum;
+
+-- Exclusion constraints ('x') have key columns in pg_constraint too.  The
+-- 1.1 ALL_CONS_COLUMNS filter dropped them while DBA/USER listed them; all
+-- three views report them now.
+CREATE TABLE t_cons_excl (
+    a INT,
+    CONSTRAINT ex_cons_excl EXCLUDE USING btree (a WITH =)
+);
+
+SELECT view_name, table_name, constraint_name, column_name, position
+FROM (
+    SELECT 'dba' AS view_name, table_name, constraint_name, column_name, position
+    FROM sys.dba_cons_columns
+    WHERE table_name = 'T_CONS_EXCL'
+    UNION ALL
+    SELECT 'all', table_name, constraint_name, column_name, position
+    FROM sys.all_cons_columns
+    WHERE table_name = 'T_CONS_EXCL'
+    UNION ALL
+    SELECT 'user', table_name, constraint_name, column_name, position
+    FROM sys.user_cons_columns
+    WHERE table_name = 'T_CONS_EXCL'
+) s
+ORDER BY view_name, constraint_name, column_name, position;
+
+-- CHECK constraints on foreign tables are ordinary table constraints.  The
+-- 1.1 USER_CONS_COLUMNS listed owned ones; all three views do now so that
+-- DBA/ALL stay supersets of USER.
+CREATE FOREIGN DATA WRAPPER t_cons_fdw;
+CREATE SERVER t_cons_srv FOREIGN DATA WRAPPER t_cons_fdw;
+CREATE FOREIGN TABLE t_cons_ft (
+    a INT CONSTRAINT ck_cons_ft CHECK (a > 0)
+) SERVER t_cons_srv;
+
+SELECT view_name, table_name, constraint_name, column_name, position
+FROM (
+    SELECT 'dba' AS view_name, table_name, constraint_name, column_name, position
+    FROM sys.dba_cons_columns
+    WHERE table_name = 'T_CONS_FT'
+    UNION ALL
+    SELECT 'all', table_name, constraint_name, column_name, position
+    FROM sys.all_cons_columns
+    WHERE table_name = 'T_CONS_FT'
+    UNION ALL
+    SELECT 'user', table_name, constraint_name, column_name, position
+    FROM sys.user_cons_columns
+    WHERE table_name = 'T_CONS_FT'
+) s
+ORDER BY view_name, constraint_name, column_name, position;
+
+DROP FOREIGN TABLE t_cons_ft;
+DROP SERVER t_cons_srv;
+DROP FOREIGN DATA WRAPPER t_cons_fdw;
+DROP TABLE t_cons_excl;
+
+-- Composite keys keep one row per key column and dropped columns disappear.
+CREATE TABLE t_cons_comp (
+    k1 INT,
+    k2 INT,
+    v INT NOT NULL,
+    dropme INT NOT NULL,
+    CONSTRAINT pk_cons_comp PRIMARY KEY (k1, k2),
+    CONSTRAINT uq_cons_comp UNIQUE (k2, v)
+);
+ALTER TABLE t_cons_comp DROP COLUMN dropme;
+
+-- Partitioned tables expose the constraints of the parent and the NOT NULL
+-- columns of the partition, without system or duplicate NOT NULL rows.
+CREATE TABLE t_cons_part (
+    id INT PRIMARY KEY,
+    label VARCHAR2(20) NOT NULL
+) PARTITION BY RANGE (id);
+CREATE TABLE t_cons_part_1 PARTITION OF t_cons_part
+    FOR VALUES FROM (1) TO (100);
+
+SELECT table_name, constraint_name, column_name, position
+FROM sys.dba_cons_columns
+WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
+ORDER BY table_name, constraint_name, position;
+
+SELECT 'dba_minus_all' AS diff, * FROM (
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.dba_cons_columns
+    WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
+    EXCEPT ALL
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.all_cons_columns
+    WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
+) s
+UNION ALL
+SELECT 'all_minus_dba' AS diff, * FROM (
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.all_cons_columns
+    WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
+    EXCEPT ALL
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.dba_cons_columns
+    WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
+) s
+UNION ALL
+SELECT 'dba_minus_user' AS diff, * FROM (
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.dba_cons_columns
+    WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
+    EXCEPT ALL
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.user_cons_columns
+    WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
+) s
+UNION ALL
+SELECT 'user_minus_dba' AS diff, * FROM (
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.user_cons_columns
+    WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
+    EXCEPT ALL
+    SELECT constraint_name, table_name, column_name, position
+    FROM sys.dba_cons_columns
+    WHERE table_name IN ('T_CONS_COMP', 'T_CONS_PART', 'T_CONS_PART_1')
+) s
+ORDER BY diff;
+
+DROP TABLE t_cons_part;
+DROP TABLE t_cons_comp;
+DROP TABLE t_cons_consistency;
+
 -- ALL_TAB_COLUMNS
 DROP TABLE IF EXISTS TEST_ALL_TAB_COLUMNS;
 
