@@ -2874,6 +2874,8 @@ ReadToc(ArchiveHandle *AH)
 			processStdStringsEntry(AH, te);
 		else if (strcmp(te->desc, "SEARCHPATH") == 0)
 			processSearchPathEntry(AH, te);
+		else if (strcmp(te->desc, "TIMEZONE") == 0)
+			AH->public.timezone = pg_strdup(te->defn);
 	}
 }
 
@@ -3002,7 +3004,8 @@ _tocEntryRequired(TocEntry *te, teSection curSection, ArchiveHandle *AH)
 	/* These items are treated specially */
 	if (strcmp(te->desc, "ENCODING") == 0 ||
 		strcmp(te->desc, "STDSTRINGS") == 0 ||
-		strcmp(te->desc, "SEARCHPATH") == 0)
+		strcmp(te->desc, "SEARCHPATH") == 0 ||
+		strcmp(te->desc, "TIMEZONE") == 0)
 		return REQ_SPECIAL;
 
 	if ((strcmp(te->desc, "STATISTICS DATA") == 0) ||
@@ -3453,6 +3456,14 @@ _doSetFixedOutputState(ArchiveHandle *AH)
 	/* Select the dump-time search_path */
 	if (AH->public.searchpath)
 		ahprintf(AH, "%s", AH->public.searchpath);
+
+	/*
+	 * IvorySQL: select the dump-time time zone, so values printed without a
+	 * UTC offset (TIMESTAMP WITH LOCAL TIME ZONE) are read back as the same
+	 * instants.  Archives written by an older pg_dump have no TIMEZONE entry.
+	 */
+	if (AH->public.timezone)
+		ahprintf(AH, "%s", AH->public.timezone);
 
 	/* Make sure function checking is disabled */
 	ahprintf(AH, "SET check_function_bodies = false;\n");
