@@ -129,7 +129,7 @@ static const char *const SeqTypeNames[] =
 	[SEQTYPE_SMALLINT] = "smallint",
 	[SEQTYPE_INTEGER] = "integer",
 	[SEQTYPE_BIGINT] = "bigint",
-	[SEQTYPE_NUMBER] = "number",
+	[SEQTYPE_NUMBER] = "sys.number",
 };
 
 static const char *const SeqTypeInternalNames[] =
@@ -20147,9 +20147,14 @@ dumpTableConstraintComment(Archive *fout, const ConstraintInfo *coninfo)
 static inline SeqType
 parse_sequence_type(const char *name)
 {
-	/* Oracle format_type can return a schema-qualified internal type name. */
+	/*
+	 * format_type() can return a schema-qualified type name: the built-in
+	 * types as pg_catalog.int4 and the Oracle types as sys.number.
+	 */
 	if (strncmp(name, "pg_catalog.", strlen("pg_catalog.")) == 0)
 		name += strlen("pg_catalog.");
+	else if (strncmp(name, "sys.", strlen("sys.")) == 0)
+		name += strlen("sys.");
 
 	for (int i = 0; i < lengthof(SeqTypeNames); i++)
 	{
@@ -20431,14 +20436,14 @@ dumpSequence(Archive *fout, const TableInfo *tbinfo)
 
 	if (seq->minv != default_minv)
 		appendPQExpBuffer(query, "    MINVALUE " INT64_FORMAT "\n", seq->minv);
-	else if (db_mode == DB_ORACLE)
+	else if (db_mode == DB_ORACLE || seq->seqtype == SEQTYPE_NUMBER)
 		appendPQExpBufferStr(query, "    NOMINVALUE\n");
 	else
 		appendPQExpBufferStr(query, "    NO MINVALUE\n");
 
 	if (seq->maxv != default_maxv)
 		appendPQExpBuffer(query, "    MAXVALUE " INT64_FORMAT "\n", seq->maxv);
-	else if (db_mode == DB_ORACLE)
+	else if (db_mode == DB_ORACLE || seq->seqtype == SEQTYPE_NUMBER)
 		appendPQExpBufferStr(query, "    NOMAXVALUE\n");
 	else
         appendPQExpBufferStr(query, "    NO MAXVALUE\n");
