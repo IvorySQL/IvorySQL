@@ -1780,6 +1780,15 @@ text_instring(text *str, text *search_str, int32 position, int32 occurrence, boo
 		
 		for (i = 0; i < occurrence; i++)
 		{
+			/*
+			 * Stop before calling text_position_prev() with start_pos <= 0;
+			 * once a match hits position 1, no earlier occurrence can exist.
+			 */
+			if (result <= 1)
+			{
+				result = 0;
+				break;
+			}
 			result = text_position_prev(result - 1, &state);
 			if (result == 0)
 				break;
