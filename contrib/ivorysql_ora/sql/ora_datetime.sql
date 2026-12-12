@@ -125,6 +125,39 @@ SELECT MAX(a) FROM TEST_DATE;
 SELECT MIN(a) FROM TEST_DATE;
 
 
+-- RANGE boundaries are inclusive and zero offsets include all peers.
+WITH hires (id, hired) AS (
+    SELECT 1, DATE '2024-01-01' FROM dual UNION ALL
+    SELECT 2, DATE '2024-04-10' FROM dual UNION ALL
+    SELECT 3, DATE '2024-04-10' FROM dual UNION ALL
+    SELECT 4, DATE '2024-04-11' FROM dual
+)
+SELECT id,
+       count(*) OVER (ORDER BY hired
+                      RANGE NUMTODSINTERVAL(100, 'DAY') PRECEDING) AS past_100,
+       count(*) OVER (ORDER BY hired DESC RANGE BETWEEN CURRENT ROW
+                      AND NUMTODSINTERVAL(100, 'DAY') FOLLOWING) AS desc_100,
+       count(*) OVER (ORDER BY hired
+                      RANGE NUMTODSINTERVAL(0, 'SECOND') PRECEDING) AS peers
+FROM hires ORDER BY id;
+
+-- Oracle DATE includes the time of day. The last row is one second outside
+-- the first row's one-hour frame.
+WITH events (id, occurred) AS (
+    SELECT 1, TO_DATE('2024-01-01 23:30:00', 'YYYY-MM-DD HH24:MI:SS') FROM dual UNION ALL
+    SELECT 2, TO_DATE('2024-01-02 00:30:00', 'YYYY-MM-DD HH24:MI:SS') FROM dual UNION ALL
+    SELECT 3, TO_DATE('2024-01-02 00:30:01', 'YYYY-MM-DD HH24:MI:SS') FROM dual
+)
+SELECT id, count(*) OVER (ORDER BY occurred RANGE BETWEEN CURRENT ROW
+                          AND INTERVAL '1' HOUR FOLLOWING) AS next_hour
+FROM events ORDER BY id;
+
+\set VERBOSITY sqlstate
+SELECT count(*) OVER (ORDER BY DATE '2024-01-01'
+                      RANGE NUMTODSINTERVAL(-1, 'DAY') PRECEDING) FROM dual;
+\set VERBOSITY default
+
+
 -- index 
 CREATE INDEX TEST_DATE_BTREE ON TEST_DATE (A);
 
