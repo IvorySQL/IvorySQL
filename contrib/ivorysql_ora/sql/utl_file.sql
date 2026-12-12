@@ -343,6 +343,72 @@ begin
 end;
 /
 
+-- test utl_file.umask validation and FCOPY umask handling
+show utl_file.umask;
+set utl_file.umask = '';
+set utl_file.umask = '1000';
+set utl_file.umask = '7777';
+set utl_file.umask = '0888';
+set utl_file.umask = '00077';
+show utl_file.umask;
+
+set utl_file.umask = '0022';
+show utl_file.umask;
+create temp table regress_umask_perm (val text);
+declare
+    f UTL_FILE.FILE_TYPE;
+    line text;
+    ambient_before text;
+    ambient_after_0022 text;
+    ambient_after_0077 text;
+    perm_0022 text;
+    perm_0077 text;
+    quoted_path text;
+begin
+    execute 'copy regress_umask_perm from program ''umask''';
+    select val into ambient_before from regress_umask_perm;
+    delete from regress_umask_perm;
+    f := utl_file.fopen('data_directory', 'regress_umask_src.txt', 'w');
+    utl_file.put_line(f, 'umask copy test');
+    utl_file.fclose(f);
+    utl_file.fcopy('data_directory', 'regress_umask_src.txt', 'data_directory', 'regress_umask_dst_0022.txt');
+    execute 'copy regress_umask_perm from program ''umask''';
+    select val into ambient_after_0022 from regress_umask_perm;
+    delete from regress_umask_perm;
+    quoted_path := chr(39) || replace(current_setting('data_directory') || '/regress_umask_dst_0022.txt', chr(39), chr(39) || '\' || chr(39) || chr(39)) || chr(39);
+    execute 'copy regress_umask_perm from program ' || quote_literal('ls -ld -- ' || quoted_path || ' | cut -c 1-10');
+    select val into perm_0022 from regress_umask_perm;
+    delete from regress_umask_perm;
+    raise notice 'fcopy 0022 perm = %', perm_0022;
+    f := utl_file.fopen('data_directory', 'regress_umask_dst_0022.txt', 'r');
+    utl_file.get_line(f, line);
+    raise notice 'fcopy line = >>%<<', line;
+    utl_file.fclose(f);
+    execute 'set utl_file.umask = ''0077''';
+    utl_file.fcopy('data_directory', 'regress_umask_src.txt', 'data_directory', 'regress_umask_dst_0077.txt');
+    execute 'copy regress_umask_perm from program ''umask''';
+    select val into ambient_after_0077 from regress_umask_perm;
+    delete from regress_umask_perm;
+    quoted_path := chr(39) || replace(current_setting('data_directory') || '/regress_umask_dst_0077.txt', chr(39), chr(39) || '\' || chr(39) || chr(39)) || chr(39);
+    execute 'copy regress_umask_perm from program ' || quote_literal('ls -ld -- ' || quoted_path || ' | cut -c 1-10');
+    select val into perm_0077 from regress_umask_perm;
+    delete from regress_umask_perm;
+    raise notice 'fcopy 0077 perm = %', perm_0077;
+    raise notice 'ambient umask restored = %', (ambient_before = ambient_after_0022 and ambient_before = ambient_after_0077);
+    utl_file.fremove('data_directory', 'regress_umask_src.txt');
+    utl_file.fremove('data_directory', 'regress_umask_dst_0022.txt');
+    utl_file.fremove('data_directory', 'regress_umask_dst_0077.txt');
+end;
+/
+drop table regress_umask_perm;
+show utl_file.umask;
+set utl_file.umask = '0777';
+show utl_file.umask;
+set utl_file.umask = '0000';
+show utl_file.umask;
+reset utl_file.umask;
+show utl_file.umask;
+
 -- clean up
 delete from sys.utl_file_directory where dirname = 'data_directory';
 /
