@@ -270,6 +270,19 @@ DROP TABLE t_dba_cons_cols;
 -- ALL_TAB_COLUMNS
 DROP TABLE IF EXISTS TEST_ALL_TAB_COLUMNS;
 
+-- Uncalled sequences expose their stored value without advancing it.
+CREATE SEQUENCE pending_sequence START WITH 100 NOCACHE;
+SELECT 'USER' AS view_name, last_number FROM sys.user_sequences WHERE sequence_name = 'pending_sequence'
+UNION ALL SELECT 'ALL', last_number FROM sys.all_sequences WHERE sequence_name = 'pending_sequence'
+UNION ALL SELECT 'DBA', last_number FROM sys.dba_sequences WHERE sequence_name = 'pending_sequence'
+ORDER BY view_name;
+SELECT pg_catalog.nextval('pending_sequence');
+SELECT pg_catalog.setval('pending_sequence', 700, false);
+SELECT last_number, pg_typeof(last_number) FROM sys.user_sequences WHERE sequence_name = 'pending_sequence';
+SELECT pg_catalog.nextval('pending_sequence');
+SELECT last_number FROM sys.user_sequences WHERE sequence_name = 'pending_sequence';
+DROP SEQUENCE pending_sequence;
+
 CREATE TABLE TEST_ALL_TAB_COLUMNS (
     ID INT PRIMARY KEY,
     NAME VARCHAR2(50) NOT NULL,
