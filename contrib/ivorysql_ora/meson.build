@@ -56,6 +56,7 @@ foreach version : ['1.0', '1.0--1.1']
     command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson', version],
     depend_files: version == '1.0--1.1' ? files(
       'src/builtin_functions/builtin_functions--1.0--1.1.sql',
+      'src/builtin_packages/dbms_output/dbms_output--1.0--1.1.sql',
       'src/sysview/sysview--1.0--1.1.sql',
       'src/sysview/dual--1.0--1.1.sql',
     ) : [],
