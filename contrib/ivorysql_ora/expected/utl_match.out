@@ -736,3 +736,29 @@ FROM utl_match_equal_input;
 (1 row)
 
 DROP TABLE utl_match_equal_input;
+-- Exercise the saved diagonal and updated left cell in the distance matrix.
+SELECT label, sys.ora_utl_match_edit_distance(a, b) AS forward,
+       sys.ora_utl_match_edit_distance(b, a) AS backward,
+       sys.ora_utl_match_edit_distance_similarity(a, b) AS similarity
+FROM (VALUES
+  ('alternating', 'abababab', 'babababa'),
+  ('different', 'abcdef', 'UVWXYZ'),
+  ('asymmetric', 'a', 'baaaaaaaab'),
+  ('insertion', 'kitten', 'sitting'),
+  ('repeated', 'aaaaabaaaa', 'aaaacaaaa'),
+  ('utf8', '中文测试', '中文测A'),
+  ('empty', pg_catalog.left('x', 0), 'abc'),
+  ('null', NULL, 'abc')
+) AS cases(label, a, b) ORDER BY label;
+    label    | forward | backward | similarity 
+-------------+---------+----------+------------
+ alternating |       2 |        2 |         75
+ asymmetric  |       9 |        9 |         10
+ different   |       6 |        6 |          0
+ empty       |       3 |        3 |          0
+ insertion   |       3 |        3 |         57
+ null        |      -1 |       -1 |          0
+ repeated    |       2 |        2 |         80
+ utf8        |       3 |        3 |         75
+(8 rows)
+

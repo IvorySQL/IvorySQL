@@ -92,15 +92,15 @@ round_to_int(double v)
 
 /*
  * Levenshtein edit distance (minimum number of single-byte insertions,
- * deletions or substitutions), two-row DP.  Memory usage stays O(min(n1,n2))
+ * deletions or substitutions), one-row DP.  Memory usage stays O(min(n1,n2))
  * by making the shorter string the column dimension of the DP matrix.
+ * Each cell replaces the previous row in place; the old diagonal is saved
+ * before advancing to the next column.
  */
 static int
 edit_distance(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 {
-	int		   *prev,
-			   *curr,
-			   *tmp;
+	int		   *row;
 	int			i,
 				j;
 	long		progress = 0;
@@ -128,23 +128,28 @@ edit_distance(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 		n2 = t;
 	}
 
-	prev = (int *) palloc((n2 + 1) * sizeof(int));
-	curr = (int *) palloc((n2 + 1) * sizeof(int));
+	row = (int *) palloc((n2 + 1) * sizeof(int));
 	for (j = 0; j <= n2; j++)
-		prev[j] = j;
+		row[j] = j;
 
 	for (i = 1; i <= n1; i++)
 	{
-		curr[0] = i;
+		int			diagonal = row[0];
+		int			left = i;
+
+		row[0] = i;
 		for (j = 1; j <= n2; j++)
 		{
 			int			cost = (s1[i - 1] == s2[j - 1]) ? 0 : 1;
-			int			del = prev[j] + 1;
-			int			ins = curr[j - 1] + 1;
-			int			sub = prev[j - 1] + cost;
+			int			above = row[j];
+			int			del = above + 1;
+			int			ins = left + 1;
+			int			sub = diagonal + cost;
 
-			curr[j] = Min(del, ins);
-			curr[j] = Min(curr[j], sub);
+			left = Min(del, ins);
+			left = Min(left, sub);
+			row[j] = left;
+			diagonal = above;
 
 			/*
 			 * Check for interrupts while walking the DP matrix so that huge
@@ -159,14 +164,10 @@ edit_distance(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 				progress = 0;
 			}
 		}
-		tmp = prev;
-		prev = curr;
-		curr = tmp;
 	}
 
-	res = prev[n2];
-	pfree(prev);
-	pfree(curr);
+	res = row[n2];
+	pfree(row);
 	return res;
 }
 
