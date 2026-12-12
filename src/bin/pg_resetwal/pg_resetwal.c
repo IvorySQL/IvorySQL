@@ -99,6 +99,10 @@ static int	wal_segsize_val;
 static bool char_signedness_given = false;
 static bool char_signedness_val;
 
+static bool dbmode_given = false;
+static int8 dbmode_val;
+static int8 casemode_val;
+
 
 static TimeLineID minXlogTli = 0;
 static XLogSegNo minXlogSegNo = 0;
@@ -149,8 +153,6 @@ main(int argc, char *argv[])
 	char	   *DataDir = NULL;
 	char	   *log_fname = NULL;
 	int			fd;
-	char *dbmode = "oracle";
-	bool		is_named = false;
 
 	pg_logging_init(argv[0]);
 	set_pglocale_pgservice(argv[0], PG_TEXTDOMAIN("pg_resetwal"));
@@ -325,8 +327,25 @@ main(int argc, char *argv[])
 				log_fname = pg_strdup(optarg);
 				break;
 			case 'g':
-				is_named = true;
-				dbmode = pg_strdup(optarg);
+				if (pg_strcasecmp(optarg, "oracle") == 0 ||
+					pg_strcasecmp(optarg, "1") == 0)
+				{
+					dbmode_val = DB_ORACLE;
+					casemode_val = INTERCHANGE;
+				}
+				else if (pg_strcasecmp(optarg, "pg") == 0 ||
+						 pg_strcasecmp(optarg, "0") == 0)
+				{
+					dbmode_val = DB_PG;
+					casemode_val = NORMAL;
+				}
+				else
+				{
+					pg_log_error("invalid argument for option %s", "-g");
+					pg_log_error_hint("Try \"%s --help\" for more information.", progname);
+					exit(1);
+				}
+				dbmode_given = true;
 				break;
 
 			case 1:
@@ -457,20 +476,6 @@ main(int argc, char *argv[])
 	 */
 	FindEndOfXLOG();
 
-	if (is_named)
-	{
-		if (pg_strcasecmp(dbmode, "oracle") == 0 || pg_strcasecmp(dbmode, "1") == 0)
-		{
-			ControlFile.dbmode = DB_ORACLE;
-			ControlFile.casemode = INTERCHANGE;
-		}
-		else
-		{
-			ControlFile.dbmode = DB_PG;
-			ControlFile.casemode = NORMAL;
-		}
-	}
-
 	/*
 	 * If we're not going to proceed with the reset, print the current control
 	 * file parameters.
@@ -531,6 +536,12 @@ main(int argc, char *argv[])
 
 	if (char_signedness_given)
 		ControlFile.default_char_signedness = char_signedness_val;
+
+	if (dbmode_given)
+	{
+		ControlFile.dbmode = dbmode_val;
+		ControlFile.casemode = casemode_val;
+	}
 
 	if (minXlogSegNo > newXlogSegNo)
 		newXlogSegNo = minXlogSegNo;
@@ -919,6 +930,14 @@ PrintNewControlValues(void)
 	{
 		printf(_("Bytes per WAL segment:                %u\n"),
 			   ControlFile.xlog_seg_size);
+	}
+
+	if (dbmode_given)
+	{
+		printf(_("database mode:                        %u\n"),
+			   ControlFile.dbmode);
+		printf(_("case conversion mode:                 %u\n"),
+			   ControlFile.casemode);
 	}
 }
 
