@@ -57,7 +57,6 @@ ivorysql_utl_encode_base64_encode(PG_FUNCTION_ARGS)
 	int			b64_len;
 	int			num_lines;
 	int			result_len;
-	char	   *raw_b64;
 	int			encoded_len;
 	bytea	   *result;
 	char	   *dst;
@@ -82,33 +81,35 @@ ivorysql_utl_encode_base64_encode(PG_FUNCTION_ARGS)
 	/* Total buffer: base64 characters + one LF per line */
 	result_len = b64_len + num_lines;
 
-	/* Encode input to raw base64 (no line breaks) */
-	raw_b64 = palloc(b64_len + 1);
-	encoded_len = pg_b64_encode(src_data, src_len, raw_b64, b64_len);
+	/* Encode directly into the result, leaving room for line terminators. */
+	result = (bytea *) palloc(VARHDRSZ + result_len);
+	p = VARDATA(result);
+	encoded_len = pg_b64_encode(src_data, src_len, p, b64_len);
 	if (encoded_len < 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_INTERNAL_ERROR),
 				 errmsg("UTL_ENCODE.BASE64_ENCODE: encoding failed")));
+	Assert(encoded_len == b64_len);
 
-	/* Build output: copy 64-char chunks with LF terminator after each */
-	result = (bytea *) palloc(VARHDRSZ + result_len);
-	dst = VARDATA(result);
-	p = raw_b64;
+	/*
+	 * Insert line terminators from the end so that moving a chunk never
+	 * overwrites the encoded bytes that remain to be moved.  The last line
+	 * can be partial; all earlier lines contain exactly 64 bytes.
+	 */
+	dst = p + result_len;
 	remaining = encoded_len;
-
 	while (remaining > 0)
 	{
-		chunk = (remaining >= UTL_ENCODE_B64_LINE_LEN) ?
-				UTL_ENCODE_B64_LINE_LEN : remaining;
-		memcpy(dst, p, chunk);
-		dst += chunk;
-		p += chunk;
+		chunk = remaining % UTL_ENCODE_B64_LINE_LEN;
+		if (chunk == 0)
+			chunk = UTL_ENCODE_B64_LINE_LEN;
+		*--dst = '\n';
+		dst -= chunk;
 		remaining -= chunk;
-		*dst++ = '\n';
+		memmove(dst, p + remaining, chunk);
 	}
-
-	SET_VARSIZE(result, VARHDRSZ + (dst - VARDATA(result)));
-	pfree(raw_b64);
+	Assert(dst == p);
+	SET_VARSIZE(result, VARHDRSZ + result_len);
 
 	PG_RETURN_BYTEA_P(result);
 }
@@ -136,7 +137,8 @@ ivorysql_utl_encode_base64_decode(PG_FUNCTION_ARGS)
 	bytea	   *src = PG_GETARG_BYTEA_PP(0);
 	int			src_len = VARSIZE_ANY_EXHDR(src);
 	char	   *src_data = VARDATA_ANY(src);
-	char	   *clean_buf;
+	char	   *clean_buf = NULL;
+	const char *decode_src = src_data;
 	int			clean_len;
 	int			i;
 	int			dec_buf_len;
@@ -152,20 +154,29 @@ ivorysql_utl_encode_base64_decode(PG_FUNCTION_ARGS)
 		PG_RETURN_BYTEA_P(result);
 	}
 
-	/*
-	 * Strip whitespace pass: copy only non-whitespace bytes into clean_buf.
-	 * pg_b64_decode() rejects whitespace characters, but Oracle's BASE64_ENCODE
-	 * inserts LF (\n) after every 64-character line.  We accept \n, \r, \t,
-	 * and plain space as legitimate padding whitespace.
-	 */
-	clean_buf = palloc(src_len);
-	clean_len = 0;
+	/* Avoid copying inputs that pg_b64_decode() can consume directly. */
 	for (i = 0; i < src_len; i++)
 	{
 		unsigned char c = (unsigned char) src_data[i];
 
-		if (c != '\n' && c != '\r' && c != '\t' && c != ' ')
-			clean_buf[clean_len++] = src_data[i];
+		if (c == '\n' || c == '\r' || c == '\t' || c == ' ')
+			break;
+	}
+	clean_len = src_len;
+	if (i < src_len)
+	{
+		/* Copy the clean prefix, then strip whitespace from the remainder. */
+		clean_buf = palloc(src_len);
+		memcpy(clean_buf, src_data, i);
+		clean_len = i;
+		for (; i < src_len; i++)
+		{
+			unsigned char c = (unsigned char) src_data[i];
+
+			if (c != '\n' && c != '\r' && c != '\t' && c != ' ')
+				clean_buf[clean_len++] = src_data[i];
+		}
+		decode_src = clean_buf;
 	}
 
 	/* Whitespace-only input: return empty bytea */
@@ -182,8 +193,9 @@ ivorysql_utl_encode_base64_decode(PG_FUNCTION_ARGS)
 	result = (bytea *) palloc(VARHDRSZ + dec_buf_len);
 	dst = (uint8 *) VARDATA(result);
 
-	decoded_len = pg_b64_decode(clean_buf, clean_len, dst, dec_buf_len);
-	pfree(clean_buf);
+	decoded_len = pg_b64_decode(decode_src, clean_len, dst, dec_buf_len);
+	if (clean_buf != NULL)
+		pfree(clean_buf);
 
 	if (decoded_len < 0)
 		ereport(ERROR,
