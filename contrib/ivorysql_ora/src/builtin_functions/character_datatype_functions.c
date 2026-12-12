@@ -399,6 +399,20 @@ ora_lengthc_unsupported(PG_FUNCTION_ARGS)
 	PG_RETURN_NULL();			/* keep the compiler quiet */
 }
 
+/*
+ * Oracle has no zero-length VARCHAR2: a TRIM, LTRIM or RTRIM result that has
+ * been trimmed down to nothing is NULL, so "trim('  ') IS NULL" is true.
+ */
+#define ORA_RETURN_TRIM_RESULT(ret) \
+	do { \
+		if (VARSIZE_ANY_EXHDR(ret) == 0) \
+		{ \
+			pfree(ret); \
+			PG_RETURN_NULL(); \
+		} \
+		PG_RETURN_VARCHAR_P(ret); \
+	} while (0)
+
 Datum
 rtrim1(PG_FUNCTION_ARGS)
 {
@@ -409,7 +423,7 @@ rtrim1(PG_FUNCTION_ARGS)
 					" ", 1,
 					false, true);
 
-	PG_RETURN_VARCHAR_P(ret);
+	ORA_RETURN_TRIM_RESULT(ret);
 }
 
 Datum
@@ -423,7 +437,7 @@ rtrim2(PG_FUNCTION_ARGS)
 					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
 					false, true);
 
-	PG_RETURN_VARCHAR_P(ret);
+	ORA_RETURN_TRIM_RESULT(ret);
 }
 
 Datum
@@ -437,7 +451,7 @@ ltrim2(PG_FUNCTION_ARGS)
 					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
 					true, false);
 
-	PG_RETURN_VARCHAR_P(ret);
+	ORA_RETURN_TRIM_RESULT(ret);
 }
 
 Datum
@@ -450,7 +464,7 @@ ltrim1(PG_FUNCTION_ARGS)
 					" ", 1,
 					true, false);
 
-	PG_RETURN_VARCHAR_P(ret);
+	ORA_RETURN_TRIM_RESULT(ret);
 }
 
 Datum
@@ -464,7 +478,7 @@ trim2(PG_FUNCTION_ARGS)
 					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
 					true, true);
 
-	PG_RETURN_VARCHAR_P(ret);
+	ORA_RETURN_TRIM_RESULT(ret);
 }
 
 Datum
@@ -477,7 +491,7 @@ trim1(PG_FUNCTION_ARGS)
 					" ", 1,
 					true, true);
 
-	PG_RETURN_VARCHAR_P(ret);
+	ORA_RETURN_TRIM_RESULT(ret);
 }
 
 #define MATCHPARAM(ch) (ch == 'i' || ch == 'c' || ch == 'n' || ch == 'm' || ch == 'x')

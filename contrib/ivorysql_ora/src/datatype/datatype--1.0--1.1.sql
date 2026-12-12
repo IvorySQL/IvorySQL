@@ -88,3 +88,14 @@ CREATE FUNCTION sys.length(pg_catalog.int8)
 RETURNS pg_catalog.int4
 AS 'SELECT sys.length($1::pg_catalog.text)'
 LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
+
+/*
+ * sys.ltrim() now returns NULL when nothing is left (Oracle semantics), so a
+ * CHAR of only zeros would make these comparisons NULL.  Strip the zeros with
+ * pg_catalog.ltrim(), which keeps the empty string, so the result stays a
+ * plain boolean.
+ */
+CREATE OR REPLACE FUNCTION sys.oid_cc_eq(oid_l pg_catalog.oid, cc_r sys.oracharchar)
+RETURNS BOOLEAN AS $$ SELECT $1::sys.oracharchar = pg_catalog.ltrim($2::pg_catalog.text, '0')::sys.oracharchar $$ LANGUAGE SQL;
+CREATE OR REPLACE FUNCTION sys.cc_oid_eq(cc_l sys.oracharchar, oid_r pg_catalog.oid)
+RETURNS BOOLEAN AS $$ SELECT pg_catalog.ltrim($1::pg_catalog.text, '0')::sys.oracharchar = $2::sys.oracharchar $$ LANGUAGE SQL;
