@@ -49,6 +49,9 @@ subdir('pageinspect')
 subdir('passwordcheck')
 subdir('pg_buffercache')
 subdir('pgcrypto')
+if get_option('pgddl_source') != ''
+  subdir('pgddl')
+endif
 subdir('pg_freespacemap')
 subdir('pg_logicalinspect')
 subdir('pg_overexplain')
