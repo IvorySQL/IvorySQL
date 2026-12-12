@@ -53,6 +53,9 @@ subdir('pg_freespacemap')
 subdir('pg_logicalinspect')
 subdir('pg_overexplain')
 subdir('pg_plan_advice')
+if get_option('pg_profile_dir') != ''
+  subdir('pg_profile')
+endif
 subdir('pg_prewarm')
 subdir('pgrowlocks')
 subdir('pg_stash_advice')
