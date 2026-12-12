@@ -22,6 +22,7 @@ OBJS = \
 	src/datatype/raw_long.o \
 	src/datatype/binary_float.o \
 	src/datatype/binary_double.o \
+	src/builtin_functions/ora_stats_ttest.o \
 	src/builtin_functions/character_datatype_functions.o \
 	src/builtin_functions/datetime_datatype_functions.o \
 	src/builtin_functions/numeric_datatype_functions.o \
@@ -54,7 +55,7 @@ install: install-data
 clean: cleansql
 
 # SQL(s) merge using perl
-$(DATA_built): gensql.pl
+$(DATA_built): gensql.pl ivorysql_ora_merge_sqls
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
@@ -84,6 +85,7 @@ ORA_REGRESS = \
 	ora_nanvl \
 	ora_binary_float_format \
 	ora_raw_long \
+	ora_stats_ttest \
 	ora_character_datatype_functions \
 	ora_regexp_like \
 	ora_regexp_instr \
@@ -132,6 +134,10 @@ top_builddir = ../..
 include $(top_builddir)/src/Makefile.global
 include $(top_srcdir)/contrib/contrib-global.mk
 endif
+
+# Track SQL fragments in both in-tree and VPATH/out-of-tree builds while
+# keeping gensql.pl as the first prerequisite ($<) in the recipe above.
+$(DATA_built): $(wildcard $(srcdir)/src/*/*--*.sql $(srcdir)/src/*/*/*--*.sql)
 
 ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
