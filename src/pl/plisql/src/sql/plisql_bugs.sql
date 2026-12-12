@@ -129,3 +129,27 @@ END;
 
 SELECT test_bug1124_order() AS result FROM dual;
 DROP FUNCTION test_bug1124_order;
+
+-- A parameterless explicit cursor can be reopened with an empty argument list.
+DECLARE
+    CURSOR c IS SELECT 7 AS n FROM dual;
+    first_value integer;
+    second_value integer;
+BEGIN
+    OPEN c;
+    FETCH c INTO first_value;
+    CLOSE c;
+    OPEN c();
+    FETCH c INTO second_value;
+    CLOSE c;
+    RAISE NOTICE 'parameterless cursor values = %, %', first_value, second_value;
+END;
+/
+
+-- A nonempty argument list still fails at the opening parenthesis.
+DECLARE
+    CURSOR c IS SELECT 7 FROM dual;
+BEGIN
+    OPEN c(1);
+END;
+/
