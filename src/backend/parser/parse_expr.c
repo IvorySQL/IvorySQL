@@ -1385,21 +1385,46 @@ transformAExprOp(ParseState *pstate, A_Expr *a)
 		/* Ordinary scalar operator */
 		Node	   *last_srf = pstate->p_last_srf;
 		Oid 	   ltypeId = InvalidOid;
+		bool		rexpr_is_cast;
 
 		lexpr = transformExprRecurse(pstate, lexpr);
 		ltypeId = exprType(lexpr);
 
-		if (compatible_db == ORA_PARSER && ltypeId == ROWIDOID && nodeTag(rexpr) != T_TypeCast)
-		{
-			TypeCast   *castnode = makeNode(TypeCast);
-			castnode->typeName = makeTypeNameFromNameList(list_make2(makeString("sys"), makeString("rowid")));
-			castnode->arg = rexpr;
-			castnode->location = -1;
+		rexpr_is_cast = (rexpr && IsA(rexpr, TypeCast));
+		rexpr = transformExprRecurse(pstate, rexpr);
 
-			rexpr = transformExprRecurse(pstate, (Node *)castnode);
+		/*
+		 * In Oracle mode, convert the other side of a comparison with a
+		 * ROWID to ROWID, as an explicit cast would.  An operand of type
+		 * RECORD, such as MIN(rowid) or MAX(rowid) (which resolve to
+		 * min(record)/max(record)), or a subquery returning one, already
+		 * holds a ROWID value and is compared with the record operators, so
+		 * leave it alone; casting RECORD to ROWID is not possible.  An
+		 * explicit cast written by the user is kept as it is.
+		 */
+		if (compatible_db == ORA_PARSER && ltypeId == ROWIDOID && !rexpr_is_cast)
+		{
+			Oid			rtypeId = exprType(rexpr);
+
+			if (rtypeId != ROWIDOID && rtypeId != RECORDOID)
+			{
+				Node	   *newexpr;
+
+				newexpr = coerce_to_target_type(pstate, rexpr, rtypeId,
+												ROWIDOID, -1,
+												COERCION_EXPLICIT,
+												COERCE_EXPLICIT_CAST,
+												exprLocation(rexpr));
+				if (newexpr == NULL)
+					ereport(ERROR,
+							(errcode(ERRCODE_CANNOT_COERCE),
+							 errmsg("cannot cast type %s to %s",
+									format_type_be(rtypeId),
+									format_type_be(ROWIDOID)),
+							 parser_errposition(pstate, exprLocation(rexpr))));
+				rexpr = newexpr;
+			}
 		}
-		else
-			rexpr = transformExprRecurse(pstate, rexpr);
 
 		if (compatible_db == ORA_PARSER && a->kind == AEXPR_LIKE)
 		{

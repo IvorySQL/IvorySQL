@@ -211,3 +211,9 @@ test: alter_index create_index_online
 # ----------
 
 test: with_function
+
+# ----------
+# ROWID compared with MIN(ROWID) / MAX(ROWID)
+# ----------
+
+test: ora_rowid_minmax
