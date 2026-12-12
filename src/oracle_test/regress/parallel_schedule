@@ -211,3 +211,8 @@ test: alter_index create_index_online
 # ----------
 
 test: with_function
+
+# ----------
+# Oracle datetime constants survive the rebuild done by ALTER TABLE ... MODIFY
+# ----------
+test: ora_alter_type_nls
