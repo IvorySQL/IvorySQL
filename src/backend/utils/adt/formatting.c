@@ -1113,6 +1113,7 @@ static bool do_to_timestamp(const text *date_txt, const text *fmt, Oid collid, b
 							struct pg_tm *tm, fsec_t *fsec, struct fmt_tz *tz,
 							int *fprec, uint32 *flags, Node *escontext);
 static char *fill_str(char *str, int c, int max);
+static void ora_fix_blank_zero(char *result, NUMDesc *num, const char *numstr, bool overflow);
 static FormatNode *NUM_cache(int len, NUMDesc *Num, const text *pars_str, bool *shouldFree);
 static char *int_to_roman(int number);
 static int	roman_to_int(NUMProc *Np, size_t input_len);
@@ -5932,6 +5933,42 @@ fill_str(char *str, int c, int max)
 	return str;
 }
 
+/*
+ * Oracle's B format element prints blanks for the integer part of a fixed-point
+ * number when that part is zero.  PostgreSQL has no such element, so the value
+ * arrives here already rendered with a leading zero; replace the rendered field
+ * with blanks when the whole value is zero, as Oracle does.  With FM the field
+ * collapses to nothing, again matching Oracle.
+ */
+static void
+ora_fix_blank_zero(char *result, NUMDesc *num, const char *numstr, bool overflow)
+{
+	const char *p;
+
+	if (ORA_PARSER != compatible_db || num == NULL || !IS_BLANK(num))
+		return;
+
+	/*
+	 * An overflowed field is filled with '#' markers by ora_fill_overflow(),
+	 * which contain no digit either; masking it with blanks would hide the
+	 * overflow.  Oracle keeps the markers in that case.
+	 */
+	if (overflow)
+		return;
+
+	/* only a value whose every digit is zero takes the blank form */
+	for (p = numstr; *p; p++)
+	{
+		if (*p >= '1' && *p <= '9')
+			return;
+	}
+
+	if (IS_FILLMODE(num))
+		result[0] = '\0';
+	else
+		memset(result, ' ', strlen(result));
+}
+
 /* This works the same as DCH_prevent_counter_overflow */
 static inline void
 NUM_prevent_counter_overflow(void)
@@ -8218,6 +8255,9 @@ do { \
 	num_before_processing = Num; \
 	NUM_processor(format, &Num, VARDATA(result), numstr, 0, out_pre_spaces, sign, true, PG_GET_COLLATION()); \
 	ora_fill_overflow(VARDATA(result), &num_before_processing, format, numstr, out_pre_spaces, sign, PG_GET_COLLATION(), VARSIZE_ANY_EXHDR(fmt), overflow); \
+									\
+	/* Oracle's B element prints blanks when the whole value is zero */ \
+	ora_fix_blank_zero(VARDATA(result), &Num, numstr, overflow); \
 									\
 	if (shouldFree)					\
 		pfree(format);				\
