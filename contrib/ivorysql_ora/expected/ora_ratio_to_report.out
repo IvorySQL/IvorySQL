@@ -1,0 +1,399 @@
+--
+-- Oracle-compatible RATIO_TO_REPORT(expr) OVER ([PARTITION BY ...])
+--
+-- Basic unpartitioned ratio
+SELECT x,
+       round(ratio_to_report(x) OVER (), 6) AS rtr
+FROM (VALUES (10), (20), (30), (40)) t(x)
+ORDER BY x;
+ x  |   rtr    
+----+----------
+ 10 | 0.100000
+ 20 | 0.200000
+ 30 | 0.300000
+ 40 | 0.400000
+(4 rows)
+
+-- Empty input returns 0 rows
+SELECT x, ratio_to_report(x) OVER ()
+FROM (SELECT NULL::number AS x WHERE false) t;
+ x | ratio_to_report 
+---+-----------------
+(0 rows)
+
+-- All-NULL partition returns NULL for all rows
+SELECT id, ratio_to_report(x) OVER () AS rtr_num,
+           ratio_to_report(y) OVER () AS rtr_flt
+FROM (VALUES (1, NULL::number, NULL::binary_double),
+             (2, NULL::number, NULL::binary_double)) t(id, x, y)
+ORDER BY id;
+ id | rtr_num | rtr_flt 
+----+---------+---------
+  1 |         | 
+  2 |         | 
+(2 rows)
+
+-- NULL rows return NULL while non-NULL rows divide by non-NULL partition sum
+SELECT id, x, round(ratio_to_report(x) OVER (), 6) AS rtr
+FROM (VALUES (1, 10::number), (2, NULL::number), (3, 30::number)) t(id, x)
+ORDER BY id;
+ id | x  |   rtr    
+----+----+----------
+  1 | 10 | 0.250000
+  2 |    |         
+  3 | 30 | 0.750000
+(3 rows)
+
+-- Zero partition sum returns NULL (Oracle rule: {0, 0} and {10, -10})
+SELECT id, x, ratio_to_report(x) OVER () AS rtr
+FROM (VALUES (1, 0::number), (2, 0::number)) t(id, x)
+ORDER BY id;
+ id | x | rtr 
+----+---+-----
+  1 | 0 | 
+  2 | 0 | 
+(2 rows)
+
+SELECT id, x, ratio_to_report(x) OVER () AS rtr_num,
+              ratio_to_report(x::binary_double) OVER () AS rtr_flt
+FROM (VALUES (1, 10::number), (2, -10::number)) t(id, x)
+ORDER BY id;
+ id |  x  | rtr_num | rtr_flt 
+----+-----+---------+---------
+  1 | 10  |         | 
+  2 | -10 |         | 
+(2 rows)
+
+-- Negative values with non-zero sum
+SELECT id, x, round(ratio_to_report(x) OVER (), 6) AS rtr
+FROM (VALUES (1, -10::number), (2, 30::number)) t(id, x)
+ORDER BY id;
+ id |  x  |    rtr    
+----+-----+-----------
+  1 | -10 | -0.500000
+  2 | 30  |  1.500000
+(2 rows)
+
+-- Single-row partition: non-zero -> 1, zero -> NULL, NULL -> NULL
+SELECT grp, x, ratio_to_report(x) OVER (PARTITION BY grp) AS rtr
+FROM (VALUES (1, 42::number), (2, 0::number), (3, NULL::number)) t(grp, x)
+ORDER BY grp;
+ grp | x  | rtr 
+-----+----+-----
+   1 | 42 | 1
+   2 | 0  | 
+   3 |    | 
+(3 rows)
+
+-- Oracle EMP-style multi-partition query + full-partition invariance under ORDER BY
+CREATE TABLE ora_rtr_emp (
+    empno number(4),
+    deptno number(2),
+    sal number(10, 2)
+);
+INSERT INTO ora_rtr_emp VALUES
+    (7934, 10, 1300),
+    (7782, 10, 2450),
+    (7839, 10, 5000),
+    (7369, 20, 800),
+    (7876, 20, 1100),
+    (7566, 20, 2975),
+    (7788, 20, 3000),
+    (7902, 20, 3000),
+    (7900, 30, 950),
+    (7521, 30, 1250),
+    (7654, 30, 1250),
+    (7844, 30, 1500),
+    (7499, 30, 1600),
+    (7698, 30, 2850),
+    (9999, 30, NULL);
+SELECT deptno, empno, sal,
+       round(ratio_to_report(sal) OVER (PARTITION BY deptno), 4) AS dept_rtr,
+       round(ratio_to_report(sal) OVER (), 4) AS total_rtr
+FROM ora_rtr_emp
+ORDER BY deptno, empno;
+ deptno | empno | sal  | dept_rtr | total_rtr 
+--------+-------+------+----------+-----------
+ 10     | 7782  | 2450 |   0.2800 |    0.0844
+ 10     | 7839  | 5000 |   0.5714 |    0.1723
+ 10     | 7934  | 1300 |   0.1486 |    0.0448
+ 20     | 7369  | 800  |   0.0736 |    0.0276
+ 20     | 7566  | 2975 |   0.2736 |    0.1025
+ 20     | 7788  | 3000 |   0.2759 |    0.1034
+ 20     | 7876  | 1100 |   0.1011 |    0.0379
+ 20     | 7902  | 3000 |   0.2759 |    0.1034
+ 30     | 7499  | 1600 |   0.1702 |    0.0551
+ 30     | 7521  | 1250 |   0.1330 |    0.0431
+ 30     | 7654  | 1250 |   0.1330 |    0.0431
+ 30     | 7698  | 2850 |   0.3032 |    0.0982
+ 30     | 7844  | 1500 |   0.1596 |    0.0517
+ 30     | 7900  | 950  |   0.1011 |    0.0327
+ 30     | 9999  |      |          |          
+(15 rows)
+
+-- Verify ratios sum to 1 per non-zero partition
+SELECT deptno, round(sum(dept_rtr), 6) AS sum_rtr
+FROM (
+    SELECT deptno, ratio_to_report(sal) OVER (PARTITION BY deptno) AS dept_rtr
+    FROM ora_rtr_emp
+) sub
+GROUP BY deptno
+ORDER BY deptno;
+ deptno | sum_rtr  
+--------+----------
+ 10     | 1.000000
+ 20     | 1.000000
+ 30     | 1.000000
+(3 rows)
+
+-- ORDER BY and custom frame do not restrict partition sum
+SELECT deptno, empno,
+       round(ratio_to_report(sal) OVER (PARTITION BY deptno), 6) =
+       round(ratio_to_report(sal) OVER (PARTITION BY deptno ORDER BY sal ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW), 6) AS frame_invariant
+FROM ora_rtr_emp
+WHERE sal IS NOT NULL
+ORDER BY deptno, empno;
+ deptno | empno | frame_invariant 
+--------+-------+-----------------
+ 10     | 7782  | t
+ 10     | 7839  | t
+ 10     | 7934  | t
+ 20     | 7369  | t
+ 20     | 7566  | t
+ 20     | 7788  | t
+ 20     | 7876  | t
+ 20     | 7902  | t
+ 30     | 7499  | t
+ 30     | 7521  | t
+ 30     | 7654  | t
+ 30     | 7698  | t
+ 30     | 7844  | t
+ 30     | 7900  | t
+(14 rows)
+
+-- Shared WINDOW clause alongside aggregate and ranking window functions
+SELECT deptno, empno, sal,
+       sum(sal) OVER w AS running_sum,
+       row_number() OVER w AS rn,
+       round(ratio_to_report(sal) OVER w, 4) AS dept_rtr
+FROM ora_rtr_emp
+WHERE deptno = 10
+WINDOW w AS (PARTITION BY deptno ORDER BY empno)
+ORDER BY empno;
+ deptno | empno | sal  | running_sum | rn | dept_rtr 
+--------+-------+------+-------------+----+----------
+ 10     | 7782  | 2450 | 2450        |  1 |   0.2800
+ 10     | 7839  | 5000 | 7450        |  2 |   0.5714
+ 10     | 7934  | 1300 | 8750        |  3 |   0.1486
+(3 rows)
+
+-- Exact arbitrary-precision NUMBER arithmetic (exceeds float8 53-bit precision)
+SELECT id,
+       ratio_to_report(x) OVER () AS exact_num_rtr
+FROM (VALUES
+    (1, '100000000000000000001'::number),
+    (2, '-100000000000000000000'::number)
+) t(id, x)
+ORDER BY id;
+ id |     exact_num_rtr      
+----+------------------------
+  1 | 100000000000000000001
+  2 | -100000000000000000000
+(2 rows)
+
+-- Extreme magnitudes: 1e308, 1e-308, subnormal 5e-324, 1e1000, and 1e16 + 1 - 1e16 cancellation
+SELECT id, round(ratio_to_report(x) OVER (), 6) AS rtr_308
+FROM (VALUES (1, 1e308::binary_double), (2, 1e308::binary_double)) t(id, x)
+ORDER BY id;
+ id | rtr_308  
+----+----------
+  1 | 0.500000
+  2 | 0.500000
+(2 rows)
+
+SELECT id, round(ratio_to_report(x) OVER (), 6) AS rtr_neg308
+FROM (VALUES (1, 0::binary_double), (2, 1e-308::binary_double), (3, 1e-308::binary_double)) t(id, x)
+ORDER BY id;
+ id | rtr_neg308 
+----+------------
+  1 |   0.000000
+  2 |   0.500000
+  3 |   0.500000
+(3 rows)
+
+SELECT id, round(ratio_to_report(x) OVER (), 6) AS rtr_subnorm
+FROM (VALUES (1, 5e-324::binary_double), (2, 5e-324::binary_double)) t(id, x)
+ORDER BY id;
+ id | rtr_subnorm 
+----+-------------
+  1 |    0.500000
+  2 |    0.500000
+(2 rows)
+
+SELECT id, round(ratio_to_report(x) OVER (), 6) AS rtr_1e1000
+FROM (VALUES (1, '1e1000'::number), (2, '3e1000'::number)) t(id, x)
+ORDER BY id;
+ id | rtr_1e1000 
+----+------------
+  1 |   0.250000
+  2 |   0.750000
+(2 rows)
+
+SELECT id, ratio_to_report(x) OVER () AS rtr_cancel
+FROM (VALUES (1, 1e16::binary_double), (2, 1::binary_double), (3, -1e16::binary_double)) t(id, x)
+ORDER BY id;
+ id |     rtr_cancel     
+----+--------------------
+  1 | 10000000000000000
+  2 | 1
+  3 | -10000000000000000
+(3 rows)
+
+-- Non-finite inputs: NaN, +Inf, -Inf, +Inf + -Inf
+SELECT id, ratio_to_report(x) OVER () AS rtr_nan
+FROM (VALUES (1, 10::binary_double), (2, 'NaN'::binary_double), (3, NULL::binary_double)) t(id, x)
+ORDER BY id;
+ id | rtr_nan 
+----+---------
+  1 | NaN
+  2 | NaN
+  3 | 
+(3 rows)
+
+SELECT id, ratio_to_report(x) OVER () AS rtr_pos_inf
+FROM (VALUES (1, 10::binary_double), (2, 'Infinity'::binary_double), (3, NULL::binary_double)) t(id, x)
+ORDER BY id;
+ id | rtr_pos_inf 
+----+-------------
+  1 | 0
+  2 | NaN
+  3 | 
+(3 rows)
+
+SELECT id, ratio_to_report(x) OVER () AS rtr_mixed_inf
+FROM (VALUES (1, 'Infinity'::binary_double), (2, '-Infinity'::binary_double), (3, 10::binary_double)) t(id, x)
+ORDER BY id;
+ id | rtr_mixed_inf 
+----+---------------
+  1 | NaN
+  2 | NaN
+  3 | NaN
+(3 rows)
+
+-- Unambiguous overload resolution across all Oracle datatypes
+SELECT id,
+       round(ratio_to_report(x::binary_float) OVER (), 4) AS bf_rtr,
+       round(ratio_to_report(x::binary_double) OVER (), 6) AS bd_rtr,
+       round(ratio_to_report(x::varchar2(10 char)) OVER (), 6) AS vcc_rtr,
+       round(ratio_to_report(x::varchar2(10 byte)) OVER (), 6) AS vcb_rtr,
+       round(ratio_to_report(x::char(10 char)) OVER (), 6) AS chc_rtr,
+       round(ratio_to_report(x::char(10 byte)) OVER (), 6) AS chb_rtr,
+       round(ratio_to_report(x::numeric) OVER (), 6) AS pgnum_rtr,
+       ratio_to_report(NULL) OVER () AS null_lit_rtr
+FROM (VALUES (1, 10), (2, 30)) t(id, x)
+ORDER BY id;
+ id | bf_rtr |  bd_rtr  | vcc_rtr  | vcb_rtr  | chc_rtr  | chb_rtr  | pgnum_rtr | null_lit_rtr 
+----+--------+----------+----------+----------+----------+----------+-----------+--------------
+  1 | 0.2500 | 0.250000 | 0.250000 | 0.250000 | 0.250000 | 0.250000 |  0.250000 | 
+  2 | 0.7500 | 0.750000 | 0.750000 | 0.750000 | 0.750000 | 0.750000 |  0.750000 | 
+(2 rows)
+
+-- Multi-partition volume check with computed expressions (exercises scan_cxt reset and WinSetMarkPosition)
+SELECT grp,
+       count(*) AS cnt,
+       round(sum(rtr), 6) AS sum_rtr,
+       round(sum(expr_rtr), 6) AS sum_expr_rtr
+FROM (
+    SELECT (i % 5) AS grp,
+           ratio_to_report(((i % 19) + 1)::number) OVER (PARTITION BY (i % 5)) AS rtr,
+           ratio_to_report((((i % 19) + 1)::text || '.5')::varchar2(20)) OVER (PARTITION BY (i % 5)) AS expr_rtr
+    FROM generate_series(1, 2000) i
+) sub
+GROUP BY grp
+ORDER BY grp;
+ grp | cnt | sum_rtr  | sum_expr_rtr 
+-----+-----+----------+--------------
+   0 | 400 | 1.000000 |     1.000000
+   1 | 400 | 1.000000 |     1.000000
+   2 | 400 | 1.000000 |     1.000000
+   3 | 400 | 1.000000 |     1.000000
+   4 | 400 | 1.000000 |     1.000000
+(5 rows)
+
+-- Volatile argument consistency: volatile expressions (nextval, random) must be
+-- evaluated once per row so every numerator matches the partition total and
+-- ratios sum exactly to 1.
+CREATE TEMP SEQUENCE ora_rtr_seq;
+SELECT id, round(r, 6) AS rtr_seq
+FROM (
+    SELECT g AS id, ratio_to_report(nextval('ora_rtr_seq')) OVER () AS r
+    FROM generate_series(1, 5) g
+) sub
+ORDER BY id;
+ id | rtr_seq  
+----+----------
+  1 | 0.066667
+  2 | 0.133333
+  3 | 0.200000
+  4 | 0.266667
+  5 | 0.333333
+(5 rows)
+
+SELECT currval('ora_rtr_seq') AS seq_eval_count;
+ seq_eval_count 
+----------------
+              5
+(1 row)
+
+DROP SEQUENCE ora_rtr_seq;
+-- Correlated subquery containing a volatile function: exercises the
+-- contain_subplans() caching branch in ratio_to_report_arg_needs_cache().
+CREATE TEMP SEQUENCE ora_rtr_sub_seq;
+SELECT id, round(r, 6) AS rtr_sub_seq, round(sum(r) OVER (), 6) AS sum_rtr_sub_seq
+FROM (
+    SELECT g AS id,
+           ratio_to_report((SELECT nextval('ora_rtr_sub_seq') + 0 * g)) OVER () AS r
+    FROM generate_series(1, 5) g
+) sub
+ORDER BY id;
+ id | rtr_sub_seq | sum_rtr_sub_seq 
+----+-------------+-----------------
+  1 |    0.066667 |        1.000000
+  2 |    0.133333 |        1.000000
+  3 |    0.200000 |        1.000000
+  4 |    0.266667 |        1.000000
+  5 |    0.333333 |        1.000000
+(5 rows)
+
+SELECT currval('ora_rtr_sub_seq') AS sub_seq_eval_count;
+ sub_seq_eval_count 
+--------------------
+                  5
+(1 row)
+
+DROP SEQUENCE ora_rtr_sub_seq;
+-- Volatile random() across multiple partitions + mixed NULLs
+SELECT grp, round(sum(r), 6) AS sum_random_rtr
+FROM (
+    SELECT (g % 3) AS grp,
+           ratio_to_report(CASE WHEN g % 7 = 0 THEN NULL ELSE random() + 1.0 END)
+               OVER (PARTITION BY (g % 3)) AS r
+    FROM generate_series(1, 30) g
+) sub
+GROUP BY grp
+ORDER BY grp;
+ grp | sum_random_rtr 
+-----+----------------
+   0 |       1.000000
+   1 |       1.000000
+   2 |       1.000000
+(3 rows)
+
+-- Error cases: missing OVER clause and unsupported IGNORE NULLS
+SELECT ratio_to_report(sal) FROM ora_rtr_emp;
+ERROR:  window function ratio_to_report requires an OVER clause
+LINE 1: SELECT ratio_to_report(sal) FROM ora_rtr_emp;
+               ^
+SELECT ratio_to_report(sal) IGNORE NULLS OVER () FROM ora_rtr_emp;
+ERROR:  function ratio_to_report does not allow RESPECT/IGNORE NULLS
+DROP TABLE ora_rtr_emp;
