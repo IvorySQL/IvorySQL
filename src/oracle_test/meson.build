@@ -8,6 +8,7 @@ subdir('postmaster')
 subdir('recovery')
 subdir('subscription')
 subdir('modules')
+subdir('pg_dump')
 
 if ssl.found()
   subdir('ssl')
