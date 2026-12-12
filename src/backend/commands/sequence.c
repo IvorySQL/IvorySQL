@@ -75,7 +75,8 @@ typedef struct SeqTableData
 	RelFileNumber filenumber;	/* last seen relfilenumber of this sequence */
 	LocalTransactionId lxid;	/* xact in which we last did a seq op */
 	bool		last_valid;		/* do we have a valid "last" value? */
-	int64		last;			/* value last returned by nextval */
+	int64		last;			/* last value of the underlying counter */
+	int64		last_returned;	/* value for lastval(), including SCALE offset */
 	int64		cached;			/* last value already cached for nextval */
 	/* if last != cached, we have not used up all the cached values */
 	int64		increment;		/* copy of sequence's increment field */
@@ -690,6 +691,7 @@ nextval_internal(Oid relid, bool check_permissions)
 			ReleaseSysCache(pgstuple);
 			UnlockReleaseBuffer(buf);
 
+			elm->last_returned = elm->last;
 			return elm->last;
 		}
 
@@ -709,6 +711,7 @@ nextval_internal(Oid relid, bool check_permissions)
 		relation_close(seqrel, NoLock);
 		ReleaseSysCache(pgstuple);
 
+		elm->last_returned = elm->last;
 		return elm->last;
 	}
 
@@ -754,10 +757,15 @@ nextval_internal(Oid relid, bool check_permissions)
 					instanc_id = GetSystemIdentifier();
 					instanc_id = instanc_id%100 + 100;
 					if (!session_id)
+					{
+						SeqTable	saved_last_used_seq = last_used_seq;
+
+						/* Hide internal nextval(). */
 						session_id = get_sessionid();
+						last_used_seq = saved_last_used_seq;
+					}
 					sessionid = session_id;
 					sessionid = sessionid%1000;
-					last_used_seq = elm;
 					if (seq_scale_fixed)
 						scale_value = 199999;
 					else
@@ -790,9 +798,6 @@ nextval_internal(Oid relid, bool check_permissions)
 					elm->last = pgsform->seqmin;
 				else if(elm->last < pgsform->seqmin && pgsform->seqcycle && pgsform->seqincrement < 0)
 					elm->last = pgsform->seqmax;
-
-				result = elm->scale_value + elm->last;
-				return result;
 			}
 			else
 			{
@@ -811,14 +816,15 @@ nextval_internal(Oid relid, bool check_permissions)
 						(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
 						errmsg("NEXTVAL cannot be instantiated for %s. Widen the sequence by %d digits or alter sequence with SCALE EXTEND",
 								RelationGetRelationName(seqrel), 6 + len - maxvalue_bits)));
-
-				result = elm->scale_value + elm->last;
-				return result;
 			}
 		}
 
+		result = elm->last;
+		if (isScale)
+			result += elm->scale_value;
+		elm->last_returned = result;
 		last_used_seq = elm;
-		return elm->last;
+		return result;
 	}
 
 	incby = pgsform->seqincrement;
@@ -936,8 +942,6 @@ nextval_internal(Oid relid, bool check_permissions)
 	elm->cached = last;			/* last fetched number */
 	elm->last_valid = true;
 
-	last_used_seq = elm;
-
 	/*
 	 * If something needs to be WAL logged, acquire an xid, so this
 	 * transaction's commit will trigger a WAL flush and wait for syncrep.
@@ -1018,7 +1022,13 @@ nextval_internal(Oid relid, bool check_permissions)
 				instanc_id = GetSystemIdentifier();
 				instanc_id = instanc_id%100 + 100;
 				if (!session_id)
+				{
+					SeqTable	saved_last_used_seq = last_used_seq;
+
+					/* Hide internal nextval(). */
 					session_id = get_sessionid();
+					last_used_seq = saved_last_used_seq;
+				}
 				sessionid = session_id;
 				sessionid = sessionid%1000;
 				if (seq_scale_fixed)
@@ -1042,12 +1052,7 @@ nextval_internal(Oid relid, bool check_permissions)
 					elm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits - 6));
 			}
 		}
-		if (isExtend)
-		{
-			result = elm->scale_value + elm->last;
-			return result;
-		}
-		else
+		if (!isExtend)
 		{
 			len = pg_lltoa((int64)Abs(result), str);
 			if (len > maxvalue_bits)
@@ -1057,12 +1062,12 @@ nextval_internal(Oid relid, bool check_permissions)
 					(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
 					errmsg("NEXTVAL cannot be instantiated for %s. Widen the sequence by %d digits or alter sequence with SCALE EXTEND",
 							RelationGetRelationName(seqrel), 6 + len - maxvalue_bits)));
-
-			result = elm->scale_value + elm->last;
-			return result;
 		}
+		result = elm->scale_value + elm->last;
 	}
 
+	elm->last_returned = result;
+	last_used_seq = elm;
 	return result;
 }
 
@@ -1218,7 +1223,7 @@ lastval(PG_FUNCTION_ARGS)
 				 errmsg("permission denied for sequence %s",
 						RelationGetRelationName(seqrel))));
 
-	result = last_used_seq->last;
+	result = last_used_seq->last_returned;
 	sequence_close(seqrel, NoLock);
 
 	PG_RETURN_INT64(result);
@@ -1292,6 +1297,7 @@ SetSequence(Oid relid, int64 next, bool iscalled)
 	if (iscalled)
 	{
 		elm->last = next;		/* last returned number */
+		elm->last_returned = next;
 		elm->last_valid = true;
 	}
 
@@ -1449,6 +1455,7 @@ init_sequence(Oid relid, SeqTable *p_elm, Relation *p_rel)
 		elm->lxid = InvalidLocalTransactionId;
 		elm->last_valid = false;
 		elm->last = elm->cached = 0;
+		elm->last_returned = 0;
 		elm->scale_value = 0;
 	}
 
@@ -2256,6 +2263,7 @@ init_params(ParseState *pstate, List *options, bool for_identity,
 					seqelm->scale_value = -(scale_value * (int64)pow(10, maxvalue_bits - 6));
 			}
 			seqelm->last += seqelm->scale_value;
+			seqelm->last_returned = seqelm->last;
 		}
 	}
 	else if(global_flag)
