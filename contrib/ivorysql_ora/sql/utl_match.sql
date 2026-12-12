@@ -235,3 +235,15 @@ SELECT sys.ora_utl_match_edit_distance(left_value, right_value) = 0 AS ed,
        sys.ora_utl_match_jaro_winkler_similarity(left_value, right_value) = 100 AS jws
 FROM utl_match_equal_input;
 DROP TABLE utl_match_equal_input;
+
+-- Exercise the short-pattern boundaries in both argument orders.
+WITH inputs AS (
+    SELECT n, repeat('a', n - 1) || 'b' AS x, repeat('a', n) AS y
+    FROM (VALUES (7), (8), (63), (64), (65)) AS sizes(n)
+)
+SELECT bool_and(utl_match.edit_distance(x, y) = 1
+                AND utl_match.edit_distance(x, 'z' || x) = 1
+                AND utl_match.edit_distance('z' || x, x) = 1
+                AND utl_match.edit_distance_similarity(x, y) =
+                    round(100 * (n - 1)::numeric / n)) AS matches
+FROM inputs;
