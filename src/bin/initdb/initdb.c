@@ -3706,19 +3706,20 @@ main(int argc, char *argv[])
 
 	effective_user = get_id();
 	if (!username)
-		username = effective_user;
-
-	if (strncmp(username, "pg_", 3) == 0)
-		pg_fatal("superuser name \"%s\" is disallowed; role names cannot begin with \"pg_\"", username);
+		username = pg_strdup(effective_user);
 
 	/* Oracle compatibility: transform uppercase usernames to lowercase. */
 	if (database_mode == DB_ORACLE && username != NULL
 		&& is_all_upper(username, strlen(username)))
 	{
-		char *lowerusername = username;
+		char	   *lowerusername = username;
+
 		username = down_character(username, strlen(username));
 		free(lowerusername);
 	}
+
+	if (strncmp(username, "pg_", 3) == 0)
+		pg_fatal("superuser name \"%s\" is disallowed; role names cannot begin with \"pg_\"", username);
 
 	printf(_("The files belonging to this database system will be owned "
 			 "by user \"%s\".\n"
