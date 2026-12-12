@@ -110,7 +110,7 @@ static void text_position_cleanup(TextPositionState *state);
 static int	text_position_next(int start_pos, TextPositionState *state);
 static int text_instring(text *str, text *search_str, int32 position, int32 occurrence, bool isByte);
 static int	text_position_prev(int start_pos, TextPositionState *state);
-static int getindex(const char **map, char *mbchar, int mblen);
+static int getindex(const char **map, char *mbchar, int mblen, int remaininglen);
 
 /*
  * Oracle LIKE has no default escape character.  Let the PostgreSQL pattern
@@ -2424,9 +2424,39 @@ ora_to_multi_byte(PG_FUNCTION_ARGS)
 }
 
 static int
-getindex(const char **map, char *mbchar, int mblen)
+getindex(const char **map, char *mbchar, int mblen, int remaininglen)
 {
 	int		i;
+
+	/* UTF-8 fullwidth ASCII is contiguous, except for a few table entries. */
+	if (map == TO_MULTI_BYTE_UTF8)
+	{
+		const unsigned char *u = (const unsigned char *) mbchar;
+		static const int special[] = {0, 2, 7, 64, 94};
+		int		index = -1;
+
+		if (mblen != 3 || remaininglen < 3)
+			return -1;
+
+		if (u[0] == 0xef)
+		{
+			if (u[1] == 0xbc && u[2] >= 0x81 && u[2] <= 0xbf)
+				index = u[2] - 0x80;
+			else if (u[1] == 0xbd && u[2] >= 0x80 && u[2] <= 0x9e)
+				index = u[2] - 0x40;
+		}
+
+		/* Preserve the table's quote, backtick and tilde choices. */
+		if (index >= 0 && memcmp(map[index], mbchar, 3) == 0)
+			return index;
+
+		for (i = 0; i < (int) (sizeof(special) / sizeof(special[0])); i++)
+		{
+			if (memcmp(map[special[i]], mbchar, 3) == 0)
+				return special[i];
+		}
+		return -1;
+	}
 
 	for (i = 0; i < 95; i++)
 	{
@@ -2496,7 +2526,8 @@ ora_to_single_byte(PG_FUNCTION_ARGS)
 
 		if (clen == 1)
 			*d++ = *u;
-		else if ((mapindex = getindex(map, u, clen)) >= 0)
+		else if ((mapindex = getindex(map, u, clen,
+											  srclen - (u - VARDATA_ANY(src)))) >= 0)
 		{
 			const char m = 0x20 + mapindex;
 			*d++ = m;
