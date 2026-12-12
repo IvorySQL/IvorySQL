@@ -373,13 +373,35 @@ coerce_type(ParseState *pstate, Node *node,
 				dterr = ParseDateTime(str, workbuf, sizeof(workbuf),
 									  field, ftype, MAXDATEFIELDS, &nf);
 
-				/*At least the date and time fields*/
-				if (dterr != 0 || nf < 2 || nf > 3)
+				if (dterr != 0 || nf < 1 || nf > 3)
 					ereport(ERROR,
 							(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
 							 errmsg("datetime string and format model does not match")));
 
-				if (nf == 2 && ftype[0] == DTK_DATE && ftype[1] == DTK_TIME)
+				if (nf == 1 && ftype[0] == DTK_DATE)
+				{
+					/*
+					 * A date-only literal carries no time part, so the timestamp starts at
+					 * midnight: TIMESTAMP '2024-09-18'.
+					 */
+					fsec = 0;
+
+					dterr = DecodeDateTime(field, ftype, nf, &dtype, tm, &fsec, &tz, &extra);
+
+					if (dterr != 0 || dtype != DTK_DATE)
+						ereport(ERROR,
+								(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+								 errmsg("datetime string and format model does not match")));
+
+					if (tm2timestamp(tm, fsec, NULL, &result) != 0)
+						ereport(ERROR,
+								(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+								 errmsg("datetime string and format model does not match")));
+
+					newcon->constvalue = TimestampGetDatum(result);
+					newcon->location = 2;
+				}
+				else if (nf == 2 && ftype[0] == DTK_DATE && ftype[1] == DTK_TIME)
 				{
 					dterr = DecodeDateTime(field, ftype, nf, &dtype, tm, &fsec, &tz, &extra);
 
