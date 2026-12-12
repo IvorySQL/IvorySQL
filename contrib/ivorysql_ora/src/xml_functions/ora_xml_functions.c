@@ -2318,6 +2318,9 @@ updatexml(List *args)
 
 	StringInfoData result;
 
+	if (args == NIL)
+		return NULL;
+
 	/* get the xml data */
 	f = list_head(args);
 	if (f->ptr_value != NULL)
@@ -2344,15 +2347,18 @@ updatexml(List *args)
 	if (args->length % 2 == 0)
 	{
 		l = list_tail(args);
-		nsp= lfirst(l);
-		ns = text_to_cstring(DatumGetTextP(PointerGetDatum(nsp)));
-		has_namespace = true;
+		nsp = lfirst(l);
+		if (nsp != NULL)
+		{
+			ns = text_to_cstring(DatumGetTextP(PointerGetDatum(nsp)));
+			has_namespace = true;
+		}
 
 		tmp = list_delete_last(args);
 	}
 
 	tmp = list_delete_first(args);
-	if (tmp->length % 2 != 0)
+	if (tmp == NIL || tmp->length % 2 != 0)
 		ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
 				errmsg("invalid XPath expression")));
 
