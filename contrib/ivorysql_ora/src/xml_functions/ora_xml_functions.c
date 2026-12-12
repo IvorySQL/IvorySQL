@@ -128,6 +128,7 @@ static char *ivy_xml_xpathobjtostring(xmlXPathObjectPtr xpathobj);
 static text *ivy_xml_xmlnode2xmltype(xmlNodePtr cur);
 static xmltype *ivy_xml_xpathobjtoxmltype(xmlXPathObjectPtr xpathobj);
 static void ivy_xml_setnodecontent(xmlXPathObjectPtr xpathobj, xmlChar *var);
+static bool ivy_xpath_has_document_node(xmlXPathObjectPtr xpathobj, xmlDocPtr doc);
 static void ivy_xml_delenode(xmlXPathObjectPtr xpathobj);
 static void ivy_xml_addchildnode(xmlXPathObjectPtr xpathobj, xmlNodePtr cnode);
 static void ivy_xml_addprevsiblingnode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node);
@@ -777,19 +778,54 @@ ivy_xml_setnodecontent(xmlXPathObjectPtr xpathobj, xmlChar *var)
 
 }
 
+/*
+ * ivy_xpath_has_document_node
+ *	Check whether the XPath nodeset result contains the document node.
+ */
+static bool
+ivy_xpath_has_document_node(xmlXPathObjectPtr xpathobj, xmlDocPtr doc)
+{
+	int			i;
+
+	if (xpathobj == NULL || xpathobj->type != XPATH_NODESET ||
+		xpathobj->nodesetval == NULL || xpathobj->nodesetval->nodeTab == NULL)
+		return false;
+
+	for (i = 0; i < xpathobj->nodesetval->nodeNr; i++)
+	{
+		xmlNodePtr	node = xpathobj->nodesetval->nodeTab[i];
+
+		if (node != NULL &&
+			(node->type == XML_DOCUMENT_NODE || node == (xmlNodePtr) doc))
+			return true;
+	}
+
+	return false;
+}
+
 static void
 ivy_xml_delenode(xmlXPathObjectPtr xpathobj)
 {
 	int			num = 0;
 	int			i;
 
-	if (xpathobj->type == XPATH_NODESET)
+	if (xpathobj->type == XPATH_NODESET &&
+		xpathobj->nodesetval != NULL &&
+		xpathobj->nodesetval->nodeTab != NULL)
 	{
 		num = xpathobj->nodesetval->nodeNr;
 		for (i = 0; i < num; i++)
 		{
-			xmlUnlinkNode(xpathobj->nodesetval->nodeTab[i]);
-			xmlFreeNode(xpathobj->nodesetval->nodeTab[i]);
+			xmlNodePtr	node = xpathobj->nodesetval->nodeTab[i];
+
+			if (node == NULL || node->type == XML_NAMESPACE_DECL)
+				continue;
+
+			Assert(node->type != XML_DOCUMENT_NODE);
+
+			xmlUnlinkNode(node);
+			xmlFreeNode(node);
+			xpathobj->nodesetval->nodeTab[i] = NULL;
 		}
 	}
 }
@@ -1321,20 +1357,25 @@ ivy_deletexml(PG_FUNCTION_ARGS)
 	ivy_checkXPath(xpath_expr_text, collid, "Cannot remove document node with xpath ='/'");
 
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, NULL);
-	if (res->nodesetval && res->nodesetval->nodeTab != NULL)
-		ivy_xml_delenode(res);
 
-	ret = (xmltype *)ivy_xml_xmlnode2xmltype((xmlNodePtr)ws.doc);
-	ret = (xmltype *)rv_newline((text *)ret);
+	PG_TRY();
+	{
+		if (ivy_xpath_has_document_node(res, ws.doc))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_EXCEPTION),
+					 errmsg("Cannot remove document node")));
 
-	/* Begin - BUG#M0000280 */
-	if (ws.xpathcomp)
-		xmlXPathFreeCompExpr(ws.xpathcomp);
-	if (ws.xpathctx)
-		xmlXPathFreeContext(ws.xpathctx);
-	if (ws.doc)
-		xmlFreeDoc(ws.doc);
-	/* End - BUG#M0000280 */
+		if (res->nodesetval && res->nodesetval->nodeTab != NULL)
+			ivy_xml_delenode(res);
+
+		ret = (xmltype *) ivy_xml_xmlnode2xmltype((xmlNodePtr) ws.doc);
+		ret = (xmltype *) rv_newline((text *) ret);
+	}
+	PG_FINALLY();
+	{
+		cleanup_ws(&ws);
+	}
+	PG_END_TRY();
 
 	PG_RETURN_XML_P(ret);
 #else
@@ -1375,20 +1416,25 @@ ivy_deletexml2(PG_FUNCTION_ARGS)
 	}
 
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, cns);
-	if (res->nodesetval && res->nodesetval->nodeTab != NULL)
-		ivy_xml_delenode(res);
 
-	ret = (xmltype *)ivy_xml_xmlnode2xmltype((xmlNodePtr)ws.doc);
-	ret = (xmltype *)rv_newline((text *)ret);
+	PG_TRY();
+	{
+		if (ivy_xpath_has_document_node(res, ws.doc))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATA_EXCEPTION),
+					 errmsg("Cannot remove document node")));
 
-	/* Begin - BUG#M0000280 */
-	if (ws.xpathcomp)
-		xmlXPathFreeCompExpr(ws.xpathcomp);
-	if (ws.xpathctx)
-		xmlXPathFreeContext(ws.xpathctx);
-	if (ws.doc)
-		xmlFreeDoc(ws.doc);
-	/* End - BUG#M0000280 */
+		if (res->nodesetval && res->nodesetval->nodeTab != NULL)
+			ivy_xml_delenode(res);
+
+		ret = (xmltype *) ivy_xml_xmlnode2xmltype((xmlNodePtr) ws.doc);
+		ret = (xmltype *) rv_newline((text *) ret);
+	}
+	PG_FINALLY();
+	{
+		cleanup_ws(&ws);
+	}
+	PG_END_TRY();
 
 	PG_RETURN_XML_P(ret);
 #else
@@ -1439,6 +1485,13 @@ ivy_appendchildxml(PG_FUNCTION_ARGS)
 		PG_RETURN_XML_P(data);
 
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, NULL);
+	if (ivy_xpath_has_document_node(res, ws.doc))
+	{
+		cleanup_ws(&ws);
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_EXCEPTION),
+				 errmsg("Cannot append node to document node")));
+	}
 
 	new_node = xmlParseDoc(nodestring);
 	if (new_node == NULL)
@@ -1514,6 +1567,13 @@ ivy_appendchildxml2(PG_FUNCTION_ARGS)
 	}
 
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, cns);
+	if (ivy_xpath_has_document_node(res, ws.doc))
+	{
+		cleanup_ws(&ws);
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_EXCEPTION),
+				 errmsg("Cannot append node to document node")));
+	}
 
 	new_node = xmlParseDoc(nodestring);
 	if (new_node == NULL)
@@ -1714,6 +1774,13 @@ ivy_insertxmlafter(PG_FUNCTION_ARGS)
 		PG_RETURN_XML_P(data);
 
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, NULL);
+	if (ivy_xpath_has_document_node(res, ws.doc))
+	{
+		cleanup_ws(&ws);
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_EXCEPTION),
+				 errmsg("Cannot insert node at document node")));
+	}
 
 	ivy_xml_addnextsiblingnode(res, nodestring);
 	ret = (xmltype *)ivy_xml_xmlnode2xmltype((xmlNodePtr)ws.doc);
@@ -1774,6 +1841,13 @@ ivy_insertxmlafter2(PG_FUNCTION_ARGS)
 	}
 
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, cns);
+	if (ivy_xpath_has_document_node(res, ws.doc))
+	{
+		cleanup_ws(&ws);
+		ereport(ERROR,
+				(errcode(ERRCODE_DATA_EXCEPTION),
+				 errmsg("Cannot insert node at document node")));
+	}
 
 	ivy_xml_addnextsiblingnode(res, nodestring);
 	ret = (xmltype *)ivy_xml_xmlnode2xmltype((xmlNodePtr)ws.doc);
