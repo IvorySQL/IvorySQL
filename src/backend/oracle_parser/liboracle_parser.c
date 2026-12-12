@@ -322,7 +322,8 @@ token_is_col_id(int token)
 
 /* Recognize a bare alias only after the name of an INSERT target. */
 static int
-insert_target_token(ora_base_yy_extra_type *yyextra, int token, YYSTYPE *lvalp)
+insert_target_token(ora_base_yy_extra_type *yyextra, int token, YYSTYPE *lvalp,
+					ora_core_yyscan_t yyscanner)
 {
 	switch (yyextra->insert_target_state)
 	{
@@ -341,8 +342,22 @@ insert_target_token(ora_base_yy_extra_type *yyextra, int token, YYSTYPE *lvalp)
 
 			/* These tokens begin clauses that can follow a target name. */
 			if (token == VALUES || token == '(' || token == SELECT ||
-				token == AS || token == OVERRIDING)
+				token == AS)
 				break;
+
+
+			/* OVERRIDING is also an unreserved identifier. */
+			if (token == OVERRIDING)
+			{
+				TokenAuxData next;
+				YYLTYPE		nextloc;
+				int			next_token;
+
+				next_token = internal_yylex(yyscanner, &nextloc, &next);
+				forward_token(yyscanner, next_token, &next);
+				if (next_token == USER || next_token == SYSTEM_P)
+					break;
+			}
 
 			if (token_is_col_id(token))
 			{
@@ -705,7 +720,7 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 	{
 		bool		in_target_name = yyextra->insert_target_state == ORA_INSERT_TARGET_NAME;
 
-		cur_token = insert_target_token(yyextra, cur_token, lvalp);
+		cur_token = insert_target_token(yyextra, cur_token, lvalp, yyscanner);
 		if (in_target_name || cur_token == INSERT_TARGET_ALIAS)
 			return cur_token;
 	}
@@ -1014,7 +1029,7 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 			break;
 	}
 
-	return insert_target_token(yyextra, cur_token, lvalp);
+	return insert_target_token(yyextra, cur_token, lvalp, yyscanner);
 }
 
 /*

@@ -1935,3 +1935,17 @@ DROP PROCEDURE p_nout_caller(number);
 DROP PROCEDURE p_nout(number, number);
 DROP ROLE regress_proc_out_exec;
 \pset format aligned
+-- OVERRIDING can be an alias or introduce an identity override clause.
+CREATE TEMP TABLE insert_alias_override(id integer DEFAULT 1, n integer);
+INSERT INTO insert_alias_override overriding(n) VALUES (11);
+INSERT INTO insert_alias_override OVERRIDING SYSTEM VALUE VALUES (21, 12);
+INSERT INTO insert_alias_override OVERRIDING USER VALUE VALUES (22, 13);
+\pset format unaligned
+SELECT id, n FROM insert_alias_override ORDER BY n;
+id|n
+1|11
+21|12
+22|13
+(3 rows)
+\pset format aligned
+DROP TABLE insert_alias_override;
