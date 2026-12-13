@@ -256,6 +256,7 @@ xnstart			[nN]{quote}
 /* Quoted string that allows backslash escapes */
 xestart			[eE]{quote}
 xeinside		[^\\']+
+xembslash		[\200-\377][\\]
 xeescape		[\\][^0-7]
 xeoctesc		[\\][0-7]{1,3}
 xehexesc		[\\]x[0-9A-Fa-f]{1,2}
@@ -626,6 +627,9 @@ other			.
 <xe>{xeinside}  {
 					addlit(yytext, yyleng, yyscanner);
 				}
+<xe>{xembslash} {
+						addlit(yytext, yyleng, yyscanner);
+					}
 <xe>{xeunicode} {
 					char32_t	c = strtoul(yytext + 2, NULL, 16);
 
