@@ -736,7 +736,6 @@ FROM utl_match_equal_input;
 (1 row)
 
 DROP TABLE utl_match_equal_input;
-
 -- Long common prefix/suffix: only the differing middle counts, and a
 -- string that is a prefix of the other costs just the length difference.
 SELECT UTL_MATCH.EDIT_DISTANCE(repeat('a', 3000) || 'b' || repeat('c', 3000),
