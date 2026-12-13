@@ -1167,6 +1167,7 @@ ora_DecodeISO8601Interval(char *str,
 
 	*dtype = DTK_DELTA;
 	memset(tm, 0, sizeof(struct tm));
+	*fsec = 0;
 
 	/* A leading minus sign applies to all fields of the ISO interval. */
 	if (*str == '-')
@@ -1219,7 +1220,13 @@ ora_DecodeISO8601Interval(char *str,
 					AdjustFractDays(fval, tm, fsec, DAYS_PER_MONTH);
 					break;
 				case 'W':
-					tm->tm_mday += val * 7;
+					{
+						int64		days = (int64) tm->tm_mday + (int64) val * 7;
+
+						if (days > INT_MAX || days < INT_MIN)
+							return DTERR_FIELD_OVERFLOW;
+						tm->tm_mday = (int) days;
+					}
 					AdjustFractDays(fval, tm, fsec, 7);
 					break;
 				case 'D':

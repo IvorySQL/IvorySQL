@@ -956,6 +956,17 @@ AdjustYmintervalForTypmod(Interval *interval, int32 typmod)
 	}
 }
 
+static int
+ora_AddISO8601Field(int *field, int64 delta)
+{
+	int64		sum = (int64) *field + delta;
+
+	if (sum > INT_MAX || sum < INT_MIN)
+		return DTERR_FIELD_OVERFLOW;
+	*field = (int) sum;
+	return 0;
+}
+
 /* copy&pasted from .../src/backend/utils/adt/datetime.c */
 static int
 ora_ISO8601IntegerWidth(const char *fieldstart)
@@ -964,6 +975,17 @@ ora_ISO8601IntegerWidth(const char *fieldstart)
 	if (*fieldstart == '-')
 		fieldstart++;
 	return strspn(fieldstart, "0123456789");
+}
+
+static int
+ora_AddISO8601Field(int *field, int64 delta)
+{
+	int64		sum = (int64) *field + delta;
+
+	if (sum > INT_MAX || sum < INT_MIN)
+		return DTERR_FIELD_OVERFLOW;
+	*field = (int) sum;
+	return 0;
 }
 
 /* copy&pasted from .../src/backend/utils/adt/datetime.c */
@@ -992,6 +1014,17 @@ ora_ParseISO8601Number(const char *str, char **endptr, int *ipart, double *fpart
 	else
 		*ipart = (int) -floor(-val);
 	*fpart = val - *ipart;
+	return 0;
+}
+
+static int
+ora_AddISO8601Field(int *field, int64 delta)
+{
+	int64		sum = (int64) *field + delta;
+
+	if (sum > INT_MAX || sum < INT_MIN)
+		return DTERR_FIELD_OVERFLOW;
+	*field = (int) sum;
 	return 0;
 }
 
@@ -1057,14 +1090,21 @@ ora_DecodeISO8601Interval(char *str,
 			{
 				case 'Y':
 					tm->tm_year += val;
-					tm->tm_mon += rint(fval * MONTHS_PER_YEAR);
+					dterr = ora_AddISO8601Field(&tm->tm_mon,
+												(int64) rint(fval * MONTHS_PER_YEAR));
+					if (dterr)
+						return dterr;
 					break;
 				case 'M':
-					tm->tm_mon += val;
+					dterr = ora_AddISO8601Field(&tm->tm_mon, val);
+					if (dterr)
+						return dterr;
 					AdjustFractDays(fval, tm, fsec, DAYS_PER_MONTH);
 					break;
 				case 'W':
-					tm->tm_mday += val * 7;
+					dterr = ora_AddISO8601Field(&tm->tm_mday, (int64) val * 7);
+					if (dterr)
+						return dterr;
 					AdjustFractDays(fval, tm, fsec, 7);
 					break;
 				case 'D':
@@ -1094,7 +1134,10 @@ ora_DecodeISO8601Interval(char *str,
 						return DTERR_BAD_FORMAT;
 
 					tm->tm_year += val;
-					tm->tm_mon += rint(fval * MONTHS_PER_YEAR);
+					dterr = ora_AddISO8601Field(&tm->tm_mon,
+												(int64) rint(fval * MONTHS_PER_YEAR));
+					if (dterr)
+						return dterr;
 					if (unit == '\0')
 						return 0;
 					if (unit == 'T')
@@ -1107,7 +1150,9 @@ ora_DecodeISO8601Interval(char *str,
 					dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 					if (dterr)
 						return dterr;
-					tm->tm_mon += val;
+					dterr = ora_AddISO8601Field(&tm->tm_mon, val);
+					if (dterr)
+						return dterr;
 					AdjustFractDays(fval, tm, fsec, DAYS_PER_MONTH);
 					if (*str == '\0')
 						return 0;

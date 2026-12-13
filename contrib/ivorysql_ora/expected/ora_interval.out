@@ -349,3 +349,120 @@ CREATE INDEX test_dsinterval_brin on TEST_DSINTERVAL USING brin (a);
 -- drop table
 DROP TABLE TEST_YMINTERVAL;
 DROP TABLE TEST_DSINTERVAL;
+--
+-- ISO 8601 interval leading minus sign regression tests
+--
+SELECT TO_YMINTERVAL('-P1Y2M');
+ to_yminterval 
+---------------
+ -000000001-02
+(1 row)
+
+SELECT TO_DSINTERVAL('-P1DT1H');
+         to_dsinterval         
+-------------------------------
+ -000000001 01:00:00.000000000
+(1 row)
+
+SELECT TO_YMINTERVAL('-P1Y2M') = TO_YMINTERVAL('-1-2') AS ym_negative;
+ ym_negative 
+-------------
+ t
+(1 row)
+
+SELECT TO_DSINTERVAL('-P1DT1H') = TO_DSINTERVAL('-1 01:00:00') AS ds_negative;
+ ds_negative 
+-------------
+ t
+(1 row)
+
+-- Direct type input with explicit type modifiers
+SELECT '-P1Y2M'::interval year(9) to month =
+       '-1-2'::interval year(9) to month AS ym_qualified;
+ ym_qualified 
+--------------
+ t
+(1 row)
+
+SELECT '-P1DT1H'::interval day(9) to second(6) =
+       '-1 01:00:00'::interval day(9) to second(6) AS ds_qualified;
+ ds_qualified 
+--------------
+ t
+(1 row)
+
+-- Fractional values and sub-second negatives (including -PT0.5S)
+SELECT TO_DSINTERVAL('-PT0.5S') = TO_DSINTERVAL('-0 00:00:00.5') AS ds_neg_half_sec;
+ ds_neg_half_sec 
+-----------------
+ t
+(1 row)
+
+SELECT TO_DSINTERVAL('-PT0.125S') = TO_DSINTERVAL('-0 00:00:00.125') AS ds_fraction_only;
+ ds_fraction_only 
+------------------
+ t
+(1 row)
+
+SELECT TO_DSINTERVAL('-P1DT2H3M4.125S') = TO_DSINTERVAL('-1 02:03:04.125') AS ds_all_fields;
+ ds_all_fields 
+---------------
+ t
+(1 row)
+
+SELECT TO_DSINTERVAL('-P1.5D') = TO_DSINTERVAL('-1 12:00:00') AS ds_fraction_day;
+ ds_fraction_day 
+-----------------
+ t
+(1 row)
+
+SELECT TO_DSINTERVAL('-P1WT0S') = TO_DSINTERVAL('-7 00:00:00') AS ds_negative_week;
+ ds_negative_week 
+------------------
+ t
+(1 row)
+
+SELECT TO_YMINTERVAL('-P1.5Y') = TO_YMINTERVAL('-1-6') AS ym_fraction_year;
+ ym_fraction_year 
+------------------
+ t
+(1 row)
+
+SELECT TO_YMINTERVAL('-P0.5Y2M') = TO_YMINTERVAL('-0-8') AS ym_fraction_month;
+ ym_fraction_month 
+-------------------
+ t
+(1 row)
+
+-- Alternate ISO 8601 basic and extended formats
+SELECT TO_YMINTERVAL('-P00010203') = TO_YMINTERVAL('-1-2') AS ym_iso_basic;
+ ym_iso_basic 
+--------------
+ t
+(1 row)
+
+SELECT TO_YMINTERVAL('-P0001-02') = TO_YMINTERVAL('-1-2') AS ym_iso_extended;
+ ym_iso_extended 
+-----------------
+ t
+(1 row)
+
+SELECT TO_DSINTERVAL('-P00000001T020304.125') =
+       TO_DSINTERVAL('-1 02:03:04.125') AS ds_iso_basic;
+ ds_iso_basic 
+--------------
+ t
+(1 row)
+
+SELECT TO_DSINTERVAL('-P0000-00-01T02:03:04.125') =
+       TO_DSINTERVAL('-1 02:03:04.125') AS ds_iso_extended;
+ ds_iso_extended 
+-----------------
+ t
+(1 row)
+
+SELECT TO_DSINTERVAL('-PT02:03') = TO_DSINTERVAL('-0 02:03:00') AS ds_iso_short;
+ ds_iso_short 
+--------------
+ t
+(1 row)
