@@ -686,8 +686,32 @@ tlist_matches_tupdesc(PlanState *ps, List *tlist, int varno, TupleDesc tupdesc)
 
 	/*
 	 * If the plan context requires a particular hasrowid setting, then that
-	 * has to match, too.
+	 * has to match, too.  When the EState has both ROWID and non-ROWID result
+	 * relations, force projection so raw scan slots are never passed through
+	 * with an incompatible HEAP_HASROWID layout.
 	 */
+	if (ps->state->es_result_relations != NULL)
+	{
+		EState	   *estate = ps->state;
+		bool		seen_true = false;
+		bool		seen_false = false;
+		int			i;
+
+		for (i = 0; i < estate->es_range_table_size; i++)
+		{
+			if (estate->es_result_relations[i] == NULL)
+				continue;
+
+			if (estate->es_result_relations[i]->ri_RelationDesc->rd_rel->relhasrowid)
+				seen_true = true;
+			else
+				seen_false = true;
+		}
+
+		if (seen_true && seen_false)
+			return false;
+	}
+
 	if (ExecContextForcesRowId(ps, &hasrowid) &&
 		hasrowid != tupdesc->tdhasrowid)
 		return false;
