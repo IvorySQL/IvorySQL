@@ -215,6 +215,7 @@ ClassifyUtilityCommandAsReadOnly(Node *parsetree)
 		case T_GrantStmt:
 		case T_ImportForeignSchemaStmt:
 		case T_IndexStmt:
+		case T_OraAlterIndexUnusableStmt:	/* Oracle-compat ALTER INDEX ... UNUSABLE */
 		case T_ReassignOwnedStmt:
 		case T_RefreshMatViewStmt:
 		case T_RenameStmt:
@@ -291,7 +292,6 @@ ClassifyUtilityCommandAsReadOnly(Node *parsetree)
 
 		case T_ReindexStmt:
 		case T_OraAlterIndexRebuildStmt:	/* Oracle-compat ALTER INDEX ... REBUILD */
-		case T_OraAlterIndexUnusableStmt:	/* Oracle-compat ALTER INDEX ... UNUSABLE */
 		case T_VacuumStmt:
 		case T_RepackStmt:
 			{
@@ -3604,6 +3604,7 @@ GetCommandLogLevel(Node *parsetree)
 			break;
 
 		case T_AlterFunctionStmt:
+		case T_CompileFunctionStmt:
 			lev = LOGSTMT_DDL;
 			break;
 
