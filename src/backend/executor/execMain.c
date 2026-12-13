@@ -1475,11 +1475,11 @@ ExecContextForcesRowId(PlanState *planstate, bool *hasrowid)
 {
 	EState	   *estate = planstate->state;
 	ResultRelInfo **ri = estate->es_result_relations;
+	bool		seen_true = (estate->es_top_eflags & EXEC_FLAG_WITH_ROWID) != 0;
+	bool		seen_false = (estate->es_top_eflags & EXEC_FLAG_WITHOUT_ROWID) != 0;
 
 	if (ri)
 	{
-		bool		seen_true = false;
-		bool		seen_false = false;
 		int			i;
 
 		for (i = 0; i < estate->es_range_table_size; i++)
@@ -1492,38 +1492,21 @@ ExecContextForcesRowId(PlanState *planstate, bool *hasrowid)
 			else
 				seen_false = true;
 		}
-
-		if (seen_true && !seen_false)
-		{
-			*hasrowid = true;
-			return true;
-		}
-
-		if (seen_false && !seen_true)
-		{
-			*hasrowid = false;
-			return true;
-		}
-
-		if (seen_true && seen_false)
-		{
-			/*
-			 * Both ROWID and non-ROWID result relations exist in this EState;
-			 * keep ROWID capability enabled while tlist_matches_tupdesc()
-			 * prevents raw scan-slot passthrough across mismatched layouts.
-			 */
-			*hasrowid = true;
-			return true;
-		}
 	}
 
-	if (estate->es_top_eflags & EXEC_FLAG_WITH_ROWID)
+	if (seen_true)
 	{
+		/*
+		 * If any result relation or top-level destination (such as CTAS)
+		 * requires ROWIDs, keep ROWID capability enabled while
+		 * tlist_matches_tupdesc() prevents raw scan-slot passthrough whenever
+		 * ROWID and non-ROWID layouts are mixed.
+		 */
 		*hasrowid = true;
 		return true;
 	}
 
-	if (estate->es_top_eflags & EXEC_FLAG_WITHOUT_ROWID)
+	if (seen_false)
 	{
 		*hasrowid = false;
 		return true;

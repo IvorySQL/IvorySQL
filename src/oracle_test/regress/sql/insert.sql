@@ -699,5 +699,19 @@ SELECT w1.a AS a1, w2.a AS a2 FROM w1, w2 ORDER BY a1, a2;
 SELECT a FROM cte_no_rowid ORDER BY a;
 SELECT a, rowid IS NOT NULL AS has_rid FROM cte_has_rowid ORDER BY a;
 
+-- CTAS destination with ROWIDs combined with a non-ROWID modifying CTE
+SET ivorysql.default_with_rowids = on;
+CREATE TABLE cte_ctas_rowid AS
+WITH w AS (INSERT INTO cte_no_rowid SELECT a + 100 FROM cte_no_rowid WHERE a <= 2 RETURNING a)
+SELECT a FROM w;
+SELECT a, rowid IS NOT NULL AS has_rid FROM cte_ctas_rowid ORDER BY a;
+
+-- CTAS destination without ROWIDs combined with a ROWID modifying CTE
+SET ivorysql.default_with_rowids = off;
+CREATE TABLE cte_ctas_no_rowid AS
+WITH w AS (INSERT INTO cte_has_rowid SELECT a + 200 FROM cte_has_rowid WHERE a <= 2 RETURNING a)
+SELECT a FROM w;
+SELECT a FROM cte_ctas_no_rowid ORDER BY a;
+
 RESET ivorysql.default_with_rowids;
-DROP TABLE cte_has_rowid, cte_no_rowid;
+DROP TABLE cte_ctas_no_rowid, cte_ctas_rowid, cte_has_rowid, cte_no_rowid;

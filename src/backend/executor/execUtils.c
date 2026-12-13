@@ -693,8 +693,8 @@ tlist_matches_tupdesc(PlanState *ps, List *tlist, int varno, TupleDesc tupdesc)
 	if (ps->state->es_result_relations != NULL)
 	{
 		EState	   *estate = ps->state;
-		bool		seen_true = false;
-		bool		seen_false = false;
+		bool		seen_true = (estate->es_top_eflags & EXEC_FLAG_WITH_ROWID) != 0;
+		bool		seen_false = (estate->es_top_eflags & EXEC_FLAG_WITHOUT_ROWID) != 0;
 		int			i;
 
 		for (i = 0; i < estate->es_range_table_size; i++)
