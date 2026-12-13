@@ -1558,3 +1558,15 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+-- Oracle datetime X is the local radix element. Quoted X stays literal.
+BEGIN;
+SET LOCAL lc_numeric = 'C';
+SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'HH24:MI:SSXFF3') AS formatted,
+       to_char(timestamp '2026-12-13 14:05:06.123', 'SSxff3') AS lowercase,
+       to_char(timestamp '2026-12-13 14:05:06.123', 'SS"X"FF3') AS quoted;
+SELECT to_char(to_timestamp('2026-12-13 14:05:06.123',
+                            'YYYY-MM-DD HH24:MI:SSXFF3'), 'SS.FF3') AS parsed;
+SET LOCAL nls_timestamp_format = 'YYYY-MM-DD HH24:MI:SSXFF3';
+SELECT timestamp '2026-12-13 14:05:06.123' AS displayed;
+ROLLBACK;

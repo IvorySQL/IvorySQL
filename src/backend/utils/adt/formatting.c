@@ -743,6 +743,7 @@ typedef enum
 	DCH_yy,
 	DCH_y,
 
+	DCH_ORA_RADIX,
 	/* last */
 	_DCH_last_
 }			DCH_poz;
@@ -789,6 +790,15 @@ typedef enum
 	/* last */
 	_NUM_last_
 }			NUM_poz;
+
+/* Use the same decimal separator as the numeric D element. */
+static const char *
+ora_datetime_radix(void)
+{
+	const char *radix = PGLC_localeconv()->decimal_point;
+
+	return radix && *radix ? radix : ".";
+}
 
 /*
  * KeyWords for DATE-TIME version
@@ -1468,6 +1478,18 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 			}
 
 			n++;
+		}
+		else if ((flags & DCH_FLAG) && ORA_PARSER == compatible_db &&
+				 (*str == 'X' || *str == 'x'))
+		{
+			/* Keep the token in the format cache, not the current locale. */
+			static const KeyWord radix = {"X", 1, DCH_ORA_RADIX, false, FROM_CHAR_DATE_NONE};
+
+			n->type = NODE_TYPE_ACTION;
+			n->key = &radix;
+			n->suffix = 0;
+			n++;
+			str++;
 		}
 		else if (*str)
 		{
@@ -2675,6 +2697,10 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				s += strlen(s);
 				break;
 
+			case DCH_ORA_RADIX:
+				s = stpcpy(s, ora_datetime_radix());
+				break;
+
 #define DCH_to_char_fsec(frac_fmt, frac_val) \
 				sprintf(s, frac_fmt, (int) (frac_val)); \
 				if (IS_SUFFIX_THth(n->suffix)) \
@@ -3473,6 +3499,19 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 		switch (n->key->id)
 		{
+			case DCH_ORA_RADIX:
+				{
+					const char *radix = ora_datetime_radix();
+					size_t		len = strlen(radix);
+
+					if (strncmp(s, radix, len) != 0)
+						ereturn(escontext,,
+								(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+								 errmsg("expected local radix character")));
+					skipff = false;
+					s += len;
+					break;
+				}
 			case DCH_FX:
 				fx_mode = true;
 				if (ORA_PARSER == compatible_db)
@@ -4349,6 +4388,7 @@ DCH_datetime_type(FormatNode *node)
 
 		switch (n->key->id)
 		{
+			case DCH_ORA_RADIX:
 			case DCH_FX:
 				break;
 			case DCH_A_M:
