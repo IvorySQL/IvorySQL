@@ -4099,4 +4099,52 @@ SELECT timestamp '2026-12-13 14:05:06.123' AS displayed;
  2026-12-13 14:05:06.123
 (1 row)
 
+-- The same cached picture must follow lc_numeric. Comma locales are optional.
+DO $test$
+DECLARE
+    loc text;
+BEGIN
+    FOREACH loc IN ARRAY ARRAY['de_DE.UTF-8', 'de_DE.utf8', 'fr_FR.UTF-8', 'German_Germany.1252']
+    LOOP
+        BEGIN
+            PERFORM set_config('lc_numeric', loc, true);
+        EXCEPTION WHEN invalid_parameter_value THEN
+            CONTINUE;
+        END;
+        IF to_char(timestamp '2026-12-13 14:05:06.123', 'HH24:MI:SSXFF3')
+           IS DISTINCT FROM '14:05:06,123' THEN
+            RAISE EXCEPTION 'unexpected comma radix output';
+        END IF;
+        IF to_char(to_timestamp('2026-12-13 14:05:06,123',
+                                'YYYY-MM-DD HH24:MI:SSXFF3'), 'SS.FF3')
+           IS DISTINCT FROM '06.123' THEN
+            RAISE EXCEPTION 'unexpected fractional seconds';
+        END IF;
+        EXIT;
+    END LOOP;
+END
+$test$ LANGUAGE plpgsql;
+SET LOCAL lc_numeric = 'C';
+SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'HH24:MI:SSXFF3') AS formatted;
+  formatted   
+--------------
+ 14:05:06.123
+(1 row)
+
+-- Reuse pictures in both parser modes, in both orders.
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'HH24:MI:SSXFF3') AS literal_x,
+       to_char(timestamp '2026-12-13 14:05:06.123', 'SSXFF3') AS pg_first;
+  literal_x   | pg_first 
+--------------+----------
+ 14:05:06X123 | 06X123
+(1 row)
+
+SET LOCAL ivorysql.compatible_mode = oracle;
+SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'SSXFF3') AS oracle_second;
+ oracle_second 
+---------------
+ 06.123
+(1 row)
+
 ROLLBACK;

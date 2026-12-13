@@ -389,6 +389,7 @@ typedef struct
 	FormatNode	format[DCH_CACHE_SIZE + 1];
 	char		str[DCH_CACHE_SIZE + 1];
 	bool		std;
+	int			parser_mode;
 	bool		valid;
 	int			age;
 } DCHCacheEntry;
@@ -2698,7 +2699,8 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				break;
 
 			case DCH_ORA_RADIX:
-				s = stpcpy(s, ora_datetime_radix());
+				strcpy(s, ora_datetime_radix());
+				s += strlen(s);
 				break;
 
 #define DCH_to_char_fsec(frac_fmt, frac_val) \
@@ -3507,7 +3509,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					if (strncmp(s, radix, len) != 0)
 						ereturn(escontext,,
 								(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-								 errmsg("expected local radix character")));
+								 errmsg("date format not recognized")));
 					skipff = false;
 					s += len;
 					break;
@@ -4514,11 +4516,7 @@ DCH_cache_getnew(const char *str, bool std)
 #ifdef DEBUG_TO_FROM_CHAR
 		elog(DEBUG_elog_output, "OLD: '%s' AGE: %d", old->str, old->age);
 #endif
-		old->valid = false;
-		strlcpy(old->str, str, DCH_CACHE_SIZE + 1);
-		old->age = (++DCHCounter);
-		/* caller is expected to fill format, then set valid */
-		return old;
+		ent = old;
 	}
 	else
 	{
@@ -4528,14 +4526,17 @@ DCH_cache_getnew(const char *str, bool std)
 		Assert(DCHCache[n_DCHCache] == NULL);
 		DCHCache[n_DCHCache] = ent = (DCHCacheEntry *)
 			MemoryContextAllocZero(TopMemoryContext, sizeof(DCHCacheEntry));
-		ent->valid = false;
-		strlcpy(ent->str, str, DCH_CACHE_SIZE + 1);
-		ent->std = std;
-		ent->age = (++DCHCounter);
-		/* caller is expected to fill format, then set valid */
 		++n_DCHCache;
-		return ent;
 	}
+
+	/* Initialize the entire key for both new and recycled entries. */
+	ent->valid = false;
+	strlcpy(ent->str, str, DCH_CACHE_SIZE + 1);
+	ent->std = std;
+	ent->parser_mode = compatible_db;
+	ent->age = (++DCHCounter);
+	/* The caller sets valid only after successful parsing. */
+	return ent;
 }
 
 /* look for an existing DCHCacheEntry matching the given format picture */
@@ -4549,7 +4550,8 @@ DCH_cache_search(const char *str, bool std)
 	{
 		DCHCacheEntry *ent = DCHCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std)
+		if (ent->valid && ent->std == std && ent->parser_mode == compatible_db &&
+			strcmp(ent->str, str) == 0)
 		{
 			ent->age = (++DCHCounter);
 			return ent;
