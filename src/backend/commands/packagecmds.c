@@ -1598,9 +1598,12 @@ get_functup_bytypenames(Oid namespaceid,
 		Datum		argtypedatum;
 		char		**argtypenames = NULL;
 		Datum		proallargtypes;
+		Datum		proargmodes_datum;
 		bool		isNull;
 		Oid 	   *all_proargtypes = NULL;
 		int			all_pronargs;
+		char	   *proargmodes = NULL;
+		int			input_arg_index = 0;
 		Datum	   *elems;
 		int			n_all_nelems;
 
@@ -1646,6 +1649,16 @@ get_functup_bytypenames(Oid namespaceid,
 				elog(ERROR, "proallargtypes is not a 1-D Oid array or it contains nulls");
 			Assert(all_pronargs >= procform->pronargs);
 			all_proargtypes = (Oid *) ARR_DATA_PTR(arr);
+
+			proargmodes_datum = SysCacheGetAttr(PROCNAMEARGSNSP, proctup,
+											 Anum_pg_proc_proargmodes, &isNull);
+			if (isNull)
+				elog(ERROR, "proargmodes is null when proallargtypes is not null");
+			arr = DatumGetArrayTypeP(proargmodes_datum);
+			if (ARR_NDIM(arr) != 1 || ARR_DIMS(arr)[0] != all_pronargs ||
+				ARR_HASNULL(arr) || ARR_ELEMTYPE(arr) != CHAROID)
+				elog(ERROR, "proargmodes is not a 1-D char array or it contains nulls");
+			proargmodes = (char *) ARR_DATA_PTR(arr);
 		}
 		else
 			all_pronargs = 0;
@@ -1659,14 +1672,30 @@ get_functup_bytypenames(Oid namespaceid,
 			if (strcmp(argtypenames[j], param_argtypenames[j]) != 0)
 				break;
 
-			/* normal argtype should match */
+			/* Normal argument types should match in their respective vectors. */
 			if (strcmp(argtypenames[j], "") == 0)
 			{
 				if (n_all_param_types != 0 &&
 					all_proargtypes[j] != all_param_proargtypes[j])
 					break;
-				else if (proargtypes[j] != parametertypes->values[j])
+			}
+
+			/*
+			 * proargtypes and parametertypes omit OUT arguments, so their
+			 * index advances only for input-capable modes.
+			 */
+			if (proargmodes == NULL ||
+				proargmodes[j] == PROARGMODE_IN ||
+				proargmodes[j] == PROARGMODE_INOUT ||
+				proargmodes[j] == PROARGMODE_VARIADIC)
+			{
+				if (input_arg_index >= parametertypes->dim1)
 					break;
+				if (strcmp(argtypenames[j], "") == 0 &&
+					(proargtypes[input_arg_index] !=
+					 parametertypes->values[input_arg_index]))
+					break;
+				input_arg_index++;
 			}
 		}
 		if (j != n_param_typenames)
