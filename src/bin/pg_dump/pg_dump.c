@@ -20627,18 +20627,24 @@ dumpSequenceData(Archive *fout, const TableDataInfo *tdinfo)
 		 * a table rename its name on the target can differ from the source
 		 * name, which might even belong to an unrelated sequence.  Resolve
 		 * the marked sequence by its dependency on the restored table,
-		 * which can be column-level after ALTER SEQUENCE ... OWNED BY.
+		 * which can be column-level after ALTER SEQUENCE ... OWNED BY.  A
+		 * different table's sequence can also be owned by one of this
+		 * table's columns, so prefer a whole-table dependency.  If only
+		 * column-level dependencies exist, require an unambiguous match.
 		 * Use InvalidOid if absent so setval fails instead of ignoring NULL.
 		 */
 		appendPQExpBufferStr(query,
-							 "COALESCE((SELECT s.oid FROM pg_catalog.pg_class s "
+							 "COALESCE((SELECT oid FROM (SELECT s.oid, d.refobjsubid, "
+							 "pg_catalog.bool_or(d.refobjsubid = 0) OVER () AS has_table_dep "
+							 "FROM pg_catalog.pg_class s "
 							 "JOIN pg_catalog.pg_depend d ON d.objid = s.oid "
 							 "WHERE d.classid = s.tableoid AND d.objsubid = 0 "
 							 "AND d.refclassid = s.tableoid AND d.refobjid = ");
 		appendStringLiteralAH(query, fmtQualifiedDumpable(owner), fout);
 		appendPQExpBufferStr(query,
 							 "::pg_catalog.regclass AND d.deptype = 'a' "
-							 "AND s.relkind = 'S' AND s.relhasrowid), 0)::pg_catalog.regclass");
+							 "AND s.relkind = 'S' AND s.relhasrowid) candidates "
+							 "WHERE refobjsubid = 0 OR NOT has_table_dep), 0)::pg_catalog.regclass");
 	}
 	else
 		appendStringLiteralAH(query, fmtQualifiedDumpable(tbinfo), fout);

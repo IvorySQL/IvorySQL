@@ -169,5 +169,43 @@ foreach my $db (qw(rowid_plain rowid_data))
 		"$db preserves existing ROWIDs and the next sequence value");
 }
 
+# A different table's ROWID sequence may be owned by this table's column.
+# Prefer the table's own whole-table dependency without changing the other.
+$node->safe_psql('rowid_source', q{
+	CREATE TABLE review_target (id integer) WITH ROWID;
+	INSERT INTO review_target VALUES (1);
+	SELECT setval('review_target_rowid_seq', 42, false);
+}, connect_to_oraport => 1);
+$node->safe_psql('rowid_data', q{
+	CREATE TABLE review_target (id integer) WITH ROWID;
+	CREATE TABLE review_other (id integer) WITH ROWID;
+	SELECT setval('review_other_rowid_seq', 900, false);
+	ALTER SEQUENCE review_other_rowid_seq OWNED BY review_target.id;
+}, connect_to_oraport => 1);
+$node->command_ok(
+	['pg_dump', '-Fc', '--data-only', '-t', 'public.review_target',
+	 '-f', $dump, 'rowid_source'],
+	'dump a ROWID table for a target with an extra owned ROWID sequence');
+$node->command_ok(
+	['pg_restore', '--exit-on-error', '-p', $node->oraport,
+	 '-d', 'rowid_data', $dump],
+	'restore chooses the table-owned ROWID sequence');
+is($node->safe_psql('rowid_data', q{
+	SELECT nextval('review_target_rowid_seq'), nextval('review_other_rowid_seq')
+}), '42|900', 'restore leaves the other ROWID sequence unchanged');
+$node->safe_psql('rowid_data', q{
+	TRUNCATE review_target;
+	ALTER SEQUENCE review_target_rowid_seq OWNED BY review_target.id;
+	SELECT setval('review_target_rowid_seq', 77, false);
+	SELECT setval('review_other_rowid_seq', 888, false);
+});
+$node->command_fails(
+	['pg_restore', '--exit-on-error', '-p', $node->oraport,
+	 '-d', 'rowid_data', $dump],
+	'restore rejects ambiguous column-owned ROWID sequences');
+is($node->safe_psql('rowid_data', q{
+	SELECT nextval('review_target_rowid_seq'), nextval('review_other_rowid_seq')
+}), '77|888', 'ambiguous restore does not change either sequence');
+
 $node->stop('fast');
 done_testing();
