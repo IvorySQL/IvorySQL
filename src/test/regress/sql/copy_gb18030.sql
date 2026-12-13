@@ -41,17 +41,31 @@ SELECT count(*) FROM gb_dst;
 (TABLE gb_src EXCEPT TABLE gb_dst) UNION ALL (TABLE gb_dst EXCEPT TABLE gb_src);
 TRUNCATE gb_dst;
 
--- CSV with a backslash escape character, in and out of quoted fields
-COPY gb_src TO :'fname' WITH (FORMAT csv, ESCAPE '\', FORCE_QUOTE (t));
-COPY gb_dst FROM :'fname' WITH (FORMAT csv, ESCAPE '\');
+-- CSV with a backslash escape character, in and out of quoted fields.
+-- Pin the file encoding so the result does not depend on the client
+-- encoding selected for the regression run (e.g. LATIN1).
+COPY gb_src TO :'fname' WITH (FORMAT csv, ESCAPE '\', FORCE_QUOTE (t), ENCODING 'GB18030');
+COPY gb_dst FROM :'fname' WITH (FORMAT csv, ESCAPE '\', ENCODING 'GB18030');
 SELECT count(*) FROM gb_dst;
 (TABLE gb_src EXCEPT TABLE gb_dst) UNION ALL (TABLE gb_dst EXCEPT TABLE gb_src);
 TRUNCATE gb_dst;
 
-COPY gb_src TO :'fname' WITH (FORMAT csv, ESCAPE '\');
-COPY gb_dst FROM :'fname' WITH (FORMAT csv, ESCAPE '\');
+COPY gb_src TO :'fname' WITH (FORMAT csv, ESCAPE '\', ENCODING 'GB18030');
+COPY gb_dst FROM :'fname' WITH (FORMAT csv, ESCAPE '\', ENCODING 'GB18030');
 SELECT count(*) FROM gb_dst;
 (TABLE gb_src EXCEPT TABLE gb_dst) UNION ALL (TABLE gb_dst EXCEPT TABLE gb_src);
+
+-- A backslash directly followed by a GB18030 character in text format:
+-- the scanner must consume the whole escaped character, not read its trail
+-- byte as a new lead byte and skip the newline after it.  The bytes
+-- 5c 81 81 0a 78 0a must load two rows (81 81 and 78), not one.
+\set fname :abs_builddir '/results/copy_gb18030_backslash.data'
+SELECT lo_from_bytea(0, '\x5c81810a780a') AS loid \gset
+SELECT lo_export(:'loid', :'fname');
+CREATE TABLE gb_bl (t text);
+COPY gb_bl FROM :'fname' WITH (ENCODING 'GB18030');
+SELECT count(*) FROM gb_bl;
+SELECT encode(convert_to(t, 'GB18030'), 'hex') FROM gb_bl ORDER BY 1;
 
 \c :datname
 DROP DATABASE regression_copy_gb18030;
