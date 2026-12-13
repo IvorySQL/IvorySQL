@@ -155,3 +155,84 @@ SELECT a, a <-> interval'12-3' year to month FROM ymintervaltmp ORDER BY a <-> i
  +00000-01 | +000000012-02
 (3 rows)
 
+-- Large year-to-month intervals exceed int64 microseconds beyond 3558399 months.
+SELECT INTERVAL '-500000-0' YEAR(9) TO MONTH <-> INTERVAL '0-0' YEAR TO MONTH;
+   ?column?    
+---------------
+ +000500000-00
+(1 row)
+
+SELECT INTERVAL '-178956970-8' YEAR(9) TO MONTH <-> INTERVAL '-0-1' YEAR TO MONTH;
+   ?column?    
+---------------
+ +178956970-07
+(1 row)
+
+SELECT INTERVAL '-178956970-8' YEAR(9) TO MONTH <-> INTERVAL '0-0' YEAR TO MONTH;
+ERROR:  interval out of range
+SELECT INTERVAL '178956970-7' YEAR(9) TO MONTH <-> INTERVAL '-178956970-8' YEAR(9) TO MONTH;
+ERROR:  interval out of range
+CREATE TABLE ym_large(a INTERVAL YEAR(9) TO MONTH);
+INSERT INTO ym_large VALUES
+    ('-500000-0'), ('0-0'), ('296533-3'), ('296533-4'), ('500000-0');
+CREATE INDEX ym_large_idx ON ym_large USING gist (a);
+SET enable_seqscan = off;
+SET enable_bitmapscan = off;
+EXPLAIN (COSTS OFF)
+SELECT a, a <-> INTERVAL '0-1' YEAR TO MONTH AS d
+FROM ym_large ORDER BY a <-> INTERVAL '0-1' YEAR TO MONTH LIMIT 5;
+                          QUERY PLAN                           
+---------------------------------------------------------------
+ Limit
+   ->  Index Only Scan using ym_large_idx on ym_large
+         Order By: (a <-> '+00-01'::interval year(2) to month)
+(3 rows)
+
+SELECT a, a <-> INTERVAL '0-1' YEAR TO MONTH AS d
+FROM ym_large ORDER BY a <-> INTERVAL '0-1' YEAR TO MONTH LIMIT 5;
+       a       |       d       
+---------------+---------------
+ +000000000-00 | +000000000-01
+ +000296533-03 | +000296533-02
+ +000296533-04 | +000296533-03
+ +000500000-00 | +000499999-11
+ -000500000-00 | +000500000-01
+(5 rows)
+
+-- Exercise multi-page GiST splits and internal keys across the int32 month range.
+TRUNCATE ym_large;
+INSERT INTO ym_large
+SELECT INTERVAL '0-1' YEAR TO MONTH * (g * 1000000)::numeric
+FROM generate_series(-2047, 2047) AS s(g);
+SELECT pg_relation_size('ym_large_idx') > current_setting('block_size')::int AS multi_page;
+ multi_page 
+------------
+ t
+(1 row)
+
+EXPLAIN (COSTS OFF)
+SELECT a FROM ym_large ORDER BY a <-> INTERVAL '0-1' YEAR TO MONTH LIMIT 9;
+                          QUERY PLAN                           
+---------------------------------------------------------------
+ Limit
+   ->  Index Only Scan using ym_large_idx on ym_large
+         Order By: (a <-> '+00-01'::interval year(2) to month)
+(3 rows)
+
+SELECT a FROM ym_large ORDER BY a <-> INTERVAL '0-1' YEAR TO MONTH LIMIT 9;
+       a       
+---------------
+ +000000000-00
+ +000083333-04
+ -000083333-04
+ +000166666-08
+ -000166666-08
+ +000250000-00
+ -000250000-00
+ +000333333-04
+ -000333333-04
+(9 rows)
+
+RESET enable_bitmapscan;
+RESET enable_seqscan;
+DROP TABLE ym_large;
