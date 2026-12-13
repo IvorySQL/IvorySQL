@@ -161,3 +161,18 @@ DROP VIEW noforce_plain, noforce_view;
 DROP TABLE noforce;
 DROP ROLE regress_noforce_reader;
 \pset format aligned
+
+-- Force view compilation must not read freed relcache memory after closing the relation
+CREATE FORCE VIEW fv_uaf_err AS SELECT missing_col FROM fv_uaf_missing_tbl;
+CREATE FORCE VIEW fv_uaf_ins AS SELECT a FROM fv_uaf_base;
+CREATE TABLE fv_uaf_base (a int);
+SELECT set_config('debug_discard_caches',
+                  CASE WHEN max_val::int >= 1 THEN '1' ELSE '0' END,
+                  false) IS NOT NULL AS cache_setting_ok
+FROM pg_settings WHERE name = 'debug_discard_caches';
+SELECT * FROM fv_uaf_err;
+INSERT INTO fv_uaf_ins VALUES (42);
+SELECT * FROM fv_uaf_ins;
+RESET debug_discard_caches;
+DROP VIEW fv_uaf_err, fv_uaf_ins;
+DROP TABLE fv_uaf_base;
