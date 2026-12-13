@@ -1857,7 +1857,8 @@ func_select_candidate(int nargs,
 			int			times;
 
 			candidate = first_candidate;
-			times = 1;
+			/* The loop counts first_candidate as well. */
+			times = 0;
 			for (current_candidate = first_candidate;
 				 current_candidate != NULL;
 				 current_candidate = current_candidate->next)
