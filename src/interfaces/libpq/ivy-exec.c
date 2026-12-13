@@ -1223,6 +1223,9 @@ IvyHandleAlloc(const void *parent,
 void
 IvyFreeHandle(void *handle, ivy_handle_type type)
 {
+	if (handle == NULL)
+		return;
+
 	switch (type)
 	{
 		case IVY_HANDLE_STMT:
