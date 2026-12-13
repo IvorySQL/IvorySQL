@@ -953,7 +953,8 @@ sched_disable_broken_job(const char *job_owner, const char *job_name)
  * take down this whole worker.
  */
 static void
-sched_claim_one_job(SchedDueRow *row, MemoryContext caller_ctx, List **due)
+sched_claim_one_job(SchedDueRow *row, MemoryContext caller_ctx, List **due,
+					volatile bool *calendar_done)
 {
 	TimestampTz next = 0;
 	bool		has_next = false;
@@ -969,6 +970,7 @@ sched_claim_one_job(SchedDueRow *row, MemoryContext caller_ctx, List **due)
 		if (has_next && !row->end_isnull && next > row->end_date)
 			has_next = false;
 	}
+	*calendar_done = true;
 
 	roloid = get_role_oid(row->job_owner, true);
 	if (!OidIsValid(roloid))
@@ -1123,6 +1125,7 @@ scheduler_claim_due_jobs(int limit, TimestampTz *next_due)
 	{
 		MemoryContext subcxt = CurrentMemoryContext;
 		ResourceOwner oldowner = CurrentResourceOwner;
+		volatile bool calendar_done = false;
 
 		/*
 		 * Claim each job in its own subtransaction, so that unusable job data
@@ -1139,7 +1142,7 @@ scheduler_claim_due_jobs(int limit, TimestampTz *next_due)
 
 		PG_TRY();
 		{
-			sched_claim_one_job(&rows[i], caller_ctx, &due);
+			sched_claim_one_job(&rows[i], caller_ctx, &due, &calendar_done);
 
 			ReleaseCurrentSubTransaction();
 			MemoryContextSwitchTo(subcxt);
@@ -1157,6 +1160,16 @@ scheduler_claim_due_jobs(int limit, TimestampTz *next_due)
 			RollbackAndReleaseCurrentSubTransaction();
 			MemoryContextSwitchTo(subcxt);
 			CurrentResourceOwner = oldowner;
+
+			/*
+			 * Only non-transient schedule-evaluation errors should disable
+			 * this job.  Transient errors (lock_timeout, deadlock,
+			 * serialization failure, OOM) and any metadata DML failure after
+			 * calendar evaluation must propagate to the outer cycle handler
+			 * rather than permanently disabling a healthy job.
+			 */
+			if (calendar_done || sched_error_is_transient(edata->sqlerrcode))
+				ReThrowError(edata);
 
 			/*
 			 * The rollback undid this job's claim and, incidentally, the
@@ -1295,8 +1308,12 @@ SchedulerDatabaseWorkerMain(Datum main_arg)
 			ConfigReloadPending = false;
 			ProcessConfigFile(PGC_SIGHUP);
 
-			/* recompute the purge deadline from whatever the schedule now says */
+			/*
+			 * Recompute the purge deadline from whatever the schedule now says
+			 * and cancel any in-progress drain under the previous schedule.
+			 */
 			purge_next = 0;
+			purge_draining = false;
 		}
 
 		/* per-cycle allocations (job slots live in TopMemoryContext) */
