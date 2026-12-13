@@ -50,8 +50,10 @@ ROLLBACK;
 
 For the complete extension regression suite use the SDK's PG-mode
 `pg_regress.exe` in the generated source directory with
-`--inputdir=test --load-extension=vector`, the isolated server's host,
-port and test role, and the `REGRESS` list from `Makefile.win`.
+`--bindir=C:\ivtest\sdk\bin --inputdir=test --load-extension=vector`,
+the isolated server's host, port and test role, and the `REGRESS` list
+from `Makefile.win`. Set `--bindir` to the SDK copy's `bin` directory
+so the driver runs its `psql` instead of the original installation's.
 The driver creates a regression database. Do not point it at an existing
 deployment. This integration does not target stock PostgreSQL or a
 different IvorySQL function signature.
