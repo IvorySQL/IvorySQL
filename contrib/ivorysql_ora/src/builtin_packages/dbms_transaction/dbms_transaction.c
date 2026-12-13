@@ -141,22 +141,20 @@ get_savepoint_name(FunctionCallInfo fcinfo)
  * why this has no exemption for PRAGMA AUTONOMOUS_TRANSACTION.
  *
  * plisql_call_handler() (and every other PL/iSQL entry point) calls
- * SPI_connect_ext() once per invocation, so SPI_get_connected() reports 0
- * only when the routine currently running -- here, DBMS_TRANSACTION's own
- * SAVEPOINT/ROLLBACK_SAVEPOINT wrapper procedure -- is itself the outermost
- * SPI-connected call, i.e. was reached directly from a top-level CALL.  Any
- * higher value means one or more PL/iSQL routines are already running
- * underneath us, and control will return to them (not to
- * CommitTransactionCommand()) once we're done.
+ * SPI_get_connected() is -1 for a direct SQL invocation, 0 for the
+ * DBMS_TRANSACTION wrapper reached by a top-level CALL, and greater than 0
+ * when another PL/iSQL routine is still active underneath the wrapper.  The
+ * C bridge is safe only at level 0, where control returns to
+ * CommitTransactionCommand() after the CALL completes.
  */
 static void
 check_not_nested_in_pl_call(const char *stmtType)
 {
-	if (SPI_get_connected() > 0)
+	if (SPI_get_connected() != 0 || !IsTransactionState())
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_TRANSACTION_STATE),
-				 errmsg("DBMS_TRANSACTION.%s cannot be called from within another PL/iSQL routine",
-						stmtType),
+					 errmsg("DBMS_TRANSACTION.%s must be called directly from a top-level CALL",
+						 stmtType),
 				 errdetail("It must be the direct result of a top-level CALL, the same way a bare SQL "
 						   "SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement."),
 				 errhint("Move the call to DBMS_TRANSACTION.%s out to its own top-level CALL statement.",
