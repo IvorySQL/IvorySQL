@@ -8,6 +8,7 @@ fi
 prefix=$(realpath "$1")
 out=$2
 triplet=x86_64-w64-mingw32
+unset PKG_CONFIG_PATH
 export PKG_CONFIG_LIBDIR=$prefix/lib/pkgconfig
 pkg-config --modversion libevent openssl
 # Static libevent references if_nametoindex from the Windows IP Helper API.
