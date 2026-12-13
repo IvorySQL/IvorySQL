@@ -141,10 +141,13 @@ $node->command_ok(
 	'restore without the original ROWID sequence name');
 
 # In a data-only restore, the old name may even belong to an unrelated
-# sequence.  Restore the implicit sequence without touching that one.
+# sequence.  Both sequences can be owned by the same table column, so
+# the restore must distinguish them by the ROWID sequence marker.
 $node->safe_psql('rowid_data', q{
 	CREATE TABLE after_rename (id integer) WITH ROWID;
-	CREATE SEQUENCE before_rename_rowid_seq START WITH 900;
+	CREATE SEQUENCE before_rename_rowid_seq START WITH 900
+	  OWNED BY after_rename.id;
+	ALTER SEQUENCE after_rename_rowid_seq OWNED BY after_rename.id;
 }, connect_to_oraport => 1);
 $node->command_ok(
 	['pg_dump', '-Fc', '--data-only', '-t', 'public.after_rename',
