@@ -45,6 +45,10 @@ ora_case_trans(PG_FUNCTION_ARGS)
 
 	string = (char *) TextDatumGetCString(PG_GETARG_DATUM(0));
 
+	/* Oracle treats a zero-length character value as NULL. */
+	if (string[0] == '\0')
+		PG_RETURN_NULL();
+
 	retval = identifier_case_transform(string, strlen(string));
 
 	PG_RETURN_TEXT_P(cstring_to_text(retval));
