@@ -320,7 +320,7 @@ end;
 set plisql.inside_autonomous_transaction = true;
 begin;
 call dbms_tx_wrapper_savepoint();
-ERROR:  DBMS_TRANSACTION.SAVEPOINT cannot be called from within another PL/iSQL routine
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be called directly from a top-level CALL
 DETAIL:  It must be the direct result of a top-level CALL, the same way a bare SQL SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement.
 HINT:  Move the call to DBMS_TRANSACTION.SAVEPOINT out to its own top-level CALL statement.
 CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_savepoint(savept)"
@@ -395,7 +395,7 @@ FROM pg_available_extensions WHERE name = 'dblink' \gset
     end;
     /
     call dbms_tx_autonomous_savepoint();
-ERROR:  DBMS_TRANSACTION.SAVEPOINT cannot be called from within another PL/iSQL routine
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be called directly from a top-level CALL
 DETAIL:  It must be the direct result of a top-level CALL, the same way a bare SQL SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement.
 HINT:  Move the call to DBMS_TRANSACTION.SAVEPOINT out to its own top-level CALL statement.
 CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_savepoint(savept)"
@@ -412,7 +412,7 @@ PL/iSQL function dbms_tx_autonomous_savepoint() during function entry
     end;
     /
     call dbms_tx_autonomous_rbsp();
-ERROR:  DBMS_TRANSACTION.ROLLBACK_SAVEPOINT cannot be called from within another PL/iSQL routine
+ERROR:  DBMS_TRANSACTION.ROLLBACK_SAVEPOINT must be called directly from a top-level CALL
 DETAIL:  It must be the direct result of a top-level CALL, the same way a bare SQL SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement.
 HINT:  Move the call to DBMS_TRANSACTION.ROLLBACK_SAVEPOINT out to its own top-level CALL statement.
 CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_rollback_savepoint(savept)"

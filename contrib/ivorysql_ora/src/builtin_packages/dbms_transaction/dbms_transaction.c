@@ -96,8 +96,11 @@
  */
 #include "postgres.h"
 #include "access/xact.h"
+#include "commands/packagecmds.h"
 #include "executor/spi.h"
 #include "fmgr.h"
+#include "plisql.h"
+#include "utils/namespace.h"
 #include "utils/builtins.h"
 
 /*
@@ -150,11 +153,37 @@ get_savepoint_name(FunctionCallInfo fcinfo)
 static void
 check_not_nested_in_pl_call(const char *stmtType)
 {
-	if (SPI_get_connected() != 0 || !IsTransactionState())
+	PLiSQL_function *func = NULL;
+	bool            in_dbms_transaction_wrapper = false;
+
+	/*
+	 * SPI level zero is also used by top-level DO blocks and user
+	 * procedures.  Only the package wrapper reached by a top-level CALL
+	 * may defer the transaction-state transition performed by the bridge.
+	 */
+	if (SPI_get_connected() == 0)
+	{
+		func = (PLiSQL_function *) SPI_get_func(0);
+
+		if (func != NULL && func->item != NULL &&
+			get_package_namespace(func->item->pkey) ==
+			get_namespace_oid("sys", true))
+		{
+			char *package_name = get_package_name(func->item->pkey);
+
+			in_dbms_transaction_wrapper =
+				package_name != NULL &&
+				pg_strcasecmp(package_name, "dbms_transaction") == 0;
+			if (package_name != NULL)
+				pfree(package_name);
+		}
+	}
+
+	if (!in_dbms_transaction_wrapper || !IsTransactionState())
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_TRANSACTION_STATE),
-					 errmsg("DBMS_TRANSACTION.%s must be called directly from a top-level CALL",
-						 stmtType),
+				 errmsg("DBMS_TRANSACTION.%s must be called directly from a top-level CALL",
+						stmtType),
 				 errdetail("It must be the direct result of a top-level CALL, the same way a bare SQL "
 						   "SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement."),
 				 errhint("Move the call to DBMS_TRANSACTION.%s out to its own top-level CALL statement.",
