@@ -39,5 +39,30 @@ COPY (SELECT U&'\+01F600') TO :'fname' WITH (ENCODING 'GBK');
 COPY (SELECT U&'\+01F600') TO :'fname' WITH (ENCODING 'GB18030');
 COPY gbk_copy FROM :'fname' WITH (ENCODING 'GBK');
 
+-- Direct calls of the conversion procedures, in both directions and with
+-- both noError settings.  With noError = true, the valid prefix is converted
+-- and its length is returned; with noError = false, the same input raises an
+-- error.
+\getenv libdir PG_LIBDIR
+\getenv dlsuffix PG_DLSUFFIX
+\set regresslib :libdir '/regress' :dlsuffix
+CREATE FUNCTION test_enc_conversion(bytea, name, name, bool, validlen OUT int, result OUT bytea)
+    AS :'regresslib', 'test_enc_conversion'
+    LANGUAGE C STRICT;
+
+-- valid input converts completely
+SELECT * FROM test_enc_conversion('\x41d6d0cec442', 'GBK', 'GB18030', true);
+SELECT * FROM test_enc_conversion('\x41d6d0cec442', 'GB18030', 'GBK', true);
+-- truncated two-byte character
+SELECT * FROM test_enc_conversion('\x41d6', 'GBK', 'GB18030', true);
+SELECT * FROM test_enc_conversion('\x41d6', 'GBK', 'GB18030', false);
+SELECT * FROM test_enc_conversion('\x41d6', 'GB18030', 'GBK', true);
+SELECT * FROM test_enc_conversion('\x41d6', 'GB18030', 'GBK', false);
+-- four-byte GB18030 character after a valid prefix
+SELECT * FROM test_enc_conversion('\x419439fc36', 'GBK', 'GB18030', true);
+SELECT * FROM test_enc_conversion('\x419439fc36', 'GBK', 'GB18030', false);
+SELECT * FROM test_enc_conversion('\x419439fc36', 'GB18030', 'GBK', true);
+SELECT * FROM test_enc_conversion('\x419439fc36', 'GB18030', 'GBK', false);
+
 \c :datname
 DROP DATABASE regression_gb18030;

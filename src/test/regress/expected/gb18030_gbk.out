@@ -48,5 +48,62 @@ COPY (SELECT U&'\+01F600') TO :'fname' WITH (ENCODING 'GB18030');
 COPY gbk_copy FROM :'fname' WITH (ENCODING 'GBK');
 ERROR:  invalid byte sequence for encoding "GBK": 0x94 0x39
 CONTEXT:  COPY gbk_copy, line 1
+-- Direct calls of the conversion procedures, in both directions and with
+-- both noError settings.  With noError = true, the valid prefix is converted
+-- and its length is returned; with noError = false, the same input raises an
+-- error.
+\getenv libdir PG_LIBDIR
+\getenv dlsuffix PG_DLSUFFIX
+\set regresslib :libdir '/regress' :dlsuffix
+CREATE FUNCTION test_enc_conversion(bytea, name, name, bool, validlen OUT int, result OUT bytea)
+    AS :'regresslib', 'test_enc_conversion'
+    LANGUAGE C STRICT;
+-- valid input converts completely
+SELECT * FROM test_enc_conversion('\x41d6d0cec442', 'GBK', 'GB18030', true);
+ validlen |     result     
+----------+----------------
+        6 | \x41d6d0cec442
+(1 row)
+
+SELECT * FROM test_enc_conversion('\x41d6d0cec442', 'GB18030', 'GBK', true);
+ validlen |     result     
+----------+----------------
+        6 | \x41d6d0cec442
+(1 row)
+
+-- truncated two-byte character
+SELECT * FROM test_enc_conversion('\x41d6', 'GBK', 'GB18030', true);
+ validlen | result 
+----------+--------
+        1 | \x41
+(1 row)
+
+SELECT * FROM test_enc_conversion('\x41d6', 'GBK', 'GB18030', false);
+ERROR:  invalid byte sequence for encoding "GBK": 0xd6
+SELECT * FROM test_enc_conversion('\x41d6', 'GB18030', 'GBK', true);
+ validlen | result 
+----------+--------
+        1 | \x41
+(1 row)
+
+SELECT * FROM test_enc_conversion('\x41d6', 'GB18030', 'GBK', false);
+ERROR:  invalid byte sequence for encoding "GB18030": 0xd6
+-- four-byte GB18030 character after a valid prefix
+SELECT * FROM test_enc_conversion('\x419439fc36', 'GBK', 'GB18030', true);
+ validlen | result 
+----------+--------
+        1 | \x41
+(1 row)
+
+SELECT * FROM test_enc_conversion('\x419439fc36', 'GBK', 'GB18030', false);
+ERROR:  invalid byte sequence for encoding "GBK": 0x94 0x39
+SELECT * FROM test_enc_conversion('\x419439fc36', 'GB18030', 'GBK', true);
+ validlen | result 
+----------+--------
+        1 | \x41
+(1 row)
+
+SELECT * FROM test_enc_conversion('\x419439fc36', 'GB18030', 'GBK', false);
+ERROR:  character with byte sequence 0x94 0x39 0xfc 0x36 in encoding "GB18030" has no equivalent in encoding "GBK"
 \c :datname
 DROP DATABASE regression_gb18030;
