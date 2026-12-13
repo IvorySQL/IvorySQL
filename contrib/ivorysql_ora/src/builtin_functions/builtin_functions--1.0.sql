@@ -713,14 +713,14 @@ IMMUTABLE;
 
 --lpad
 CREATE FUNCTION sys.lpad(varchar2, number) returns varchar2 AS
-$$ select pg_catalog.lpad($1::text, $2::integer); $$
+$$ select pg_catalog.lpad($1::text, pg_catalog.trunc($2::pg_catalog.numeric)::pg_catalog.int4); $$
 LANGUAGE SQL
 STRICT
 PARALLEL SAFE
 IMMUTABLE;
 
 CREATE FUNCTION sys.lpad(varchar2, number, varchar2) returns varchar2 AS
-$$ select pg_catalog.lpad($1::text, $2::integer, $3::text); $$
+$$ select pg_catalog.lpad($1::text, pg_catalog.trunc($2::pg_catalog.numeric)::pg_catalog.int4, $3::text); $$
 LANGUAGE SQL
 STRICT
 PARALLEL SAFE
@@ -728,14 +728,14 @@ IMMUTABLE;
 
 --rpad
 CREATE FUNCTION sys.rpad(varchar2, number) returns varchar2 AS
-$$ select pg_catalog.rpad($1::text, $2::integer); $$
+$$ select pg_catalog.rpad($1::text, pg_catalog.trunc($2::pg_catalog.numeric)::pg_catalog.int4); $$
 LANGUAGE SQL
 STRICT
 PARALLEL SAFE
 IMMUTABLE;
 
 CREATE FUNCTION sys.rpad(varchar2, number, varchar2) returns varchar2 AS
-$$ select pg_catalog.rpad($1::text, $2::integer, $3::text); $$
+$$ select pg_catalog.rpad($1::text, pg_catalog.trunc($2::pg_catalog.numeric)::pg_catalog.int4, $3::text); $$
 LANGUAGE SQL
 STRICT
 PARALLEL SAFE
@@ -1615,7 +1615,7 @@ IMMUTABLE;
 CREATE FUNCTION sys.instr(str varchar2, patt varchar2, sta number, nth number)
 RETURNS int
 AS $$
-  select sys.instr(str::text, patt::text, sta::integer, nth::integer);
+  select sys.instr(str::text, patt::text, pg_catalog.trunc(sta::pg_catalog.numeric)::pg_catalog.int4, pg_catalog.trunc(nth::pg_catalog.numeric)::pg_catalog.int4);
 $$ LANGUAGE SQL
 STRICT
 PARALLEL SAFE
@@ -1624,7 +1624,7 @@ IMMUTABLE;
 CREATE FUNCTION sys.instr(str varchar2, patt varchar2, sta number)
 RETURNS int
 AS $$
-  select sys.instr(str::text, patt::text, sta::integer);
+  select sys.instr(str::text, patt::text, pg_catalog.trunc(sta::pg_catalog.numeric)::pg_catalog.int4);
 $$ LANGUAGE SQL
 STRICT
 PARALLEL SAFE
