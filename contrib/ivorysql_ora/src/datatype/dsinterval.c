@@ -1124,7 +1124,8 @@ ora_ISO8601IntegerWidth(const char *fieldstart)
 
 /* copy&pasted from .../src/backend/utils/adt/datetime.c */
 static int
-ora_ParseISO8601Number(const char *str, char **endptr, int *ipart, double *fpart)
+ora_ParseISO8601Number(const char *str, char **endptr, int *ipart, double *fpart,
+					   bool is_before)
 {
 	double		val;
 
@@ -1135,6 +1136,9 @@ ora_ParseISO8601Number(const char *str, char **endptr, int *ipart, double *fpart
 	/* did we not see anything that looks like a double? */
 	if (*endptr == str || errno != 0)
 		return DTERR_BAD_FORMAT;
+	/* Apply the sign of the whole interval before checking the range. */
+	if (is_before)
+		val = -val;
 	/* watch out for overflow */
 	if (val < INT_MIN || val > INT_MAX)
 		return DTERR_FIELD_OVERFLOW;
@@ -1159,9 +1163,17 @@ ora_DecodeISO8601Interval(char *str,
 {
 	bool		datepart = true;
 	bool		havefield = false;
+	bool		is_before = false;
 
 	*dtype = DTK_DELTA;
 	memset(tm, 0, sizeof(struct tm));
+
+	/* A leading minus sign applies to all fields of the ISO interval. */
+	if (*str == '-')
+	{
+		is_before = true;
+		str++;
+	}
 
 	if (strlen(str) < 2 || str[0] != 'P')
 		return DTERR_BAD_FORMAT;
@@ -1184,7 +1196,7 @@ ora_DecodeISO8601Interval(char *str,
 		}
 
 		fieldstart = str;
-		dterr = ora_ParseISO8601Number(str, &str, &val, &fval);
+		dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 		if (dterr)
 			return dterr;
 
@@ -1247,7 +1259,7 @@ ora_DecodeISO8601Interval(char *str,
 						continue;
 					}
 
-					dterr = ora_ParseISO8601Number(str, &str, &val, &fval);
+					dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 					if (dterr)
 						return dterr;
 					tm->tm_mon += val;
@@ -1264,7 +1276,7 @@ ora_DecodeISO8601Interval(char *str,
 						return DTERR_BAD_FORMAT;
 					str++;
 
-					dterr = ora_ParseISO8601Number(str, &str, &val, &fval);
+					dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 					if (dterr)
 						return dterr;
 					tm->tm_mday += val;
@@ -1321,7 +1333,7 @@ ora_DecodeISO8601Interval(char *str,
 					if (unit == '\0')
 						return 0;
 
-					dterr = ora_ParseISO8601Number(str, &str, &val, &fval);
+					dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 					if (dterr)
 						return dterr;
 					tm->tm_min += val;
@@ -1332,7 +1344,7 @@ ora_DecodeISO8601Interval(char *str,
 						return DTERR_BAD_FORMAT;
 					str++;
 
-					dterr = ora_ParseISO8601Number(str, &str, &val, &fval);
+					dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 					if (dterr)
 						return dterr;
 					tm->tm_sec += val;
