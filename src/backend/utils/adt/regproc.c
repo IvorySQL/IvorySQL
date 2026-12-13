@@ -39,6 +39,7 @@
 #include "parser/parse_type.h"
 #include "parser/scansup.h"
 #include "utils/acl.h"
+#include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/lsyscache.h"
 #include "utils/regproc.h"
@@ -53,6 +54,69 @@ static bool parseDashOrOid(char *string, Oid *result, Node *escontext);
 static bool parseNameAndArgTypes(const char *string, bool allowNone,
 								 List **names, int *nargs, Oid *argtypes,
 								 Node *escontext);
+static char **get_input_arg_typenames(HeapTuple proctup, Form_pg_proc procform);
+
+/*
+ * Extract input-argument type names from pg_proc.protypenames, aligned with
+ * procform->proargtypes by skipping OUT and TABLE parameters when proargmodes
+ * is present (protypenames is indexed by all parameters, matching
+ * proallargtypes).
+ */
+static char **
+get_input_arg_typenames(HeapTuple proctup, Form_pg_proc procform)
+{
+	char	  **all_typenames = NULL;
+	char	  **input_typenames;
+	Datum		proargmodes;
+	ArrayType  *arr;
+	char	   *promodes;
+	bool		isNull;
+	int			nargs = procform->pronargs;
+	int			numargs;
+	int			i;
+	int			in_idx = 0;
+
+	get_func_typename_info(proctup, &all_typenames, NULL);
+	if (all_typenames == NULL || nargs == 0)
+		return NULL;
+
+	proargmodes = SysCacheGetAttr(PROCOID, proctup,
+								  Anum_pg_proc_proargmodes,
+								  &isNull);
+	if (isNull)
+		return all_typenames;
+
+	arr = DatumGetArrayTypeP(proargmodes);
+	numargs = ARR_DIMS(arr)[0];
+	if (ARR_NDIM(arr) != 1 ||
+		numargs < 0 ||
+		ARR_HASNULL(arr) ||
+		ARR_ELEMTYPE(arr) != CHAROID)
+		elog(ERROR, "proargmodes is not a 1-D char array or it contains nulls");
+
+	/*
+	 * PL/iSQL functions with OUT parameters store all parameters in
+	 * proargtypes (see ProcedureCreate), so numargs == nargs and protypenames
+	 * already aligns 1-to-1 with proargtypes.
+	 */
+	if (numargs == nargs)
+		return all_typenames;
+
+	promodes = (char *) ARR_DATA_PTR(arr);
+	input_typenames = palloc0_array(char *, nargs);
+
+	for (i = 0; i < numargs && in_idx < nargs; i++)
+	{
+		if (promodes[i] == PROARGMODE_OUT ||
+			promodes[i] == PROARGMODE_TABLE)
+			continue;
+
+		input_typenames[in_idx++] = all_typenames[i];
+	}
+
+	Assert(in_idx == nargs);
+	return input_typenames;
+}
 
 
 /*****************************************************************************
@@ -368,8 +432,7 @@ format_procedure_extended(Oid procedure_oid, uint16 flags)
 		appendStringInfo(&buf, "%s(",
 						 quote_qualified_identifier(nspname, proname));
 		if (ORA_PARSER == compatible_db)
-			get_func_typename_info(proctup,
-						&p_argtypeNames, NULL);
+			p_argtypeNames = get_input_arg_typenames(proctup, procform);
 
 		for (i = 0; i < nargs; i++)
 		{
@@ -377,7 +440,8 @@ format_procedure_extended(Oid procedure_oid, uint16 flags)
 
 			if (i > 0)
 				appendStringInfoChar(&buf, ',');
-			if (p_argtypeNames != NULL && strcmp(p_argtypeNames[i], "") != 0)
+			if (p_argtypeNames != NULL && p_argtypeNames[i] != NULL &&
+				strcmp(p_argtypeNames[i], "") != 0)
 			{
 				TypeName *tname = stringToNode(p_argtypeNames[i]);
 
@@ -447,13 +511,13 @@ format_procedure_parts(Oid procedure_oid, List **objnames, List **objargs,
 						   pstrdup(NameStr(procform->proname)));
 	*objargs = NIL;
 	if (ORA_PARSER == compatible_db)
-		get_func_typename_info(proctup,
-						&p_argtypeNames, NULL);
+		p_argtypeNames = get_input_arg_typenames(proctup, procform);
 	for (i = 0; i < nargs; i++)
 	{
 		Oid			thisargtype = procform->proargtypes.values[i];
 
-		if (p_argtypeNames != NULL && strcmp(p_argtypeNames[i], "") != 0)
+		if (p_argtypeNames != NULL && p_argtypeNames[i] != NULL &&
+			strcmp(p_argtypeNames[i], "") != 0)
 		{
 			TypeName	*tname;
 
