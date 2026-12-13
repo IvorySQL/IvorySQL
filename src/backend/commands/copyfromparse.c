@@ -1797,8 +1797,20 @@ CopyReadLineText(CopyFromState cstate, bool is_csv)
 				 * character too.  If we didn't do that \\. would be
 				 * considered an eof-of copy, while in non-CSV mode it is a
 				 * literal backslash followed by a period.
+				 *
+				 * In GB18030 a multibyte character can have an ASCII byte
+				 * as its trail byte, so consume the whole escaped character
+				 * here.  Otherwise the high-bit handling above would treat
+				 * its trail byte as a new lead byte and skip the byte after
+				 * it (for example a newline), merging two input lines.
 				 */
 				input_buf_ptr++;
+				if (embeds_ascii && IS_HIGHBIT_SET(c2))
+				{
+					IF_NEED_REFILL_AND_NOT_EOF_CONTINUE(0);
+					IF_NEED_REFILL_AND_EOF_BREAK(0);
+					input_buf_ptr++;
+				}
 			}
 		}
 	}							/* end of outer loop */
