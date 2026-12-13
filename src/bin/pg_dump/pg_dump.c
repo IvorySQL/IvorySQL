@@ -20617,7 +20617,31 @@ dumpSequenceData(Archive *fout, const TableDataInfo *tdinfo)
 
 	resetPQExpBuffer(query);
 	appendPQExpBufferStr(query, "SELECT pg_catalog.setval(");
-	appendStringLiteralAH(query, fmtQualifiedDumpable(tbinfo), fout);
+	if (tbinfo->relhasrowid && OidIsValid(tbinfo->owning_tab) &&
+		!fout->dopt->binary_upgrade)
+	{
+		TableInfo  *owner = findTableByOid(tbinfo->owning_tab);
+
+		/*
+		 * CREATE TABLE WITH ROWID creates the sequence implicitly.  After
+		 * a table rename its name on the target can differ from the source
+		 * name, which might even belong to an unrelated sequence.  Resolve
+		 * the target sequence by its dependency on the restored table.
+		 * Use InvalidOid if absent so setval fails instead of ignoring NULL.
+		 */
+		appendPQExpBufferStr(query,
+							 "COALESCE((SELECT s.oid FROM pg_catalog.pg_class s "
+							 "JOIN pg_catalog.pg_depend d ON d.objid = s.oid "
+							 "WHERE d.classid = s.tableoid AND d.objsubid = 0 "
+							 "AND d.refclassid = s.tableoid AND d.refobjid = ");
+		appendStringLiteralAH(query, fmtQualifiedDumpable(owner), fout);
+		appendPQExpBufferStr(query,
+							 "::pg_catalog.regclass AND d.refobjsubid IN (0, "
+							 CppAsString2(RowIdAttributeNumber) ") AND d.deptype = 'a' "
+							 "AND s.relkind = 'S' AND s.relhasrowid), 0)::pg_catalog.regclass");
+	}
+	else
+		appendStringLiteralAH(query, fmtQualifiedDumpable(tbinfo), fout);
 	appendPQExpBuffer(query, ", " INT64_FORMAT ", %s);\n",
 					  last, (called ? "true" : "false"));
 
