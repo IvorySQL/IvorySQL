@@ -16583,6 +16583,10 @@ RememberAllDependentForRebuilding(AlteredTableInfo *tab, AlterTableType subtype,
 
 	systable_endscan(scan);
 	table_close(depRel, NoLock);
+
+	/* repalloc may have moved the array while collecting dependencies. */
+	if (FuncPkgDepend)
+		*dependentFuncPkg = dependentFuncPkgOids;
 }
 
 /*
