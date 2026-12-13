@@ -1604,4 +1604,11 @@ SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'HH24:MI:SSXFF3') AS literal
        to_char(timestamp '2026-12-13 14:05:06.123', 'SSXFF3') AS pg_first;
 SET LOCAL ivorysql.compatible_mode = oracle;
 SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'SSXFF3') AS oracle_second;
+
+-- Force cache eviction before parsing adjacent numeric fields in PG mode.
+SELECT count(to_timestamp('2026-12-13 14:05:06.123-' || i::text,
+                          'YYYY-MM-DD HH24:MI:SSXFF3"-' || i::text || '"')) AS parsed
+FROM generate_series(1, 32) AS g(i);
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT to_timestamp('20261213', 'YYYYMMDD') = date '2026-12-13' AS recycled;
 ROLLBACK;

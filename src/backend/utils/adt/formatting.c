@@ -4517,6 +4517,8 @@ DCH_cache_getnew(const char *str, bool std)
 		elog(DEBUG_elog_output, "OLD: '%s' AGE: %d", old->str, old->age);
 #endif
 		ent = old;
+		/* Discard per-node state left by the previous parse (e.g. sep). */
+		memset(ent->format, 0, sizeof(ent->format));
 	}
 	else
 	{
