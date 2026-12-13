@@ -14866,10 +14866,10 @@ DeleteStmt: opt_with_clause DELETE_P opt_delete_from relation_expr_opt_alias
 				{
 					DeleteStmt *n = makeNode(DeleteStmt);
 
-					n->relation = $5;
-					n->usingClause = $6;
-					n->whereClause = $7;
-					n->returningClause = $8;
+					n->relation = $4;
+					n->usingClause = $5;
+					n->whereClause = $6;
+					n->returningClause = $7;
 					n->withClause = $1;
 					$$ = (Node *) n;
 				}
@@ -14879,12 +14879,12 @@ DeleteStmt: opt_with_clause DELETE_P opt_delete_from relation_expr_opt_alias
 				{
 					DeleteStmt *n = makeNode(DeleteStmt);
 
-					n->relation = $5;
-					n->forPortionOf = (ForPortionOfClause *) $6;
-					n->relation->alias = $7;
-					n->usingClause = $8;
-					n->whereClause = $9;
-					n->returningClause = $10;
+					n->relation = $4;
+					n->forPortionOf = (ForPortionOfClause *) $5;
+					n->relation->alias = $6;
+					n->usingClause = $7;
+					n->whereClause = $8;
+					n->returningClause = $9;
 					n->withClause = $1;
 					$$ = (Node *) n;
 				}
