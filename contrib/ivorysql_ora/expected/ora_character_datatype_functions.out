@@ -1752,7 +1752,7 @@ SELECT REGEXP_COUNT(1231, 123::int2, 1::int2, 'c'::char) REGEXP_COUNT FROM DUAL;
 (1 row)
 
 SELECT REGEXP_COUNT(123123::int4, 2312::int4, 1::int4, 'cd') REGEXP_COUNT FROM DUAL;
-ERROR:  invalid regular expression option: "d"
+ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
 SELECT REGEXP_COUNT(12312312312, 231, 1, 'c') REGEXP_COUNT FROM DUAL;
  regexp_count 
 --------------
@@ -1979,11 +1979,7 @@ ERROR:  the 4th argument is illegal parameter for function. the parameter can be
 SELECT REGEXP_COUNT('', '', 1, 'dc') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
 SELECT REGEXP_COUNT('', '', 1, 'ie') COUNT FROM DUAL;
- count 
--------
-      
-(1 row)
-
+ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
 SELECT REGEXP_COUNT('', '', 1, '-100') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
 SELECT REGEXP_COUNT('', '', 1, '100') COUNT FROM DUAL;
@@ -2029,11 +2025,7 @@ ERROR:  the 4th argument is illegal parameter for function. the parameter can be
 SELECT REGEXP_COUNT(' ', ' ', 1, 'dc') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
 SELECT REGEXP_COUNT(' ', ' ', 1, 'ie') COUNT FROM DUAL;
- count 
--------
-     1
-(1 row)
-
+ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
 SELECT REGEXP_COUNT(' ', ' ', 1, '-100') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
 SELECT REGEXP_COUNT(' ', ' ', 1, '100') COUNT FROM DUAL;
@@ -2043,15 +2035,42 @@ ERROR:  the 4th argument is illegal parameter for function. the parameter can be
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 0, 'c') COUNT FROM DUAL;
 ERROR:  argument "0" is out of range
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 4, 'gg') COUNT FROM DUAL;
- count 
--------
-     2
-(1 row)
-
+ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 2147483648, 'c') COUNT FROM DUAL;
 ERROR:  integer out of range
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 4, 'o') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+
+-- Every match_param character is validated, not just the first:
+-- PostgreSQL-only options (g, b, e, p, q, s, t, w) are not Oracle
+-- match parameters, wherever they appear in the string.
+SELECT REGEXP_COUNT('ABCabc', 'abc', 1, 'ig') COUNT FROM DUAL;
+ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+SELECT REGEXP_COUNT('a+b', 'a+b', 1, 'iq') COUNT FROM DUAL;
+ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+SELECT REGEXP_COUNT('aaa', 'a+', 1, 'ie') COUNT FROM DUAL;
+ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+SELECT REGEXP_COUNT('ABCabc', 'abc', 1, 'g') COUNT FROM DUAL;
+ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
+-- Valid combinations still work; the last contradictory character wins.
+SELECT REGEXP_COUNT('ABCabcABC', 'abc', 1, 'im') COUNT FROM DUAL;
+ count 
+-------
+     3
+(1 row)
+
+SELECT REGEXP_COUNT('ABCabcABC', 'abc', 1, 'ic') COUNT FROM DUAL;
+ count 
+-------
+     1
+(1 row)
+
+SELECT REGEXP_COUNT('ABCabcABC', 'abc', 1, 'ci') COUNT FROM DUAL;
+ count 
+-------
+     3
+(1 row)
+
 --20
 select regexp_count('
 hello
