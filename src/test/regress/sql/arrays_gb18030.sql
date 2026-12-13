@@ -24,7 +24,8 @@ INSERT INTO gb_arr VALUES
   (2, ('{"' || U&'\4E57' || '","x"}')::text[]),
   (3, ('{\' || U&'\4E57' || 'x,y}')::text[]),
   (4, ('{' || U&'\4E84\4E87' || ' , ' || U&'\4E57' || ' }')::text[]),
-  (5, ('{{' || U&'\4E57' || '},{"' || U&'\4E57' || '"}}')::text[]);
+  (5, ('{{' || U&'\4E57' || '},{"' || U&'\4E57' || '"}}')::text[]),
+  (7, ('{"\' || U&'\4E57' || 'x","y"}')::text[]);
 SELECT id, a, array_dims(a),
        (SELECT array_agg(convert_to(e, 'GB18030')) FROM unnest(a) e) AS bytes
   FROM gb_arr ORDER BY id;

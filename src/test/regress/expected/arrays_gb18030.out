@@ -24,7 +24,8 @@ INSERT INTO gb_arr VALUES
   (2, ('{"' || U&'\4E57' || '","x"}')::text[]),
   (3, ('{\' || U&'\4E57' || 'x,y}')::text[]),
   (4, ('{' || U&'\4E84\4E87' || ' , ' || U&'\4E57' || ' }')::text[]),
-  (5, ('{{' || U&'\4E57' || '},{"' || U&'\4E57' || '"}}')::text[]);
+  (5, ('{{' || U&'\4E57' || '},{"' || U&'\4E57' || '"}}')::text[]),
+  (7, ('{"\' || U&'\4E57' || 'x","y"}')::text[]);
 SELECT id, a, array_dims(a),
        (SELECT array_agg(convert_to(e, 'GB18030')) FROM unnest(a) e) AS bytes
   FROM gb_arr ORDER BY id;
@@ -35,7 +36,8 @@ SELECT id, a, array_dims(a),
   3 | {乗x,y}     | [1:2]      | {"\\x815c78","\\x79"}
   4 | {亄亇,乗}   | [1:2]      | {"\\x817b817d","\\x815c"}
   5 | {{乗},{乗}} | [1:2][1:1] | {"\\x815c","\\x815c"}
-(5 rows)
+  7 | {乗x,y}     | [1:2]      | {"\\x815c78","\\x79"}
+(6 rows)
 
 -- output: only real special characters are escaped or quoted
 SELECT ARRAY[U&'\4E57', U&'\4E57\005C', U&'\4E57"', U&'\4E57 x',
@@ -58,7 +60,8 @@ SELECT id, a::text::text[] = a AS round_trip FROM gb_arr ORDER BY id;
   4 | t
   5 | t
   6 | t
-(6 rows)
+  7 | t
+(7 rows)
 
 \c :datname
 DROP DATABASE regression_arrays_gb18030;
