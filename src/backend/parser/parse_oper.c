@@ -58,6 +58,7 @@ typedef struct OprCacheKey
 	char		oprname[NAMEDATALEN];
 	Oid			left_arg;		/* Left input OID, or 0 if prefix op */
 	Oid			right_arg;		/* Right input OID */
+	int			compatible_mode;	/* Parser compatibility mode */
 	Oid			search_path[MAX_CACHED_PATH_LEN];
 } OprCacheKey;
 
@@ -1031,6 +1032,7 @@ make_oper_cache_key(ParseState *pstate, OprCacheKey *key, List *opname,
 	strlcpy(key->oprname, opername, NAMEDATALEN);
 	key->left_arg = ltypeId;
 	key->right_arg = rtypeId;
+	key->compatible_mode = compatible_db;
 
 	if (schemaname)
 	{
