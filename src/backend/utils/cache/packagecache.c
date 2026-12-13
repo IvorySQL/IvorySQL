@@ -113,13 +113,13 @@ PackageCacheIsValid(PackageCacheKey *key, bool check_body)
 	if (!is_valid)
 		return false;
 
-	if (check_body)
-	{
-		/* has no body or body has been updated */
-		if (!PACKAGE_HAS_BODY(item->cachestatus) ||
-			PACKAGE_BODY_IS_UPDATED(item->cachestatus))
-			is_valid = false;
-	}
+	/* body has been updated */
+	if (PACKAGE_BODY_IS_UPDATED(item->cachestatus))
+		is_valid = false;
+
+	/* check whether the package has a body */
+	if (check_body && !PACKAGE_HAS_BODY(item->cachestatus))
+		is_valid = false;
 	return is_valid;
 }
 
