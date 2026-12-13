@@ -561,7 +561,8 @@ static void div_var_int(const NumericVar *var, int ival, int ival_weight,
 static void div_var_int64(const NumericVar *var, int64 ival, int ival_weight,
 						  NumericVar *result, int rscale, bool round);
 #endif
-static int	select_div_scale(const NumericVar *var1, const NumericVar *var2);
+static int	select_div_scale(const NumericVar *var1, const NumericVar *var2,
+							 int min_sig_digits);
 static void mod_var(const NumericVar *var1, const NumericVar *var2,
 					NumericVar *result);
 static void div_mod_var(const NumericVar *var1, const NumericVar *var2,
@@ -3205,6 +3206,19 @@ numeric_div(PG_FUNCTION_ARGS)
 Numeric
 numeric_div_safe(Numeric num1, Numeric num2, Node *escontext)
 {
+	return numeric_div_scale_safe(num1, num2, NUMERIC_MIN_SIG_DIGITS, escontext);
+}
+
+/*
+ * numeric_div_scale_safe() -
+ *
+ *	Internal version of numeric division with a caller-selected minimum
+ *	significant-digit precision and support for soft error reporting.
+ */
+Numeric
+numeric_div_scale_safe(Numeric num1, Numeric num2, int min_sig_digits,
+					   Node *escontext)
+{
 	NumericVar	arg1;
 	NumericVar	arg2;
 	NumericVar	result;
@@ -3269,7 +3283,7 @@ numeric_div_safe(Numeric num1, Numeric num2, Node *escontext)
 	/*
 	 * Select scale for division result
 	 */
-	rscale = select_div_scale(&arg1, &arg2);
+	rscale = select_div_scale(&arg1, &arg2, min_sig_digits);
 
 	/* Check for division by zero */
 	if (arg2.ndigits == 0 || arg2.digits[0] == 0)
@@ -6140,7 +6154,7 @@ numeric_stddev_internal(NumericAggState *state,
 			mul_var(&vN, &vNminus1, &vNminus1, 0);	/* N * (N - 1) */
 		else
 			mul_var(&vN, &vN, &vNminus1, 0);	/* N * N */
-		rscale = select_div_scale(&vsumX2, &vNminus1);
+		rscale = select_div_scale(&vsumX2, &vNminus1, NUMERIC_MIN_SIG_DIGITS);
 		div_var(&vsumX2, &vNminus1, &vsumX, rscale, true, true);	/* variance */
 		if (!variance)
 			sqrt_var(&vsumX, &vsumX, rscale);	/* stddev */
@@ -9722,7 +9736,8 @@ div_var_int64(const NumericVar *var, int64 ival, int ival_weight,
  * Returns the appropriate result scale for the division result.
  */
 static int
-select_div_scale(const NumericVar *var1, const NumericVar *var2)
+select_div_scale(const NumericVar *var1, const NumericVar *var2,
+				 int min_sig_digits)
 {
 	int			weight1,
 				weight2,
@@ -9775,7 +9790,7 @@ select_div_scale(const NumericVar *var1, const NumericVar *var2)
 		qweight--;
 
 	/* Select result scale */
-	rscale = NUMERIC_MIN_SIG_DIGITS - qweight * DEC_DIGITS;
+	rscale = min_sig_digits - qweight * DEC_DIGITS;
 	rscale = Max(rscale, var1->dscale);
 	rscale = Max(rscale, var2->dscale);
 	rscale = Max(rscale, NUMERIC_MIN_DISPLAY_SCALE);

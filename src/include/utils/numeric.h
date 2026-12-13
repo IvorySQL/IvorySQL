@@ -99,6 +99,8 @@ extern Numeric numeric_add_safe(Numeric num1, Numeric num2, Node *escontext);
 extern Numeric numeric_sub_safe(Numeric num1, Numeric num2, Node *escontext);
 extern Numeric numeric_mul_safe(Numeric num1, Numeric num2, Node *escontext);
 extern Numeric numeric_div_safe(Numeric num1, Numeric num2, Node *escontext);
+extern Numeric numeric_div_scale_safe(Numeric num1, Numeric num2, int min_sig_digits,
+									 Node *escontext);
 extern Numeric numeric_mod_safe(Numeric num1, Numeric num2, Node *escontext);
 extern int32 numeric_int4_safe(Numeric num, Node *escontext);
 extern int64 numeric_int8_safe(Numeric num, Node *escontext);

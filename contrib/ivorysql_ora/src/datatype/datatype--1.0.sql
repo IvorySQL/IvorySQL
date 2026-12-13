@@ -8611,8 +8611,8 @@ CREATE OPERATOR * (
 
 CREATE FUNCTION sys.number_div(sys.number, sys.number)
 RETURNS sys.number
-AS 'numeric_div'
-LANGUAGE internal
+AS 'MODULE_PATHNAME', 'ora_number_div'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;
