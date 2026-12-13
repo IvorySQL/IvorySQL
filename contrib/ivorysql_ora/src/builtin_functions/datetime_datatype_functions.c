@@ -367,6 +367,9 @@ last_day(PG_FUNCTION_ARGS)
 	int			last_day = 0;
 	Timestamp	result;
 
+	if (TIMESTAMP_NOT_FINITE(time))
+		PG_RETURN_TIMESTAMP(time);
+
 	TMODULO(time, date, USECS_PER_DAY);
 	if (time < INT64CONST(0))
 	{
@@ -378,8 +381,15 @@ last_day(PG_FUNCTION_ARGS)
 	j2date((int) date, &y, &m, &d);
 	last_day = days_of_month(y, m);
 
-	result = date2j(y, m, last_day) - POSTGRES_EPOCH_JDATE;
+	date = date2j(y, m, last_day);
 
+	/* Check before converting days to microseconds to avoid overflow. */
+	if (date >= TIMESTAMP_END_JULIAN)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("timestamp out of range")));
+
+	result = date - POSTGRES_EPOCH_JDATE;
 	result = result * USECS_PER_DAY + time;
 
 	PG_RETURN_TIMESTAMP(result);
@@ -525,6 +535,10 @@ next_day_by_index(PG_FUNCTION_ARGS)
 	Timestamp	result;
 
 	CHECK_SEQ_SEARCH((idx < 1 || 7 < idx) ? -1 : 0, "DAY/Day/day");
+
+	if (TIMESTAMP_NOT_FINITE(day))
+		PG_RETURN_TIMESTAMP(day);
+
 	TMODULO(day, date, USECS_PER_DAY);
 	if (day < INT64CONST(0))
 	{
@@ -536,6 +550,12 @@ next_day_by_index(PG_FUNCTION_ARGS)
 	/* j2day returns 0..6 as Sun..Sat */
 	off = (idx - 1) - j2day((int) date);
 	date = (off <= 0) ? date + off + 7 : date + off;
+
+	/* Check before converting days to microseconds to avoid overflow. */
+	if (date >= TIMESTAMP_END_JULIAN)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("timestamp out of range")));
 
 	result = date - POSTGRES_EPOCH_JDATE;
 	result = result * USECS_PER_DAY + day;
@@ -573,6 +593,9 @@ next_day(PG_FUNCTION_ARGS)
 	CHECK_SEQ_SEARCH(-1, "DAY/Day/day");
 
 found:
+	if (TIMESTAMP_NOT_FINITE(day))
+		PG_RETURN_TIMESTAMP(day);
+
 	TMODULO(day, date, USECS_PER_DAY);
 	if (day < INT64CONST(0))
 	{
@@ -584,6 +607,12 @@ found:
 	/* j2day returns 0..6 as Sun..Sat */
 	off = d - j2day((int) date);
 	date = (off <= 0) ? date + off + 7 : date + off;
+
+	/* Check before converting days to microseconds to avoid overflow. */
+	if (date >= TIMESTAMP_END_JULIAN)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("timestamp out of range")));
 
 	result = date - POSTGRES_EPOCH_JDATE;
 	result = result * USECS_PER_DAY + day;
@@ -626,12 +655,19 @@ ora_new_time(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 				 errmsg("Invalid time zone")));
 	}
+
+	if (TIMESTAMP_NOT_FINITE(day))
+		PG_RETURN_TIMESTAMP(day);
+
 	if (timestamp2tm(day, NULL, tm, &fsec, NULL, NULL) != 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 				 errmsg("timestamp out of range")));
 	tz1 = tz1 - tz2;
-	tm2timestamp(tm, fsec, &tz1, &result);
+	if (tm2timestamp(tm, fsec, &tz1, &result) != 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("timestamp out of range")));
 
 	PG_RETURN_TIMESTAMP(result);
 }
@@ -763,13 +799,19 @@ ora_from_tz(PG_FUNCTION_ARGS)
 				 errmsg("timezone is not ok")));
 	}
 
+	if (TIMESTAMP_NOT_FINITE(day))
+		PG_RETURN_TIMESTAMPTZ(day);
+
 	if (timestamp2tm(day, NULL, tm, &fsec, NULL, NULL) != 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 				 errmsg("timestamp out of range")));
 
 	tz = DetermineTimeZoneOffset(tm, timezonedat);
-	tm2timestamp(tm, fsec, &tz, &result);
+	if (tm2timestamp(tm, fsec, &tz, &result) != 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("timestamp out of range")));
 
 	PG_RETURN_TIMESTAMPTZ(result);
 }
