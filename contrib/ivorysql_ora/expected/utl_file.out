@@ -367,6 +367,8 @@ NOTICE:  >>۱۲۳۴۵۶۷۸۹۰ — Multilingual: مرحبا, 你好, Приве
 DECLARE
     payload bytea := convert_to(E'header\rfirst\r\n\rlast\nfooter', 'UTF8');
     obj oid := lo_from_bytea(0, payload);
+    boundary_line text := repeat('b', 255);
+    ending text;
 BEGIN
     -- Export the exact input bytes, independently of the platform's text mode.
     PERFORM lo_export(obj, 'regress_fcopy_lines.src');
@@ -382,6 +384,23 @@ BEGIN
     utl_file.fcopy('data_directory', 'regress_fcopy_lines.src',
                    'data_directory', 'regress_fcopy_lines.dst');
     RAISE NOTICE 'whole file unchanged: %', pg_read_binary_file('regress_fcopy_lines.dst') = payload;
+    -- 255 records of 256 bytes and 255 more bytes put CR at byte 65536,
+    -- the last byte of a buffer for common stdio BUFSIZ values.
+    FOR i IN 1..2 LOOP
+        ending := CASE WHEN i = 1 THEN E'\r\n' ELSE E'\r' END;
+        obj := lo_from_bytea(0, convert_to(repeat(repeat('a', 255) || E'\n', 255)
+                 || boundary_line || ending || 'next', 'UTF8'));
+        PERFORM lo_export(obj, 'regress_fcopy_lines.src');
+        PERFORM lo_unlink(obj);
+        utl_file.fcopy('data_directory', 'regress_fcopy_lines.src',
+                       'data_directory', 'regress_fcopy_lines.dst', 256, 256);
+        RAISE NOTICE 'line 256 includes its % byte terminator: %', length(ending),
+            pg_read_binary_file('regress_fcopy_lines.dst') = convert_to(boundary_line || ending, 'UTF8');
+        utl_file.fcopy('data_directory', 'regress_fcopy_lines.src',
+                       'data_directory', 'regress_fcopy_lines.dst', 257, 257);
+        RAISE NOTICE 'line 257 starts after the terminator: %',
+            pg_read_binary_file('regress_fcopy_lines.dst') = convert_to('next', 'UTF8');
+    END LOOP;
     utl_file.fremove('data_directory', 'regress_fcopy_lines.src');
     utl_file.fremove('data_directory', 'regress_fcopy_lines.dst');
 END;
@@ -389,6 +408,10 @@ END;
 NOTICE:  selected lines: t
 NOTICE:  unterminated last line: t
 NOTICE:  whole file unchanged: t
+NOTICE:  line 256 includes its 2 byte terminator: t
+NOTICE:  line 257 starts after the terminator: t
+NOTICE:  line 256 includes its 1 byte terminator: t
+NOTICE:  line 257 starts after the terminator: t
 -- clean up
 delete from sys.utl_file_directory where dirname = 'data_directory';
 /
