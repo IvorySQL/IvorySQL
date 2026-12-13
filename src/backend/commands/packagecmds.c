@@ -1552,6 +1552,7 @@ get_functup_bytypenames(Oid namespaceid,
 {
 	CatCList   *catlist;
 	int 		i;
+	int			j;
 	int 		n_match = 0;
 	Oid			func_oid = InvalidOid;
 	Oid			*all_param_proargtypes = NULL;
@@ -1625,8 +1626,8 @@ get_functup_bytypenames(Oid namespaceid,
 			if (n_all_nelems != n_param_typenames)
 				continue;
 			argtypenames = (char **) palloc(sizeof(char *) * n_all_nelems);
-			for (i = 0; i < n_all_nelems; i++)
-				argtypenames[i] = TextDatumGetCString(elems[i]);
+			for (j = 0; j < n_all_nelems; j++)
+				argtypenames[j] = TextDatumGetCString(elems[j]);
 		}
 
 
@@ -1653,22 +1654,22 @@ get_functup_bytypenames(Oid namespaceid,
 			continue;
 
 		/* check typnames match */
-		for (i = 0; i < n_param_typenames; i++)
+		for (j = 0; j < n_param_typenames; j++)
 		{
-			if (strcmp(argtypenames[i], param_argtypenames[i]) != 0)
+			if (strcmp(argtypenames[j], param_argtypenames[j]) != 0)
 				break;
 
 			/* normal argtype should match */
-			if (strcmp(argtypenames[i], "") == 0)
+			if (strcmp(argtypenames[j], "") == 0)
 			{
 				if (n_all_param_types != 0 &&
-					all_proargtypes[i] != all_param_proargtypes[i])
+					all_proargtypes[j] != all_param_proargtypes[j])
 					break;
-				else if (proargtypes[i] != parametertypes->values[i])
+				else if (proargtypes[j] != parametertypes->values[j])
 					break;
 			}
 		}
-		if (i != n_param_typenames)
+		if (j != n_param_typenames)
 			continue;
 		n_match++;
 		func_oid = procform->oid;
