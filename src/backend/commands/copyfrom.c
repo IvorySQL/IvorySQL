@@ -1743,7 +1743,13 @@ BeginCopyFrom(ParseState *pstate,
 	cstate->cur_attname = NULL;
 	cstate->cur_attval = NULL;
 	cstate->relname_only = false;
-	cstate->simd_enabled = true;
+
+	/*
+	 * The SIMD scan in CopyReadLineText() can stop in the middle of a
+	 * multibyte character, which only works if no byte of such a character is
+	 * ASCII.  That is not the case for GB18030.
+	 */
+	cstate->simd_enabled = (GetDatabaseEncoding() != PG_GB18030);
 
 	/*
 	 * Allocate buffers for the input pipeline.
