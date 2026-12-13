@@ -296,6 +296,16 @@ select ltrim(c), rtrim(c, 'a'), pg_typeof(ltrim(c)) from test_ltrim_byte;
 create table test_ltrim_date(d date);
 create index on test_ltrim_date (ltrim(d));
 drop table test_ltrim_date;
+-- a cached plan must not keep the text made under the old nls_date_format:
+-- an IMMUTABLE wrapper would be folded into the plan at PREPARE time
+set nls_date_format = 'YYYY-MM-DD';
+prepare test_trim_date_fmt as select ltrim('2024-01-02'::date) l, rtrim('2024-01-02'::date) r;
+-- Bypass Oracle psql's EXECUTE-to-PL/iSQL command rewriting.
+select $$execute test_trim_date_fmt;$$ \gexec
+set nls_date_format = 'DD-MON-YYYY';
+select $$execute test_trim_date_fmt;$$ \gexec
+deallocate test_trim_date_fmt;
+reset nls_date_format;
 select p.oid::regprocedure, p.provolatile from pg_proc p
   where p.proname in ('ltrim', 'rtrim') and p.pronamespace = 'sys'::regnamespace
     and p.pronargs = 1 and p.provolatile <> 'i'
