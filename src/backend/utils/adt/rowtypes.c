@@ -25,6 +25,7 @@
 #include "catalog/namespace.h"
 #include "funcapi.h"
 #include "libpq/pqformat.h"
+#include "mb/pg_wchar.h"
 #include "miscadmin.h"
 #include "tcop/utility.h"
 #include "utils/builtins.h"
@@ -383,6 +384,7 @@ record_in(PG_FUNCTION_ARGS)
 	Datum	   *values;
 	bool	   *nulls;
 	StringInfoData buf;
+	bool		embeds_ascii = (GetDatabaseEncoding() == PG_GB18030);
 
 	check_stack_depth();		/* recurses for record-type columns */
 
@@ -513,7 +515,13 @@ record_in(PG_FUNCTION_ARGS)
 							 errdetail("Unexpected end of input.")));
 					goto fail;
 				}
-				if (ch == '\\')
+				if (embeds_ascii && IS_HIGHBIT_SET(ch) && *ptr != '\0')
+				{
+					/* GB18030: the second byte can be '\\', copy it as is */
+					appendStringInfoChar(&buf, ch);
+					appendStringInfoChar(&buf, *ptr++);
+				}
+				else if (ch == '\\')
 				{
 					if (*ptr == '\0')
 					{
@@ -524,6 +532,8 @@ record_in(PG_FUNCTION_ARGS)
 								 errdetail("Unexpected end of input.")));
 						goto fail;
 					}
+					if (embeds_ascii && IS_HIGHBIT_SET(*ptr) && ptr[1] != '\0')
+						appendStringInfoChar(&buf, *ptr++);
 					appendStringInfoChar(&buf, *ptr++);
 				}
 				else if (ch == '"')
@@ -635,6 +645,7 @@ record_out(PG_FUNCTION_ARGS)
 	Datum	   *values;
 	bool	   *nulls;
 	StringInfoData buf;
+	bool		embeds_ascii = (GetDatabaseEncoding() == PG_GB18030);
 
 	check_stack_depth();		/* recurses for record-type columns */
 
@@ -747,6 +758,12 @@ record_out(PG_FUNCTION_ARGS)
 		{
 			char		ch = *tmp;
 
+			if (embeds_ascii && IS_HIGHBIT_SET(ch) && tmp[1] != '\0')
+			{
+				/* GB18030: skip the second byte, it can be '\\' */
+				tmp++;
+				continue;
+			}
 			if (ch == '"' || ch == '\\' ||
 				ch == '(' || ch == ')' || ch == ',' ||
 				isspace((unsigned char) ch))
@@ -763,9 +780,11 @@ record_out(PG_FUNCTION_ARGS)
 		{
 			char		ch = *tmp;
 
-			if (ch == '"' || ch == '\\')
+			if (embeds_ascii && IS_HIGHBIT_SET(ch) && tmp[1] != '\0')
+				appendStringInfoCharMacro(&buf, *tmp++);
+			else if (ch == '"' || ch == '\\')
 				appendStringInfoCharMacro(&buf, ch);
-			appendStringInfoCharMacro(&buf, ch);
+			appendStringInfoCharMacro(&buf, *tmp);
 		}
 		if (nq)
 			appendStringInfoCharMacro(&buf, '"');

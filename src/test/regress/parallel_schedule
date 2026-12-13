@@ -117,6 +117,9 @@ test: json jsonb json_encoding jsonpath jsonpath_encoding jsonb_jsonpath sqljson
 # ----------
 test: plancache limit plpgsql copy2 temp domain rangefuncs prepare conversion truncate alter_table sequence polymorphism rowtypes returning largeobject with xml
 
+# composite type I/O in a GB18030 database; creates and drops its own database
+test: rowtypes_gb18030
+
 # ----------
 # Another group of parallel tests
 #
