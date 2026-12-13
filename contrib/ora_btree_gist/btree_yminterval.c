@@ -40,17 +40,7 @@ PG_FUNCTION_INFO_V1(gbt_ymintv_same);
 static inline TimeOffset
 yminterval_cmp_value(const Interval *interval)
 {
-	TimeOffset	span;
-
-	span = 0;
-
-#ifdef HAVE_INT64_TIMESTAMP
-	span += interval->month * INT64CONST(30) * USECS_PER_DAY;
-#else
-	span += interval->month * ((double) DAYS_PER_MONTH * SECS_PER_DAY);
-#endif
-
-	return span;
+	return interval->month;
 }
 
 static int
