@@ -18023,7 +18023,6 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 	char	   *qrelname;
 	char	   *qualrelname;
 	int			numParents;
-	bool		is_ora_identity = false;
 	TableInfo **parents;
 	int			actual_atts;	/* number of attrs in this CREATE statement */
 	const char *reltypename;
@@ -18243,6 +18242,7 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 				{
 					bool		print_default;
 					bool		print_notnull;
+					bool		is_ora_identity = false;
 
 					if (tbinfo->attidentity[j] == ATTRIBUTE_IDENTITY_DEFAULT_ON_NULL
 							|| tbinfo->attidentity[j] == ATTRIBUTE_ORA_IDENTITY_ALWAYS
@@ -18351,8 +18351,6 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 
 					if (tbinfo->attisinvisible[j])
 						appendPQExpBufferStr(q, " INVISIBLE");
-
-					is_ora_identity = false;
 				}
 
 				/*
