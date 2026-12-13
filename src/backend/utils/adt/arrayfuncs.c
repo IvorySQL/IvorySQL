@@ -22,6 +22,7 @@
 #include "common/int.h"
 #include "funcapi.h"
 #include "libpq/pqformat.h"
+#include "mb/pg_wchar.h"
 #include "nodes/nodeFuncs.h"
 #include "nodes/supportnodes.h"
 #include "optimizer/optimizer.h"
@@ -804,6 +805,21 @@ dimension_error:
 }
 
 /*
+ * In a GB18030 database, the second byte of a multibyte character can be an
+ * ASCII byte such as '\\', '{' or '}'.  Return the number of bytes at p that
+ * array_in() and array_out() must handle as a unit: 2 for a high-bit byte
+ * followed by another byte in such a database, else 1.  (The remaining bytes
+ * of a four-byte character are again a high-bit byte followed by a digit.)
+ */
+static inline int
+array_char_bytes(const char *p, bool embeds_ascii)
+{
+	if (embeds_ascii && IS_HIGHBIT_SET(*p) && p[1] != '\0')
+		return 2;
+	return 1;
+}
+
+/*
  * ReadArrayToken
  *	 read one token from an array value string
  *
@@ -819,6 +835,8 @@ ReadArrayToken(char **srcptr, StringInfo elembuf, char typdelim,
 	char	   *p = *srcptr;
 	int			dstlen;
 	bool		has_escapes;
+	bool		embeds_ascii = (GetDatabaseEncoding() == PG_GB18030);
+	int			nbytes;
 
 	resetStringInfo(elembuf);
 
@@ -865,7 +883,9 @@ quoted_element:
 				p++;
 				if (*p == '\0')
 					goto ending_error;
-				appendStringInfoChar(elembuf, *p++);
+				nbytes = array_char_bytes(p, embeds_ascii);
+				appendBinaryStringInfo(elembuf, p, nbytes);
+				p += nbytes;
 				break;
 			case '"':
 
@@ -892,7 +912,9 @@ quoted_element:
 				}
 				goto ending_error;
 			default:
-				appendStringInfoChar(elembuf, *p++);
+				nbytes = array_char_bytes(p, embeds_ascii);
+				appendBinaryStringInfo(elembuf, p, nbytes);
+				p += nbytes;
 				break;
 		}
 	}
@@ -928,7 +950,9 @@ unquoted_element:
 				p++;
 				if (*p == '\0')
 					goto ending_error;
-				appendStringInfoChar(elembuf, *p++);
+				nbytes = array_char_bytes(p, embeds_ascii);
+				appendBinaryStringInfo(elembuf, p, nbytes);
+				p += nbytes;
 				dstlen = elembuf->len;	/* treat it as non-whitespace */
 				has_escapes = true;
 				break;
@@ -947,10 +971,11 @@ unquoted_element:
 					else
 						return ATOK_ELEM;
 				}
-				appendStringInfoChar(elembuf, *p);
+				nbytes = array_char_bytes(p, embeds_ascii);
+				appendBinaryStringInfo(elembuf, p, nbytes);
 				if (!scanner_isspace(*p))
 					dstlen = elembuf->len;
-				p++;
+				p += nbytes;
 				break;
 		}
 	}
@@ -1055,6 +1080,7 @@ array_out(PG_FUNCTION_ARGS)
 	 */
 	bool	   *needquotes,
 				needdims = false;
+	bool		embeds_ascii = (GetDatabaseEncoding() == PG_GB18030);
 	size_t		overall_length;
 	int			nitems,
 				i,
@@ -1166,7 +1192,13 @@ array_out(PG_FUNCTION_ARGS)
 				char		ch = *tmp;
 
 				overall_length += 1;
-				if (ch == '"' || ch == '\\')
+				if (array_char_bytes(tmp, embeds_ascii) == 2)
+				{
+					/* skip the second byte, it can look like ASCII */
+					tmp++;
+					overall_length += 1;
+				}
+				else if (ch == '"' || ch == '\\')
 				{
 					needquote = true;
 					overall_length += 1;
@@ -1240,9 +1272,11 @@ array_out(PG_FUNCTION_ARGS)
 			{
 				char		ch = *tmp;
 
-				if (ch == '"' || ch == '\\')
+				if (array_char_bytes(tmp, embeds_ascii) == 2)
+					*p++ = *tmp++;
+				else if (ch == '"' || ch == '\\')
 					*p++ = '\\';
-				*p++ = ch;
+				*p++ = *tmp;
 			}
 			*p = '\0';
 			APPENDCHAR('"');
