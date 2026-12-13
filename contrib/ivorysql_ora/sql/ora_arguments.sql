@@ -140,6 +140,15 @@ SET IVORYSQL.COMPATIBLE_MODE TO ORACLE;
 SELECT object_name, argument_name, position, sequence, in_out
 FROM user_arguments WHERE object_name = 'ARGS_UNNAMED' ORDER BY sequence;
 
+-- Mixed named and unnamed PostgreSQL arguments keep all three rows.
+SET IVORYSQL.COMPATIBLE_MODE TO PG;
+CREATE FUNCTION ora_args.args_mixed_names(integer, named text) RETURNS integer
+AS 'SELECT $1' LANGUAGE SQL;
+/
+SET IVORYSQL.COMPATIBLE_MODE TO ORACLE;
+SELECT count(argument_name) AS named_arguments, count(*) AS argument_rows
+FROM user_arguments WHERE object_name = 'ARGS_MIXED_NAMES';
+
 -- ALL_ARGUMENTS checks schema and routine privileges, USER_ARGUMENTS ownership.
 REVOKE ALL ON PACKAGE args_pkg FROM PUBLIC;
 REVOKE ALL ON PROCEDURE args_mixed FROM PUBLIC;
@@ -205,6 +214,7 @@ DROP FUNCTION args_empty_f;
 DROP FUNCTION args_f;
 DROP FUNCTION args_read_dict;
 DROP FUNCTION args_unnamed;
+DROP FUNCTION args_mixed_names;
 DROP TABLE args_types;
 DROP TABLE args_init_log;
 RESET ROLE;
