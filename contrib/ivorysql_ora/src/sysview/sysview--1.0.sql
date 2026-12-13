@@ -467,7 +467,10 @@ ARGUMENT_ROWS AS
         WHERE P.PROKIND = 'f'
         UNION ALL
         -- WITH ORDINALITY works for both zero-based oidvectors and oid arrays.
-        SELECT P.PROARGNAMES[X.ORD], X.TYPE_OID,
+        -- pg_proc uses empty names for unnamed arguments in a mixed list.
+        SELECT CASE WHEN PG_CATALOG.OCTET_LENGTH(P.PROARGNAMES[X.ORD]) > 0
+                    THEN P.PROARGNAMES[X.ORD] END,
+               X.TYPE_OID,
                COALESCE(P.PROARGMODES[X.ORD]::TEXT, 'i'::TEXT), X.ORD::INTEGER
         FROM UNNEST(COALESCE(P.PROALLARGTYPES, P.PROARGTYPES::OID[]))
              WITH ORDINALITY AS X(TYPE_OID, ORD)
