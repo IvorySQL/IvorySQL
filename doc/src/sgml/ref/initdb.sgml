@@ -44,7 +44,7 @@ PostgreSQL documentation
    IvorySQL defaults to Oracle-compatible mode, which requires the
    <xref linkend="uuid-ossp"/> extension.  With the standard configuration,
    <command>initdb</command> checks that the extension's control file,
-   installation script, and shared library are present before creating the
+   installation script, and shared library are readable before creating the
    cluster.  When <xref linkend="guc-extension-control-path"/> or
    <xref linkend="guc-config-file"/> is set with <option>--set</option>,
    only the server checks for the extension.  If any of these files are

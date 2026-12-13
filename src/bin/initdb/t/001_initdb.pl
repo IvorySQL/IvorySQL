@@ -164,6 +164,24 @@ command_fails([ 'initdb', $datadir ], 'existing data directory');
 	copy("$source_ext/$control", "$test_ext/$control")
 	  or die "copy $control: $!";
 
+	# A regular file can pass stat even when bootstrap cannot open it.
+	SKIP:
+	{
+		skip 'Unix file permissions required', 2 if $windows_os;
+		my $path = "$test_ext/$control";
+		chmod(0000, $path) or die "chmod $control: $!";
+		if (-r $path)
+		{
+			chmod(0600, $path) or die "chmod $control: $!";
+			skip 'cannot deny read access', 2;
+		}
+		command_fails_like(\@init, qr/$required.*Could not access file ".*\Q$control\E"/s,
+			'unreadable control file fails before script lookup');
+		ok(!-e $test_data && !-e $test_wal,
+			'unreadable control file leaves no directories');
+		chmod(0600, $path) or die "chmod $control: $!";
+	}
+
 	command_fails_like([ @init, '-m', 'oracle' ], qr/$required.*\Q$script\E.*$hint/s,
 		'explicit Oracle mode reports missing uuid-ossp installation script');
 	ok(!-e $test_data && !-e $test_wal, 'missing script leaves no directories');
