@@ -335,3 +335,25 @@ DROP TABLE t_48;
 
 RESET ivorysql.identifier_case_switch;
 RESET ivorysql.enable_case_switch;
+
+---- Overlength (>= NAMEDATALEN) quoted identifiers in interchange mode
+SET ivorysql.enable_case_switch = true;
+SET ivorysql.identifier_case_switch = interchange;
+
+-- All-uppercase 64-byte quoted identifier -> lowercase 63-byte, single truncation NOTICE
+CREATE TABLE "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA" (c1 int);
+SELECT relname FROM pg_class WHERE relname = repeat('a', 63);
+DROP TABLE "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+-- All-lowercase 64-byte quoted identifier -> uppercase 63-byte, single truncation NOTICE
+CREATE TABLE "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" (c1 int);
+SELECT relname FROM pg_class WHERE relname = repeat('B', 63);
+DROP TABLE "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+-- Mixed-case 64-byte quoted identifier -> preserved mixed-case 63-byte, single truncation NOTICE
+CREATE TABLE "CcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCc" (c1 int);
+SELECT relname FROM pg_class WHERE relname = left(repeat('Cc', 32), 63);
+DROP TABLE "CcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCcCc";
+
+RESET ivorysql.identifier_case_switch;
+RESET ivorysql.enable_case_switch;
