@@ -1176,20 +1176,19 @@ ExecInitRoutingInfo(ModifyTableState *mtstate,
 {
 	MemoryContext oldcxt;
 	int			rri_index;
+	Relation	partrel = partRelInfo->ri_RelationDesc;
 
 	oldcxt = MemoryContextSwitchTo(proute->memcxt);
 
 	/*
-	 * Set up tuple conversion between root parent and the partition if the
-	 * two have different rowtypes.  If conversion is indeed required, also
-	 * initialize a slot dedicated to storing this partition's converted
-	 * tuples.  Various operations that are applied to tuples after routing,
-	 * such as checking constraints, will refer to this slot.
+	 * Use a partition slot when converting between rowtypes.  A ROWID
+	 * partition also needs a slot of its own: a virtual slot from the
+	 * root cannot retain the ROWID that heap insertion assigns and that
+	 * index insertion and RETURNING may read.
 	 */
-	if (ExecGetRootToChildMap(partRelInfo, estate) != NULL)
+	if (ExecGetRootToChildMap(partRelInfo, estate) != NULL ||
+		partrel->rd_rel->relhasrowid)
 	{
-		Relation	partrel = partRelInfo->ri_RelationDesc;
-
 		/*
 		 * This pins the partition's TupleDesc, which will be released at the
 		 * end of the command.
