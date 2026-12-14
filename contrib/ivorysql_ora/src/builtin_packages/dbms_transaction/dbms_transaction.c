@@ -96,11 +96,11 @@
  */
 #include "postgres.h"
 #include "access/xact.h"
+#include "catalog/namespace.h"
 #include "commands/packagecmds.h"
 #include "executor/spi.h"
 #include "fmgr.h"
 #include "plisql.h"
-#include "utils/namespace.h"
 #include "utils/builtins.h"
 
 /*
