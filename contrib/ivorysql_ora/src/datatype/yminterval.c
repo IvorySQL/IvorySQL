@@ -1067,7 +1067,9 @@ ora_DecodeISO8601Interval(char *str,
 			switch (unit)		/* before T: Y M W D */
 			{
 				case 'Y':
-					tm->tm_year += val;
+					dterr = ora_AddISO8601Field(&tm->tm_year, val);
+					if (dterr)
+						return dterr;
 					dterr = ora_AddISO8601Field(&tm->tm_mon,
 												(int64) rint(fval * MONTHS_PER_YEAR));
 					if (dterr)
@@ -1391,12 +1393,15 @@ yminterval_in(PG_FUNCTION_ARGS)
 
 	dterr = ParseDateTime(str, workbuf, sizeof(workbuf), field,
 						  ftype, MAXDATEFIELDS, &nf);
-	if (dterr == 0)
+
+	/* Apply the leading ISO sign before accumulating any fields. */
+	isiso = (dterr == 0 && str[0] == '-' && str[1] == 'P');
+	if (dterr == 0 && !isiso)
 		dterr = DecodeYminterval(field, ftype, nf, range,
 								 &dtype, tm, &fsec);
 
-	/* if those functions think it's a bad format, try ISO8601 style */
-	if (dterr == DTERR_BAD_FORMAT)
+	/* Also try ISO 8601 if the ordinary decoder rejected the format. */
+	if (isiso || dterr == DTERR_BAD_FORMAT)
 	{
 		dterr = ora_DecodeISO8601Interval(str,
 										  &dtype, tm, &fsec);

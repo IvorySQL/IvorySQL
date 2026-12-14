@@ -1220,18 +1220,19 @@ ora_DecodeISO8601Interval(char *str,
 					AdjustFractDays(fval, tm, fsec, DAYS_PER_MONTH);
 					break;
 				case 'W':
+				case 'D':
 					{
-						int64		days = (int64) tm->tm_mday + (int64) val * 7;
+						int			scale = (unit == 'W') ? 7 : 1;
+						double		frac = fval * scale;
+						int			extra_days = (int) frac;
+						int64		days = (int64) tm->tm_mday +
+							(int64) val * scale + extra_days;
 
 						if (days > INT_MAX || days < INT_MIN)
 							return DTERR_FIELD_OVERFLOW;
 						tm->tm_mday = (int) days;
+						AdjustFractSeconds(frac - extra_days, tm, fsec, SECS_PER_DAY);
 					}
-					AdjustFractDays(fval, tm, fsec, 7);
-					break;
-				case 'D':
-					tm->tm_mday += val;
-					AdjustFractSeconds(fval, tm, fsec, SECS_PER_DAY);
 					break;
 				case 'T':		/* ISO 8601 4.4.3.3 Alternative Format / Basic */
 				case '\0':
@@ -1564,12 +1565,14 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					 errmsg("the interval is invalid")));
 	}
 
-	if (dterr == 0)
+	/* The ordinary decoder can multiply weeks by seven before seeing -P. */
+	isiso = (dterr == 0 && str[0] == '-' && str[1] == 'P');
+	if (dterr == 0 && !isiso)
 		dterr = DecodeDsinterval(field, ftype, nf, range,
 								 &dtype, tm, &fsec);
 
-	/* if those functions think it's a bad format, try ISO8601 style */
-	if (dterr == DTERR_BAD_FORMAT)
+	/* Also try ISO 8601 if the ordinary decoder rejected the format. */
+	if (isiso || dterr == DTERR_BAD_FORMAT)
 	{
 		dterr = ora_DecodeISO8601Interval(str,
 										  &dtype, tm, &fsec);
