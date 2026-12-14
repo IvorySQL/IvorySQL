@@ -5936,6 +5936,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	}
 
 	if (is_conv_func)
+	{
 		final_datetime_check_for_conv_func(tm);
 		if (ORA_PARSER == compatible_db && *fsec == USECS_PER_SEC &&
 			tm->tm_year == 9999 && tm->tm_mon == 12 && tm->tm_mday == 31 &&
@@ -5945,6 +5946,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 					(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
 					 errmsg("The year value must be between -4713 and +9999, and can not be 0")));
 		}
+	}
 
 	DEBUG_TM(tm);
 
