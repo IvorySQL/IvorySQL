@@ -382,7 +382,8 @@ oracharchar(PG_FUNCTION_ARGS)
 		PG_RETURN_BPCHAR_P(source);
 
 	/*
-	 * Reject implicit truncation, but allow it for explicit conversions.
+	 * Report error for implicit conversion
+	 * Truncate string for explicit conversion
 	 */
 	if (charlen > maxlen)
 	{
