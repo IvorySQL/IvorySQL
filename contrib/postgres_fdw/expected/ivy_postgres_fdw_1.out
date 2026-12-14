@@ -1304,11 +1304,11 @@ SELECT * FROM ft1 WHERE c1 > (CASE mod(c1, 4) WHEN 0 THEN 1 WHEN 2 THEN 50 ELSE 
 -- CASE cannot be pushed down because of unshippable arg clause
 EXPLAIN (VERBOSE, COSTS OFF)
 SELECT * FROM ft1 WHERE c1 > (CASE random()::integer WHEN 0 THEN 1 WHEN 2 THEN 50 ELSE 100 END);
-                                                QUERY PLAN                                                 
------------------------------------------------------------------------------------------------------------
+                                            QUERY PLAN                                             
+---------------------------------------------------------------------------------------------------
  Foreign Scan on public.ft1
    Output: c1, c2, c3, c4, c5, c6, c7, c8
-   Filter: (ft1.c1 > (CASE (random())::pg_catalog.int4 WHEN 0 THEN 1 WHEN 2 THEN 50 ELSE 100 END)::number)
+   Filter: (ft1.c1 > (CASE (random())::integer WHEN 0 THEN 1 WHEN 2 THEN 50 ELSE 100 END)::number)
    Remote SQL: SELECT "C 1", c2, c3, c4, c5, c6, c7, c8 FROM "S 1"."T 1"
 (4 rows)
 
@@ -3394,10 +3394,10 @@ DROP ROLE regress_view_owner;
 -- Simple aggregates
 explain (verbose, costs off)
 select count(c6), sum(c1), avg(c1), min(c2), max(c1), stddev(c2), sum(c1) * (random() <= 1)::int as sum2 from ft1 where c2 < 5 group by c2 order by 1, 2;
-                                                                              QUERY PLAN                                                                              
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                          QUERY PLAN                                                                          
+--------------------------------------------------------------------------------------------------------------------------------------------------------------
  Result
-   Output: (count(c6)), (sum(c1)), (avg(c1)), (min(c2)), (max(c1)), (stddev(c2)), ((sum(c1)) * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number), c2
+   Output: (count(c6)), (sum(c1)), (avg(c1)), (min(c2)), (max(c1)), (stddev(c2)), ((sum(c1)) * (((random() <= '1'::pg_catalog.float8))::integer)::number), c2
    ->  Sort
          Output: (count(c6)), (sum(c1)), (avg(c1)), (min(c2)), (max(c1)), (stddev(c2)), c2
          Sort Key: (count(ft1.c6)), (sum(ft1.c1))
@@ -3422,12 +3422,12 @@ select count(c6), sum(c1), avg(c1), min(c2), max(c1), stddev(c2), sum(c1) * (ran
 
 explain (verbose, costs off)
 select count(c6), sum(c1), avg(c1), min(c2), max(c1), stddev(c2), sum(c1) * (random() <= 1)::int as sum2 from ft1 where c2 < 5 group by c2 order by 1, 2 limit 1;
-                                                                                 QUERY PLAN                                                                                 
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                             QUERY PLAN                                                                             
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Limit
-   Output: (count(c6)), (sum(c1)), (avg(c1)), (min(c2)), (max(c1)), (stddev(c2)), (((sum(c1)) * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number)), c2
+   Output: (count(c6)), (sum(c1)), (avg(c1)), (min(c2)), (max(c1)), (stddev(c2)), (((sum(c1)) * (((random() <= '1'::pg_catalog.float8))::integer)::number)), c2
    ->  Result
-         Output: (count(c6)), (sum(c1)), (avg(c1)), (min(c2)), (max(c1)), (stddev(c2)), ((sum(c1)) * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number), c2
+         Output: (count(c6)), (sum(c1)), (avg(c1)), (min(c2)), (max(c1)), (stddev(c2)), ((sum(c1)) * (((random() <= '1'::pg_catalog.float8))::integer)::number), c2
          ->  Sort
                Output: (count(c6)), (sum(c1)), (avg(c1)), (min(c2)), (max(c1)), (stddev(c2)), c2
                Sort Key: (count(ft1.c6)), (sum(ft1.c1))
@@ -3449,10 +3449,10 @@ select count(c6), sum(c1), avg(c1), min(c2), max(c1), stddev(c2), sum(c1) * (ran
 -- Aggregate is not pushed down as aggregation contains random()
 explain (verbose, costs off)
 select sum(c1 * (random() <= 1)::int) as sum, avg(c1) from ft1;
-                                            QUERY PLAN                                            
---------------------------------------------------------------------------------------------------
+                                        QUERY PLAN                                        
+------------------------------------------------------------------------------------------
  Aggregate
-   Output: sum((c1 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number)), avg(c1)
+   Output: sum((c1 * (((random() <= '1'::pg_catalog.float8))::integer)::number)), avg(c1)
    ->  Foreign Scan on public.ft1
          Output: c1
          Remote SQL: SELECT "C 1" FROM "S 1"."T 1"
@@ -3566,13 +3566,13 @@ reset enable_incremental_sort;
 -- Aggregate is still pushed down by taking unshippable expression out
 explain (verbose, costs off)
 select c2 * (random() <= 1)::int as sum1, sum(c1) * c2 as sum2 from ft1 group by c2 order by 1, 2;
-                                                      QUERY PLAN                                                      
-----------------------------------------------------------------------------------------------------------------------
+                                                  QUERY PLAN                                                  
+--------------------------------------------------------------------------------------------------------------
  Sort
-   Output: ((c2 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number)), ((sum(c1) * c2)), c2
-   Sort Key: ((ft1.c2 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number)), ((sum(ft1.c1) * ft1.c2))
+   Output: ((c2 * (((random() <= '1'::pg_catalog.float8))::integer)::number)), ((sum(c1) * c2)), c2
+   Sort Key: ((ft1.c2 * (((random() <= '1'::pg_catalog.float8))::integer)::number)), ((sum(ft1.c1) * ft1.c2))
    ->  HashAggregate
-         Output: (c2 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number), (sum(c1) * c2), c2
+         Output: (c2 * (((random() <= '1'::pg_catalog.float8))::integer)::number), (sum(c1) * c2), c2
          Group Key: ft1.c2
          ->  Foreign Scan on public.ft1
                Output: c2, c1
@@ -3597,16 +3597,16 @@ select c2 * (random() <= 1)::int as sum1, sum(c1) * c2 as sum2 from ft1 group by
 -- Aggregate with unshippable GROUP BY clause are not pushed
 explain (verbose, costs off)
 select c2 * (random() <= 1)::int as c2 from ft2 group by c2 * (random() <= 1)::int order by 1;
-                                           QUERY PLAN                                            
--------------------------------------------------------------------------------------------------
+                                       QUERY PLAN                                        
+-----------------------------------------------------------------------------------------
  Sort
-   Output: ((c2 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number))
-   Sort Key: ((ft2.c2 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number))
+   Output: ((c2 * (((random() <= '1'::pg_catalog.float8))::integer)::number))
+   Sort Key: ((ft2.c2 * (((random() <= '1'::pg_catalog.float8))::integer)::number))
    ->  HashAggregate
-         Output: ((c2 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number))
-         Group Key: (ft2.c2 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number)
+         Output: ((c2 * (((random() <= '1'::pg_catalog.float8))::integer)::number))
+         Group Key: (ft2.c2 * (((random() <= '1'::pg_catalog.float8))::integer)::number)
          ->  Foreign Scan on public.ft2
-               Output: (c2 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number)
+               Output: (c2 * (((random() <= '1'::pg_catalog.float8))::integer)::number)
                Remote SQL: SELECT c2 FROM "S 1"."T 1"
 (9 rows)
 
@@ -3714,15 +3714,15 @@ select count(*) from (select c5, count(c1) from ft1 group by c5, sqrt(c2) having
 -- Aggregate in HAVING clause is not pushable, and thus aggregation is not pushed down
 explain (verbose, costs off)
 select sum(c1) from ft1 group by c2 having avg(c1 * (random() <= 1)::int) > 100 order by 1;
-                                                     QUERY PLAN                                                      
----------------------------------------------------------------------------------------------------------------------
+                                                 QUERY PLAN                                                  
+-------------------------------------------------------------------------------------------------------------
  Sort
    Output: (sum(c1)), c2
    Sort Key: (sum(ft1.c1))
    ->  HashAggregate
          Output: sum(c1), c2
          Group Key: ft1.c2
-         Filter: (avg((ft1.c1 * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number)) > '100'::number)
+         Filter: (avg((ft1.c1 * (((random() <= '1'::pg_catalog.float8))::integer)::number)) > '100'::number)
          ->  Foreign Scan on public.ft1
                Output: c1, c2
                Remote SQL: SELECT "C 1", c2 FROM "S 1"."T 1"
@@ -4480,13 +4480,13 @@ select count(*), sum(t1.c1), avg(t2.c1) from (select c1 from ft4 where c1 betwee
 -- foreign server.
 explain (verbose, costs off)
 select sum(c2) * (random() <= 1)::int as sum from ft1 order by 1;
-                                           QUERY PLAN                                            
--------------------------------------------------------------------------------------------------
+                                       QUERY PLAN                                        
+-----------------------------------------------------------------------------------------
  Sort
-   Output: ((sum(c2) * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number))
-   Sort Key: ((sum(ft1.c2) * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number))
+   Output: ((sum(c2) * (((random() <= '1'::pg_catalog.float8))::integer)::number))
+   Sort Key: ((sum(ft1.c2) * (((random() <= '1'::pg_catalog.float8))::integer)::number))
    ->  Aggregate
-         Output: (sum(c2) * (((random() <= '1'::pg_catalog.float8))::pg_catalog.int4)::number)
+         Output: (sum(c2) * (((random() <= '1'::pg_catalog.float8))::integer)::number)
          ->  Foreign Scan on public.ft1
                Output: c2
                Remote SQL: SELECT c2 FROM "S 1"."T 1"
@@ -5114,13 +5114,13 @@ EXPLAIN (VERBOSE, COSTS OFF) EXECUTE st6;
 
 PREPARE st7 AS INSERT INTO ft1 (c1,c2,c3) VALUES (1001,101,'foo');
 EXPLAIN (VERBOSE, COSTS OFF) EXECUTE st7;
-                                                                                                    QUERY PLAN                                                                                                     
--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                                QUERY PLAN                                                                                                 
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Insert on public.ft1
    Remote SQL: INSERT INTO "S 1"."T 1"("C 1", c2, c3, c4, c5, c6, c7, c8) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
    Batch Size: 1
    ->  Result
-         Output: NULL::pg_catalog.int4, '1001'::number(38,0), '101'::number(38,0), 'foo'::varchar2(1024), NULL::timestamp with time zone, NULL::timestamp, NULL::varchar2, 'ft1       '::char(10), NULL::user_enum
+         Output: NULL::integer, '1001'::number(38,0), '101'::number(38,0), 'foo'::varchar2(1024), NULL::timestamp with time zone, NULL::timestamp, NULL::varchar2, 'ft1       '::char(10), NULL::user_enum
 (5 rows)
 
 ALTER TABLE "S 1"."T 1" RENAME TO "T 0";
@@ -5149,13 +5149,13 @@ EXECUTE st6;
 (9 rows)
 
 EXPLAIN (VERBOSE, COSTS OFF) EXECUTE st7;
-                                                                                                    QUERY PLAN                                                                                                     
--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                                QUERY PLAN                                                                                                 
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Insert on public.ft1
    Remote SQL: INSERT INTO "S 1"."T 0"("C 1", c2, c3, c4, c5, c6, c7, c8) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
    Batch Size: 1
    ->  Result
-         Output: NULL::pg_catalog.int4, '1001'::number(38,0), '101'::number(38,0), 'foo'::varchar2(1024), NULL::timestamp with time zone, NULL::timestamp, NULL::varchar2, 'ft1       '::char(10), NULL::user_enum
+         Output: NULL::integer, '1001'::number(38,0), '101'::number(38,0), 'foo'::varchar2(1024), NULL::timestamp with time zone, NULL::timestamp, NULL::varchar2, 'ft1       '::char(10), NULL::user_enum
 (5 rows)
 
 ALTER TABLE "S 1"."T 0" RENAME TO "T 1";
@@ -5544,13 +5544,13 @@ explain (verbose, costs off) select * from ft3 f, loct3 l
 -- ===================================================================
 EXPLAIN (verbose, costs off)
 INSERT INTO ft2 (c1,c2,c3) SELECT c1+1000,c2+100, c3 || c3 FROM ft2 LIMIT 20;
-                                                                                                        QUERY PLAN                                                                                                        
---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                                    QUERY PLAN                                                                                                    
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Insert on public.ft2
    Remote SQL: INSERT INTO "S 1"."T 1"("C 1", c2, c3, c4, c5, c6, c7, c8) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
    Batch Size: 1
    ->  Subquery Scan on "*SELECT*"
-         Output: "*SELECT*"."?column?", "*SELECT*"."?column?_1", NULL::pg_catalog.int4, "*SELECT*"."?column?_2", NULL::timestamp with time zone, NULL::timestamp, NULL::varchar2, 'ft2       '::char(10), NULL::user_enum
+         Output: "*SELECT*"."?column?", "*SELECT*"."?column?_1", NULL::integer, "*SELECT*"."?column?_2", NULL::timestamp with time zone, NULL::timestamp, NULL::varchar2, 'ft2       '::char(10), NULL::user_enum
          ->  Foreign Scan on public.ft2 ft2_1
                Output: (ft2_1.c1 + '1000'::number), (ft2_1.c2 + '100'::number), ((ft2_1.c3)::text || (ft2_1.c3)::text)
                Remote SQL: SELECT "C 1", c2, c3 FROM "S 1"."T 1" LIMIT 20::pg_catalog.int8
@@ -6691,14 +6691,14 @@ SELECT c1,c2,c3,c4 FROM ft2 ORDER BY c1;
 
 EXPLAIN (verbose, costs off)
 INSERT INTO ft2 (c1,c2,c3) VALUES (1200,999,'foo') RETURNING tableoid::regclass;
-                                                                                                    QUERY PLAN                                                                                                     
--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                                QUERY PLAN                                                                                                 
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Insert on public.ft2
    Output: (ft2.tableoid)::regclass
    Remote SQL: INSERT INTO "S 1"."T 1"("C 1", c2, c3, c4, c5, c6, c7, c8) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
    Batch Size: 1
    ->  Result
-         Output: '1200'::number(38,0), '999'::number(38,0), NULL::pg_catalog.int4, 'foo'::varchar2(1024), NULL::timestamp with time zone, NULL::timestamp, NULL::varchar2, 'ft2       '::char(10), NULL::user_enum
+         Output: '1200'::number(38,0), '999'::number(38,0), NULL::integer, 'foo'::varchar2(1024), NULL::timestamp with time zone, NULL::timestamp, NULL::varchar2, 'ft2       '::char(10), NULL::user_enum
 (6 rows)
 
 INSERT INTO ft2 (c1,c2,c3) VALUES (1200,999,'foo') RETURNING tableoid::regclass;
@@ -7608,11 +7608,11 @@ CREATE FOREIGN TABLE foreign_tbl (a int, b int)
 CREATE VIEW rw_view AS SELECT * FROM foreign_tbl
   WHERE a < b WITH CHECK OPTION;
 \d+ rw_view
-                               View "public.rw_view"
- Column |      Type       | Collation | Nullable | Default | Storage | Description 
---------+-----------------+-----------+----------+---------+---------+-------------
- a      | pg_catalog.int4 |           |          |         | plain   | 
- b      | pg_catalog.int4 |           |          |         | plain   | 
+                           View "public.rw_view"
+ Column |  Type   | Collation | Nullable | Default | Storage | Description 
+--------+---------+-----------+----------+---------+---------+-------------
+ a      | integer |           |          |         | plain   | 
+ b      | integer |           |          |         | plain   | 
 View definition:
  SELECT a,
     b
