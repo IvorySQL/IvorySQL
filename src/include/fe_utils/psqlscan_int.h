@@ -288,6 +288,7 @@ typedef struct PsqlScanStateData
 	bool			is_sqlplus_cmd;	/* T if is a psqlplus command */
 	psqlplus_cmd	*psqlpluscmd;
 	char	   *paste_next;		/* next pasted line for a quoted argument */
+	size_t		last_semicolon; /* output offset after the last Oracle SQL semicolon */
 } PsqlScanStateData;
 
 

@@ -107,11 +107,12 @@ psqlplus_bare_set(char *line)
 /*
  * Check for a trailing comment even when the parser stopped early at a
  * VARIABLE initializer.  EXECUTE passes its entire body straight through
- * the parser, so use the SQL lexer to find its closing quote as well.
- * Never expand variables in this pass.
+ * the parser, so use the SQL lexer to find its closing quote and tell
+ * whether a semicolon precedes any trailing comments.  Never expand
+ * variables in this pass.
  */
 static bool
-psqlplus_scan_command(const char *line, char **next)
+psqlplus_scan_command(const char *line, char **next, bool *terminated)
 {
 	PsqlScanState state;
 	PQExpBufferData buf;
@@ -119,9 +120,7 @@ psqlplus_scan_command(const char *line, char **next)
 	Ora_PsqlScanResult result;
 	bool		in_comment;
 
-	if (next && (!*next || !**next || !strpbrk(line, "'\"$")))
-		return false;
-	if (!next && !strstr(line, "/*"))
+	if (!terminated && !strstr(line, "/*"))
 		return false;
 
 	state = ora_psql_scan_create(&psqlplus_callbacks);
@@ -131,6 +130,8 @@ psqlplus_scan_command(const char *line, char **next)
 	for (;;)
 	{
 		result = ora_psql_scan(state, &buf, &prompt);
+		if (PQExpBufferDataBroken(buf))
+			pg_fatal("out of memory");
 		if (result == ORAPSCAN_SEMICOLON || result == ORAPSCAN_BACKSLASH)
 			continue;
 		if (state->xcstate || !ora_psql_scan_in_quote(state) ||
@@ -141,6 +142,9 @@ psqlplus_scan_command(const char *line, char **next)
 	}
 	if (next)
 		*next = state->paste_next;
+	if (terminated)
+		*terminated = state->last_semicolon > 0 &&
+			*psqlplus_skip_space(buf.data + state->last_semicolon, NULL) == '\0';
 	in_comment = state->xcstate;
 	ora_psql_scan_destroy(state);
 	termPQExpBuffer(&buf);
@@ -168,13 +172,13 @@ psqlplus_trailing_comment(PsqlScanState state)
 		{
 			/* refline still includes later commands from the same paste. */
 			char	   *tail = pnstrdup(rest, strcspn(rest, "\n"));
-			bool		open = psqlplus_scan_command(tail, NULL);
+			bool		open = psqlplus_scan_command(tail, NULL, NULL);
 
 			free(tail);
 			return open;
 		}
 	}
-	return psqlplus_scan_command(rest, NULL);
+	return psqlplus_scan_command(rest, NULL, NULL);
 }
 
 /* Finish a history entry with any additional lines read by the lexer. */
@@ -823,6 +827,7 @@ MainLoop(FILE *source)
 							psqlplus_cmd_execute *exec = (psqlplus_cmd_execute *) pstate->psqlpluscmd;
 							char *tmpline = exec->plisqlstmts;
 							PQExpBuffer newline_buf;
+							bool		terminated;
 
 							if (pset.execute_run_prepare)
 								goto non_psqlplus_cmd;
@@ -844,20 +849,26 @@ MainLoop(FILE *source)
 
 							appendPQExpBufferStr(newline_buf, "BEGIN ");
 							appendPQExpBuffer(newline_buf, "%s", tmpline);
-							if (paste)
+							in_client_comment = psqlplus_scan_command(tmpline,
+																	 &pstate->paste_next,
+																	 &terminated);
+							if (paste && paste_next != pstate->paste_next)
 							{
-								psqlplus_scan_command(tmpline, &pstate->paste_next);
-								if (paste_next != pstate->paste_next)
-								{
-									char	   *end = pstate->paste_next;
-
-									if (end[-1] == '\n')
-										end--;
-									appendPQExpBufferChar(newline_buf, '\n');
-									appendBinaryPQExpBuffer(newline_buf, paste_next, end - paste_next);
-								}
+								appendPQExpBufferChar(newline_buf, '\n');
+								appendBinaryPQExpBuffer(newline_buf, paste_next,
+														pstate->paste_next - paste_next);
 							}
-							if (newline_buf->data[newline_buf->len - 1] != ';')
+							/*
+							 * Keep the wrapper outside trailing comments.  Close
+							 * a block comment only in the generated SQL; MainLoop
+							 * still consumes its continuation in the real input.
+							 */
+							if (in_client_comment)
+								appendPQExpBufferStr(newline_buf, " */");
+							else if (newline_buf->data[newline_buf->len - 1] != '\n' &&
+									 strstr(newline_buf->data, "--"))
+								appendPQExpBufferChar(newline_buf, '\n');
+							if (!terminated)
 								appendPQExpBufferChar(newline_buf, ';');
 							appendPQExpBufferStr(newline_buf, " END;");
 
@@ -870,7 +881,8 @@ MainLoop(FILE *source)
 								pg_append_history(line, history_buf);
 								if (paste)
 									psqlplus_paste_history(history_buf, &paste_next, pstate);
-								pg_send_history(history_buf);
+								if (!in_client_comment)
+									pg_send_history(history_buf);
 							}
 
 							/* rescan */
@@ -1497,7 +1509,8 @@ non_psqlplus_cmd:
 		{
 			if (!line_saved_in_history)
 				pg_append_history(line, history_buf);
-			if (query_buf->len == 0 || (paste && line_saved_in_history))
+			if (!in_client_comment &&
+				(query_buf->len == 0 || (paste && line_saved_in_history)))
 				pg_send_history(history_buf);
 		}
 

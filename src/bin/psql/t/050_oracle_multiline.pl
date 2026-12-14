@@ -271,6 +271,18 @@ SQL
 	like($values, qr/^46\r?$/m, 'the statement after EXECUTE NULL runs');
 	is($h->{stderr}, '', 'multiline VARIABLE and EXECUTE emit no errors');
 
+	# The wrapper must survive a final line comment.  Test the newline
+	# returned by Readline as well as a paste ending at the last character.
+	for my $tail (" -- note\n", "; -- note\n", " -- note;", "; /* note */", "")
+	{
+		$h->query_safe("VARIABLE msg = 'old'");
+		paste("EXEC :msg := 'first\nSET HEADING OFF\nlast'$tail");
+		is($h->{stderr}, '', 'the EXEC terminator is outside the comment');
+		like($h->query_safe("PRINT msg"),
+			qr/^MSG\r?\nfirst\r?\nSET HEADING OFF\r?\nlast\r?$/m,
+			'the assignment runs and the quoted SET remains data');
+	}
+
 	# Recall the last entry before query() sends its own separator commands.
 	my $entry = "SELECT 48 AS n; \\echo 'start\nSET HEADING OFF\nend'";
 	my $replay = $h->query("\e[200~$entry\e[201~\n\020\n", verbose => 0);

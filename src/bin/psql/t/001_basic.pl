@@ -590,6 +590,20 @@ SQL
 		"123\n/*.sql\n124\n/*.txt\n43",
 		'VARIABLE distinguishes literal values from trailing comments');
 
+	my $exec = <<'SQL';
+VARIABLE msg VARCHAR2(100)
+EXEC :msg := 'first'; :msg := 'second; --' -- note;
+PRINT msg
+EXECUTE BEGIN :msg := 'third'; END; -- note
+PRINT msg
+EXEC :msg := 'fourth' /* tail
+EXEC :msg := 'ignored'
+*/ PRINT msg
+SQL
+	is($oracle_node->safe_psql('postgres', $exec, connstr => $connstr),
+		"second; --\nthird\nfourth",
+		'EXECUTE keeps its wrapper outside trailing comments');
+
 	# Local commands see the new mode after reading the Sync response.
 	my $pipeline = <<'SQL';
 \pset tuples_only off
