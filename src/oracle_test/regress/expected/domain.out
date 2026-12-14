@@ -42,7 +42,7 @@ ERROR:  invalid input syntax for type integer: "h"
 LINE 1: create domain d_fail int4 DEFAULT 3 + 'h';
                                               ^
 create domain d_fail int4 collate "C";
-ERROR:  collations are not supported by type pg_catalog.int4
+ERROR:  collations are not supported by type integer
 LINE 1: create domain d_fail int4 collate "C";
                              ^
 create domain d_fail as anyelement;
@@ -290,9 +290,9 @@ select pg_typeof('{1,2,3}'::dia);
 (1 row)
 
 select pg_typeof('{1,2,3}'::dia || 42); -- should be int[] not dia
-     pg_typeof     
--------------------
- pg_catalog.int4[]
+ pg_typeof 
+-----------
+ integer[]
 (1 row)
 
 drop domain dia;
@@ -580,7 +580,7 @@ drop type vc4;
 create domain dposinta as posint[];
 create table dposintatable (f1 dposinta[]);
 insert into dposintatable values(array[array[42]]);  -- fail
-ERROR:  column "f1" is of type dposinta[] but expression is of type pg_catalog.int4[]
+ERROR:  column "f1" is of type dposinta[] but expression is of type integer[]
 LINE 1: insert into dposintatable values(array[array[42]]);
                                          ^
 HINT:  You will need to rewrite or cast the expression.
@@ -853,10 +853,10 @@ ERROR:  column "col1" of table "domcontest" contains values that violate the new
 alter domain con add constraint t check (VALUE < 34);
 alter domain con add check (VALUE > 0);
 \dD con
-                                             List of domains
- Schema | Name |      Type       | Collation | Nullable | Default |                Check                 
---------+------+-----------------+-----------+----------+---------+--------------------------------------
- public | con  | pg_catalog.int4 |           |          |         | CHECK (VALUE > 0) CHECK (VALUE < 34)
+                                         List of domains
+ Schema | Name |  Type   | Collation | Nullable | Default |                Check                 
+--------+------+---------+-----------+----------+---------+--------------------------------------
+ public | con  | integer |           |          |         | CHECK (VALUE > 0) CHECK (VALUE < 34)
 (1 row)
 
 insert into domcontest values (-5); -- fails
@@ -900,10 +900,10 @@ select count(*) from pg_constraint where contypid = 'connotnull'::regtype and co
 (1 row)
 
 \dD connotnull
-                                List of domains
- Schema |    Name    |      Type       | Collation | Nullable | Default | Check 
---------+------------+-----------------+-----------+----------+---------+-------
- public | connotnull | pg_catalog.int4 |           | not null |         | 
+                            List of domains
+ Schema |    Name    |  Type   | Collation | Nullable | Default | Check 
+--------+------------+---------+-----------+----------+---------+-------
+ public | connotnull | integer |           | not null |         | 
 (1 row)
 
 update domconnotnulltest set col1 = null; -- fails
@@ -1240,7 +1240,7 @@ select array_elem_check(3);
 
 select array_elem_check(-1);
 ERROR:  value for domain orderedpair violates check constraint "orderedpair_check"
-CONTEXT:  PL/iSQL function array_elem_check(pg_catalog.int4) line 5 at assignment
+CONTEXT:  PL/iSQL function array_elem_check(integer) line 5 at assignment
 drop function array_elem_check(int);
 --
 -- Check enforcement of changing constraints in plisql
@@ -1263,7 +1263,7 @@ select dom_check(0);
 alter domain di add constraint pos check (value > 0);
 select dom_check(0); -- fail
 ERROR:  value for domain di violates check constraint "pos"
-CONTEXT:  PL/iSQL function dom_check(pg_catalog.int4) line 4 at assignment
+CONTEXT:  PL/iSQL function dom_check(integer) line 4 at assignment
 alter domain di drop constraint pos;
 select dom_check(0);
  dom_check 
@@ -1289,7 +1289,7 @@ select dom_check(0);
 alter domain di add constraint pos check (value > 0);
 select dom_check(0); -- fail
 ERROR:  value for domain di violates check constraint "pos"
-CONTEXT:  PL/iSQL function dom_check(pg_catalog.int4) line 4 at assignment
+CONTEXT:  PL/iSQL function dom_check(integer) line 4 at assignment
 alter domain di drop constraint pos;
 select dom_check(0);
  dom_check 
@@ -1413,12 +1413,12 @@ SELECT * FROM information_schema.domain_constraints
 SELECT * FROM information_schema.domains
   WHERE domain_name IN ('con', 'dom', 'pos_int', 'things')
   ORDER BY domain_name;
- domain_catalog | domain_schema | domain_name |    data_type    | character_maximum_length | character_octet_length | character_set_catalog | character_set_schema | character_set_name | collation_catalog | collation_schema | collation_name | numeric_precision | numeric_precision_radix | numeric_scale | datetime_precision | interval_type | interval_precision | domain_default | udt_catalog | udt_schema | udt_name | scope_catalog | scope_schema | scope_name | maximum_cardinality | dtd_identifier 
-----------------+---------------+-------------+-----------------+--------------------------+------------------------+-----------------------+----------------------+--------------------+-------------------+------------------+----------------+-------------------+-------------------------+---------------+--------------------+---------------+--------------------+----------------+-------------+------------+----------+---------------+--------------+------------+---------------------+----------------
- regression     | public        | con         | pg_catalog.int4 |                          |                        |                       |                      |                    |                   |                  |                |                32 |                       2 |             0 |                    |               |                    |                | regression  | pg_catalog | int4     |               |              |            |                     | 1
- regression     | public        | dom         | pg_catalog.int4 |                          |                        |                       |                      |                    |                   |                  |                |                32 |                       2 |             0 |                    |               |                    |                | regression  | pg_catalog | int4     |               |              |            |                     | 1
- regression     | public        | pos_int     | pg_catalog.int4 |                          |                        |                       |                      |                    |                   |                  |                |                32 |                       2 |             0 |                    |               |                    |                | regression  | pg_catalog | int4     |               |              |            |                     | 1
- regression     | public        | things      | pg_catalog.int4 |                          |                        |                       |                      |                    |                   |                  |                |                32 |                       2 |             0 |                    |               |                    |                | regression  | pg_catalog | int4     |               |              |            |                     | 1
+ domain_catalog | domain_schema | domain_name | data_type | character_maximum_length | character_octet_length | character_set_catalog | character_set_schema | character_set_name | collation_catalog | collation_schema | collation_name | numeric_precision | numeric_precision_radix | numeric_scale | datetime_precision | interval_type | interval_precision | domain_default | udt_catalog | udt_schema | udt_name | scope_catalog | scope_schema | scope_name | maximum_cardinality | dtd_identifier 
+----------------+---------------+-------------+-----------+--------------------------+------------------------+-----------------------+----------------------+--------------------+-------------------+------------------+----------------+-------------------+-------------------------+---------------+--------------------+---------------+--------------------+----------------+-------------+------------+----------+---------------+--------------+------------+---------------------+----------------
+ regression     | public        | con         | integer   |                          |                        |                       |                      |                    |                   |                  |                |                32 |                       2 |             0 |                    |               |                    |                | regression  | pg_catalog | int4     |               |              |            |                     | 1
+ regression     | public        | dom         | integer   |                          |                        |                       |                      |                    |                   |                  |                |                32 |                       2 |             0 |                    |               |                    |                | regression  | pg_catalog | int4     |               |              |            |                     | 1
+ regression     | public        | pos_int     | integer   |                          |                        |                       |                      |                    |                   |                  |                |                32 |                       2 |             0 |                    |               |                    |                | regression  | pg_catalog | int4     |               |              |            |                     | 1
+ regression     | public        | things      | integer   |                          |                        |                       |                      |                    |                   |                  |                |                32 |                       2 |             0 |                    |               |                    |                | regression  | pg_catalog | int4     |               |              |            |                     | 1
 (4 rows)
 
 SELECT * FROM information_schema.check_constraints

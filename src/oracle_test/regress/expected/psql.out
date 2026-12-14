@@ -278,7 +278,7 @@ SELECT
  Column |        Type        
 --------+--------------------
  zero   | text
- one    | pg_catalog.int4
+ one    | integer
  two    | pg_catalog.numeric
  three  | text
  four   | text
@@ -290,10 +290,10 @@ SELECT
 -- should work with tuple-returning utilities, such as EXECUTE
 PREPARE test AS SELECT 1 AS first, 2 AS second;
 EXECUTE test \gdesc
- Column |      Type       
---------+-----------------
- first  | pg_catalog.int4
- second | pg_catalog.int4
+ Column |  Type   
+--------+---------
+ first  | integer
+ second | integer
 (2 rows)
 
 EXPLAIN EXECUTE test \gdesc
@@ -322,9 +322,9 @@ SELECT 1 AS x, 'Hello', 2 AS y, true AS "dirty\name"
 \gdesc
    Column   |      Type       
 ------------+-----------------
- x          | pg_catalog.int4
+ x          | integer
  ?column?   | text
- y          | pg_catalog.int4
+ y          | integer
  dirty\name | pg_catalog.bool
 (4 rows)
 
@@ -338,9 +338,9 @@ SELECT 1 AS x, 'Hello', 2 AS y, true AS "dirty\name"
 SELECT 3 AS x, 'Hello', 4 AS y, true AS "dirty\name" \gdesc \g
    Column   |      Type       
 ------------+-----------------
- x          | pg_catalog.int4
+ x          | integer
  ?column?   | text
- y          | pg_catalog.int4
+ y          | integer
  dirty\name | pg_catalog.bool
 (4 rows)
 
@@ -2833,10 +2833,10 @@ create table psql_serial_tab (id serial);
 \pset format aligned
 \pset expanded off
 \d psql_serial_tab_id_seq
-                   Sequence "public.psql_serial_tab_id_seq"
-      Type       | Start | Minimum |  Maximum   | Increment | Cycles? | Cache 
------------------+-------+---------+------------+-----------+---------+-------
- pg_catalog.int4 |     1 |       1 | 2147483647 |         1 | no      |     1
+               Sequence "public.psql_serial_tab_id_seq"
+  Type   | Start | Minimum |  Maximum   | Increment | Cycles? | Cache 
+---------+-------+---------+------------+-----------+---------+-------
+ integer |     1 |       1 | 2147483647 |         1 | no      |     1
 Owned by: public.psql_serial_tab.id
 
 \pset tuples_only true
@@ -2861,8 +2861,8 @@ Type                | func
 \pset expanded on
 \d psql_serial_tab_id_seq
 Sequence "public.psql_serial_tab_id_seq"
--[ RECORD 1 ]--------------
-Type      | pg_catalog.int4
+-[ RECORD 1 ]---------
+Type      | integer
 Start     | 1
 Minimum   | 1
 Maximum   | 2147483647
@@ -2896,7 +2896,7 @@ select 1 where false;
 \d psql_serial_tab_id_seq
 Sequence "public.psql_serial_tab_id_seq"
 Type|Start|Minimum|Maximum|Increment|Cycles?|Cache
-pg_catalog.int4|1|1|2147483647|1|no|1
+integer|1|1|2147483647|1|no|1
 Owned by: public.psql_serial_tab.id
 \pset tuples_only true
 \df exp
@@ -2907,7 +2907,7 @@ pg_catalog|exp|pg_catalog.numeric|pg_catalog.numeric|func
 \d psql_serial_tab_id_seq
 Sequence "public.psql_serial_tab_id_seq"
 
-Type|pg_catalog.int4
+Type|integer
 Start|1
 Minimum|1
 Maximum|2147483647
@@ -2933,10 +2933,10 @@ Type|func
 \pset format wrapped
 \pset expanded off
 \d psql_serial_tab_id_seq
-                   Sequence "public.psql_serial_tab_id_seq"
-      Type       | Start | Minimum |  Maximum   | Increment | Cycles? | Cache 
------------------+-------+---------+------------+-----------+---------+-------
- pg_catalog.int4 |     1 |       1 | 2147483647 |         1 | no      |     1
+               Sequence "public.psql_serial_tab_id_seq"
+  Type   | Start | Minimum |  Maximum   | Increment | Cycles? | Cache 
+---------+-------+---------+------------+-----------+---------+-------
+ integer |     1 |       1 | 2147483647 |         1 | no      |     1
 Owned by: public.psql_serial_tab.id
 
 \pset tuples_only true
@@ -2948,8 +2948,8 @@ Owned by: public.psql_serial_tab.id
 \pset expanded on
 \d psql_serial_tab_id_seq
 Sequence "public.psql_serial_tab_id_seq"
--[ RECORD 1 ]--------------
-Type      | pg_catalog.int4
+-[ RECORD 1 ]---------
+Type      | integer
 Start     | 1
 Minimum   | 1
 Maximum   | 2147483647
@@ -2988,34 +2988,34 @@ CREATE TABLE tbl_heap(f1 int, f2 char(100)) using heap;
 CREATE VIEW view_heap_psql AS SELECT f1 from tbl_heap_psql;
 CREATE MATERIALIZED VIEW mat_view_heap_psql USING heap_psql AS SELECT f1 from tbl_heap_psql;
 \d+ tbl_heap_psql
-                                     Table "tableam_display.tbl_heap_psql"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- f2     | char(100)       |           |          |         |           | extended |              | 
+                                  Table "tableam_display.tbl_heap_psql"
+ Column |   Type    | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+-----------+-----------+----------+---------+-----------+----------+--------------+-------------
+ f1     | integer   |           |          |         |           | plain    |              | 
+ f2     | char(100) |           |          |         |           | extended |              | 
 
 \d+ tbl_heap
-                                       Table "tableam_display.tbl_heap"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- f2     | char(100)       |           |          |         |           | extended |              | 
+                                    Table "tableam_display.tbl_heap"
+ Column |   Type    | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+-----------+-----------+----------+---------+-----------+----------+--------------+-------------
+ f1     | integer   |           |          |         |           | plain    |              | 
+ f2     | char(100) |           |          |         |           | extended |              | 
 
 \set HIDE_TABLEAM off
 \d+ tbl_heap_psql
-                                     Table "tableam_display.tbl_heap_psql"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- f2     | char(100)       |           |          |         |           | extended |              | 
+                                  Table "tableam_display.tbl_heap_psql"
+ Column |   Type    | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+-----------+-----------+----------+---------+-----------+----------+--------------+-------------
+ f1     | integer   |           |          |         |           | plain    |              | 
+ f2     | char(100) |           |          |         |           | extended |              | 
 Access method: heap_psql
 
 \d+ tbl_heap
-                                       Table "tableam_display.tbl_heap"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- f2     | char(100)       |           |          |         |           | extended |              | 
+                                    Table "tableam_display.tbl_heap"
+ Column |   Type    | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+-----------+-----------+----------+---------+-----------+----------+--------------+-------------
+ f1     | integer   |           |          |         |           | plain    |              | 
+ f2     | char(100) |           |          |         |           | extended |              | 
 Access method: heap
 
 -- AM is displayed for tables, indexes and materialized views.
@@ -3065,11 +3065,11 @@ Access method: heap
 
 -- \d with 'x' enables expanded mode, but only without a pattern
 \d+x tbl_heap
-                                       Table "tableam_display.tbl_heap"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- f2     | char(100)       |           |          |         |           | extended |              | 
+                                    Table "tableam_display.tbl_heap"
+ Column |   Type    | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+-----------+-----------+----------+---------+-----------+----------+--------------+-------------
+ f1     | integer   |           |          |         |           | plain    |              | 
+ f2     | char(100) |           |          |         |           | extended |              | 
 
 \d+x
 List of relations
@@ -3141,7 +3141,7 @@ from generate_series(0,3) n;
 [options="header",cols="<l,>l,>l,>l,>l,<l,>l",frame="none"]
 |====
 ^l|Type ^l|Start ^l|Minimum ^l|Maximum ^l|Increment ^l|Cycles? ^l|Cache
-|pg_catalog.int4 |1 |1 |2147483647 |1 |no |1
+|integer |1 |1 |2147483647 |1 |no |1
 |====
 
 ....
@@ -3163,7 +3163,7 @@ Owned by: public.psql_serial_tab.id
 [cols="h,l",frame="none"]
 |====
 2+^|Record 1
-<l|Type <l|pg_catalog.int4
+<l|Type <l|integer
 <l|Start >l|1
 <l|Minimum >l|1
 <l|Maximum >l|2147483647
@@ -3287,7 +3287,7 @@ deallocate q;
 \pset expanded off
 \d psql_serial_tab_id_seq
 Type,Start,Minimum,Maximum,Increment,Cycles?,Cache
-pg_catalog.int4,1,1,2147483647,1,no,1
+integer,1,1,2147483647,1,no,1
 \pset tuples_only true
 \df exp
 pg_catalog,exp,pg_catalog.float8,pg_catalog.float8,func
@@ -3295,7 +3295,7 @@ pg_catalog,exp,pg_catalog.numeric,pg_catalog.numeric,func
 \pset tuples_only false
 \pset expanded on
 \d psql_serial_tab_id_seq
-Type,pg_catalog.int4
+Type,integer
 Start,1
 Minimum,1
 Maximum,2147483647
@@ -3386,7 +3386,7 @@ select '\' as d1, '' as d2;
     <th align="center">Cache</th>
   </tr>
   <tr valign="top">
-    <td align="left">pg_catalog.int4</td>
+    <td align="left">integer</td>
     <td align="right">1</td>
     <td align="right">1</td>
     <td align="right">2147483647</td>
@@ -3425,7 +3425,7 @@ select '\' as d1, '' as d2;
   <tr><td colspan="2" align="center">Record 1</td></tr>
   <tr valign="top">
     <th>Type</th>
-    <td align="left">pg_catalog.int4</td>
+    <td align="left">integer</td>
   </tr>
   <tr valign="top">
     <th>Start</th>
@@ -3732,7 +3732,7 @@ Sequence "public.psql\_serial\_tab\_id\_seq"
 \begin{tabular}{l | r | r | r | r | l | r}
 \textit{Type} & \textit{Start} & \textit{Minimum} & \textit{Maximum} & \textit{Increment} & \textit{Cycles?} & \textit{Cache} \\
 \hline
-pg\_catalog.int4 & 1 & 1 & 2147483647 & 1 & no & 1 \\
+integer & 1 & 1 & 2147483647 & 1 & no & 1 \\
 \end{tabular}
 
 \noindent Owned by: public.psql\_serial\_tab.id \\
@@ -3755,7 +3755,7 @@ Sequence "public.psql\_serial\_tab\_id\_seq"
 \begin{tabular}{c|l}
 \multicolumn{2}{c}{\textit{Record 1}} \\
 \hline
-Type & pg\_catalog.int4 \\
+Type & integer \\
 Start & 1 \\
 Minimum & 1 \\
 Maximum & 2147483647 \\
@@ -3933,7 +3933,7 @@ deallocate q;
 \endfoot
 \caption[Sequence "public.psql\_serial\_tab\_id\_seq"]{Sequence "public.psql\_serial\_tab\_id\_seq"}
 \endlastfoot
-\raggedright{pg\_catalog.int4}
+\raggedright{integer}
 &
 \raggedright{1}
 &
@@ -3979,7 +3979,7 @@ Sequence "public.psql\_serial\_tab\_id\_seq"
 \begin{tabular}{c|l}
 \multicolumn{2}{c}{\textit{Record 1}} \\
 \hline
-Type & pg\_catalog.int4 \\
+Type & integer \\
 Start & 1 \\
 Minimum & 1 \\
 Maximum & 2147483647 \\
@@ -4270,7 +4270,7 @@ center;
 l | r | r | r | r | l | r.
 \fIType\fP	\fIStart\fP	\fIMinimum\fP	\fIMaximum\fP	\fIIncrement\fP	\fICycles?\fP	\fICache\fP
 _
-pg_catalog.int4	1	1	2147483647	1	no	1
+integer	1	1	2147483647	1	no	1
 .TE
 .DS L
 Owned by: public.psql_serial_tab.id
@@ -4301,7 +4301,7 @@ c s.
 _
 .T&
 c | l.
-Type	pg_catalog.int4
+Type	integer
 Start	1
 Minimum	1
 Maximum	2147483647
@@ -4744,8 +4744,8 @@ end
 end;
 /
 \sf silly_function(int)
-CREATE OR REPLACE FUNCTION public.silly_function(pg_catalog.int4)
- RETURNS pg_catalog.int4
+CREATE OR REPLACE FUNCTION public.silly_function(integer)
+ RETURNS integer
  LANGUAGE sql
 BEGIN ATOMIC
  SELECT $1;
@@ -4915,10 +4915,10 @@ last error message: division by zero
 \set VERBOSITY default
 -- working \gdesc
 SELECT 3 AS three, 4 AS four \gdesc
- Column |      Type       
---------+-----------------
- three  | pg_catalog.int4
- four   | pg_catalog.int4
+ Column |  Type   
+--------+---------
+ three  | integer
+ four   | integer
 (2 rows)
 
 \echo 'error:' :ERROR
@@ -5137,10 +5137,10 @@ drop role regress_partitioning_role;
 -- \d on toast table (use pg_statistic's toast table, which has a known name)
 \d pg_toast.pg_toast_2619
 TOAST table "pg_toast.pg_toast_2619"
-   Column   |      Type       
-------------+-----------------
+   Column   |  Type   
+------------+---------
  chunk_id   | oid
- chunk_seq  | pg_catalog.int4
+ chunk_seq  | integer
  chunk_data | bytea
 Owning table: "pg_catalog.pg_statistic"
 Indexes:
@@ -5263,10 +5263,10 @@ List of access methods
 (7 rows)
 
 \dAf btree int4
-                          List of operator families
-  AM   | Operator family |                 Applicable types                  
--------+-----------------+---------------------------------------------------
- btree | integer_ops     | pg_catalog.int2, pg_catalog.int4, pg_catalog.int8
+                      List of operator families
+  AM   | Operator family |             Applicable types              
+-------+-----------------+-------------------------------------------
+ btree | integer_ops     | pg_catalog.int2, integer, pg_catalog.int8
 (1 row)
 
 \dAo+ btree array_ops|float_ops
@@ -5399,25 +5399,25 @@ reset work_mem;
                                    List of functions
    Schema   |    Name     | Result data type |       Argument data types        | Type 
 ------------+-------------+------------------+----------------------------------+------
- pg_catalog | int24pl     | pg_catalog.int4  | pg_catalog.int2, pg_catalog.int4 | func
+ pg_catalog | int24pl     | integer          | pg_catalog.int2, integer         | func
  pg_catalog | int28pl     | pg_catalog.int8  | pg_catalog.int2, pg_catalog.int8 | func
  pg_catalog | int2pl      | pg_catalog.int2  | pg_catalog.int2, pg_catalog.int2 | func
- pg_catalog | int42pl     | pg_catalog.int4  | pg_catalog.int4, pg_catalog.int2 | func
- pg_catalog | int48pl     | pg_catalog.int8  | pg_catalog.int4, pg_catalog.int8 | func
- pg_catalog | int4pl      | pg_catalog.int4  | pg_catalog.int4, pg_catalog.int4 | func
+ pg_catalog | int42pl     | integer          | integer, pg_catalog.int2         | func
+ pg_catalog | int48pl     | pg_catalog.int8  | integer, pg_catalog.int8         | func
+ pg_catalog | int4pl      | integer          | integer, integer                 | func
  pg_catalog | int82pl     | pg_catalog.int8  | pg_catalog.int8, pg_catalog.int2 | func
- pg_catalog | int84pl     | pg_catalog.int8  | pg_catalog.int8, pg_catalog.int4 | func
+ pg_catalog | int84pl     | pg_catalog.int8  | pg_catalog.int8, integer         | func
  pg_catalog | int8pl      | pg_catalog.int8  | pg_catalog.int8, pg_catalog.int8 | func
  pg_catalog | interval_pl | interval         | interval, interval               | func
 (10 rows)
 
 \df int*pl int4
-                                 List of functions
-   Schema   |  Name   | Result data type |       Argument data types        | Type 
-------------+---------+------------------+----------------------------------+------
- pg_catalog | int42pl | pg_catalog.int4  | pg_catalog.int4, pg_catalog.int2 | func
- pg_catalog | int48pl | pg_catalog.int8  | pg_catalog.int4, pg_catalog.int8 | func
- pg_catalog | int4pl  | pg_catalog.int4  | pg_catalog.int4, pg_catalog.int4 | func
+                             List of functions
+   Schema   |  Name   | Result data type |   Argument data types    | Type 
+------------+---------+------------------+--------------------------+------
+ pg_catalog | int42pl | integer          | integer, pg_catalog.int2 | func
+ pg_catalog | int48pl | pg_catalog.int8  | integer, pg_catalog.int8 | func
+ pg_catalog | int4pl  | integer          | integer, integer         | func
 (3 rows)
 
 \df int*pl * pg_catalog.int8
@@ -5425,7 +5425,7 @@ reset work_mem;
    Schema   |  Name   | Result data type |       Argument data types        | Type 
 ------------+---------+------------------+----------------------------------+------
  pg_catalog | int28pl | pg_catalog.int8  | pg_catalog.int2, pg_catalog.int8 | func
- pg_catalog | int48pl | pg_catalog.int8  | pg_catalog.int4, pg_catalog.int8 | func
+ pg_catalog | int48pl | pg_catalog.int8  | integer, pg_catalog.int8         | func
  pg_catalog | int8pl  | pg_catalog.int8  | pg_catalog.int8, pg_catalog.int8 | func
 (3 rows)
 
@@ -5461,17 +5461,17 @@ reset work_mem;
 (0 rows)
 
 \df *._pg_expandarray
-                                                 List of functions
-       Schema       |      Name       | Result data type |                Argument data types                | Type 
---------------------+-----------------+------------------+---------------------------------------------------+------
- information_schema | _pg_expandarray | SETOF record     | anyarray, OUT x anyelement, OUT n pg_catalog.int4 | func
+                                             List of functions
+       Schema       |      Name       | Result data type |            Argument data types            | Type 
+--------------------+-----------------+------------------+-------------------------------------------+------
+ information_schema | _pg_expandarray | SETOF record     | anyarray, OUT x anyelement, OUT n integer | func
 (1 row)
 
 \do - pg_catalog.int4
-                                  List of operators
-   Schema   | Name | Left arg type | Right arg type  |   Result type   | Description 
-------------+------+---------------+-----------------+-----------------+-------------
- pg_catalog | -    |               | pg_catalog.int4 | pg_catalog.int4 | negate
+                               List of operators
+   Schema   | Name | Left arg type | Right arg type | Result type | Description 
+------------+------+---------------+----------------+-------------+-------------
+ pg_catalog | -    |               | integer        | integer     | negate
 (1 row)
 
 \do && anyarray *
@@ -5534,7 +5534,7 @@ comment on function psql_df_plpgsql () is 'some comment';
 --------+------------------+-------------------+---------------------+------+------------+----------+-------------------+----------+------------+-------------------+----------+---------------+--------------
  public | psql_df_internal | pg_catalog.float8 | pg_catalog.float8   | func | immutable  | safe     | regress_psql_user | invoker  | no         |                   | internal | dsin          | 
  public | psql_df_plpgsql  | void              |                     | func | volatile   | unsafe   | regress_psql_user | invoker  | no         |                   | plpgsql  |               | some comment
- public | psql_df_sql      | pg_catalog.int4   | x pg_catalog.int4   | func | volatile   | unsafe   | regress_psql_user | definer  | no         |                   | sql      |               | 
+ public | psql_df_sql      | integer           | x integer           | func | volatile   | unsafe   | regress_psql_user | definer  | no         |                   | sql      |               | 
 (3 rows)
 
 rollback;
@@ -5542,7 +5542,7 @@ drop role regress_psql_user;
 -- check \sf
 \sf information_schema._pg_index_position
 CREATE OR REPLACE FUNCTION information_schema._pg_index_position(oid, pg_catalog.int2)
- RETURNS pg_catalog.int4
+ RETURNS integer
  LANGUAGE sql
  STABLE STRICT
 BEGIN ATOMIC
@@ -5554,7 +5554,7 @@ BEGIN ATOMIC
 END
 \sf+ information_schema._pg_index_position
         CREATE OR REPLACE FUNCTION information_schema._pg_index_position(oid, pg_catalog.int2)
-         RETURNS pg_catalog.int4
+         RETURNS integer
          LANGUAGE sql
          STABLE STRICT
 1       BEGIN ATOMIC
@@ -6930,10 +6930,10 @@ SET LOCAL ROLE regress_zeropriv_owner;
 CREATE DOMAIN regress_zeropriv_domain AS int;
 REVOKE ALL ON DOMAIN regress_zeropriv_domain FROM CURRENT_USER, PUBLIC;
 \dD+ regress_zeropriv_domain
-                                                        List of domains
- Schema |          Name           |      Type       | Collation | Nullable | Default | Check | Access privileges | Description 
---------+-------------------------+-----------------+-----------+----------+---------+-------+-------------------+-------------
- public | regress_zeropriv_domain | pg_catalog.int4 |           |          |         |       | (none)            | 
+                                                    List of domains
+ Schema |          Name           |  Type   | Collation | Nullable | Default | Check | Access privileges | Description 
+--------+-------------------------+---------+-----------+----------+---------+-------+-------------------+-------------
+ public | regress_zeropriv_domain | integer |           |          |         |       | (none)            | 
 (1 row)
 
 CREATE PROCEDURE regress_zeropriv_proc() LANGUAGE sql AS $$ $$;

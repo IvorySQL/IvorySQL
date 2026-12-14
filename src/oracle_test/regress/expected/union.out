@@ -1299,15 +1299,15 @@ SELECT * FROM
    SELECT 2 AS t, 4 AS x) ss
 WHERE x > 3
 ORDER BY x;
-                                         QUERY PLAN                                          
----------------------------------------------------------------------------------------------
+                                     QUERY PLAN                                      
+-------------------------------------------------------------------------------------
  Sort
    Sort Key: ss.x
    ->  Subquery Scan on ss
          Filter: (ss.x > 3)
          ->  Unique
                ->  Sort
-                     Sort Key: (1), (((random() * '3'::pg_catalog.float8))::pg_catalog.int4)
+                     Sort Key: (1), (((random() * '3'::pg_catalog.float8))::integer)
                      ->  Append
                            ->  Result
                            ->  Result
@@ -1502,16 +1502,16 @@ on true limit 1;
 -- Test handling of Vars with varno 0 in estimate_array_length
 explain (verbose, costs off)
 select null::int[] union all select null::int[] union all select null::bigint[];
-                     QUERY PLAN                      
------------------------------------------------------
+                 QUERY PLAN                  
+---------------------------------------------
  Append
    ->  Result
-         Output: (NULL::pg_catalog.int4[])
+         Output: (NULL::integer[])
          ->  Append
                ->  Result
-                     Output: NULL::pg_catalog.int4[]
+                     Output: NULL::integer[]
                ->  Result
-                     Output: NULL::pg_catalog.int4[]
+                     Output: NULL::integer[]
    ->  Result
          Output: NULL::pg_catalog.int8[]
 (10 rows)

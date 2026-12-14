@@ -147,9 +147,9 @@ END;
 /
 -- select ... from all_source
 SELECT NAME, LINE, TEXT FROM ALL_SOURCE WHERE NAME = 'func_quotes_lower';
-       name        | line |                          text                           
--------------------+------+---------------------------------------------------------
- func_quotes_lower | 1    | FUNCTION public."FUNC_QUOTES_LOWER"(id pg_catalog.int4)
+       name        | line |                      text                       
+-------------------+------+-------------------------------------------------
+ func_quotes_lower | 1    | FUNCTION public."FUNC_QUOTES_LOWER"(id integer)
  func_quotes_lower | 2    |  RETURN varchar2
  func_quotes_lower | 3    |  AUTHID DEFINER
  func_quotes_lower |      | IS 
@@ -184,7 +184,7 @@ ORDER BY OBJECT_ID, POSITION;
  T1,1,2,IN,CHAR,CHAR
  T2,2,3,IN,CHAR,CHAR
  T3,3,4,IN,VARCHAR2,VARCHAR2
- T4,4,5,IN,NUMBER,PG_CATALOG.INT4
+ T4,4,5,IN,NUMBER,INTEGER
  T5,5,6,IN,NUMBER,NUMBER
  T6,6,7,IN,NUMBER,PG_CATALOG.NUMERIC
  T7,7,8,IN,BINARY_FLOAT,BINARY_FLOAT

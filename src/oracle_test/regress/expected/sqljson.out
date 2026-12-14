@@ -54,7 +54,7 @@ ERROR:  cannot use non-string types with WITH UNIQUE KEYS clause
 LINE 1: SELECT JSON('   1   '::json WITH UNIQUE KEYS);
                ^
 SELECT JSON(123);
-ERROR:  cannot cast type pg_catalog.int4 to json
+ERROR:  cannot cast type integer to json
 LINE 1: SELECT JSON(123);
                     ^
 SELECT JSON('{"a": 1, "a": 2}');
@@ -1107,7 +1107,7 @@ SELECT JSON_ARRAY(SELECT i FROM (VALUES (1), (2), (NULL), (4)) foo(i) RETURNING 
 CREATE OR REPLACE VIEW public.json_array_subquery_view AS
  SELECT ( SELECT JSON_ARRAYAGG(q.a RETURNING jsonb) AS "json_arrayagg"
            FROM ( SELECT foo.i
-                   FROM ( VALUES (1), (2), (NULL::pg_catalog.int4), (4)) foo(i)) q(a)) AS "json_array"
+                   FROM ( VALUES (1), (2), (NULL::integer), (4)) foo(i)) q(a)) AS "json_array"
 DROP VIEW json_array_subquery_view;
 -- IS JSON predicate
 SELECT NULL IS JSON;
@@ -1147,7 +1147,7 @@ SELECT NULL::bytea IS JSON;
 (1 row)
 
 SELECT NULL::int IS JSON;
-ERROR:  cannot use type pg_catalog.int4 in IS JSON predicate
+ERROR:  cannot use type integer in IS JSON predicate
 -- A user-defined string-category type with no implicit cast to text must
 -- produce a clean error rather than crash for IS JSON / JSON() input
 -- (per bug #19491).

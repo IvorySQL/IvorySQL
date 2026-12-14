@@ -267,13 +267,13 @@ vacuum (index_cleanup on) gin_posting_tree;
 -- Count the remaining rows through a bitmap scan
 explain (costs off)
 select count(*) as bitmapscan_count from gin_posting_tree where i @> '{1}';
-                        QUERY PLAN                         
------------------------------------------------------------
+                      QUERY PLAN                       
+-------------------------------------------------------
  Aggregate
    ->  Bitmap Heap Scan on gin_posting_tree
-         Recheck Cond: (i @> '{1}'::pg_catalog.int4[])
+         Recheck Cond: (i @> '{1}'::integer[])
          ->  Bitmap Index Scan on gin_posting_tree_idx
-               Index Cond: (i @> '{1}'::pg_catalog.int4[])
+               Index Cond: (i @> '{1}'::integer[])
 (5 rows)
 
 select count(*) as bitmapscan_count from gin_posting_tree where i @> '{1}'
@@ -283,11 +283,11 @@ set enable_seqscan=on;
 set enable_bitmapscan=off;
 explain (costs off)
 select count(*) from gin_posting_tree where i @> '{1}';
-                   QUERY PLAN                    
--------------------------------------------------
+               QUERY PLAN                
+-----------------------------------------
  Aggregate
    ->  Seq Scan on gin_posting_tree
-         Filter: (i @> '{1}'::pg_catalog.int4[])
+         Filter: (i @> '{1}'::integer[])
 (3 rows)
 
 select count(*) = :bitmapscan_count as seqscan_agrees

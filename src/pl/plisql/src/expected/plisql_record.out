@@ -31,8 +31,8 @@ $$ begin return row($1,1); end $$;
 /
 select retc(42);
 ERROR:  returned record type does not match expected record type
-DETAIL:  Returned type pg_catalog.int4 does not match expected type pg_catalog.int8 in column "q1" (position 1).
-CONTEXT:  PL/iSQL function retc(pg_catalog.int4) while casting return value to function's return type
+DETAIL:  Returned type integer does not match expected type pg_catalog.int8 in column "q1" (position 1).
+CONTEXT:  PL/iSQL function retc(integer) while casting return value to function's return type
 -- nor extra columns
 create or replace function retc(int) returns two_int8s language plisql as
 $$ begin return row($1::int8, 1::int8, 42); end $$;
@@ -40,7 +40,7 @@ $$ begin return row($1::int8, 1::int8, 42); end $$;
 select retc(42);
 ERROR:  returned record type does not match expected record type
 DETAIL:  Number of returned columns (3) does not match expected column count (2).
-CONTEXT:  PL/iSQL function retc(pg_catalog.int4) while casting return value to function's return type
+CONTEXT:  PL/iSQL function retc(integer) while casting return value to function's return type
 -- same cases with an intermediate "record" variable
 create or replace function retc(int) returns two_int8s language plisql as
 $$ declare r record; begin r := row($1::int8, 1::int8); return r; end $$;
@@ -56,15 +56,15 @@ $$ declare r record; begin r := row($1,1); return r; end $$;
 /
 select retc(42);
 ERROR:  returned record type does not match expected record type
-DETAIL:  Returned type pg_catalog.int4 does not match expected type pg_catalog.int8 in column "q1" (position 1).
-CONTEXT:  PL/iSQL function retc(pg_catalog.int4) while casting return value to function's return type
+DETAIL:  Returned type integer does not match expected type pg_catalog.int8 in column "q1" (position 1).
+CONTEXT:  PL/iSQL function retc(integer) while casting return value to function's return type
 create or replace function retc(int) returns two_int8s language plisql as
 $$ declare r record; begin r := row($1::int8, 1::int8, 42); return r; end $$;
 /
 select retc(42);
 ERROR:  returned record type does not match expected record type
 DETAIL:  Number of returned columns (3) does not match expected column count (2).
-CONTEXT:  PL/iSQL function retc(pg_catalog.int4) while casting return value to function's return type
+CONTEXT:  PL/iSQL function retc(integer) while casting return value to function's return type
 -- but, for mostly historical reasons, we do convert when assigning
 -- to a named-composite-type variable
 create or replace function retc(int) returns two_int8s language plisql as
@@ -331,8 +331,8 @@ begin
   raise notice '%', pg_typeof(r1);
   raise notice '%', pg_typeof(r2);
 end$$;
-NOTICE:  pg_catalog.int4
-NOTICE:  pg_catalog.int4
+NOTICE:  integer
+NOTICE:  integer
 NOTICE:  two_int8s
 NOTICE:  two_int8s
 -- check that type record can be passed through %type
@@ -393,11 +393,11 @@ select * from returnsrecord(42) as r(x int, y int);
 select * from returnsrecord(42) as r(x int, y int, z int);  -- fail
 ERROR:  returned record type does not match expected record type
 DETAIL:  Number of returned columns (2) does not match expected column count (3).
-CONTEXT:  PL/iSQL function returnsrecord(pg_catalog.int4) while casting return value to function's return type
+CONTEXT:  PL/iSQL function returnsrecord(integer) while casting return value to function's return type
 select * from returnsrecord(42) as r(x int, y bigint);  -- fail
 ERROR:  returned record type does not match expected record type
-DETAIL:  Returned type pg_catalog.int4 does not match expected type pg_catalog.int8 in column "y" (position 2).
-CONTEXT:  PL/iSQL function returnsrecord(pg_catalog.int4) while casting return value to function's return type
+DETAIL:  Returned type integer does not match expected type pg_catalog.int8 in column "y" (position 2).
+CONTEXT:  PL/iSQL function returnsrecord(integer) while casting return value to function's return type
 -- same with an intermediate record variable
 create or replace function returnsrecord(int) returns record language plisql as
 $$ declare r record; begin r := row($1,$1+1); return r; end $$;
@@ -417,11 +417,11 @@ select * from returnsrecord(42) as r(x int, y int);
 select * from returnsrecord(42) as r(x int, y int, z int);  -- fail
 ERROR:  returned record type does not match expected record type
 DETAIL:  Number of returned columns (2) does not match expected column count (3).
-CONTEXT:  PL/iSQL function returnsrecord(pg_catalog.int4) while casting return value to function's return type
+CONTEXT:  PL/iSQL function returnsrecord(integer) while casting return value to function's return type
 select * from returnsrecord(42) as r(x int, y bigint);  -- fail
 ERROR:  returned record type does not match expected record type
-DETAIL:  Returned type pg_catalog.int4 does not match expected type pg_catalog.int8 in column "y" (position 2).
-CONTEXT:  PL/iSQL function returnsrecord(pg_catalog.int4) while casting return value to function's return type
+DETAIL:  Returned type integer does not match expected type pg_catalog.int8 in column "y" (position 2).
+CONTEXT:  PL/iSQL function returnsrecord(integer) while casting return value to function's return type
 -- should work the same with a missing column in the actual result value
 create table has_hole(f1 int, f2 int, f3 int);
 alter table has_hole drop column f2;
@@ -443,11 +443,11 @@ select * from returnsrecord(42) as r(x int, y int);
 select * from returnsrecord(42) as r(x int, y int, z int);  -- fail
 ERROR:  returned record type does not match expected record type
 DETAIL:  Number of returned columns (2) does not match expected column count (3).
-CONTEXT:  PL/iSQL function returnsrecord(pg_catalog.int4) while casting return value to function's return type
+CONTEXT:  PL/iSQL function returnsrecord(integer) while casting return value to function's return type
 select * from returnsrecord(42) as r(x int, y bigint);  -- fail
 ERROR:  returned record type does not match expected record type
-DETAIL:  Returned type pg_catalog.int4 does not match expected type pg_catalog.int8 in column "y" (position 2).
-CONTEXT:  PL/iSQL function returnsrecord(pg_catalog.int4) while casting return value to function's return type
+DETAIL:  Returned type integer does not match expected type pg_catalog.int8 in column "y" (position 2).
+CONTEXT:  PL/iSQL function returnsrecord(integer) while casting return value to function's return type
 -- same with an intermediate record variable
 create or replace function returnsrecord(int) returns record language plisql as
 $$ declare r record; begin r := row($1,$1+1)::has_hole; return r; end $$;
@@ -467,17 +467,17 @@ select * from returnsrecord(42) as r(x int, y int);
 select * from returnsrecord(42) as r(x int, y int, z int);  -- fail
 ERROR:  returned record type does not match expected record type
 DETAIL:  Number of returned columns (2) does not match expected column count (3).
-CONTEXT:  PL/iSQL function returnsrecord(pg_catalog.int4) while casting return value to function's return type
+CONTEXT:  PL/iSQL function returnsrecord(integer) while casting return value to function's return type
 select * from returnsrecord(42) as r(x int, y bigint);  -- fail
 ERROR:  returned record type does not match expected record type
-DETAIL:  Returned type pg_catalog.int4 does not match expected type pg_catalog.int8 in column "y" (position 2).
-CONTEXT:  PL/iSQL function returnsrecord(pg_catalog.int4) while casting return value to function's return type
+DETAIL:  Returned type integer does not match expected type pg_catalog.int8 in column "y" (position 2).
+CONTEXT:  PL/iSQL function returnsrecord(integer) while casting return value to function's return type
 -- check access to a field of an argument declared "record"
 create function getf1(x record) returns int language plisql as
 $$ begin return x.f1; end $$;
 /
 select getf1(1);
-ERROR:  function getf1(pg_catalog.int4) does not exist
+ERROR:  function getf1(integer) does not exist
 LINE 1: select getf1(1);
                ^
 HINT:  No function matches the given name and argument types. You might need to add explicit type casts.
@@ -601,7 +601,7 @@ end$$;
 /
 select returnssetofholes();
 ERROR:  structure of query does not match function result type
-DETAIL:  Returned type pg_catalog.numeric does not match expected type pg_catalog.int4 in column "f3" (position 2).
+DETAIL:  Returned type pg_catalog.numeric does not match expected type integer in column "f3" (position 2).
 CONTEXT:  SQL statement "select 1, 2.0"
 PL/iSQL function returnssetofholes() line 3 at RETURN QUERY
 -- check behavior with changes of a named rowtype

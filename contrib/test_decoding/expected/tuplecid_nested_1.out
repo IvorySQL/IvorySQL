@@ -18,11 +18,11 @@ step s2_vacuum: VACUUM user_cat;
 step s0_catinsert2: INSERT INTO user_cat VALUES (6, 'f');
 step s0_commit: COMMIT;
 step s1_get_changes: SELECT data FROM pg_logical_slot_get_changes('tuplecid_nested_slot', NULL, NULL, 'skip-empty-xacts', '1', 'include-xids', '0') WHERE data NOT LIKE '%user_cat%';
-data                                              
---------------------------------------------------
-BEGIN                                             
-table public.tbl1: INSERT: val1[pg_catalog.int4]:0
-COMMIT                                            
+data                                      
+------------------------------------------
+BEGIN                                     
+table public.tbl1: INSERT: val1[integer]:0
+COMMIT                                    
 (3 rows)
 
 ?column?
