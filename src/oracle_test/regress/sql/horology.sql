@@ -640,6 +640,19 @@ SELECT to_timestamp('2015-02-11 86000', 'YYYY-MM-DD SSSS');  -- ok
 SELECT to_timestamp('2015-02-11 86400', 'YYYY-MM-DD SSSS');
 SELECT to_timestamp('2015-02-11 86000', 'YYYY-MM-DD SSSSS');  -- ok
 SELECT to_timestamp('2015-02-11 86400', 'YYYY-MM-DD SSSSS');
+-- An explicit clock field must agree with seconds since midnight.
+COPY (SELECT to_char(to_timestamp('2015-02-11 03723 01:02:03',
+                                  'YYYY-MM-DD SSSSS HH24:MI:SS'), 'HH24:MI:SS'),
+             to_char(to_date('2015-02-11 00:00:00 00000',
+                             'YYYY-MM-DD HH24:MI:SS SSSSS'), 'HH24:MI:SS'),
+             to_char(to_timestamp('2015-02-11 46923 01 PM',
+                                  'YYYY-MM-DD SSSSS HH12 PM'), 'HH24:MI:SS'),
+             to_char(to_timestamp('2015-02-11 03723',
+                                  'YYYY-MM-DD SSSSS HH24:MI:SS'), 'HH24:MI:SS')) TO STDOUT;
+SELECT to_timestamp('2015-02-11 03723 04', 'YYYY-MM-DD SSSSS HH24');
+SELECT to_date('2015-02-11 00 03723', 'YYYY-MM-DD MI SSSSS');
+SELECT to_timestamp('2015-02-11 00000 01', 'YYYY-MM-DD sssss ss');
+SELECT to_timestamp('2015-02-11 86400 11', 'YYYY-MM-DD SSSSS HH24');
 SELECT to_date('2016-13-10', 'YYYY-MM-DD');
 SELECT to_date('2016-02-30', 'YYYY-MM-DD');
 SELECT to_date('2016-02-29', 'YYYY-MM-DD');  -- ok
