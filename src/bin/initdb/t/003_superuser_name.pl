@@ -38,12 +38,55 @@ for my $settings (
 		"SELECT string_agg(lanname || '=' || lanowner::regrole::text, ',' ORDER BY lanname)"
 		  . " FROM pg_language WHERE lanname IN ('plisql', 'plpgsql')",
 		extra_params => [ '--username', $user ]);
-	# psql output may keep a trailing carriage return on Windows
-	$owners =~ s/\r\z//;
+	# psql() chomps LF, but IPC::Run can leave CR on Windows.
+	$owners =~ s/\r\z// if $windows_os;
 	is($owners, qq{plisql="$user",plpgsql="$user"},
 		"superuser $user, case mode $casemode: languages owned by the superuser");
 
 	$node->stop;
 }
+
+# Exercise identifier and literal substitutions in the same script.
+my $dir = PostgreSQL::Test::Utils::tempdir();
+mkdir "$dir/extension" or die "mkdir: $!";
+append_to_file("$dir/extension/owner_probe.control",
+	"default_version = '1.0'\nrelocatable = true\n");
+append_to_file("$dir/extension/owner_probe--1.0.sql", q{
+	-- An apostrophe here shouldn't affect the next substitution.
+	CREATE TABLE owner_probe AS
+		SELECT '@extowner@'::text AS owner_name,
+			   $tag$@extowner@$tag$::text AS owner_dollar;
+	ALTER TABLE owner_probe OWNER TO @extowner@;
+});
+$dir =~ s!\\!/!g if $windows_os;
+
+my $probe = PostgreSQL::Test::Cluster->new('owner_probe');
+$probe->init(extra => [ '-m', 'oracle', '-C', 'interchange' ]);
+$probe->start;
+my $port = $probe->safe_psql('postgres', 'SHOW ivorysql.port');
+$port =~ s/\r\z// if $windows_os;
+my $connstr = $probe->connstr('postgres') . " port=$port";
+for my $role ('Mixed-Owner', 'ci-runner')
+{
+	# regrole itself switches the case of a quoted all-lowercase name.
+	my $check = $role eq 'Mixed-Owner'
+	  ? 'owner_name::regrole = relowner AND owner_dollar::regrole = relowner'
+	  : 'owner_name = quote_ident(current_user) AND owner_dollar = owner_name';
+	my $result = $probe->safe_psql(
+		'postgres', qq{
+			SET extension_control_path = '$dir';
+			CREATE ROLE U&"$role" SUPERUSER;
+			SET ROLE U&"$role";
+			CREATE EXTENSION owner_probe;
+			SELECT $check
+				AND pg_get_userbyid(relowner) = current_user
+			FROM owner_probe JOIN pg_class ON oid = 'owner_probe'::regclass;
+			DROP EXTENSION owner_probe;
+		},
+		extra_params => [ '--dbname', $connstr ]);
+	$result =~ s/\r\z// if $windows_os;
+	is($result, 't', "owner substitution in identifiers and literals for $role");
+}
+$probe->stop;
 
 done_testing();

@@ -52,11 +52,13 @@
 #include "commands/defrem.h"
 #include "commands/extension.h"
 #include "commands/schemacmds.h"
+#include "common/keywords.h"
 #include "funcapi.h"
 #include "mb/pg_wchar.h"
 #include "miscadmin.h"
 #include "nodes/pg_list.h"
 #include "nodes/queryjumble.h"
+#include "parser/scanner.h"
 #include "storage/fd.h"
 #include "tcop/utility.h"
 #include "utils/acl.h"
@@ -1275,29 +1277,47 @@ extension_is_trusted(ExtensionControlFile *control)
 }
 
 /*
- * IvorySQL: quote_identifier() for a name substituted into an extension
- * script.
- *
- * The Oracle parser switches the case of a double-quoted identifier whose
- * letters are all one case (ivorysql.identifier_case_switch), so a name that
- * needs quotes, such as the role ci-runner, would reach the script as
- * "ci-runner" and be read as CI-RUNNER.  When the scanner would do that,
- * write the name as a Unicode-escape identifier, U&"...", which it takes as
- * written.  The callers reject names containing a double quote or a
- * backslash, so the name needs no escaping inside it.  The test mirrors the
- * one in ora_scan.l.
+ * Oracle case conversion can change a quoted role name such as "ci-runner".
+ * Prefix a standalone @extowner@ with U& to preserve its spelling.  Inside
+ * a string literal the prefix would become data, breaking e.g. a cast to
+ * regrole.  Leave those occurrences for ordinary text substitution below.
  */
-static const char *
-quote_identifier_for_script(const char *ident)
+static Datum
+protect_owner_identifiers(Datum script)
 {
-	const char *quoted = quote_identifier(ident);
+	const char *sql = TextDatumGetCString(script);
+	const char *start = sql;
+	StringInfoData buf;
+	core_yyscan_t scanner;
+	core_yy_extra_type extra;
+	core_YYSTYPE value;
+	YYLTYPE		loc;
+	char	   *match;
 
-	if (quoted != ident &&
-		compatible_db == ORA_PARSER && enable_case_switch &&
-		identifier_case_switch != NORMAL && !identifier_case_from_pg_dump)
-		return psprintf("U&%s", quoted);
+	scanner = scanner_init(sql, &extra, &ScanKeywords, ScanKeywordTokens);
 
-	return quoted;
+	/*
+	 * Make the placeholder a quoted identifier in the scanner's private
+	 * copy, keeping byte offsets intact even next to an operator.  Only
+	 * top-level occurrences will then appear at the start of a token.
+	 */
+	for (match = extra.scanbuf; (match = strstr(match, "@extowner@")) != NULL;
+		 match += strlen("@extowner@"))
+		match[0] = match[strlen("@extowner@") - 1] = '"';
+
+	initStringInfo(&buf);
+	while (core_yylex(&value, &loc, scanner))
+	{
+		if (strncmp(sql + loc, "@extowner@", strlen("@extowner@")) != 0)
+			continue;
+		appendBinaryStringInfo(&buf, start, sql + loc - start);
+		appendStringInfoString(&buf, "U&");
+		start = sql + loc;
+	}
+	scanner_finish(scanner);
+	appendStringInfoString(&buf, start);
+
+	return CStringGetTextDatum(buf.data);
 }
 
 /*
@@ -1495,7 +1515,12 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 		{
 			Oid			uid = switch_to_superuser ? save_userid : GetUserId();
 			const char *userName = GetUserNameFromId(uid, false);
-			const char *qUserName = quote_identifier_for_script(userName);
+			const char *qUserName = quote_identifier(userName);
+
+			if (qUserName != userName &&
+				compatible_db == ORA_PARSER && enable_case_switch &&
+				identifier_case_switch != NORMAL && !identifier_case_from_pg_dump)
+				t_sql = protect_owner_identifiers(t_sql);
 
 			t_sql = DirectFunctionCall3Coll(replace_text,
 											C_COLLATION_OID,
