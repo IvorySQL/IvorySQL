@@ -30,7 +30,8 @@ ora_number_div(PG_FUNCTION_ARGS)
 	Numeric		arg2 = PG_GETARG_NUMERIC(1);
 	Numeric		result;
 
-	result = numeric_div_scale_safe(arg1, arg2, ORA_NUMBER_MAX_PRECISION, NULL);
+	result = numeric_div_round_sig_safe(arg1, arg2,
+								ORA_NUMBER_MAX_PRECISION, NULL);
 
 	PG_RETURN_NUMERIC(result);
 }
