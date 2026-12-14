@@ -2689,6 +2689,11 @@ print_latex_longtable_text(const printTableContent *cont, FILE *fout)
 				fputs("\\midrule\n", fout);
 			fputs("\\endhead\n", fout);
 		}
+		else if (!opt_tuples_only && opt_border >= 2)
+		{
+			/* Keep each page's top rule in the head, out of the footer. */
+			fputs("\\endfirsthead\n\\toprule\n\\endhead\n", fout);
+		}
 
 		if (!opt_tuples_only)
 		{

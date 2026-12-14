@@ -639,6 +639,35 @@ SELECT 3 AS wide_heading, 4 AS b;
 set hea on;
 PRINT hea
 
+-- Completed comments may precede a command, but a command inside a
+-- comment must not change the setting.
+/* Report output */
+SET HEADING OFF
+SELECT 12 AS wide_heading, 7 AS b FROM dual;
+/*
+SET HEADING ON
+*/
+SELECT 13 AS wide_heading, 8 AS b FROM dual;
+/* Restore
+   headings */ /* before the next query */ -- report
+SET HEADING ON
+\pset border 2
+SELECT 14 AS wide_heading FROM dual;
+
+-- A comment before SQL EXECUTE must not turn it into SQL*Plus EXECUTE.
+PREPARE heading_stmt AS SELECT 1 AS n;
+/* Prepared query */
+EXECUTE heading_stmt;
+DEALLOCATE heading_stmt;
+
+-- With no caption, the top rule still belongs to the longtable head.
+\pset format latex-longtable
+SET HEADING OFF
+SELECT 15 AS wide_heading FROM dual;
+SET HEADING ON
+\pset format aligned
+\pset border 1
+
 -- A qualified parameter is an ordinary SQL SET command.
 SET heading.test = 'ok';
 SHOW heading.test;

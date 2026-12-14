@@ -560,6 +560,52 @@ psql_fails_like(
 		'\\sf public.slash_semicolon_test ;',
 		qr/CREATE OR REPLACE FUNCTION public\.slash_semicolon_test\(\)/,
 		'Oracle \\sf strips a trailing semicolon');
+
+	# SET HEADING affects column headings only.  Check each output format
+	# with a title and compare the expanded output with and without headings.
+	my $ora_port = $oracle_node->safe_psql('postgres', 'SHOW ivorysql.port');
+	my $connstr = $oracle_node->connstr('postgres') . " port=$ora_port";
+
+	for my $format (
+		qw(aligned wrapped unaligned csv html asciidoc
+		latex latex-longtable troff-ms))
+	{
+		my %expanded;
+		for my $setting (qw(ON OFF))
+		{
+			my $sql = <<SQL;
+\\pset tuples_only off
+\\pset format $format
+\\pset border 2
+\\pset title Report
+SET HEADING $setting
+SELECT 42 AS "headmarker";
+\\echo expanded
+\\pset expanded on
+SELECT 42 AS "headmarker";
+SQL
+			my $output =
+			  $oracle_node->safe_psql('postgres', $sql, connstr => $connstr);
+			my ($table, $record) = split /^expanded\r?\n/m, $output, 2;
+
+			like($table, qr/42/, "$format $setting shows the value");
+			like($table, qr/Report/, "$format $setting shows the title")
+			  unless $format eq 'csv';
+			if ($setting eq 'ON')
+			{
+				like($table, qr/headmarker/, "$format shows the heading");
+			}
+			else
+			{
+				unlike($table, qr/headmarker/, "$format hides the heading");
+			}
+			$expanded{$setting} = $record;
+		}
+		like($expanded{ON}, qr/headmarker.*42/s,
+			"$format shows the field label");
+		is($expanded{OFF}, $expanded{ON},
+			"$format expanded output is unchanged");
+	}
 }
 
 done_testing();

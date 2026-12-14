@@ -434,24 +434,21 @@ MainLoop(FILE *source)
 			ora_psql_scan_setup(ora_scan_state, line, strlen(line),
 								pset.encoding, standard_strings());
 		}
+
 		/*
-		 * Currently, compatible-oracle client commands are all single-line
-		 * commands.  Check the query buffer too: stmt_lineno can still be 1
-		 * inside a comment or q-quoted literal, or after a backslash command
-		 * in the middle of an UPDATE ... SET heading = ... statement.
+		 * Allow SQL*Plus SET commands after completed comments.  Check the
+		 * scanner state because psqlplus_skip_space() also skips an open
+		 * block comment.  Only inspect the buffer for SET candidates, so that
+		 * e.g. EXECUTE after a comment remains a server command.
 		 *
-		 * Note:
-		 * Oracle client commands can also extend over multiple lines, but
-		 * must use the SQL*Plus command continuation character (e.g., -).
-		 * Since we haven't implemented this continuation character yet, we
-		 * temporarily assume that these client commands are all single-line.
+		 * We only support single-line client commands until SQL*Plus
+		 * continuation characters are implemented.
 		 */
 		if (db_mode == DB_ORACLE &&
-			query_buf->len == 0 &&
-			pset.stmt_lineno == 1 &&
-			prompt_status != (promptStatus_t) ORAPROMPT_DOLLARQUOTE &&
-			prompt_status != (promptStatus_t) ORAPROMPT_SINGLEQUOTE &&
-			prompt_status != (promptStatus_t) ORAPROMPT_DOUBLEQUOTE)
+			!ora_psql_scan_in_quote(ora_scan_state) &&
+			(query_buf->len == 0 ||
+			 (pg_strncasecmp(psqlplus_skip_space(line), "set", 3) == 0 &&
+			  *psqlplus_skip_space(query_buf->data) == '\0')))
 		{
 		    PsqlScanState	pstate;
 		    yyscan_t		yyscanner;
@@ -637,6 +634,7 @@ psqlplus_next:
 		        /* Reset state */
 		        pset.stmt_lineno = 1;
 		        resetPQExpBuffer(query_buf);
+				ora_psql_scan_reset(ora_scan_state);
 		        psql_scan_finish(scan_state);
 		        ora_psql_scan_finish(ora_scan_state);
 		        free(psqlplus_line);
@@ -763,23 +761,7 @@ psqlplus_next:
 		            }
 		        }
 
-		        /* Save command to history */
-		        if (pset.cur_cmd_interactive)
-		        {
-		            pg_append_history(psqlplus_line, history_buf);
-		            pg_send_history(history_buf);
-		        }
-
-		        /* Reset state */
-		        pset.stmt_lineno = 1;
-		        resetPQExpBuffer(query_buf);
-		        psql_scan_finish(scan_state);
-		        ora_psql_scan_finish(ora_scan_state);
-		        free(psqlplus_line);
-		        free(line);
-		        psqlplus_scanner_finish(yyscanner);
-		        ora_psql_scan_destroy(pstate);
-		        continue;
+				goto psqlplus_next;
 		    }
 
 non_psqlplus_cmd:
