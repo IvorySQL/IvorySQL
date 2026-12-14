@@ -790,3 +790,4 @@ SELECT UTL_MATCH.EDIT_DISTANCE('abab', 'baba');
 ---------------
              2
 (1 row)
+
