@@ -1194,6 +1194,43 @@ SELECT pg_catalog.lastval() = :lastval_value AS scale_refill;
  t
 (1 row)
 
+-- Both the first and subsequent SESSION calls must replace a previous LASTVAL.
+CREATE SEQUENCE lastval_session START WITH 41 MAXVALUE 42 SESSION NOCACHE;
+SELECT lastval_session.nextval FROM dual;
+ nextval 
+---------
+      41
+(1 row)
+
+SELECT pg_catalog.lastval() AS session_first;
+ session_first 
+---------------
+            41
+(1 row)
+
+SELECT nextval('lastval_plain') AS lastval_plain_value \gset
+SELECT nextval('lastval_session');
+ nextval 
+---------
+      42
+(1 row)
+
+SELECT pg_catalog.lastval() AS session_next;
+ session_next 
+--------------
+           42
+(1 row)
+
+SELECT nextval('lastval_scale') AS lastval_value \gset
+SELECT nextval('lastval_session'); -- error: exhausted
+ERROR:  sequence lastval_session.nextval exceeds MAXVALUE and cannot be instantiated
+SELECT pg_catalog.lastval() = :lastval_value AS after_failed_session;
+ after_failed_session 
+----------------------
+ t
+(1 row)
+
+DROP SEQUENCE lastval_session;
 -- SETVAL(false) preserves the returned value; SETVAL(true) replaces it.
 SELECT setval('lastval_scale', 9, false);
  setval 

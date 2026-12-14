@@ -692,6 +692,7 @@ nextval_internal(Oid relid, bool check_permissions)
 			UnlockReleaseBuffer(buf);
 
 			elm->last_returned = elm->last;
+			last_used_seq = elm;
 			return elm->last;
 		}
 
@@ -712,6 +713,7 @@ nextval_internal(Oid relid, bool check_permissions)
 		ReleaseSysCache(pgstuple);
 
 		elm->last_returned = elm->last;
+		last_used_seq = elm;
 		return elm->last;
 	}
 
