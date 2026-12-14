@@ -224,6 +224,7 @@ xlinside		[^ ]+
 				}
 
 <<EOF>>			{
+					cur_state->xcstate = true;
 					return 0;
 				}
 } /* <xc> */
@@ -424,6 +425,7 @@ psqlplus_scanner_init(PsqlScanState state)
 
 	state->token_count = 0;
 	state->is_sqlplus_cmd = false;
+	state->xcstate = false;
 
 	/* initialize literal buffer */
 	state->literalalloc = 0;

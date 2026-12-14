@@ -865,6 +865,13 @@ is_oracle_mode(void)
 	return mode ? strcmp(mode, "oracle") == 0 : db_mode == DB_ORACLE;
 }
 
+/* SQL*Plus settings apply only while both parsers are in Oracle mode. */
+bool
+hide_column_headings(bool oracle)
+{
+	return pset.hide_heading && db_mode == DB_ORACLE && oracle;
+}
+
 static void
 PrintQueryWithDisplayOptions(const PGresult *result, const printQueryOpt *opt,
 							 FILE *fout, bool is_pager)
@@ -872,8 +879,8 @@ PrintQueryWithDisplayOptions(const PGresult *result, const printQueryOpt *opt,
 	bool		oracle = is_oracle_mode();
 	printQueryOpt myopt = *opt;
 
-	/* Keep SET HEADING local to query output, independent of \pset. */
-	myopt.topt.hide_headers = oracle && pset.hide_heading;
+	/* \gdesc describes the result rather than displaying its rows. */
+	myopt.topt.hide_headers = !pset.gdesc_flag && hide_column_headings(oracle);
 	printQueryWithNumberDisplay(result, &myopt, fout, is_pager, pset.logfile,
 								oracle);
 }
@@ -3633,12 +3640,13 @@ is_select_command(const char *query)
 }
 
 /*
- * Advance the given char pointer over white space and oracle-style comments.
+ * Skip whitespace and Oracle-style comments, possibly starting inside a
+ * block comment carried over from the previous line.
  */
 char *
-psqlplus_skip_space(char *query)
+psqlplus_skip_space(char *query, bool *in_comment)
 {
-	bool	slashstar_start = false;
+	bool		slashstar_start = in_comment && *in_comment;
 
 	while (*query)
 	{
@@ -3688,6 +3696,8 @@ psqlplus_skip_space(char *query)
 			break;				/* found first token */
 	}
 
+	if (in_comment)
+		*in_comment = slashstar_start;
 	return query;
 }
 

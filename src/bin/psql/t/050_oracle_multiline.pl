@@ -194,6 +194,47 @@ SQL
 		'a slash from variable expansion remains a division operator');
 	is($h->{stderr}, '', 'a substituted slash emits no error');
 
+	$h->query_safe("\\pset tuples_only off");
+	$h->query_safe("\\pset footer off");
+	my $headings = paste(<<'SQL');
+SET HEADING OFF
+SELECT 41 AS hidden FROM dual;
+SET HEA ON
+SELECT 42 AS visible FROM dual;
+SQL
+	like($headings, qr/^41\r?\nvisible\r?\n42\r?$/m,
+		'pasted SET HEADING commands affect the following queries in order');
+	unlike($headings, qr/^hidden\r?$/m,
+		'the first pasted query has no heading');
+	is($h->{stderr}, '', 'pasted SET HEADING emits no error');
+
+	my $bind = paste(<<'SQL');
+SET HEADING OFF
+VARIABLE n NUMBER = 1
+EXECUTE :n := 43;
+PRINT n
+SET HEADING ON
+SQL
+	like($bind, qr/^43\r?$/m, 'pasted PRINT uses the assigned value');
+	unlike($bind, qr/^N\r?$/m, 'pasted PRINT honors HEADING OFF');
+	is($h->{stderr}, '', 'pasted SQL*Plus commands emit no error');
+
+	my $quoted = paste(<<'SQL');
+PREPARE paste_q AS SELECT 47 AS prepared;
+SELECT length(q'[
+SET HEADING OFF
+]') AS quoted FROM dual;
+EXECUTE paste_q;
+DEALLOCATE paste_q;
+SQL
+	like($quoted, qr/^quoted\r?\n17\r?$/m,
+		'a pasted SET HEADING inside a quoted string remains text');
+	like($quoted, qr/^prepared\r?\n47\r?$/m,
+		'a quoted SET HEADING does not change SQL EXECUTE into a client command');
+	is($h->{stderr}, '', 'pasted quoted text and prepared query emit no errors');
+	$h->query_safe("\\pset tuples_only on");
+	$h->query_safe("\\pset footer on");
+
 	$h->query_safe("SET ivorysql.compatible_mode = pg;");
 	my $out = paste("SELECT 20 / 4 AS result;\n");
 	like($out, qr/^5\r?$/m, 'PostgreSQL mode still handles multiline input');

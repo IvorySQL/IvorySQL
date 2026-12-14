@@ -630,11 +630,15 @@ SET HEADING OFF
 SELECT 1 AS wide_heading, 2 AS b;
 \pset border 1
 PRINT hea
+SET HEADING invalid
+
+-- Skipped SET commands must preserve the query buffer saved by \if.
+/* retained comment */
 \if false
 SET HEADING ON
 SET HEADING invalid
 \endif
-SET HEADING invalid
+\p
 SELECT 3 AS wide_heading, 4 AS b;
 set hea on;
 PRINT hea
@@ -654,6 +658,40 @@ SET HEADING ON
 \pset border 2
 SELECT 14 AS wide_heading FROM dual;
 
+-- Comments can end before SET or begin after it on the same line.
+/* Report
+   output */ SET HEADING OFF; /* Keep the next line commented out.
+SET HEADING ON
+*/
+PRINT hea
+SET HEADING ON
+
+-- A skipped command must neither change a bind variable after a comment
+-- nor affect recognition of the next anonymous block.
+\if false
+/* skip
+*/ SET HEADING OFF /*
+*/ VARIABLE hea = 99
+PRINT hea
+/* prepared command */
+EXECUTE heading_stmt; /*
+\endif
+SELECT 99 AS ignored;
+*/
+\endif
+BEGIN
+  :hea := :hea + 1;
+  :hea := :hea - 1;
+END;
+/
+PRINT hea
+
+-- Recover to the end of an invalid command, including a trailing comment.
+SET HEADING q'[it's /*]';
+SET HEADING invalid; /* ignore
+SET HEADING OFF
+*/ SELECT 16 AS wide_heading FROM dual;
+
 -- A comment before SQL EXECUTE must not turn it into SQL*Plus EXECUTE.
 PREPARE heading_stmt AS SELECT 1 AS n;
 /* Prepared query */
@@ -671,6 +709,18 @@ SET HEADING ON
 -- A qualified parameter is an ordinary SQL SET command.
 SET heading.test = 'ok';
 SHOW heading.test;
+SET heading /* split
+   name */ .test = 'split';
+SHOW heading.test;
+SET heading
+.test = 'next line';
+SHOW heading.test;
+SET hea -- qualified name
+/* comment */ .test = 'abbreviated';
+SHOW hea.test;
+-- A missing argument must not consume the next command.
+SET HEADING
+SELECT 17 AS wide_heading FROM dual;
 
 -- A line inside a pending query is not a client command.
 SELECT length(q'[
@@ -688,9 +738,18 @@ DROP TABLE heading_test;
 \pset format unaligned
 SET HEAD = OFF
 SELECT 5 AS a, 6 AS b;
+SELECT 5 AS a \gdesc
+-- With no data or footer, the title is the last record.
+SELECT 1 AS a WHERE false \g (title=Report footer=off recordsep='|')
+\echo next
+SELECT 'r' AS rowkey, 'c' AS colkey, 42 AS n
+\crosstabview
 SET ivorysql.compatible_mode = pg;
 SELECT 5 AS a, 6 AS b;
+\parser
 SET ivorysql.compatible_mode = oracle;
+SELECT 5 AS a, 6 AS b;
+\parser
 SELECT 5 AS a, 6 AS b;
 \pset format csv
 SET HEADI OFF

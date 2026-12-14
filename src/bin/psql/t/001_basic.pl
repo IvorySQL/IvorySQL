@@ -561,11 +561,20 @@ psql_fails_like(
 		qr/CREATE OR REPLACE FUNCTION public\.slash_semicolon_test\(\)/,
 		'Oracle \\sf strips a trailing semicolon');
 
-	# SET HEADING affects column headings only.  Check each output format
-	# with a title and compare the expanded output with and without headings.
 	my $ora_port = $oracle_node->safe_psql('postgres', 'SHOW ivorysql.port');
 	my $connstr = $oracle_node->connstr('postgres') . " port=$ora_port";
 
+	# Looking ahead for a qualifying dot must still honor ON_ERROR_STOP.
+	my ($status, $stdout, $stderr) = $oracle_node->psql(
+		'postgres',
+		"SET HEADING\n-- no value\n\\echo unexpected",
+		connstr => $connstr);
+	is($status, 3, 'a missing HEADING value stops the script');
+	is($stdout, '', 'the command following a missing value is not run');
+	like($stderr, qr/Usage: SET HEA\[DING\]/, 'missing HEADING value reported');
+
+	# SET HEADING affects column headings only.  Check each output format
+	# with a title and compare the expanded output with and without headings.
 	for my $format (
 		qw(aligned wrapped unaligned csv html asciidoc
 		latex latex-longtable troff-ms))

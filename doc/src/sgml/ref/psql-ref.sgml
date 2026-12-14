@@ -765,7 +765,17 @@ testdb=&gt;
     <literal>SET HEADING OFF</literal> hides column headings in query results
     and <command>PRINT</command> output.  It preserves column widths, titles,
     row counts, and field names in expanded output.  It does not change
-    <command>\pset tuples_only</command>.
+    <command>\pset tuples_only</command> or the headings of
+    <command>\gdesc</command>.  If a line ends after <literal>SET HEADING</literal>,
+    <application>psql</application> waits for the next token to distinguish
+    a qualified parameter such as <literal>heading.name</literal> from a
+    missing value.
+    </para>
+
+    <para>
+    Heading display uses the compatibility mode last reported by the server.
+    When changing modes within a pipeline, use <command>\syncpipeline</command>
+    after the change so that subsequent results use the new mode.
     </para>
 
     <para>

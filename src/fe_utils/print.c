@@ -493,12 +493,15 @@ print_unaligned_text(const printTableContent *cont, FILE *fout)
 		if (!opt_tuples_only && cont->title)
 		{
 			fputs(cont->title, fout);
-			print_separator(cont->opt->recordSep, fout);
+			/* The title can be the last record when headings are hidden. */
+			need_recordsep = true;
 		}
 
 		/* print headers */
 		if (show_column_headers(cont))
 		{
+			if (need_recordsep)
+				print_separator(cont->opt->recordSep, fout);
 			for (ptr = cont->headers; *ptr; ptr++)
 			{
 				if (ptr != cont->headers)
@@ -3548,8 +3551,12 @@ count_table_lines(const printTableContent *cont,
 			/*
 			 * Vertical mode writes one separator line per record.  Normal
 			 * mode writes a single separator line between header and rows.
+			 * Keep the existing estimate in tuples-only mode.
 			 */
-			lines = vertical ? cont->nrows : !cont->opt->hide_headers;
+			if (vertical)
+				lines = cont->nrows;
+			else if (cont->opt->tuples_only || !cont->opt->hide_headers)
+				lines = 1;
 			/* Both modes add a blank line at the end */
 			lines++;
 			break;

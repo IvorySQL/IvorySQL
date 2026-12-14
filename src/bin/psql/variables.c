@@ -223,7 +223,7 @@ print_bind_variable_value(char *name, char *value)
 
 	Assert(name);
 	myopt.default_footer = false;
-	myopt.hide_headers = pset.hide_heading && is_oracle_mode();
+	myopt.hide_headers = hide_column_headings(is_oracle_mode());
 	uppername = pg_strdup(name);
 
 	/* Oracle bind variable names are displayed in uppercase */

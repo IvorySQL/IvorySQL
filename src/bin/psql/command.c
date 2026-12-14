@@ -3886,6 +3886,15 @@ discard_query_text(PsqlScanState scan_state, ConditionalStack cstack,
 		Assert(new_len >= 0 && new_len <= query_buf->len);
 		query_buf->len = new_len;
 		query_buf->data[new_len] = '\0';
+
+		/*
+		 * In Oracle mode the first tokens determine whether a statement
+		 * is an anonymous block.  If no SQL preceded the skipped branch,
+		 * don't let its tokens affect the next statement.
+		 */
+		if (db_mode == DB_ORACLE &&
+			*psqlplus_skip_space(query_buf->data, NULL) == '\0')
+			ora_psql_scan_reset(scan_state);
 	}
 	psql_scan_set_paren_depth(scan_state,
 							  conditional_stack_get_paren_depth(cstack));

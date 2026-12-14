@@ -300,6 +300,7 @@ printCrosstab(const PGresult *result,
 	Oid			data_ftype = PQftype(result, field_for_data);
 	bool		retval = false;
 
+	popt.topt.hide_headers = hide_column_headings(is_oracle_mode());
 	printTableInit(&cont, &popt.topt, popt.title, num_columns + 1, num_rows);
 
 	/* Step 1: set target column names (horizontal header) */
