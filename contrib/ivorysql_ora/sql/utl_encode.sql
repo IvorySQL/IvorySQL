@@ -20,11 +20,17 @@ SELECT rawtohex(utl_encode.base64_encode(hextoraw('48656C6C6F'))) = '53475673624
 SELECT utl_encode.base64_decode(utl_encode.base64_encode(
     hextoraw(rpad('0', 96, '0'))
 )) = hextoraw(rpad('0', 96, '0'));
+SELECT rawtohex(utl_encode.base64_encode(
+    hextoraw(rpad('0', 96, '0'))
+)) = rpad('41', 128, '41') || '0D0A';
 
 -- Round-trip at line-break boundary: 49 bytes (spans 2 lines)
 SELECT utl_encode.base64_decode(utl_encode.base64_encode(
     hextoraw(rpad('0', 98, '0'))
 )) = hextoraw(rpad('0', 98, '0'));
+SELECT rawtohex(utl_encode.base64_encode(
+    hextoraw(rpad('0', 98, '0'))
+)) = rpad('41', 128, '41') || '0D0A41413D3D0D0A';
 
 -- PL/iSQL package interface test for encode
 DECLARE
