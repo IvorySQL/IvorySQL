@@ -314,7 +314,7 @@ binary_double_recv(PG_FUNCTION_ARGS)
 {
 	StringInfo	buf = (StringInfo) PG_GETARG_POINTER(0);
 
-	PG_RETURN_FLOAT8(pq_getmsgfloat8(buf));
+	PG_RETURN_FLOAT8(ora_binary_double_result(pq_getmsgfloat8(buf)));
 }
 
 /*
