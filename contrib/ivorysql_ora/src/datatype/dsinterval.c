@@ -38,6 +38,7 @@
 #include "access/hash.h"
 #include "access/xact.h"
 #include "catalog/pg_type.h"
+#include "common/int.h"
 #include "common/int128.h"
 #include "funcapi.h"
 #include "libpq/pqformat.h"
@@ -1020,8 +1021,12 @@ AdjustIntervalForTypmod(Interval *interval, int32 typmod)
 
 	}
 
-	/* Convert interval->time to interval->day */
-	interval->day += interval->time / USECS_PER_DAY;
+	/* Even the largest int64 time contributes fewer than INT_MAX days. */
+	if (pg_add_s32_overflow(interval->day, interval->time / USECS_PER_DAY,
+							&interval->day))
+		ereport(ERROR,
+				(errcode(ERRCODE_INTERVAL_FIELD_OVERFLOW),
+				 errmsg("interval out of range")));
 	interval->time = interval->time % USECS_PER_DAY;
 }
 
@@ -1035,12 +1040,12 @@ AdjustTypmodForDay(Interval *interval, int32 typmod)
 	{
 		int			range = INTERVAL_RANGE(typmod);
 		int			day_precision = INTERVAL_DAY_PRECISION(typmod);
-		int			interval_day;
+		uint32		interval_day;
 
 		if (range != INTERVAL_FULL_RANGE)
 		{
 			/* interval'-100' day */
-			interval_day = abs(interval->day);
+			interval_day = pg_abs_s32(interval->day);
 			switch (day_precision)
 			{
 				case 0:
@@ -1151,15 +1156,47 @@ ora_ParseISO8601Number(const char *str, char **endptr, int *ipart, double *fpart
 	return 0;
 }
 
-/* copy&pasted from .../src/backend/utils/adt/datetime.c
- *
- * * changed struct pg_tm to struct tm
- *
- * * Made the function static
+/* A week can contribute more than INT_MAX days before accumulation. */
+static bool
+ora_AddISO8601Field(int *field, int64 delta)
+{
+	int64		sum = (int64) *field + delta;
+
+	if (sum < INT_MIN || sum > INT_MAX)
+		return false;
+	*field = (int) sum;
+	return true;
+}
+
+/* ISO fields start at zero, so INT_MAX is a value, not an unset field. */
+static bool
+ora_AddISO8601Fraction(struct tm *tm, fsec_t *fsec, double frac, int scale)
+{
+	double		seconds = frac * scale;
+	int			whole = (int) seconds;
+	int			usecs = *fsec + (int) rint((seconds - whole) * USECS_PER_SEC);
+
+	if (!ora_AddISO8601Field(&tm->tm_sec, whole + usecs / USECS_PER_SEC))
+		return false;
+	*fsec = usecs % USECS_PER_SEC;
+	return true;
+}
+
+static bool
+ora_AddISO8601Days(struct tm *tm, fsec_t *fsec, int64 days, double frac)
+{
+	int			whole = (int) frac;
+
+	return ora_AddISO8601Field(&tm->tm_mday, days + whole) &&
+		ora_AddISO8601Fraction(tm, fsec, frac - whole, SECS_PER_DAY);
+}
+
+/*
+ * Adapted from src/backend/utils/adt/datetime.c for struct tm.  Both Oracle
+ * interval types decode the same ISO fields before applying type rules.
  */
-static int
-ora_DecodeISO8601Interval(char *str,
-						  int *dtype, struct /* pg_ */ tm *tm, fsec_t *fsec)
+int
+ora_DecodeISO8601Interval(char *str, int *dtype, struct tm *tm, fsec_t *fsec)
 {
 	bool		datepart = true;
 	bool		havefield = false;
@@ -1212,36 +1249,31 @@ ora_DecodeISO8601Interval(char *str,
 			switch (unit)		/* before T: Y M W D */
 			{
 				case 'Y':
-					tm->tm_year += val;
-					tm->tm_mon += rint(fval * MONTHS_PER_YEAR);
+					if (!ora_AddISO8601Field(&tm->tm_year, val) ||
+						!ora_AddISO8601Field(&tm->tm_mon, (int) rint(fval * MONTHS_PER_YEAR)))
+						return DTERR_FIELD_OVERFLOW;
 					break;
 				case 'M':
-					tm->tm_mon += val;
-					AdjustFractDays(fval, tm, fsec, DAYS_PER_MONTH);
+					if (!ora_AddISO8601Field(&tm->tm_mon, val) ||
+						!ora_AddISO8601Days(tm, fsec, 0, fval * DAYS_PER_MONTH))
+						return DTERR_FIELD_OVERFLOW;
 					break;
 				case 'W':
+					if (!ora_AddISO8601Days(tm, fsec, (int64) val * 7, fval * 7))
+						return DTERR_FIELD_OVERFLOW;
+					break;
 				case 'D':
-					{
-						int			scale = (unit == 'W') ? 7 : 1;
-						double		frac = fval * scale;
-						int			extra_days = (int) frac;
-						int64		days = (int64) tm->tm_mday +
-							(int64) val * scale + extra_days;
-
-						if (days > INT_MAX || days < INT_MIN)
-							return DTERR_FIELD_OVERFLOW;
-						tm->tm_mday = (int) days;
-						AdjustFractSeconds(frac - extra_days, tm, fsec, SECS_PER_DAY);
-					}
+					if (!ora_AddISO8601Days(tm, fsec, val, fval))
+						return DTERR_FIELD_OVERFLOW;
 					break;
 				case 'T':		/* ISO 8601 4.4.3.3 Alternative Format / Basic */
 				case '\0':
 					if (ora_ISO8601IntegerWidth(fieldstart) == 8 && !havefield)
 					{
-						tm->tm_year += val / 10000;
-						tm->tm_mon += (val / 100) % 100;
-						tm->tm_mday += val % 100;
-						AdjustFractSeconds(fval, tm, fsec, SECS_PER_DAY);
+						tm->tm_year = val / 10000;
+						tm->tm_mon = (val / 100) % 100;
+						if (!ora_AddISO8601Days(tm, fsec, val % 100, fval))
+							return DTERR_FIELD_OVERFLOW;
 						if (unit == '\0')
 							return 0;
 						datepart = false;
@@ -1256,8 +1288,8 @@ ora_DecodeISO8601Interval(char *str,
 					if (havefield)
 						return DTERR_BAD_FORMAT;
 
-					tm->tm_year += val;
-					tm->tm_mon += rint(fval * MONTHS_PER_YEAR);
+					tm->tm_year = val;
+					tm->tm_mon = (int) rint(fval * MONTHS_PER_YEAR);
 					if (unit == '\0')
 						return 0;
 					if (unit == 'T')
@@ -1270,8 +1302,9 @@ ora_DecodeISO8601Interval(char *str,
 					dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 					if (dterr)
 						return dterr;
-					tm->tm_mon += val;
-					AdjustFractDays(fval, tm, fsec, DAYS_PER_MONTH);
+					if (!ora_AddISO8601Field(&tm->tm_mon, val) ||
+						!ora_AddISO8601Days(tm, fsec, 0, fval * DAYS_PER_MONTH))
+						return DTERR_FIELD_OVERFLOW;
 					if (*str == '\0')
 						return 0;
 					if (*str == 'T')
@@ -1287,8 +1320,8 @@ ora_DecodeISO8601Interval(char *str,
 					dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 					if (dterr)
 						return dterr;
-					tm->tm_mday += val;
-					AdjustFractSeconds(fval, tm, fsec, SECS_PER_DAY);
+					if (!ora_AddISO8601Days(tm, fsec, val, fval))
+						return DTERR_FIELD_OVERFLOW;
 					if (*str == '\0')
 						return 0;
 					if (*str == 'T')
@@ -1308,24 +1341,28 @@ ora_DecodeISO8601Interval(char *str,
 			switch (unit)		/* after T: H M S */
 			{
 				case 'H':
-					tm->tm_hour += val;
-					AdjustFractSeconds(fval, tm, fsec, SECS_PER_HOUR);
+					if (!ora_AddISO8601Field(&tm->tm_hour, val) ||
+						!ora_AddISO8601Fraction(tm, fsec, fval, SECS_PER_HOUR))
+						return DTERR_FIELD_OVERFLOW;
 					break;
 				case 'M':
-					tm->tm_min += val;
-					AdjustFractSeconds(fval, tm, fsec, SECS_PER_MINUTE);
+					if (!ora_AddISO8601Field(&tm->tm_min, val) ||
+						!ora_AddISO8601Fraction(tm, fsec, fval, SECS_PER_MINUTE))
+						return DTERR_FIELD_OVERFLOW;
 					break;
 				case 'S':
-					tm->tm_sec += val;
-					AdjustFractSeconds(fval, tm, fsec, 1);
+					if (!ora_AddISO8601Field(&tm->tm_sec, val) ||
+						!ora_AddISO8601Fraction(tm, fsec, fval, 1))
+						return DTERR_FIELD_OVERFLOW;
 					break;
 				case '\0':		/* ISO 8601 4.4.3.3 Alternative Format */
 					if (ora_ISO8601IntegerWidth(fieldstart) == 6 && !havefield)
 					{
-						tm->tm_hour += val / 10000;
-						tm->tm_min += (val / 100) % 100;
-						tm->tm_sec += val % 100;
-						AdjustFractSeconds(fval, tm, fsec, 1);
+						if (!ora_AddISO8601Field(&tm->tm_hour, val / 10000) ||
+							!ora_AddISO8601Field(&tm->tm_min, (val / 100) % 100) ||
+							!ora_AddISO8601Field(&tm->tm_sec, val % 100) ||
+							!ora_AddISO8601Fraction(tm, fsec, fval, 1))
+							return DTERR_FIELD_OVERFLOW;
 						return 0;
 					}
 					/* Else fall through to extended alternative format */
@@ -1336,16 +1373,18 @@ ora_DecodeISO8601Interval(char *str,
 					if (havefield)
 						return DTERR_BAD_FORMAT;
 
-					tm->tm_hour += val;
-					AdjustFractSeconds(fval, tm, fsec, SECS_PER_HOUR);
+					if (!ora_AddISO8601Field(&tm->tm_hour, val) ||
+						!ora_AddISO8601Fraction(tm, fsec, fval, SECS_PER_HOUR))
+						return DTERR_FIELD_OVERFLOW;
 					if (unit == '\0')
 						return 0;
 
 					dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 					if (dterr)
 						return dterr;
-					tm->tm_min += val;
-					AdjustFractSeconds(fval, tm, fsec, SECS_PER_MINUTE);
+					if (!ora_AddISO8601Field(&tm->tm_min, val) ||
+						!ora_AddISO8601Fraction(tm, fsec, fval, SECS_PER_MINUTE))
+						return DTERR_FIELD_OVERFLOW;
 					if (*str == '\0')
 						return 0;
 					if (*str != ':')
@@ -1355,8 +1394,9 @@ ora_DecodeISO8601Interval(char *str,
 					dterr = ora_ParseISO8601Number(str, &str, &val, &fval, is_before);
 					if (dterr)
 						return dterr;
-					tm->tm_sec += val;
-					AdjustFractSeconds(fval, tm, fsec, 1);
+					if (!ora_AddISO8601Field(&tm->tm_sec, val) ||
+						!ora_AddISO8601Fraction(tm, fsec, fval, 1))
+						return DTERR_FIELD_OVERFLOW;
 					if (*str == '\0')
 						return 0;
 					return DTERR_BAD_FORMAT;
@@ -1791,7 +1831,7 @@ dsinterval_in(PG_FUNCTION_ARGS)
 		 * Compatible oracle: if interval type is INTERVAL DAY TO SECOND that
 		 * year and month can not be specified.
 		 */
-		if (abs(tm->tm_year) != 0 || abs(tm->tm_mon) != 0)
+		if (tm->tm_year != 0 || tm->tm_mon != 0)
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
