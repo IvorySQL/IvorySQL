@@ -79,3 +79,48 @@ SET ivorysql.compatible_mode = pg;
 SELECT TO_CHAR(12345, '999') AS pg_session,
        TO_CHAR(12345, 'FM9999') AS pg_session_fm;
 RESET ivorysql.compatible_mode;
+
+-- Oracle keeps the sign of a negative value that rounds to zero:
+--
+--   SQL> SELECT TO_CHAR(-0.001, '9.99') FROM dual;
+--
+--   TO_CHAR(0
+--   ---------
+--    -.00
+--
+-- A NUMBER that rounds to zero carries no sign here, so TO_CHAR() takes the
+-- sign from the value before rounding.  Zero itself stays unsigned.
+SELECT TO_CHAR(-0.001, '9.99') AS frac,
+       TO_CHAR(-0.001, '999.99') AS wide,
+       TO_CHAR(-0.001, 'FM9.99') AS fm_frac,
+       TO_CHAR(-0.001, 'FM999.99') AS fm_wide,
+       TO_CHAR(-0.001, '0.99') AS zero_frac,
+       TO_CHAR(-0.4, '9') AS int_round,
+       TO_CHAR(-0.001, 'FM9') AS fm_int_round,
+       TO_CHAR(-0.5, '9') AS int_round_up,
+       TO_CHAR(0, '9.99') AS zero,
+       TO_CHAR(-0, 'FM9.99') AS neg_zero,
+       TO_CHAR(0.001, '9.99') AS pos_frac;
+
+SELECT TO_CHAR(-0.001, '99.99MI') AS mi,
+       TO_CHAR(-0.001, '99.99PR') AS pr,
+       TO_CHAR(-0.001, 'S99.99') AS s_pre,
+       TO_CHAR(-0.001, '99.99S') AS s_post,
+       TO_CHAR(-0.001, 'FM99.99MI') AS fm_mi,
+       TO_CHAR(-0.001, 'FM99.99PR') AS fm_pr,
+       TO_CHAR(0.001, '99.99MI') AS pos_mi,
+       TO_CHAR(0.001, '99.99PR') AS pos_pr;
+
+-- The other input types never lost the sign.  Oracle has no equivalent for
+-- int8, float4 and float8, so only the IvorySQL behaviour is pinned for them.
+SELECT TO_CHAR(-0.001::float8, '9.99') AS float8_frac,
+       TO_CHAR(-0.001::float4, '9.99') AS float4_frac,
+       TO_CHAR(0::int8, '9.99') AS int8_zero,
+       TO_CHAR(CAST(-0.001 AS NUMBER(5,3)), '9.99') AS number_frac,
+       TO_CHAR(CAST(-0.001 AS BINARY_DOUBLE), '9.99') AS bd_frac,
+       TO_CHAR(CAST(-0.001 AS BINARY_FLOAT), '9.99') AS bf_frac;
+
+-- A PostgreSQL-mode session keeps its output
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR(-0.001, '9.99') AS pg_session_rounds_to_zero;
+RESET ivorysql.compatible_mode;

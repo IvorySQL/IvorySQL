@@ -8394,6 +8394,19 @@ numeric_to_char(PG_FUNCTION_ARGS)
 		{
 			sign = '+';
 			numstr = orgnum;
+
+			/*
+			 * Oracle keeps the sign of a negative value that rounds to zero:
+			 * TO_CHAR(-0.001, '9.99') is ' -.00' there.  NUMBER has no
+			 * negative zero here, so the rounded value carries no sign in
+			 * that case and the sign of the value before rounding is used
+			 * instead.
+			 */
+			if (ORA_PARSER == compatible_db &&
+				DatumGetBool(DirectFunctionCall2(numeric_lt,
+												 NumericGetDatum(val),
+												 NumericGetDatum(int64_to_numeric(0)))))
+				sign = '-';
 		}
 
 		if ((p = strchr(numstr, '.')))
