@@ -3238,12 +3238,15 @@ numeric_div_round_sig_safe(Numeric num1, Numeric num2, int precision,
 						   Node *escontext)
 {
 	Numeric		result;
+	Numeric		rounded;
 
 	result = numeric_div_scale_internal(num1, num2, precision + DEC_DIGITS,
 									false, escontext);
 	if (result == NULL)
 		return NULL;
-	return numeric_round_sig_digits(result, precision);
+	rounded = numeric_round_sig_digits_safe(result, precision, escontext);
+	pfree(result);
+	return rounded;
 }
 
 static Numeric
@@ -3338,25 +3341,75 @@ division_by_zero:
 }
 
 /*
- * numeric_round_sig_digits() -
+ * numeric_get_decimal_exponent() -
  *
- *	Round a finite numeric value to the requested number of significant
- *	decimal digits.
+ *	Return the base-10 exponent of a finite numeric in normalized scientific
+ *	notation.  Zero has no exponent; return zero for it by convention.
  */
-Numeric
-numeric_round_sig_digits(Numeric num, int precision)
+int
+numeric_get_decimal_exponent(Numeric num)
 {
 	NumericVar	var;
 	int			i;
 	int			firstdigit;
+	int			exponent;
+	int			threshold;
+	int			decimal_radix = 1;
+	int			radix_power;
+
+	Assert(!NUMERIC_IS_SPECIAL(num));
+	init_var_from_num(num, &var);
+	for (i = 0; i < var.ndigits && var.digits[i] == 0; i++)
+		;
+	if (i == var.ndigits)
+		return 0;
+
+	/* Find the decimal radix from NBASE and DEC_DIGITS. */
+	while (true)
+	{
+		radix_power = 1;
+		for (int digit = 0; digit < DEC_DIGITS; digit++)
+			radix_power *= decimal_radix;
+		if (radix_power >= NBASE)
+			break;
+		decimal_radix++;
+	}
+	Assert(radix_power == NBASE);
+
+	firstdigit = var.digits[i];
+	exponent = (var.weight - i) * DEC_DIGITS;
+	threshold = NBASE;
+	for (int digit = DEC_DIGITS - 1; digit > 0; digit--)
+	{
+		threshold /= decimal_radix;
+		if (firstdigit >= threshold)
+		{
+			exponent += digit;
+			break;
+		}
+	}
+	return exponent;
+}
+
+/*
+ * numeric_round_sig_digits_safe() -
+ *
+ *	Round a finite numeric value to the requested number of significant
+ *	decimal digits, with support for soft error reporting.
+ */
+Numeric
+numeric_round_sig_digits_safe(Numeric num, int precision, Node *escontext)
+{
+	NumericVar	var;
+	int			i;
 	int			digits_before_decimal;
 	int			rscale;
 	Numeric		result;
 
 	if (precision <= 0)
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("precision must be positive")));
+		ereturn(escontext, NULL,
+				errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				errmsg("precision must be positive"));
 
 	if (NUMERIC_IS_SPECIAL(num))
 		return duplicate_numeric(num);
@@ -3370,21 +3423,12 @@ numeric_round_sig_digits(Numeric num, int precision)
 	if (i == var.ndigits)
 	{
 		var.dscale = 0;
-		result = make_result(&var);
+		result = make_result_safe(&var, escontext);
 		free_var(&var);
 		return result;
 	}
 
-	firstdigit = var.digits[i];
-	digits_before_decimal = var.weight - i;
-	if (firstdigit >= 1000)
-		digits_before_decimal = digits_before_decimal * DEC_DIGITS + 4;
-	else if (firstdigit >= 100)
-		digits_before_decimal = digits_before_decimal * DEC_DIGITS + 3;
-	else if (firstdigit >= 10)
-		digits_before_decimal = digits_before_decimal * DEC_DIGITS + 2;
-	else
-		digits_before_decimal = digits_before_decimal * DEC_DIGITS + 1;
+	digits_before_decimal = numeric_get_decimal_exponent(num) + 1;
 
 	rscale = precision - digits_before_decimal;
 	rscale = Max(rscale, -(NUMERIC_WEIGHT_MAX + 1) * DEC_DIGITS - 1);
@@ -3392,9 +3436,15 @@ numeric_round_sig_digits(Numeric num, int precision)
 	round_var(&var, rscale);
 	var.dscale = get_min_scale(&var);
 
-	result = make_result(&var);
+	result = make_result_safe(&var, escontext);
 	free_var(&var);
 	return result;
+}
+
+Numeric
+numeric_round_sig_digits(Numeric num, int precision)
+{
+	return numeric_round_sig_digits_safe(num, precision, NULL);
 }
 
 
@@ -7771,9 +7821,12 @@ make_result_safe(const NumericVar *var, Node *escontext)
 	/* Check for overflow of int16 fields */
 	if (NUMERIC_WEIGHT(result) != weight ||
 		NUMERIC_DSCALE(result) != var->dscale)
+	{
+		pfree(result);
 		ereturn(escontext, NULL,
 				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
 				 errmsg("value overflows numeric format")));
+	}
 
 	dump_numeric("make_result()", result);
 	return result;

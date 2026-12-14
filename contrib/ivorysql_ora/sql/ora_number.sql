@@ -845,9 +845,14 @@ SELECT 1::number / 7 = ('0.' || repeat('142857', 6) || '14')::number
        AS one_seventh_38_digits;
 SELECT '1e37'::number / 3 =
        (repeat('3', 37) || '.3')::number AS large_quotient_38_digits;
-SELECT '1e-130'::number / 3 =
-       ('0.' || repeat('0', 130) || repeat('3', 38))::number AND
-       scale('1e-130'::number / 3) = 168 AS minimum_exponent_scale;
+-- The minimum Oracle NUMBER exponent remains representable when division
+-- does not push the result below 1e-130.
+SELECT '1e-130'::number / 1 = '1e-130'::number
+       AS minimum_exponent_in_range;
+-- Division below the minimum exponent underflows to zero, for either sign.
+SELECT '1e-130'::number / 3 = 0::number AND
+       '-1e-130'::number / 3 = 0::number
+       AS minimum_exponent_underflow;
 -- Operand display scales must not extend the result precision.
 SELECT ('1.' || repeat('0', 80))::number /
        ('3.' || repeat('0', 80))::number = ('0.' || repeat('3', 38))::number
