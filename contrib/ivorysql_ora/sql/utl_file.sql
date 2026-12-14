@@ -352,7 +352,7 @@ begin
     f := utl_file.fopen('data_directory', 'regress_new_line_negative.txt', 'w');
     begin
         utl_file.new_line(f, -1);
-    exception when others then
+    exception when VALUE_ERROR then
         rejected := true;
     end;
     utl_file.fclose(f);
