@@ -152,6 +152,12 @@ my %tests = (
 		regexp => qr/^DROP PACKAGE IF EXISTS public.test_pkg;/m,
 		like   => { clean_if_exists => 1, },
 	},
+
+	'CREATE SEQUENCE AS integer' => {
+		create_sql => 'CREATE SEQUENCE public.test_integer_sequence AS integer',
+		regexp => qr/^CREATE SEQUENCE public\.test_integer_sequence\n    AS integer$/m,
+		like => { %full_runs, },
+	},
 );
 
 #########################################
@@ -401,6 +407,7 @@ foreach my $format ('p', 'c')
 		local $ENV{PGPORT} = $node->oraport;
 		command_ok(
 			['pg_dump', '-m', 'oracle', '-Fp', '-t', 'public.test_identity_always',
+			 '-t', 'public.test_integer_sequence',
 			 '-f', $dumpfile, 'testdb'],
 			'plain Oracle identity dump uses the configured PGPORT');
 		$node->command_ok(
@@ -412,7 +419,8 @@ foreach my $format ('p', 'c')
 	{
 		$node->command_ok(
 			['pg_dump', '--mode=oracle', '-p', $node->oraport, '-Fc',
-			 '-t', 'public.test_identity_always', '-f', $dumpfile, 'testdb'],
+			 '-t', 'public.test_identity_always', '-t', 'public.test_integer_sequence',
+			 '-f', $dumpfile, 'testdb'],
 			'custom Oracle identity dump honors an explicit port');
 		$node->command_ok(
 			['pg_restore', '--exit-on-error', '-p', $node->oraport, '-d',
@@ -420,6 +428,12 @@ foreach my $format ('p', 'c')
 			'custom Oracle identity dump restores');
 	}
 
+	is($node->safe_psql($target,
+		q{SELECT seqtypid = 'pg_catalog.int4'::regtype
+		  FROM pg_catalog.pg_sequence
+		  WHERE seqrelid = 'public.test_integer_sequence'::regclass},
+		connect_to_oraport => 1), 't',
+		"$target preserves the integer sequence type");
 	is($node->safe_psql($target,
 		'SELECT id, payload FROM public.test_identity_always ORDER BY id',
 		connect_to_oraport => 1), "10|first\n15|second",
