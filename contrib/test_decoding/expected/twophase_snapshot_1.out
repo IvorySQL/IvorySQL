@@ -29,21 +29,21 @@ init
 
 step s1insert: INSERT INTO do_write DEFAULT VALUES;
 step s1start: SELECT data  FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'include-xids', 'false', 'skip-empty-xacts', '1');
-data                                                
-----------------------------------------------------
-BEGIN                                               
-table public.do_write: INSERT: id[pg_catalog.int4]:2
-COMMIT                                              
+data                                        
+--------------------------------------------
+BEGIN                                       
+table public.do_write: INSERT: id[integer]:2
+COMMIT                                      
 (3 rows)
 
 step s2cp: COMMIT PREPARED 'test1';
 step s1start: SELECT data  FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'include-xids', 'false', 'skip-empty-xacts', '1');
-data                                                
-----------------------------------------------------
-BEGIN                                               
-table public.do_write: INSERT: id[pg_catalog.int4]:1
-PREPARE TRANSACTION 'test1'                         
-COMMIT PREPARED 'test1'                             
+data                                        
+--------------------------------------------
+BEGIN                                       
+table public.do_write: INSERT: id[integer]:1
+PREPARE TRANSACTION 'test1'                 
+COMMIT PREPARED 'test1'                     
 (4 rows)
 
 ?column?

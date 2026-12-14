@@ -36,27 +36,27 @@ step s2c: COMMIT;
 step s1insert: INSERT INTO do_write DEFAULT VALUES;
 step s1checkpoint: CHECKPOINT;
 step s1start: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'include-xids', 'false');
-data                                                                                
-------------------------------------------------------------------------------------
-BEGIN                                                                               
-table public.do_write: INSERT: id[pg_catalog.int4]:1 addedbys2[pg_catalog.int4]:null
-COMMIT                                                                              
+data                                                                
+--------------------------------------------------------------------
+BEGIN                                                               
+table public.do_write: INSERT: id[integer]:1 addedbys2[integer]:null
+COMMIT                                                              
 (3 rows)
 
 step s1insert: INSERT INTO do_write DEFAULT VALUES;
 step s1alter: ALTER TABLE do_write ADD COLUMN addedbys1 int;
 step s1insert: INSERT INTO do_write DEFAULT VALUES;
 step s1start: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'include-xids', 'false');
-data                                                                                                                
---------------------------------------------------------------------------------------------------------------------
-BEGIN                                                                                                               
-table public.do_write: INSERT: id[pg_catalog.int4]:2 addedbys2[pg_catalog.int4]:null                                
-COMMIT                                                                                                              
-BEGIN                                                                                                               
-COMMIT                                                                                                              
-BEGIN                                                                                                               
-table public.do_write: INSERT: id[pg_catalog.int4]:3 addedbys2[pg_catalog.int4]:null addedbys1[pg_catalog.int4]:null
-COMMIT                                                                                                              
+data                                                                                        
+--------------------------------------------------------------------------------------------
+BEGIN                                                                                       
+table public.do_write: INSERT: id[integer]:2 addedbys2[integer]:null                        
+COMMIT                                                                                      
+BEGIN                                                                                       
+COMMIT                                                                                      
+BEGIN                                                                                       
+table public.do_write: INSERT: id[integer]:3 addedbys2[integer]:null addedbys1[integer]:null
+COMMIT                                                                                      
 (8 rows)
 
 ?column?

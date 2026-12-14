@@ -573,10 +573,10 @@ SELECT * FROM pred_tab WHERE (CASE WHEN c > 0 THEN b ELSE a END) IS NULL;
 
 EXPLAIN (COSTS OFF)
 SELECT * FROM pred_tab WHERE (CASE WHEN c > 0 THEN a END) IS NULL;
-                                 QUERY PLAN                                  
------------------------------------------------------------------------------
+                             QUERY PLAN                              
+---------------------------------------------------------------------
  Seq Scan on pred_tab
-   Filter: (CASE WHEN (c > 0) THEN a ELSE NULL::pg_catalog.int4 END IS NULL)
+   Filter: (CASE WHEN (c > 0) THEN a ELSE NULL::integer END IS NULL)
 (2 rows)
 
 -- ArrayExpr
