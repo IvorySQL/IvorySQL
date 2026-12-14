@@ -628,8 +628,11 @@ other			.
 					addlit(yytext, yyleng, yyscanner);
 				}
 <xe>{xembslash} {
-						addlit(yytext, yyleng, yyscanner);
-					}
+					/* Keep the backslash only if it is a character trail byte. */
+					if (pg_mblen(yytext) != yyleng)
+						yyless(1);
+					addlit(yytext, yyleng, yyscanner);
+				}
 <xe>{xeunicode} {
 					char32_t	c = strtoul(yytext + 2, NULL, 16);
 
