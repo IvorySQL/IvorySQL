@@ -23,6 +23,27 @@ for my $encoding ('LATIN1', 'GB18030')
 	my $character = $encoding eq 'LATIN1' ? "\xE9" : "\x81\x5C";
 	my $hex = unpack('H*', $character);
 
+	if ($encoding eq 'GB18030')
+	{
+		is(
+			$node->safe_psql(
+				$encoding,
+				q{DO $$
+DECLARE
+	input_text text := convert_from(decode('815c', 'hex'), 'GB18030');
+	output_text text;
+BEGIN
+	EXECUTE 'SELECT ' || quote_literal(input_text) INTO output_text;
+	IF output_text IS DISTINCT FROM input_text THEN
+		RAISE EXCEPTION 'quote_literal failed to round trip GB18030 text';
+	END IF;
+END
+$$; SELECT 'ok'},
+			),
+			'ok',
+			'quote_literal round trips GB18030 text in a UTF8 regression run');
+	}
+
 	is( $node->safe_psql(
 			$encoding, "SELECT encode(textsend(E'$character\\n'), 'hex')"),
 		$hex . '0a',

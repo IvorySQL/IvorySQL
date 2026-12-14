@@ -40,6 +40,25 @@ select i, left('ahoj', i), right('ahoj', i) from generate_series(-5, 5) t(i) ord
 select quote_literal('');
 select quote_literal('abc''');
 select quote_literal(e'\\');
+select quote_literal('abc'), quote_nullable('abc'), quote_nullable(NULL::text);
+DO $$
+DECLARE
+	input_text text;
+	output_text text;
+BEGIN
+	IF current_setting('server_encoding') = 'GB18030' THEN
+		input_text := convert_from(decode('815c', 'hex'), 'GB18030');
+		EXECUTE 'SELECT ' || quote_literal(input_text) INTO output_text;
+		IF output_text IS DISTINCT FROM input_text THEN
+			RAISE EXCEPTION 'quote_literal failed to round trip GB18030 text';
+		END IF;
+		EXECUTE 'SELECT ' || quote_nullable(input_text) INTO output_text;
+		IF output_text IS DISTINCT FROM input_text THEN
+			RAISE EXCEPTION 'quote_nullable failed to round trip GB18030 text';
+		END IF;
+	END IF;
+END
+$$;
 -- check variadic labeled argument
 select concat(variadic array[1,2,3]);
 select concat_ws(',', variadic array[1,2,3]);

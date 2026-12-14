@@ -24,6 +24,7 @@
 #include <limits.h>
 
 #include "common/string.h"
+#include "mb/pg_wchar.h"
 
 #include "preproc_extern.h"
 #include "preproc.h"
@@ -36,6 +37,7 @@
 extern YYSTYPE base_yylval;
 
 static int	xcdepth = 0;		/* depth of nesting in slash-star comments */
+static int	encoding;			/* source file encoding */
 static char *dolqstart = NULL;	/* current $foo$ quote start string */
 
 /*
@@ -238,6 +240,7 @@ xnstart			[nN]{quote}
 /* Quoted string that allows backslash escapes */
 xestart			[eE]{quote}
 xeinside		[^\\']+
+xembslash		[\200-\377][\\]
 xeescape		[\\][^0-7]
 xeoctesc		[\\][0-7]{1,3}
 xehexesc		[\\]x[0-9A-Fa-f]{1,2}
@@ -679,6 +682,12 @@ cppline			{space}*#([^i][A-Za-z]*|{if}|{ifdef}|{ifndef}|{import})((\/\*[^*/]*\*+
 					addlit(yytext, yyleng);
 				}
 <xe>{xeinside}	{
+					addlit(yytext, yyleng);
+				}
+<xe>{xembslash} {
+					/* Keep the backslash only if it is a character trail byte. */
+					if (pg_encoding_mblen(encoding, yytext) != yyleng)
+						yyless(1);
 					addlit(yytext, yyleng);
 				}
 <xe>{xeunicode}	{
@@ -1623,6 +1632,8 @@ cppline			{space}*#([^i][A-Za-z]*|{if}|{ifdef}|{ifndef}|{import})((\/\*[^*/]*\*+
 void
 lex_init(void)
 {
+	encoding = pg_get_encoding_from_locale(NULL, true);
+
 	braces_open = 0;
 	parenths_open = 0;
 	current_function = NULL;
