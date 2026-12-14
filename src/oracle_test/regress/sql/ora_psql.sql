@@ -629,7 +629,9 @@ exec :nohostvar := '123'
 \set ora_psql_bind_output :ora_psql_bind_builddir '/results/ora_psql_bind_gb18030.out'
 COPY (SELECT command FROM (VALUES
     (1, U&'variable a\4E64b number = 7'),
-    (2, U&'print a\4E64b')) AS commands(seq, command) ORDER BY seq)
+    (2, U&'print a\4E64b'),
+    (3, U&'exec :a\4E64b := :a\4E64b + 4;'),
+    (4, U&'print a\4E64b')) AS commands(seq, command) ORDER BY seq)
 TO :'ora_psql_bind_script' WITH (ENCODING 'GB18030');
 
 \set ora_psql_bind_saved_echo :ECHO
@@ -645,7 +647,8 @@ TO :'ora_psql_bind_script' WITH (ENCODING 'GB18030');
 CREATE TEMP TABLE ora_psql_bind_capture(line text);
 COPY ora_psql_bind_capture FROM :'ora_psql_bind_output' WITH (ENCODING 'GB18030');
 SELECT EXISTS (SELECT FROM ora_psql_bind_capture WHERE btrim(line) = U&'A\4E64B') AS header_ok,
-       EXISTS (SELECT FROM ora_psql_bind_capture WHERE btrim(line) = '7') AS value_ok;
+       EXISTS (SELECT FROM ora_psql_bind_capture WHERE btrim(line) = '7')
+       AND EXISTS (SELECT FROM ora_psql_bind_capture WHERE btrim(line) = '11') AS value_ok;
 DROP TABLE ora_psql_bind_capture;
 \unset ora_psql_bind_builddir
 \unset ora_psql_bind_script
@@ -684,7 +687,9 @@ COPY (SELECT command FROM (VALUES
     (22, 'print sjis_str'),
     (23, U&'variable sjis_str = ''C\30C2''''D\30BD'''),
     (24, 'print sjis_str'),
-    (25, 'print')) AS commands(seq, command) ORDER BY seq)
+    (25, 'print'),
+    (26, U&'exec :a\30BDb := :a\30BDb + 4;'),
+    (27, U&'print a\30BDb')) AS commands(seq, command) ORDER BY seq)
 TO :'ora_psql_sjis_script' WITH (ENCODING 'SJIS');
 
 \set ora_psql_sjis_saved_echo :ECHO
@@ -710,7 +715,7 @@ WITH captured AS (
 ), expected(test_name, header, values_hex) AS (
     VALUES
     ('two_byte_quoted_reassign', '41836142', ARRAY['3131', '3131', '3235', '3235']),
-    ('backslash_trail_quoted_reassign', '41835c42', ARRAY['3137', '3231', '3231']),
+    ('backslash_trail_quoted_reassign', '41835c42', ARRAY['3137', '3231', '3231', '3235']),
     ('halfwidth_ce', '41ce42', ARRAY['3132', '3132']),
     ('halfwidth_b5', '41b542', ARRAY['3133', '3133']),
     ('ascii_exec', '534a49535f45584543', ARRAY['3131', '3131']),
@@ -772,3 +777,41 @@ DROP TABLE ora_psql_invalid_capture;
 \unset ora_psql_invalid_output
 \unset ora_psql_invalid_saved_echo
 \unset ora_psql_invalid_saved_encoding
+
+-- Keep a named placeholder distinct from a shorter bind plus a column alias.
+\pset format unaligned
+variable prefix number = 41
+variable prefix中b number = 7
+variable 名称 number = 3
+SELECT :prefix中b FROM dual;
+SELECT name, position
+FROM get_parameter_description('SELECT :prefix, :prefix中b, :名称, :1::integer, :a_1#, :prefix中b, '':literal'' FROM dual')
+WHERE position > 0 ORDER BY position;
+exec :prefix中b := :prefix中b + 4;
+BEGIN
+  :名称 := :名称 + :prefix中b;
+END;
+/
+SELECT :prefix AS original, :prefix中b AS updated, :名称 AS total FROM dual;
+
+-- A JSON separator before a multibyte column is not a bind marker.
+SELECT JSON_OBJECT('k':名称) AS obj,
+       JSON_OBJECT(name /* separator */ :名称 + 1) AS keyed,
+       JSON_OBJECTAGG('k':名称) OVER () AS agg
+FROM (SELECT 7 AS 名称, 'k' AS name FROM dual) t;
+SELECT JSON_OBJECT('k': JSON_OBJECT(upper('x'):名称)) AS nested
+FROM (SELECT 7 AS 名称 FROM dual) t;
+SELECT JSON_OBJECT(CURRENT_USER:名称)::json ->> CURRENT_USER AS user_value,
+       JSON_OBJECT(CURRENT_DATE:名称)::json IS NOT NULL AS date_key
+FROM (SELECT 7 AS 名称 FROM dual) t;
+SELECT arr[1..变量] AS slice
+FROM (SELECT ARRAY[1,2,3] AS arr, 2 AS 变量 FROM dual) t;
+-- Reserved words can introduce a bind inside the JSON value expression.
+SELECT name, position FROM get_parameter_description(
+    'SELECT JSON_OBJECT(''k'' VALUE CASE WHEN 1=1 THEN :名称 END) FROM dual')
+WHERE position = 0;
+SELECT name, position FROM get_parameter_description(
+    'SELECT JSON_OBJECT(''k'' VALUE (SELECT :名称 FROM dual)) FROM dual')
+WHERE position = 0;
+SELECT DISTINCT CASE WHEN 1 = 1 THEN :名称 END AS bound FROM dual;
+\pset format aligned
