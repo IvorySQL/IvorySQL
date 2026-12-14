@@ -1,0 +1,264 @@
+--
+-- ORA_EMPTY_STRING_NULL
+-- Regression test for Oracle's "'' is NULL" semantics.
+--
+-- Oracle has no empty string: '' and NULL are the same value.  A literal ''
+-- therefore becomes NULL, so '' IS NULL is true while LENGTH('') and
+-- '' = '' are NULL, a column that receives '' stores NULL, '' never equals
+-- anything in a WHERE clause, and a string built-in whose result is empty
+-- has to return NULL.  IvorySQL implements this for Oracle compatibility
+-- mode with ivorysql.enable_emptystring_to_NULL (on by default, see
+-- ivorysql.conf); the test runs the same statements with the switch off to
+-- show that plain PostgreSQL behaviour comes back.
+--
+-- The comments after each statement give the answer a real Oracle instance
+-- produces; the expected output below comes from running this script.
+--
+-- ---------------------------------------------------------------------
+-- 1. Constants: '' is NULL, not a zero-length string
+-- ---------------------------------------------------------------------
+SELECT '' IS NULL AS is_null, '' IS NOT NULL AS is_not_null,
+       LENGTH('') AS len;
+ is_null | is_not_null | len 
+---------+-------------+-----
+ t       | f           |    
+(1 row)
+
+-- Oracle: t | f | NULL
+SELECT '' = '' AS eq_eq, '' = NULL AS eq_null,
+       '' IS DISTINCT FROM NULL AS distinct_null;
+ eq_eq | eq_null | distinct_null 
+-------+---------+---------------
+       |         | f
+(1 row)
+
+-- Oracle: NULL | NULL | f
+SELECT COALESCE('', 'x') AS coalesce_v, NVL('', 'x') AS nvl_v,
+       DECODE('', '', 'empty', 'other') AS decode_v;
+ coalesce_v | nvl_v | decode_v 
+------------+-------+----------
+ x          | x     | empty
+(1 row)
+
+-- Oracle: x | x | empty
+SELECT 'a' || '' AS concat_v, LENGTH('a' || '') AS concat_len,
+       'a' || '' IS NULL AS concat_null;
+ concat_v | concat_len | concat_null 
+----------+------------+-------------
+ a        |          1 | f
+(1 row)
+
+-- Oracle: a | 1 | f
+SELECT TO_CHAR('') IS NULL AS to_char_null,
+       CAST('' AS NUMBER) IS NULL AS cast_null;
+ to_char_null | cast_null 
+--------------+-----------
+ t            | t
+(1 row)
+
+-- Oracle: t | t
+-- ---------------------------------------------------------------------
+-- 2. Columns of every character type store '' as NULL
+-- ---------------------------------------------------------------------
+CREATE TABLE t_es (id INT, v VARCHAR2(10), c CHAR(5), x TEXT);
+INSERT INTO t_es VALUES (1, '', '', '');
+INSERT INTO t_es VALUES (2, NULL, NULL, NULL);
+INSERT INTO t_es VALUES (3, 'abc', 'abc', 'abc');
+SELECT id, v IS NULL AS v_null, LENGTH(v) AS v_len,
+       c IS NULL AS c_null, LENGTH(c) AS c_len,
+       x IS NULL AS x_null, LENGTH(x) AS x_len
+  FROM t_es ORDER BY id;
+ id | v_null | v_len | c_null | c_len | x_null | x_len 
+----+--------+-------+--------+-------+--------+-------
+  1 | t      |       | t      |       | t      |      
+  2 | t      |       | t      |       | t      |      
+  3 | f      |     3 | f      |     5 | f      |     3
+(3 rows)
+
+-- Oracle: row 1 is (t,NULL,t,NULL,t,NULL), row 2 is the same, and row 3
+--         is (f,3,f,5,f,3): CHAR(5) is blank padded, as in Oracle
+SELECT id, COALESCE(v, '<NULL>') AS v_coalesce, NVL(v, '<NULL>') AS v_nvl,
+       DECODE(v, 'abc', 'ABC', NULL, 'ISNULL', 'OTHER') AS v_decode
+  FROM t_es ORDER BY id;
+ id | v_coalesce | v_nvl  | v_decode 
+----+------------+--------+----------
+  1 | <NULL>     | <NULL> | ISNULL
+  2 | <NULL>     | <NULL> | ISNULL
+  3 | abc        | abc    | ABC
+(3 rows)
+
+-- Oracle: rows 1 and 2 give <NULL>, <NULL>, ISNULL; row 3 gives abc, abc, ABC
+-- ---------------------------------------------------------------------
+-- 3. '' in WHERE, ORDER BY, DISTINCT and GROUP BY
+-- ---------------------------------------------------------------------
+-- '' is NULL, so "v = ''" can never be true
+SELECT id FROM t_es WHERE v = '' ORDER BY id;
+ id 
+----
+(0 rows)
+
+-- Oracle: no rows
+SELECT id FROM t_es WHERE v IS NULL ORDER BY id;
+ id 
+----
+  1
+  2
+(2 rows)
+
+-- Oracle: 1, 2
+SELECT id FROM t_es WHERE v IS NOT NULL ORDER BY id;
+ id 
+----
+  3
+(1 row)
+
+-- Oracle: 3
+-- NULLs sort last in ascending order, which is the Oracle default
+SELECT id FROM t_es ORDER BY v NULLS LAST, id;
+ id 
+----
+  3
+  1
+  2
+(3 rows)
+
+-- Oracle: 3, 1, 2
+-- DISTINCT and GROUP BY collapse every empty string into one NULL group
+SELECT COUNT(DISTINCT v) AS cnt FROM t_es;
+ cnt 
+-----
+   1
+(1 row)
+
+-- Oracle: 1
+SELECT v, COUNT(*) AS cnt FROM t_es GROUP BY v ORDER BY v NULLS LAST;
+  v  | cnt 
+-----+-----
+ abc |   1
+     |   2
+(2 rows)
+
+-- Oracle: abc/1, then NULL/2
+-- ---------------------------------------------------------------------
+-- 4. Uniqueness: NULLs never collide, so '' does not break a unique key
+-- ---------------------------------------------------------------------
+CREATE TABLE t_es_u (v VARCHAR2(10));
+CREATE UNIQUE INDEX t_es_u_idx ON t_es_u (v);
+INSERT INTO t_es_u VALUES ('');
+INSERT INTO t_es_u VALUES ('');
+SELECT COUNT(*) AS rows, COUNT(v) AS non_null FROM t_es_u;
+ rows | non_null 
+------+----------
+    2 |        0
+(1 row)
+
+-- Oracle: both rows are NULL, so both inserts succeed: 2 | 0
+-- A primary key rejects '' because it rejects NULL (ORA-01400)
+CREATE TABLE t_es_p (id INT PRIMARY KEY, v VARCHAR2(10));
+INSERT INTO t_es_p VALUES (1, 'a');
+INSERT INTO t_es_p VALUES ('', 'b');
+ERROR:  null value in column "id" of relation "t_es_p" violates not-null constraint
+DETAIL:  Failing row contains (null, b).
+SELECT COUNT(*) AS rows FROM t_es_p;
+ rows 
+------
+    1
+(1 row)
+
+-- Oracle: ERROR: null value in column "id" violates not-null constraint,
+--         so only the first row remains
+-- ---------------------------------------------------------------------
+-- 5. The conversion follows ivorysql.enable_emptystring_to_NULL
+-- ---------------------------------------------------------------------
+SHOW ivorysql.enable_emptystring_to_NULL;
+ ivorysql.enable_emptystring_to_NULL 
+-------------------------------------
+ on
+(1 row)
+
+SET ivorysql.enable_emptystring_to_NULL = off;
+SHOW ivorysql.enable_emptystring_to_NULL;
+ ivorysql.enable_emptystring_to_NULL 
+-------------------------------------
+ off
+(1 row)
+
+SELECT '' IS NULL AS is_null, LENGTH('') AS len, '' = '' AS eq_eq;
+ is_null | len | eq_eq 
+---------+-----+-------
+ f       |   0 | t
+(1 row)
+
+-- conversion disabled: f | 0 | t, i.e. plain PostgreSQL
+CREATE TABLE t_es_off (v VARCHAR2(10));
+INSERT INTO t_es_off VALUES ('');
+SELECT v IS NULL AS v_null, LENGTH(v) AS v_len FROM t_es_off;
+ v_null | v_len 
+--------+-------
+ f      |     0
+(1 row)
+
+SELECT COUNT(*) AS cnt FROM t_es_off WHERE v = '';
+ cnt 
+-----
+   1
+(1 row)
+
+-- conversion disabled: the empty string is stored and matched: f | 0, then 1
+DROP TABLE t_es_off;
+SET ivorysql.enable_emptystring_to_NULL = on;
+SELECT '' IS NULL AS is_null;
+ is_null 
+---------
+ t
+(1 row)
+
+-- conversion enabled again: t
+-- ---------------------------------------------------------------------
+-- 6. A character function whose result is empty returns NULL
+-- ---------------------------------------------------------------------
+-- SUBSTR returns NULL when the requested length is zero or the start
+-- position is past the end of the string
+SELECT SUBSTR('abc', 1, 0) IS NULL AS substr_zero_len,
+       SUBSTR('abc', 4) IS NULL AS substr_past_end,
+       LENGTH(SUBSTR('abc', 1, 0)) AS len_substr;
+ substr_zero_len | substr_past_end | len_substr 
+-----------------+-----------------+------------
+ t               | t               |           
+(1 row)
+
+-- Oracle: t | t | NULL
+-- The VARCHAR2 overload follows the same rule
+SELECT sys.substr(CAST('abc' AS VARCHAR2(10)), 1, 0) IS NULL AS vc_substr;
+ vc_substr 
+-----------
+ t
+(1 row)
+
+-- Oracle: t
+-- Non-empty results are untouched
+SELECT SUBSTR('abcdef', 2, 3) AS s, TRIM('  ab  ') AS t,
+       sys.ltrim(CAST('  ab  ' AS VARCHAR2(10))) AS l,
+       sys.rtrim(CAST('  ab  ' AS VARCHAR2(10))) AS r;
+  s  | t  |  l   |  r   
+-----+----+------+------
+ bcd | ab | ab   |   ab
+(1 row)
+
+-- Oracle: bcd | ab | ab | ab
+-- The empty result behaves like NULL in surrounding expressions
+SELECT SUBSTR('abc', 1, 0) || 'x' AS concat_v,
+       COALESCE(SUBSTR('abc', 1, 0), '<NULL>') AS coalesce_v,
+       DECODE(SUBSTR('abc', 1, 0), NULL, 'ISNULL', 'OTHER') AS decode_v;
+ concat_v | coalesce_v | decode_v 
+----------+------------+----------
+ x        | <NULL>     | ISNULL
+(1 row)
+
+-- Oracle: x | <NULL> | ISNULL
+-- ---------------------------------------------------------------------
+-- cleanup
+-- ---------------------------------------------------------------------
+DROP TABLE t_es;
+DROP TABLE t_es_u;
+DROP TABLE t_es_p;
