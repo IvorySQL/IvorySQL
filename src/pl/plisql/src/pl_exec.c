@@ -436,6 +436,10 @@ static void plisql_param_eval_generic(ExprState *state, ExprEvalStep *op,
 									  ExprContext *econtext);
 static void plisql_param_eval_generic_ro(ExprState *state, ExprEvalStep *op,
 										 ExprContext *econtext);
+static bool datum_is_package_global(PLiSQL_execstate *estate,
+									PLiSQL_datum *datum);
+static Datum copy_package_value(Datum value, bool isnull, Oid typid,
+								MemoryContext cxt);
 static void exec_move_row(PLiSQL_execstate * estate,
 						  PLiSQL_variable * target,
 						  HeapTuple tup, TupleDesc tupdesc);
@@ -7282,11 +7286,18 @@ plisql_param_fetch(ParamListInfo params,
 	}
 
 	/*
-	 * If it's a read/write expanded datum, convert reference to read-only.
-	 * (There's little point in trying to optimize read/write parameters,
-	 * given the cases in which this function is used.)
+	 * A package global is copied.  A CALL evaluates its arguments here, and
+	 * the procedure, or anything it calls, can reassign the variable, which
+	 * frees its value.  The argument must not point into that storage.
+	 *
+	 * Otherwise, if it's a read/write expanded datum, convert reference to
+	 * read-only.  (There's little point in trying to optimize read/write
+	 * parameters, given the cases in which this function is used.)
 	 */
-	if (datum->dtype == PLISQL_DTYPE_VAR)
+	if (datum_is_package_global(estate, datum))
+		prm->value = copy_package_value(prm->value, prm->isnull, prm->ptype,
+										CurrentMemoryContext);
+	else if (datum->dtype == PLISQL_DTYPE_VAR)
 		prm->value = MakeExpandedObjectReadOnly(prm->value,
 												prm->isnull,
 												((PLiSQL_var *) datum)->datatype->typlen);
@@ -7853,6 +7864,84 @@ plisql_param_eval_generic_ro(ExprState *state, ExprEvalStep *op,
 	*op->resvalue = MakeExpandedObjectReadOnly(*op->resvalue,
 											   *op->resnull,
 											   -1);
+}
+
+/*
+ * Is this datum a package global: a variable, record or record field
+ * declared at package level, rather than a local of a package routine?
+ *
+ * The datum's number is compared with the last global's number in the
+ * package the datum was resolved from: the running routine's own package
+ * when it is that one, as in get_package_datum_bydno().  If the package is
+ * no longer cached, which happens when a routine replaces its own package
+ * while running, the datum is treated as a global, so its value is copied.
+ */
+static bool
+datum_is_package_global(PLiSQL_execstate *estate, PLiSQL_datum *datum)
+{
+	PackageCacheItem *item;
+	int			dno;
+
+	if (!OidIsValid(datum->pkgoid))
+		return false;
+
+	switch (datum->dtype)
+	{
+		case PLISQL_DTYPE_VAR:
+		case PLISQL_DTYPE_REC:
+			dno = datum->dno;
+			break;
+		case PLISQL_DTYPE_RECFIELD:
+			dno = ((PLiSQL_recfield *) datum)->recparentno;
+			break;
+		default:
+			return false;
+	}
+
+	if (estate->func->item != NULL &&
+		estate->func->item->pkey == datum->pkgoid)
+		item = estate->func->item;
+	else
+		item = PackageCacheLookup(&datum->pkgoid);
+	if (item == NULL)
+		return true;
+
+	return dno <= ((PLiSQL_package *) item->source)->last_globaldno;
+}
+
+/*
+ * Copy a value read from a package global into cxt.
+ *
+ * An expanded array stays expanded, so that the reader does not have to
+ * expand it again, and is returned read-only.  Any other expanded object is
+ * flattened.
+ */
+static Datum
+copy_package_value(Datum value, bool isnull, Oid typid, MemoryContext cxt)
+{
+	int16		typlen;
+	bool		typbyval;
+	MemoryContext oldcxt;
+	Datum		result;
+
+	if (isnull)
+		return value;
+
+	get_typlenbyval(typid, &typlen, &typbyval);
+	if (typbyval)
+		return value;
+
+	if (typlen == -1 &&
+		VARATT_IS_EXTERNAL_EXPANDED(DatumGetPointer(value)) &&
+		((ExpandedArrayHeader *) DatumGetEOHP(value))->ea_magic == EA_MAGIC)
+		return MakeExpandedObjectReadOnly(expand_array(value, cxt, NULL),
+										  false, -1);
+
+	oldcxt = MemoryContextSwitchTo(cxt);
+	result = datumCopy(value, false, typlen);
+	MemoryContextSwitchTo(oldcxt);
+
+	return result;
 }
 
 
