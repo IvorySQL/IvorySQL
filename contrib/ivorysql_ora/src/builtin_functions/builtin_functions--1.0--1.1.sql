@@ -99,7 +99,7 @@ RETURN sys.lengthc($1::pg_catalog.text);
  * implicit orachar_oravarchar() cast, which is rtrim(): an all-blank CHAR
  * becomes the empty string and ASCII returns NULL instead of 32.
  */
-CREATE FUNCTION sys.ascii(sys.oracharchar)
+CREATE OR REPLACE FUNCTION sys.ascii(sys.oracharchar)
 RETURNS INT
 AS 'MODULE_PATHNAME','ora_ascii'
 LANGUAGE C
@@ -107,7 +107,7 @@ STRICT
 PARALLEL SAFE
 IMMUTABLE;
 
-CREATE FUNCTION sys.ascii(sys.oracharbyte)
+CREATE OR REPLACE FUNCTION sys.ascii(sys.oracharbyte)
 RETURNS INT
 AS 'MODULE_PATHNAME','ora_ascii'
 LANGUAGE C
@@ -115,7 +115,7 @@ STRICT
 PARALLEL SAFE
 IMMUTABLE;
 
-CREATE FUNCTION sys.ascii(sys.oravarcharbyte)
+CREATE OR REPLACE FUNCTION sys.ascii(sys.oravarcharbyte)
 RETURNS INT
 AS 'MODULE_PATHNAME','ora_ascii'
 LANGUAGE C
