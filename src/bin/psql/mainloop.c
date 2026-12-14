@@ -436,9 +436,9 @@ MainLoop(FILE *source)
 		}
 		/*
 		 * Currently, compatible-oracle client commands are all single-line
-		 * commands, so we only scan the input when stmt_lineno = 1, which can
-		 * avoid the performance loss caused by the parser invoked by multi-line
-		 * commands.
+		 * commands.  Check the query buffer too: stmt_lineno can still be 1
+		 * inside a comment or q-quoted literal, or after a backslash command
+		 * in the middle of an UPDATE ... SET heading = ... statement.
 		 *
 		 * Note:
 		 * Oracle client commands can also extend over multiple lines, but
@@ -447,6 +447,7 @@ MainLoop(FILE *source)
 		 * temporarily assume that these client commands are all single-line.
 		 */
 		if (db_mode == DB_ORACLE &&
+			query_buf->len == 0 &&
 			pset.stmt_lineno == 1 &&
 			prompt_status != (promptStatus_t) ORAPROMPT_DOLLARQUOTE &&
 			prompt_status != (promptStatus_t) ORAPROMPT_SINGLEQUOTE &&
@@ -546,14 +547,20 @@ MainLoop(FILE *source)
 		                }
 		                break;
 					case PSQLPLUS_CMD_COLINVISIBLE:
+					case PSQLPLUS_CMD_HEADING:
 						{
-							psqlplus_cmd_colinvisible *cmd = (psqlplus_cmd_colinvisible *) psqlpluscmd;
+							psqlplus_cmd_set *cmd = (psqlplus_cmd_set *) psqlpluscmd;
 
 							if (conditional_active(cond_stack))
 							{
-								pset.show_invisible_columns = cmd->enabled;
-								if (!pset.quiet)
-									printf("colinvisible %s\n", cmd->enabled ? "ON" : "OFF");
+								if (cmd->cmd_type == PSQLPLUS_CMD_HEADING)
+									pset.hide_heading = !cmd->enabled;
+								else
+								{
+									pset.show_invisible_columns = cmd->enabled;
+									if (!pset.quiet)
+										printf("colinvisible %s\n", cmd->enabled ? "ON" : "OFF");
+								}
 							}
 							pg_free(cmd);
 							pstate->psqlpluscmd = NULL;
@@ -646,11 +653,15 @@ psqlplus_next:
 		        const char	*whitespace = " \t\n\r";
 
 				if (pstate->psqlpluscmd &&
-					pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE)
+					(pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE ||
+					 pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_HEADING))
 				{
 					if (conditional_active(cond_stack))
 					{
-						pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
+						if (pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_HEADING)
+							pg_log_error("Usage: SET HEA[DING] [=] {ON | OFF}");
+						else
+							pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
 						if (pset.on_error_stop && !pset.cur_cmd_interactive)
 							successResult = EXIT_USER;
 					}

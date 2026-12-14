@@ -43,6 +43,7 @@ extern int	PSQLexecWatch(const char *query, const printQueryOpt *opt, FILE *prin
 extern bool SendQuery(const char *query);
 
 extern bool is_superuser(void);
+extern bool is_oracle_mode(void);
 extern bool standard_strings(void);
 extern const char *session_username(void);
 extern char *get_conninfo_value(const char *keyword);

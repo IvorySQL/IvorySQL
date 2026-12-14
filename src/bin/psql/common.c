@@ -857,16 +857,25 @@ PrintNotifications(void)
  * Use the server-reported parser mode so SET and SET LOCAL affect display
  * immediately. Older servers have only psql's cached compatibility mode.
  */
+bool
+is_oracle_mode(void)
+{
+	const char *mode = PQparameterStatus(pset.db, "ivorysql.compatible_mode");
+
+	return mode ? strcmp(mode, "oracle") == 0 : db_mode == DB_ORACLE;
+}
+
 static void
 PrintQueryWithDisplayOptions(const PGresult *result, const printQueryOpt *opt,
 							 FILE *fout, bool is_pager)
 {
-	const char *mode = PQparameterStatus(pset.db, "ivorysql.compatible_mode");
-	bool		oracle_number_display =
-		mode ? strcmp(mode, "oracle") == 0 : db_mode == DB_ORACLE;
+	bool		oracle = is_oracle_mode();
+	printQueryOpt myopt = *opt;
 
-	printQueryWithNumberDisplay(result, opt, fout, is_pager, pset.logfile,
-								oracle_number_display);
+	/* Keep SET HEADING local to query output, independent of \pset. */
+	myopt.topt.hide_headers = oracle && pset.hide_heading;
+	printQueryWithNumberDisplay(result, &myopt, fout, is_pager, pset.logfile,
+								oracle);
 }
 
 /*

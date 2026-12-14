@@ -621,3 +621,56 @@ print x
 
 -- host variable not exist
 exec :nohostvar := '123'
+
+-- SET HEA[DING] suppresses only the column headings, not column widths
+-- or row counts.  Abbreviations are still valid bind variable names.
+variable hea number = 42
+SET HEADING OFF
+\pset border 2
+SELECT 1 AS wide_heading, 2 AS b;
+\pset border 1
+PRINT hea
+\if false
+SET HEADING ON
+SET HEADING invalid
+\endif
+SET HEADING invalid
+SELECT 3 AS wide_heading, 4 AS b;
+set hea on;
+PRINT hea
+
+-- A qualified parameter is an ordinary SQL SET command.
+SET heading.test = 'ok';
+SHOW heading.test;
+
+-- A line inside a pending query is not a client command.
+SELECT length(q'[
+SET HEADING OFF
+]') AS quoted;
+CREATE TEMP TABLE heading_test (heading int);
+INSERT INTO heading_test VALUES (1);
+UPDATE heading_test
+\echo pending
+SET heading = 7;
+SELECT * FROM heading_test;
+DROP TABLE heading_test;
+
+-- Text and CSV output, including a round trip through PostgreSQL mode.
+\pset format unaligned
+SET HEAD = OFF
+SELECT 5 AS a, 6 AS b;
+SET ivorysql.compatible_mode = pg;
+SELECT 5 AS a, 6 AS b;
+SET ivorysql.compatible_mode = oracle;
+SELECT 5 AS a, 6 AS b;
+\pset format csv
+SET HEADI OFF
+SELECT 7 AS a, 8 AS b;
+SET HEADIN ON
+SELECT 7 AS a, 8 AS b;
+\pset tuples_only on
+SET HEADING OFF
+SET HEADING ON
+SELECT 9 AS a;
+\pset tuples_only off
+\pset format aligned

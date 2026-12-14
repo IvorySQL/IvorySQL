@@ -463,6 +463,14 @@ footers_with_default(const printTableContent *cont)
 }
 
 
+/* Keep the headers available for column sizing and expanded output. */
+static bool
+show_column_headers(const printTableContent *cont)
+{
+	return !cont->opt->tuples_only && !cont->opt->hide_headers;
+}
+
+
 /*************************/
 /* Unaligned text		 */
 /*************************/
@@ -489,7 +497,7 @@ print_unaligned_text(const printTableContent *cont, FILE *fout)
 		}
 
 		/* print headers */
-		if (!opt_tuples_only)
+		if (show_column_headers(cont))
 		{
 			for (ptr = cont->headers; *ptr; ptr++)
 			{
@@ -963,15 +971,15 @@ print_aligned_text(const printTableContent *cont, FILE *fout, bool is_pager)
 						cont->title);
 		}
 
+		if (!opt_tuples_only && opt_border == 2)
+			_print_horizontal_line(col_count, width_wrap, opt_border,
+								   PRINT_RULE_TOP, format, fout);
+
 		/* print headers */
-		if (!opt_tuples_only)
+		if (show_column_headers(cont))
 		{
 			int			more_col_wrapping;
 			int			curr_nl_line;
-
-			if (opt_border == 2)
-				_print_horizontal_line(col_count, width_wrap, opt_border,
-									   PRINT_RULE_TOP, format, fout);
 
 			for (i = 0; i < col_count; i++)
 				pg_wcsformat((const unsigned char *) cont->headers[i],
@@ -1905,14 +1913,13 @@ print_csv_text(const printTableContent *cont, FILE *fout)
 		return;
 
 	/*
-	 * The title and footer are never printed in csv format. The header is
-	 * printed if opt_tuples_only is false.
+	 * The title and footer are never printed in csv format.
 	 *
 	 * Despite RFC 4180 saying that end of lines are CRLF, terminate lines
 	 * with '\n', which prints out as the system-dependent EOL string in text
 	 * mode (typically LF on Unix and CRLF on Windows).
 	 */
-	if (cont->opt->start_table && !cont->opt->tuples_only)
+	if (cont->opt->start_table && show_column_headers(cont))
 	{
 		/* print headers */
 		for (ptr = cont->headers; *ptr; ptr++)
@@ -2036,7 +2043,7 @@ print_html_text(const printTableContent *cont, FILE *fout)
 		}
 
 		/* print headers */
-		if (!opt_tuples_only)
+		if (show_column_headers(cont))
 		{
 			fputs("  <tr>\n", fout);
 			for (ptr = cont->headers; *ptr; ptr++)
@@ -2226,7 +2233,8 @@ print_asciidoc_text(const printTableContent *cont, FILE *fout)
 		}
 
 		/* print table [] header definition */
-		fprintf(fout, "[%scols=\"", !opt_tuples_only ? "options=\"header\"," : "");
+		fprintf(fout, "[%scols=\"",
+				show_column_headers(cont) ? "options=\"header\"," : "");
 		for (i = 0; i < cont->ncolumns; i++)
 		{
 			if (i != 0)
@@ -2250,7 +2258,7 @@ print_asciidoc_text(const printTableContent *cont, FILE *fout)
 		fputs("|====\n", fout);
 
 		/* print headers */
-		if (!opt_tuples_only)
+		if (show_column_headers(cont))
 		{
 			for (ptr = cont->headers; *ptr; ptr++)
 			{
@@ -2513,7 +2521,7 @@ print_latex_text(const printTableContent *cont, FILE *fout)
 			fputs("\\hline\n", fout);
 
 		/* print headers */
-		if (!opt_tuples_only)
+		if (show_column_headers(cont))
 		{
 			for (i = 0, ptr = cont->headers; i < cont->ncolumns; i++, ptr++)
 			{
@@ -2646,12 +2654,13 @@ print_latex_longtable_text(const printTableContent *cont, FILE *fout)
 
 		fputs("}\n", fout);
 
+		if (!opt_tuples_only && opt_border >= 2)
+			fputs("\\toprule\n", fout);
+
 		/* print headers */
-		if (!opt_tuples_only)
+		if (show_column_headers(cont))
 		{
 			/* firsthead */
-			if (opt_border >= 2)
-				fputs("\\toprule\n", fout);
 			for (i = 0, ptr = cont->headers; i < cont->ncolumns; i++, ptr++)
 			{
 				if (i != 0)
@@ -2679,9 +2688,12 @@ print_latex_longtable_text(const printTableContent *cont, FILE *fout)
 			if (opt_border != 3)
 				fputs("\\midrule\n", fout);
 			fputs("\\endhead\n", fout);
+		}
 
+		if (!opt_tuples_only)
+		{
 			/* table name, caption? */
-			if (!opt_tuples_only && cont->title)
+			if (cont->title)
 			{
 				/* Don't output if we are printing a line under each row */
 				if (opt_border == 2)
@@ -2882,7 +2894,7 @@ print_troff_ms_text(const printTableContent *cont, FILE *fout)
 		fputs(".\n", fout);
 
 		/* print headers */
-		if (!opt_tuples_only)
+		if (show_column_headers(cont))
 		{
 			for (i = 0, ptr = cont->headers; i < cont->ncolumns; i++, ptr++)
 			{
@@ -3532,7 +3544,7 @@ count_table_lines(const printTableContent *cont,
 			 * Vertical mode writes one separator line per record.  Normal
 			 * mode writes a single separator line between header and rows.
 			 */
-			lines = vertical ? cont->nrows : 1;
+			lines = vertical ? cont->nrows : !cont->opt->hide_headers;
 			/* Both modes add a blank line at the end */
 			lines++;
 			break;
@@ -3624,7 +3636,7 @@ count_table_lines(const printTableContent *cont,
 			lines += nl_lines;
 		}
 
-		if (!vertical)
+		if (!vertical && !cont->opt->hide_headers)
 		{
 			/* Add height of tallest header column */
 			max_lines = 0;

@@ -119,6 +119,7 @@ typedef struct printTableOpt
 	int			pager_min_lines;	/* don't use pager unless there are at
 									 * least this many lines */
 	bool		tuples_only;	/* don't output headers, row counts, etc. */
+	bool		hide_headers;	/* omit horizontal column headings only */
 	bool		start_table;	/* print start decoration, eg <table> */
 	bool		stop_table;		/* print stop decoration, eg </table> */
 	bool		default_footer; /* allow "(xx rows)" default footer */

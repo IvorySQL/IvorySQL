@@ -758,6 +758,17 @@ testdb=&gt;
     </para>
 
     <para>
+    With the Oracle parser active in Oracle compatibility mode,
+    <application>psql</application> accepts the SQL*Plus command
+    <literal>SET HEA[DING] [=] {ON | OFF}</literal> on a line of its own,
+    with an optional trailing semicolon.  The default is <literal>ON</literal>.
+    <literal>SET HEADING OFF</literal> hides column headings in query results
+    and <command>PRINT</command> output.  It preserves column widths, titles,
+    row counts, and field names in expanded output.  It does not change
+    <command>\pset tuples_only</command>.
+    </para>
+
+    <para>
     While C-style block comments are passed to the server for
     processing and removal, SQL-standard comments are removed by
     <application>psql</application>.
