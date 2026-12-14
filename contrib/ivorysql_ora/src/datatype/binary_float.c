@@ -727,10 +727,24 @@ ora_binary_float_result(float4 result)
 	return result;
 }
 
+PG_FUNCTION_INFO_V1(ora_binary_float_up);
+PG_FUNCTION_INFO_V1(ora_binary_float_um);
 PG_FUNCTION_INFO_V1(ora_binary_float_pl);
 PG_FUNCTION_INFO_V1(ora_binary_float_mi);
 PG_FUNCTION_INFO_V1(ora_binary_float_mul);
 PG_FUNCTION_INFO_V1(ora_binary_float_div);
+
+Datum
+ora_binary_float_up(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT4(ora_binary_float_result(PG_GETARG_FLOAT4(0)));
+}
+
+Datum
+ora_binary_float_um(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT4(ora_binary_float_result(-PG_GETARG_FLOAT4(0)));
+}
 
 Datum
 ora_binary_float_pl(PG_FUNCTION_ARGS)

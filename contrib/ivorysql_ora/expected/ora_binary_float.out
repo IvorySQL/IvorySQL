@@ -757,3 +757,44 @@ SELECT pg_catalog.encode(pg_catalog.float4send(pg_catalog.float4in('-0')), 'hex'
  t
 (1 row)
 
+-- Unary signs must preserve the Oracle type, including in mixed expressions.
+\pset format unaligned
+SELECT pg_typeof(+1f), pg_typeof(-1f), pg_typeof(+1d), pg_typeof(-1d);
+pg_typeof|pg_typeof|pg_typeof|pg_typeof
+binary_float|binary_float|binary_double|binary_double
+(1 row)
+SELECT pg_typeof(1f + (-1f)), pg_typeof((-1f) + 1d);
+pg_typeof|pg_typeof
+binary_float|binary_double
+(1 row)
+SELECT pg_catalog.encode(sys.binary_float_send(-0f), 'hex'),
+       pg_catalog.encode(sys.binary_double_send(-0d), 'hex'),
+       1f / (-0f), 1d / (-0d);
+encode|encode|?column?|?column?
+00000000|0000000000000000|Inf|Inf
+(1 row)
+SELECT -2.5f = (0f - 2.5f), -(-2.5d) = 2.5d,
+       +CAST('Inf' AS BINARY_FLOAT), -CAST('Inf' AS BINARY_DOUBLE),
+       -CAST('NaN' AS BINARY_FLOAT), +CAST(NULL AS BINARY_DOUBLE) IS NULL;
+?column?|?column?|?column?|?column?|?column?|?column?
+t|t|Inf|-Inf|Nan|t
+(1 row)
+-- Storing the result must not turn the columns into PostgreSQL float8.
+CREATE TEMP TABLE unary_results AS
+    SELECT +f AS pf, -f AS nf, +d AS pd, -d AS nd
+    FROM (SELECT CAST(0 AS BINARY_FLOAT) AS f, CAST(0 AS BINARY_DOUBLE) AS d) s;
+SELECT attname, atttypid::regtype FROM pg_catalog.pg_attribute
+WHERE attrelid = 'unary_results'::regclass AND attnum > 0 ORDER BY attnum;
+attname|atttypid
+pf|binary_float
+nf|binary_float
+pd|binary_double
+nd|binary_double
+(4 rows)
+DROP TABLE unary_results;
+SELECT pg_typeof(-CAST(1 AS pg_catalog.float4)), pg_typeof(+CAST(1 AS pg_catalog.float8)),
+       pg_typeof(-CAST(1 AS NUMBER));
+pg_typeof|pg_typeof|pg_typeof
+pg_catalog.float4|pg_catalog.float8|number
+(1 row)
+\pset format aligned

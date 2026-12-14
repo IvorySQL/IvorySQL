@@ -378,6 +378,8 @@ ora_binary_double_result(float8 result)
 	return result;
 }
 
+PG_FUNCTION_INFO_V1(ora_binary_double_up);
+PG_FUNCTION_INFO_V1(ora_binary_double_um);
 PG_FUNCTION_INFO_V1(ora_binary_double_pl);
 PG_FUNCTION_INFO_V1(ora_binary_double_mi);
 PG_FUNCTION_INFO_V1(ora_binary_double_mul);
@@ -390,6 +392,18 @@ PG_FUNCTION_INFO_V1(ora_binary_double_float_pl);
 PG_FUNCTION_INFO_V1(ora_binary_double_float_mi);
 PG_FUNCTION_INFO_V1(ora_binary_double_float_mul);
 PG_FUNCTION_INFO_V1(ora_binary_double_float_div);
+
+Datum
+ora_binary_double_up(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0)));
+}
+
+Datum
+ora_binary_double_um(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(-PG_GETARG_FLOAT8(0)));
+}
 
 Datum
 ora_binary_double_pl(PG_FUNCTION_ARGS)

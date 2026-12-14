@@ -53,5 +53,30 @@ is($result, join("\n",
 		'3||||'),
 	'binary COPY preserves negative zero in Oracle and PostgreSQL floats');
 
+# A database upgraded from 1.0 must resolve the same unary operators as a
+# fresh installation. Use stored IEEE negative zero as input to unary plus.
+$node->safe_psql('postgres', q{
+	SET ivorysql.compatible_mode = oracle;
+	SET ivorysql.identifier_case_switch = interchange;
+	DROP EXTENSION ivorysql_ora CASCADE;
+	CREATE EXTENSION ivorysql_ora VERSION '1.0';
+	ALTER EXTENSION ivorysql_ora UPDATE TO '1.1';
+});
+is($node->safe_psql('postgres', q{
+	SET ivorysql.compatible_mode = pg;
+	SET search_path = sys, pg_catalog;
+	SELECT pg_typeof(-f) = 'sys.binary_float'::regtype,
+		pg_typeof(+f) = 'sys.binary_float'::regtype,
+		pg_typeof(-d) = 'sys.binary_double'::regtype,
+		pg_typeof(+d) = 'sys.binary_double'::regtype,
+		encode(sys.binary_float_send(+f), 'hex'),
+		encode(sys.binary_double_send(+d), 'hex'),
+		encode(float4send(-0::float4), 'hex'),
+		encode(float8send(-0::float8), 'hex')
+	FROM (SELECT '-0'::float4::sys.binary_float AS f,
+	             '-0'::float8::sys.binary_double AS d) s;
+}), 't|t|t|t|00000000|0000000000000000|80000000|8000000000000000',
+	'upgraded unary operators normalize Oracle zero and preserve native float behavior');
+
 $node->stop;
 done_testing();
