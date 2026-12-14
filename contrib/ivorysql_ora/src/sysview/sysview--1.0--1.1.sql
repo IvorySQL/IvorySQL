@@ -1,3 +1,62 @@
+/* Update DATA_PRECISION without replacing other ALL_TAB_COLUMNS changes. */
+DO $$
+DECLARE
+	view_oid oid := pg_catalog.to_regclass('sys.all_tab_columns');
+	owner_type oid;
+	definition text;
+	options text;
+	old_expr constant text := $expr$WHEN pg_type.typname = ANY (ARRAY['float4'::name, 'binary_float'::name]) THEN 63
+            WHEN pg_type.typname = ANY (ARRAY['float8'::name, 'binary_double'::name]) THEN 126
+            ELSE NULL::integer
+        END::numeric AS data_precision$expr$;
+	new_expr constant text := $expr$WHEN pg_type.typname = 'float4'::name THEN 63
+            WHEN pg_type.typname = 'float8'::name THEN 126
+            ELSE NULL::integer
+        END::numeric AS data_precision$expr$;
+	old_mode text := pg_catalog.current_setting('ivorysql.compatible_mode');
+	old_path text := pg_catalog.current_setting('search_path');
+	old_quotes text := pg_catalog.current_setting('quote_all_identifiers');
+	old_semantics text := pg_catalog.current_setting('nls_length_semantics');
+BEGIN
+	/* Early 1.0 installations predate ALL_TAB_COLUMNS. */
+	IF view_oid IS NULL THEN
+		RETURN;
+	END IF;
+
+	/* Deparse and reparse with the installed view's VARCHAR2 semantics. */
+	PERFORM pg_catalog.set_config('ivorysql.compatible_mode', 'pg', true);
+	PERFORM pg_catalog.set_config('search_path', 'pg_catalog', true);
+	PERFORM pg_catalog.set_config('quote_all_identifiers', 'off', true);
+	SELECT atttypid INTO STRICT owner_type FROM pg_catalog.pg_attribute
+	WHERE attrelid = view_oid AND attname = 'owner' AND NOT attisdropped;
+	IF owner_type = 'sys.oravarcharbyte'::pg_catalog.regtype THEN
+		PERFORM pg_catalog.set_config('nls_length_semantics', 'byte', true);
+	ELSIF owner_type = 'sys.oravarcharchar'::pg_catalog.regtype THEN
+		PERFORM pg_catalog.set_config('nls_length_semantics', 'char', true);
+	ELSE
+		RAISE EXCEPTION 'cannot update sys.all_tab_columns: unexpected owner type';
+	END IF;
+
+	definition := pg_catalog.pg_get_viewdef(view_oid, true);
+	IF pg_catalog.strpos(definition, old_expr) > 0 THEN
+		SELECT pg_catalog.string_agg(pg_catalog.format('%I = %L', o.option_name, o.option_value), ', ')
+		INTO options
+		FROM pg_catalog.pg_class c
+		CROSS JOIN LATERAL pg_catalog.pg_options_to_table(c.reloptions) o
+		WHERE c.oid = view_oid;
+		EXECUTE pg_catalog.format('CREATE OR REPLACE VIEW sys.all_tab_columns%s AS %s',
+			CASE WHEN options IS NULL THEN '' ELSE pg_catalog.format(' WITH (%s)', options) END,
+			pg_catalog.replace(definition, old_expr, new_expr));
+	ELSIF pg_catalog.strpos(definition, new_expr) = 0 THEN
+		RAISE EXCEPTION 'cannot update sys.all_tab_columns: unexpected DATA_PRECISION definition';
+	END IF;
+	PERFORM pg_catalog.set_config('nls_length_semantics', old_semantics, true);
+	PERFORM pg_catalog.set_config('quote_all_identifiers', old_quotes, true);
+	PERFORM pg_catalog.set_config('ivorysql.compatible_mode', old_mode, true);
+	PERFORM pg_catalog.set_config('search_path', old_path, true);
+END
+$$ LANGUAGE plpgsql;
+
 DO $$
 DECLARE
 	flag_type text;
