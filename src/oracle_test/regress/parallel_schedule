@@ -26,6 +26,10 @@ test: ora_to_char_datetime
 # Oracle TO_CHAR(number) overflow handling (#3349)
 # ----------
 test: ora_to_char_number
+# ----------
+# Oracle TO_DATE format models (YY/RR century, FX, NLS_DATE_FORMAT)
+# ----------
+test: ora_to_date
 
 # ----------
 # The first group of parallel tests
