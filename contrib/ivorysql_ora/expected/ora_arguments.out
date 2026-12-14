@@ -64,6 +64,38 @@ FROM user_arguments WHERE object_name = 'ARGS_PLS' ORDER BY sequence;
  ARGS_PLS    | K             |               | LONG_RAW
 (11 rows)
 
+-- User types named like built-ins must not acquire numeric metadata.
+CREATE TYPE ora_args.int4 AS OBJECT (n INTEGER);
+CREATE TYPE ora_args.float8 AS OBJECT (n INTEGER);
+CREATE PROCEDURE args_names(a IN ora_args.int4, b IN ora_args.float8, c IN pg_catalog.int4) IS
+BEGIN NULL; END;
+/
+CREATE PACKAGE args_names_pkg AS
+  FUNCTION f(a ora_args.float8, b pg_catalog.float8) RETURN ora_args.int4;
+END;
+/
+SELECT position, data_type, pls_type, data_length, data_precision, data_scale, radix
+FROM user_arguments WHERE object_name = 'ARGS_NAMES' ORDER BY position;
+ position |    data_type    |    pls_type     | data_length | data_precision | data_scale | radix 
+----------+-----------------+-----------------+-------------+----------------+------------+-------
+ 1        | ORA_ARGS.INT4   |                 |             |                |            | 
+ 2        | ORA_ARGS.FLOAT8 |                 |             |                |            | 
+ 3        | NUMBER          | PG_CATALOG.INT4 | 22          | 38             |            | 10
+(3 rows)
+
+SELECT position, data_type, type_name, pls_type, data_length, data_precision, data_scale, radix
+FROM all_arguments WHERE package_name = 'ARGS_NAMES_PKG' ORDER BY position;
+ position |   data_type   | type_name |     pls_type      | data_length | data_precision | data_scale | radix 
+----------+---------------+-----------+-------------------+-------------+----------------+------------+-------
+ 0        | PL/SQL RECORD | INT4      |                   |             |                |            | 
+ 1        | PL/SQL RECORD | FLOAT8    |                   |             |                |            | 
+ 2        | FLOAT         |           | PG_CATALOG.FLOAT8 | 22          | 126            | -127       | 10
+(3 rows)
+
+DROP PACKAGE args_names_pkg;
+DROP PROCEDURE args_names;
+DROP TYPE ora_args.float8;
+DROP TYPE ora_args.int4;
 -- Public package declarations, including overloads, are visible without a body.
 CREATE PACKAGE args_pkg AS
   PROCEDURE empty_p;

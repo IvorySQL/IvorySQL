@@ -43,7 +43,7 @@ $$ LANGUAGE plpgsql;
 
 GRANT SELECT ON sys.all_sequences TO PUBLIC;
 
-/* Change only PLS_TYPE, retaining each installed view's filters and grants. */
+/* Update the argument type projections, retaining each installed view's filters and grants. */
 DO $$
 DECLARE
 	shared_view regclass := pg_catalog.to_regclass('sys._ora_arguments');
@@ -52,6 +52,10 @@ DECLARE
 	base_cases text;
 	pls_type_oid oid;
 	view_definition text;
+	updated_definition text;
+	type_start integer;
+	type_end integer;
+	type_fields text;
 	view_options text;
 	old_projection text;
 	new_projection text;
@@ -111,7 +115,43 @@ BEGIN
             ELSE NULL::%1$s
         END::%1$s(30) AS pls_type,$expr$, pls_type_oid::pg_catalog.regtype,
 			pg_catalog.replace(base_cases, 'WHEN ', 'WHEN t.typcategory = ''N''::"char" AND '));
-		IF pg_catalog.strpos(view_definition, old_projection) > 0 THEN
+		IF pg_catalog.strpos(view_definition, old_projection) = 0 AND
+		   pg_catalog.strpos(view_definition, new_projection) = 0 THEN
+			RAISE EXCEPTION 'cannot update %: unexpected PLS_TYPE definition', view_oid;
+		END IF;
+		updated_definition := pg_catalog.replace(view_definition, old_projection, new_projection);
+
+		/* Limit the name checks to DATA_TYPE through RADIX. Keep other uses
+		 * of t.typname, including any view-specific filters, unchanged. */
+		type_start := pg_catalog.strpos(updated_definition, ' AS data_level,');
+		type_end := pg_catalog.strpos(updated_definition, ' AS radix,');
+		IF type_start = 0 OR type_end <= type_start THEN
+			RAISE EXCEPTION 'cannot update %: unexpected argument type fields', view_oid;
+		END IF;
+		type_fields := pg_catalog.substr(updated_definition, type_start, type_end - type_start);
+		IF pg_catalog.strpos(type_fields, 'WHEN t.typname = ') > 0 THEN
+			IF pg_catalog.regexp_count(updated_definition, 'LEFT JOIN pg_type t ON ') <> 1
+			   OR pg_catalog.strpos(updated_definition, 't.builtin_name') <> 0 THEN
+				RAISE EXCEPTION 'cannot update %: unexpected argument type join', view_oid;
+			END IF;
+			type_fields := pg_catalog.replace(type_fields, 'WHEN t.typname = ', 'WHEN t.builtin_name = ');
+			updated_definition := pg_catalog.overlay(updated_definition, type_fields,
+				type_start, type_end - type_start);
+			updated_definition := pg_catalog.replace(updated_definition, 'LEFT JOIN pg_type t ON ',
+				$join$LEFT JOIN (
+					SELECT pgt.*,
+					       CASE WHEN typnamespace IN ('pg_catalog'::regnamespace, 'sys'::regnamespace)
+					                 AND typtype IN ('b', 'd') THEN typname END AS builtin_name
+					FROM pg_catalog.pg_type pgt
+				) t ON $join$);
+		END IF;
+
+		IF pg_catalog.strpos(type_fields, 'WHEN t.builtin_name = ') = 0
+		   OR pg_catalog.strpos(type_fields, 't.typname') > 0 THEN
+			RAISE EXCEPTION 'cannot update %: unexpected argument type fields', view_oid;
+		END IF;
+
+		IF updated_definition <> view_definition THEN
 			SELECT pg_catalog.string_agg(pg_catalog.format('%I = %L', o.option_name, o.option_value), ', ')
 			INTO view_options
 			FROM pg_catalog.pg_class c
@@ -120,9 +160,7 @@ BEGIN
 			EXECUTE pg_catalog.format('CREATE OR REPLACE VIEW %s%s AS %s',
 				view_oid,
 				CASE WHEN view_options IS NULL THEN '' ELSE pg_catalog.format(' WITH (%s)', view_options) END,
-				pg_catalog.replace(view_definition, old_projection, new_projection));
-		ELSIF pg_catalog.strpos(view_definition, new_projection) = 0 THEN
-			RAISE EXCEPTION 'cannot update %: unexpected PLS_TYPE definition', view_oid;
+				updated_definition);
 		END IF;
 	END LOOP;
 	PERFORM pg_catalog.set_config('quote_all_identifiers', old_quote_all, true);

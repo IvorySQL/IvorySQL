@@ -28,6 +28,8 @@ $node->safe_psql('postgres', q{
 	DROP EXTENSION ivorysql_ora CASCADE;
 	CREATE EXTENSION ivorysql_ora VERSION '1.0';
 	ALTER VIEW sys._ora_arguments RENAME TO unused_arguments;
+	SET ivorysql.compatible_mode = pg;
+	CREATE TYPE public.int4 AS (n integer);
 });
 
 # Reproduce the two projections used before package support. A dependent
@@ -44,7 +46,9 @@ for my $view (@views)
 		SET ivorysql.compatible_mode = pg;
 		ALTER VIEW sys.$view RENAME TO unused_$view;
 		CREATE VIEW sys.$view AS
-		SELECT t.typname, CASE
+		SELECT t.typname, 0 AS data_level,
+			CASE WHEN t.typname = 'int4' THEN 'NUMBER' END AS data_type,
+			CASE WHEN t.typname = 'int4' THEN 10 END AS radix, CASE
 			$cases THEN sys.ora_case_trans(t.oid::regtype::sys.oravarcharbyte(4000))
 			WHEN t.typtype = 'd' AND t.typname = 'raw' THEN 'RAW'
 			WHEN t.typtype = 'd' AND t.typname = 'blob' THEN 'BLOB'
@@ -53,10 +57,13 @@ for my $view (@views)
 			WHEN t.typtype = 'd' AND t.typname = 'long' THEN 'LONG'
 			WHEN t.typtype = 'd' AND t.typname = 'long_raw' THEN 'LONG_RAW'
 			ELSE NULL END::sys.oravarcharbyte(30) AS pls_type, t.oid
-		FROM pg_catalog.pg_type t CROSS JOIN (VALUES (NULL::text)) arg(pls_type)
-		WHERE t.oid IN ('int4'::regtype, 'text'::regtype, 'sys.raw'::regtype);
+		FROM (VALUES (NULL::text)) arg(pls_type)
+		LEFT JOIN pg_catalog.pg_type t ON true
+		WHERE t.oid IN ('int4'::regtype, 'text'::regtype, 'sys.raw'::regtype,
+		                'public.int4'::regtype);
 		ALTER EXTENSION ivorysql_ora ADD VIEW sys.$view;
-		CREATE VIEW public.check_$view AS SELECT typname, pls_type FROM sys.$view;
+		CREATE VIEW public.check_$view AS
+		SELECT typname, pls_type, data_type, radix, oid FROM sys.$view;
 	});
 }
 
@@ -65,24 +72,39 @@ sub argument_types
 	my ($view) = @_;
 	return $node->safe_psql('postgres', qq{
 		SET ivorysql.compatible_mode = pg;
-		SELECT typname, pls_type FROM public.check_$view ORDER BY typname;
+		SELECT typname, pls_type, data_type, radix FROM public.check_$view
+		ORDER BY typname, oid = 'public.int4'::regtype;
 	});
 }
 
 for my $view (@views)
 {
-	is(argument_types($view), "int4|INTEGER\nraw|RAW\ntext|TEXT",
+	is(argument_types($view), "int4|INTEGER|NUMBER|10\nint4||NUMBER|10\nraw|RAW||\ntext|TEXT||",
 		"$view reports legacy type names");
 }
-$node->safe_psql('postgres', q{
+
+# An unknown last view must roll back changes to the first two views.
+my $upgrade = q{
 	SET ivorysql.compatible_mode = oracle;
 	SET ivorysql.identifier_case_switch = interchange;
 	ALTER EXTENSION ivorysql_ora UPDATE TO '1.1';
-});
+};
+$node->safe_psql('postgres',
+	'ALTER VIEW sys.user_arguments RENAME COLUMN data_level TO custom_level');
+my ($rc, $stdout, $stderr) = $node->psql('postgres', $upgrade);
+isnt($rc, 0, 'reject unrecognized argument metadata');
+like($stderr, qr/unexpected argument type fields/, 'report the unknown projection');
+is(argument_types('all_arguments'),
+	"int4|INTEGER|NUMBER|10\nint4||NUMBER|10\nraw|RAW||\ntext|TEXT||",
+	'earlier argument views remain unchanged after failure');
+$node->safe_psql('postgres',
+	'ALTER VIEW sys.user_arguments RENAME COLUMN custom_level TO data_level');
+
+$node->safe_psql('postgres', $upgrade);
 for my $view (@views)
 {
-	is(argument_types($view), "int4|INTEGER\nraw|\ntext|",
-		"$view keeps only numeric PLS_TYPE after upgrade");
+	is(argument_types($view), "int4|INTEGER|NUMBER|10\nint4|||\nraw|||\ntext|||",
+		"$view keeps numeric metadata only for the built-in int4 after upgrade");
 }
 
 $node->stop;

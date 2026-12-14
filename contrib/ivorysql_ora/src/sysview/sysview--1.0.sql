@@ -517,12 +517,12 @@ SELECT
 		WHEN A.TYPE_OBJECT_TYPE::VARCHAR2 = 'table' OR A.TYPE_OBJECT_TYPE::VARCHAR2 = 'TABLE'
 		  OR A.TYPE_OBJECT_TYPE::VARCHAR2 = 'view' OR A.TYPE_OBJECT_TYPE::VARCHAR2 = 'VIEW'
 		  THEN 'PL/SQL RECORD'
-		WHEN T.TYPNAME = ANY(ARRAY['int2', 'int4', 'int8',
+		WHEN T.BUILTIN_NAME = ANY(ARRAY['int2', 'int4', 'int8',
 								   'numeric', 'number'])
 			THEN 'NUMBER'
-		WHEN T.TYPNAME = ANY(ARRAY['float4', 'float8'])
+		WHEN T.BUILTIN_NAME = ANY(ARRAY['float4', 'float8'])
 			THEN 'FLOAT'
-		WHEN T.TYPNAME = 'bpchar'
+		WHEN T.BUILTIN_NAME = 'bpchar'
 			THEN 'CHAR'
 		ELSE ORA_CASE_TRANS(T.OID::REGTYPE::VARCHAR2)::VARCHAR2(58)
 	END::VARCHAR2(30) AS DATA_TYPE,
@@ -545,24 +545,24 @@ SELECT
 	CASE
 		WHEN A.DATA_LENGTH IS NOT NULL
 		    THEN A.DATA_LENGTH
-		WHEN T.TYPNAME = ANY(ARRAY['int2', 'int4', 'int8',
+		WHEN T.BUILTIN_NAME = ANY(ARRAY['int2', 'int4', 'int8',
 								   'float4', 'float8',
 								   'numeric', 'number'])
 			THEN 22
-		WHEN T.TYPNAME = ANY(ARRAY['long', 'long_raw'])
+		WHEN T.BUILTIN_NAME = ANY(ARRAY['long', 'long_raw'])
 			THEN 32760
 		ELSE NULL
 	END::NUMBER AS DATA_LENGTH,
 	CASE
 		WHEN A.DATA_PRECISION IS NOT NULL
 		    THEN A.DATA_PRECISION
-		WHEN T.TYPNAME = ANY(ARRAY['int2', 'int4', 'int8'])
+		WHEN T.BUILTIN_NAME = ANY(ARRAY['int2', 'int4', 'int8'])
 			THEN 38
-		WHEN T.TYPNAME = 'float4'
+		WHEN T.BUILTIN_NAME = 'float4'
 			THEN 63
-		WHEN T.TYPNAME = 'float8'
+		WHEN T.BUILTIN_NAME = 'float8'
 			THEN 126
-		WHEN T.TYPNAME = ANY(ARRAY['timestamp', 'timestamptz',
+		WHEN T.BUILTIN_NAME = ANY(ARRAY['timestamp', 'timestamptz',
 								   'oratimestamp', 'oratimestamptz',
 								   'oratimestampltz'])
 			THEN 6
@@ -571,12 +571,12 @@ SELECT
 	CASE
 		WHEN A.DATA_SCALE IS NOT NULL
 		    THEN A.DATA_SCALE
-		WHEN T.TYPNAME = ANY(ARRAY['float4', 'float8'])
+		WHEN T.BUILTIN_NAME = ANY(ARRAY['float4', 'float8'])
 			THEN -127
 		ELSE NULL
 	END::NUMBER AS DATA_SCALE,
 	CASE
-		WHEN T.TYPNAME = ANY(ARRAY['numeric', 'number',
+		WHEN T.BUILTIN_NAME = ANY(ARRAY['numeric', 'number',
 								   'int2', 'int4', 'int8',
 								   'float4', 'float8'])
 			THEN 10
@@ -639,7 +639,14 @@ SELECT
     A.OBJECT_OID AS _OBJECT_OID,
     A.PACKAGE_NAME IS NOT NULL AS _IS_PACKAGE
 FROM ARGUMENT_ROWS A
-LEFT JOIN PG_CATALOG.PG_TYPE T ON T.OID = A.DATA_TYPE;
+LEFT JOIN
+(
+	-- Apply the built-in aliases and numeric defaults only to system types.
+	SELECT OID, TYPTYPE, TYPCATEGORY,
+	       CASE WHEN TYPNAMESPACE IN ('pg_catalog'::REGNAMESPACE, 'sys'::REGNAMESPACE)
+	                 AND TYPTYPE IN ('b', 'd') THEN TYPNAME END AS BUILTIN_NAME
+	FROM PG_CATALOG.PG_TYPE
+) T ON T.OID = A.DATA_TYPE;
 
 /* DBA_ARGUMENTS */
 CREATE OR REPLACE VIEW SYS.DBA_ARGUMENTS AS
