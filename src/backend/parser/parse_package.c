@@ -401,6 +401,11 @@ LookupPkgTypeByTypename(const List *names, bool missing_ok)
  * whenever the schema and type actually exist; otherwise the package was in
  * a schema whose name equals the database name and has been dropped.
  *
+ * Use LookupNamespaceNoError() rather than get_namespace_oid() so that the
+ * pg_temp schema alias is expanded the same way the subsequent SQL type
+ * lookup expands it.  Otherwise a valid database.pg_temp.type reference
+ * would be mistaken for a dropped package type.
+ *
  * Callers should use this after LookupPkgTypeByTypename() returned NULL and
  * keep the type OID already stored in pg_proc.proargtypes/prorettype.
  */
@@ -427,7 +432,7 @@ IsDroppedPkgTypeName(const TypeName *typeName)
 		char	   *typname = strVal(lthird(typeName->names));
 		Oid			namespaceId;
 
-		namespaceId = get_namespace_oid(schemaname, true);
+		namespaceId = LookupNamespaceNoError(schemaname);
 		result = !OidIsValid(namespaceId) ||
 			!OidIsValid(GetSysCacheOid2(TYPENAMENSP, Anum_pg_type_oid,
 										PointerGetDatum(typname),

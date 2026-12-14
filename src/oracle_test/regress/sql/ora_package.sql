@@ -6346,6 +6346,21 @@ END;
 /
 SELECT regression.f2() AS db_qualified_sql_type;
 
+-- The pg_temp schema alias is also a valid schema component of a
+-- database-qualified SQL type name.  It must be expanded the same way the
+-- SQL type lookup does, rather than being mistaken for a dropped package
+-- whose name happens to match the database name.
+CREATE TEMP TABLE tmp_sql_type (a int);
+CREATE OR REPLACE FUNCTION regression.f3() RETURN int IS
+  v regression.pg_temp.tmp_sql_type;
+BEGIN
+  v.a := 42;
+  RETURN v.a;
+END;
+/
+SELECT regression.f3() AS db_qualified_temp_type;
+DROP TABLE tmp_sql_type;
+
 DROP SCHEMA regression CASCADE;
 DROP SCHEMA sqltype_schema CASCADE;
 
