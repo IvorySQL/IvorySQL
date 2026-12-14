@@ -353,12 +353,22 @@ begin
     begin
         utl_file.fflush(f);
     exception when others then
-        rejected := true;
+        rejected := sqlerrm = 'INVALID_OPERATION';
     end;
     utl_file.fclose(f);
     if not rejected then
         raise exception 'FFLUSH unexpectedly accepted a read-only handle';
     end if;
+end;
+/
+
+-- FFLUSH must also continue to work for append handles.
+declare
+    f UTL_FILE.FILE_TYPE;
+begin
+    f := utl_file.fopen('data_directory', 'regress.txt', 'a');
+    utl_file.fflush(f);
+    utl_file.fclose(f);
 end;
 /
 
