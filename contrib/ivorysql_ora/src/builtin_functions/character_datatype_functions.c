@@ -399,85 +399,68 @@ ora_lengthc_unsupported(PG_FUNCTION_ARGS)
 	PG_RETURN_NULL();			/* keep the compiler quiet */
 }
 
+static Datum
+ora_trim_result(FunctionCallInfo fcinfo, bool leading, bool trailing)
+{
+	text	   *string = PG_GETARG_TEXT_PP(0);
+	const char *set = " ";
+	int			setlen = 1;
+	text	   *result;
+
+	if (PG_NARGS() == 2)
+	{
+		text	   *trim_chars = PG_GETARG_TEXT_PP(1);
+
+		set = VARDATA_ANY(trim_chars);
+		setlen = VARSIZE_ANY_EXHDR(trim_chars);
+	}
+
+	result = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
+						set, setlen, leading, trailing);
+	/* Oracle treats a zero-length trim result as NULL. */
+	if (VARSIZE_ANY_EXHDR(result) == 0)
+	{
+		pfree(result);
+		PG_RETURN_NULL();
+	}
+
+	PG_RETURN_VARCHAR_P(result);
+}
+
 Datum
 rtrim1(PG_FUNCTION_ARGS)
 {
-	VarChar	*string = PG_GETARG_VARCHAR_P(0);
-	VarChar *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					" ", 1,
-					false, true);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, false, true);
 }
 
 Datum
 rtrim2(PG_FUNCTION_ARGS)
 {
-	VarChar	*string = PG_GETARG_VARCHAR_P(0);
-	VarChar	*set = PG_GETARG_VARCHAR_P(1);
-	VarChar *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
-					false, true);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, false, true);
 }
 
 Datum
 ltrim2(PG_FUNCTION_ARGS)
 {
-	VarChar	   *string = PG_GETARG_VARCHAR_P(0);
-	VarChar	   *set = PG_GETARG_VARCHAR_P(1);
-	VarChar	   *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
-					true, false);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, true, false);
 }
 
 Datum
 ltrim1(PG_FUNCTION_ARGS)
 {
-	VarChar	   *string = PG_GETARG_VARCHAR_P(0);
-	VarChar	   *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					" ", 1,
-					true, false);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, true, false);
 }
 
 Datum
 trim2(PG_FUNCTION_ARGS)
 {
-	VarChar	   *string = PG_GETARG_VARCHAR_P(0);
-	VarChar	   *set = PG_GETARG_VARCHAR_P(1);
-	VarChar	   *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
-					true, true);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, true, true);
 }
 
 Datum
 trim1(PG_FUNCTION_ARGS)
 {
-	VarChar	   *string = PG_GETARG_VARCHAR_P(0);
-	VarChar	   *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					" ", 1,
-					true, true);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, true, true);
 }
 
 #define MATCHPARAM(ch) (ch == 'i' || ch == 'c' || ch == 'n' || ch == 'm' || ch == 'x')
