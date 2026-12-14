@@ -4335,6 +4335,9 @@ DCH_datetime_type(FormatNode *node)
 			case DCH_HH24:
 			case DCH_MI:
 			case DCH_SS:
+			case DCH_SSSS:
+				flags |= DCH_TIMED;
+				break;
 			case DCH_MS:		/* millisecond */
 			case DCH_US:		/* microsecond */
 			case DCH_FF1:
@@ -4347,8 +4350,7 @@ DCH_datetime_type(FormatNode *node)
 			case DCH_FF8:
 			case DCH_FF9:
 			case DCH_FF:
-			case DCH_SSSS:
-				flags |= DCH_TIMED;
+				flags |= DCH_TIMED | DCH_FRACTIONAL;
 				break;
 			case DCH_tz:
 			case DCH_TZ:
@@ -5613,15 +5615,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 		pfree(fmt_str);
 
 		if (flags)
-		{
 			*flags = DCH_datetime_type(format);
-			for (FormatNode *n = format; n->type != NODE_TYPE_END; n++)
-			{
-				if (n->type == NODE_TYPE_ACTION &&
-					n->key->id >= DCH_FF1 && n->key->id <= DCH_FF)
-					*flags |= ORA_DCH_FF;
-			}
-		}
 
 		if (!incache)
 		{

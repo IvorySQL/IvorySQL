@@ -35,6 +35,15 @@ SELECT to_date('2000-01-01 00:00:00.123', 'YYYY-MM-DD HH24:MI:SS.FF3' || repeat(
 SELECT to_char(to_date('2000-01-01FF', 'YYYY-MM-DD"FF"'), 'YYYY-MM-DD') FROM DUAL;
 SELECT to_char(to_timestamp('2000-01-01 00:00:00.123', 'YYYY-MM-DD HH24:MI:SS.FF3'), 'YYYY-MM-DD HH24:MI:SS.FF3') FROM DUAL;
 
+-- MS and US are also fractional fields, even when their value is zero.
+SELECT to_date('2000-01-01 00:00:00.123', 'YYYY-MM-DD HH24:MI:SS.MS') FROM DUAL;
+SELECT to_date('2000-01-01 00:00:00.123456', 'YYYY-MM-DD HH24:MI:SS.US') FROM DUAL;
+SELECT to_date('2000-01-01 00:00:00.000', 'yyyy-mm-dd hh24:mi:ss.ms', 'NLS_DATE_LANGUAGE = American') FROM DUAL;
+SELECT to_date('2000-01-01 00:00:00.123456', 'yyyy-mm-dd hh24:mi:ss.us' || repeat(' ', 200), 'NLS_DATE_LANGUAGE = American') FROM DUAL;
+SELECT to_char(to_date('2000-01-01 MS US', 'YYYY-MM-DD "MS US"'), 'YYYY-MM-DD') FROM DUAL;
+SELECT to_char(to_timestamp('2000-01-01 00:00:00.123', 'YYYY-MM-DD HH24:MI:SS.MS'), 'YYYY-MM-DD HH24:MI:SS.FF3') FROM DUAL;
+SELECT to_char(to_timestamp('2000-01-01 00:00:00.123456', 'YYYY-MM-DD HH24:MI:SS.US'), 'YYYY-MM-DD HH24:MI:SS.FF6') FROM DUAL;
+
 -- Time zone format elements are not valid for TO_DATE either.
 SELECT to_date('2000-01-01 10:00 +05:30', 'YYYY-MM-DD HH24:MI TZH:TZM') FROM DUAL;
 SELECT to_date('2000-01-01 10:00 -05:30', 'YYYY-MM-DD HH24:MI TZH:TZM', 'NLS_DATE_LANGUAGE = American') FROM DUAL;

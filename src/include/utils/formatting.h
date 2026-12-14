@@ -94,8 +94,8 @@ extern bool datetime_format_has_tz(const char *fmt_str);
 /* A datetime format model contains a time zone element. */
 #define DCH_ZONED 0x04
 
-/* An Oracle format model contains an FF or FFn format element. */
-#define ORA_DCH_FF 0x08
+/* A datetime format model contains a fractional second field (FF, FFn, MS or US). */
+#define DCH_FRACTIONAL 0x08
 
 /* export datetime_to_char_body from formatting.c used in ivorysql_ora */
 extern text *datetime_to_char_body(TmToChar *tmtc, const text *fmt,
