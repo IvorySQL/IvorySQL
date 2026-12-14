@@ -944,6 +944,9 @@ SELECT REGEXP_COUNT('ABCabc', 'abc', 1, 'g') COUNT FROM DUAL;
 SELECT REGEXP_COUNT('ABCabcABC', 'abc', 1, 'im') COUNT FROM DUAL;
 SELECT REGEXP_COUNT('ABCabcABC', 'abc', 1, 'ic') COUNT FROM DUAL;
 SELECT REGEXP_COUNT('ABCabcABC', 'abc', 1, 'ci') COUNT FROM DUAL;
+-- Omitting match_param (or position) uses the default options, not 'g'.
+SELECT sys.REGEXP_COUNT('ABCabcabcABCABC'::varchar2, 'abc'::varchar2) COUNT FROM DUAL;
+SELECT sys.REGEXP_COUNT('ABCabcabcABCABC'::text, 'abc'::text, 1) COUNT FROM DUAL;
 
 --20
 select regexp_count('
