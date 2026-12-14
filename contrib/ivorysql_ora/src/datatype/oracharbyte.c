@@ -333,12 +333,23 @@ oracharbyte(PG_FUNCTION_ARGS)
 	 */
 	if (len > maxlen)
 	{
+		size_t		maxmblen;
+		size_t		i;
+
+		maxmblen = pg_mbcliplen(s, len, maxlen);
+
 		if (!isExplicit)
-			ereport(ERROR,
-					(errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
-					 errmsg("value too long for type char(%d byte)",
-							maxlen)));
-		len = maxlen;	
+		{
+			for (i = maxmblen; i < (size_t) len; i++)
+				if (s[i] != ' ')
+					ereport(ERROR,
+						(errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
+						 errmsg("value too long for type char(%d byte)",
+								maxlen)));
+		}
+
+		/* Never split a multibyte character at the byte limit. */
+		len = maxmblen;
 	}
 
 	Assert(maxlen >= len);

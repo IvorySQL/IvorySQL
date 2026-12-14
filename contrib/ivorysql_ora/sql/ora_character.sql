@@ -28,6 +28,32 @@ SELECT coalesce(lengthb(cast('中文' AS varchar2(2 byte))), 0) = 0;
 SELECT cast('abcdef' AS varchar2(4 byte)) = 'abcd';
 SELECT cast('abc' AS varchar2(4 byte)) = 'abc';
 
+-- Explicit CHAR(n BYTE) casts clip at character boundaries, then byte-pad
+SELECT bool_and(encode(sys.oracharbytesend(
+                   sys.oracharbyte('中文'::sys.oracharbyte, n + 4, true)), 'hex') = expected)
+FROM (VALUES (1, '20'), (2, '2020'), (3, 'e4b8ad'),
+             (4, 'e4b8ad20'), (5, 'e4b8ad2020'),
+             (6, 'e4b8ade69687'), (7, 'e4b8ade6968720')) AS v(n, expected);
+SELECT bool_and(encode(sys.oracharbytesend(
+                   sys.oracharbyte('é😀'::sys.oracharbyte, n + 4, true)), 'hex') = expected)
+FROM (VALUES (1, '20'), (2, '2020'), (3, 'c3a920'),
+             (4, 'c3a92020'), (5, 'c3a9202020'),
+             (6, 'c3a9f09f9880')) AS v(n, expected);
+SELECT cast('中文' AS char(5 byte)) = cast('中' AS char(5 byte))
+       AND lengthb(cast('中文' AS char(5 byte))) = 5;
+SELECT sys.oracharbytehash(cast('中文' AS char(5 byte)))
+       = sys.oracharbytehash(cast('中' AS char(3 byte)));
+SELECT sys.oracharbytecmp(cast('中文' AS char(5 byte)),
+                         cast('中' AS char(3 byte))) = 0;
+SELECT lengthb(sys.oracharbyte(cast('中' AS char(5 byte)), 7, false)) = 3;
+SELECT encode(sys.oracharbytesend(cast('abcdef' AS char(4 byte))), 'hex')
+       = '61626364';
+SELECT encode(sys.oracharbytesend(cast('abc' AS char(4 byte))), 'hex')
+       = '61626320';
+-- Assignment and input must still reject overlength multibyte strings
+SELECT sys.oracharbyte('中文'::sys.oracharbyte, 9, false);
+SELECT sys.oravarcharbyte('中文'::sys.oravarcharbyte, 9, false);
+
 INSERT INTO TEST_ORACHAR SELECT generate_series(1,10), generate_series(1,10);
 
 INSERT INTO TEST_ORAVARCHAR SELECT generate_series(1,10), generate_series(1,10);
