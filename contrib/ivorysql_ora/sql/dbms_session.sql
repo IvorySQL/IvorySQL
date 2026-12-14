@@ -255,3 +255,27 @@ CALL dbms_session.reset_package();
 DO $$ BEGIN RAISE INFO 'stateful reset: %, mutable: %', rp_state_const.n, rp_state_const.mutable_n; END; $$ LANGUAGE plisql;
 DROP PACKAGE rp_state_const;
 DROP SEQUENCE rp_state_const_seq;
+
+-- A failed lazy initialization must be retried without a second reset.
+CREATE SEQUENCE rp_retry_seq NOCACHE;
+CREATE PACKAGE rp_retry IS
+    attempt CONSTANT NUMBER := rp_retry_seq.nextval;
+    value CONSTANT NUMBER := 10 / (attempt - 2);
+END rp_retry;
+/
+DO $$ BEGIN RAISE INFO 'initial value: %', rp_retry.value; END; $$ LANGUAGE plisql;
+CALL dbms_session.reset_package();
+DO $$
+BEGIN
+    RAISE EXCEPTION 'unexpected initialization result: %', rp_retry.value;
+EXCEPTION WHEN division_by_zero THEN
+    RAISE INFO 'initialization failed on second attempt';
+END;
+$$ LANGUAGE plisql;
+DO $$
+BEGIN
+    RAISE INFO 'retry: %, value: %', rp_retry.attempt, rp_retry.value;
+END;
+$$ LANGUAGE plisql;
+DROP PACKAGE rp_retry;
+DROP SEQUENCE rp_retry_seq;
