@@ -774,8 +774,11 @@ testdb=&gt;
 
     <para>
     Heading display uses the compatibility mode last reported by the server.
-    When changing modes within a pipeline, use <command>\syncpipeline</command>
-    after the change so that subsequent results use the new mode.
+    In a pipeline, <command>\syncpipeline</command> sends a synchronization
+    request without waiting for the response.  After changing modes, use
+    <command>\syncpipeline</command> followed by <command>\getresults</command>
+    before running local commands such as <command>PRINT</command> that
+    depend on the new mode.
     </para>
 
     <para>

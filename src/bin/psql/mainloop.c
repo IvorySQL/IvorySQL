@@ -40,30 +40,41 @@ const Ora_psqlScanCallbacks Ora_psqlscan_callbacks = {
  */
 static char *
 psqlplus_command_line(PsqlScanState state, PQExpBuffer query_buf, char *line,
-					  bool set_only)
+					  bool pasted_sql)
 {
 	bool		in_comment = state->xcstate;
 
 	if (ora_psql_scan_in_quote(state) && !state->xcstate)
 		return NULL;
-	if (!set_only && query_buf->len == 0)
+	if (!pasted_sql && query_buf->len == 0)
 		return pg_strdup(line);
 
 	line = psqlplus_skip_space(line, &in_comment);
-	if (pg_strncasecmp(line, "set", 3) == 0 &&
-		*psqlplus_skip_space(query_buf->data, NULL) == '\0')
-		return pg_strdup(line);
-	return NULL;
+	if (!pasted_sql && pg_strncasecmp(line, "set", 3) != 0)
+		return NULL;
+	if (*psqlplus_skip_space(query_buf->data, NULL) != '\0')
+		return NULL;
+
+	/*
+	 * Later lines in a paste can include VARIABLE, PRINT and EXEC before
+	 * SET HEADING.  Preserve SQL EXECUTE of a prepared statement, but let
+	 * SQL*Plus handle assignments such as EXECUTE :n := 42.
+	 */
+	if (pasted_sql && pg_strncasecmp(line, "execute", 7) == 0)
+	{
+		char	   *arg = psqlplus_skip_space(line + 7, NULL);
+
+		if (*arg != ':' || !strstr(arg, ":="))
+			return NULL;
+	}
+	return pg_strdup(line);
 }
 
 /*
- * After a syntax error the parser need not have reached the end of the
- * line.  Check for a bare SET option.  If there might be a trailing
- * comment, let the SQL scanner distinguish it from quoted text without
- * expanding variables or executing anything.
+ * A SET option without a value could start a qualified parameter name.
  */
 static bool
-psqlplus_bare_set(char *line, bool *in_comment)
+psqlplus_bare_set(char *line)
 {
 	char	   *p = psqlplus_skip_space(line, NULL);
 
@@ -71,28 +82,37 @@ psqlplus_bare_set(char *line, bool *in_comment)
 	p = psqlplus_skip_space(p + strlen("SET"), NULL);
 	while (isalpha((unsigned char) *p))
 		p++;
-	p = psqlplus_skip_space(p, in_comment);
-	if (*p == '\0')
-		return true;
+	return *psqlplus_skip_space(p, NULL) == '\0';
+}
 
-	if (strstr(p, "/*"))
+/*
+ * Some client commands (notably VARIABLE with an initial value) and
+ * syntax errors stop parsing before the end of the line.  Distinguish
+ * trailing comments from quoted text without expanding variables.
+ */
+static bool
+psqlplus_open_comment(const char *line)
+{
+	PsqlScanState state;
+	PQExpBufferData buf;
+	Ora_promptStatus_t prompt;
+	Ora_PsqlScanResult result;
+	bool		in_comment;
+
+	if (!strstr(line, "/*"))
+		return false;
+
+	state = ora_psql_scan_create(&psqlplus_callbacks);
+	initPQExpBuffer(&buf);
+	ora_psql_scan_setup(state, line, strlen(line), pset.encoding, standard_strings());
+	do
 	{
-		PsqlScanState state = ora_psql_scan_create(&psqlplus_callbacks);
-		PQExpBufferData buf;
-		Ora_promptStatus_t prompt;
-		Ora_PsqlScanResult result;
-
-		initPQExpBuffer(&buf);
-		ora_psql_scan_setup(state, p, strlen(p), pset.encoding, standard_strings());
-		do
-		{
-			result = ora_psql_scan(state, &buf, &prompt);
-		} while (result == ORAPSCAN_SEMICOLON || result == ORAPSCAN_BACKSLASH);
-		*in_comment = state->xcstate;
-		ora_psql_scan_destroy(state);
-		termPQExpBuffer(&buf);
-	}
-	return false;
+		result = ora_psql_scan(state, &buf, &prompt);
+	} while (result == ORAPSCAN_SEMICOLON || result == ORAPSCAN_BACKSLASH);
+	in_comment = state->xcstate;
+	ora_psql_scan_destroy(state);
+	termPQExpBuffer(&buf);
+	return in_comment;
 }
 
 /*
@@ -142,11 +162,10 @@ MainLoop(FILE *source)
 	char	   *psqlplus_line;
 	char	   *volatile paste = NULL;
 	char	   *paste_next = NULL;
-	bool		paste_has_heading = false;
 	int			added_nl_pos;
 	bool		success;
 	bool		line_saved_in_history;
-	bool		in_set_comment = false;
+	bool		in_client_comment = false;
 	uint64		pending_heading_lineno = 0;
 	volatile int successResult = EXIT_SUCCESS;
 	volatile backslashResult slashCmdStatus = PSQL_CMD_UNKNOWN;
@@ -228,7 +247,7 @@ MainLoop(FILE *source)
 			/* reset oracle parsing state */
 			ora_psql_scan_finish(ora_scan_state);
 			ora_psql_scan_reset(ora_scan_state);
-			in_set_comment = false;
+			in_client_comment = false;
 			free(paste);
 			paste = NULL;
 			pending_heading_lineno = 0;
@@ -269,15 +288,16 @@ MainLoop(FILE *source)
 		 * get another line
 		 */
 		line = NULL;
-		/*
-		 * Until a real SET HEADING is found, preserve SQL interpretation
-		 * of later lines (in particular, EXECUTE of a prepared statement).
-		 */
-		pasted_sql = paste && !paste_has_heading;
+		if (paste && (!paste_next || !*paste_next))
+		{
+			free(paste);
+			paste = NULL;
+		}
+		pasted_sql = paste != NULL;
 		if (pset.cur_cmd_interactive && !paste)
 		{
 			/* May need to reset prompt, eg after \r command */
-			if (in_set_comment)
+			if (in_client_comment)
 				prompt_status = (promptStatus_t) ORAPROMPT_COMMENT;
 			else if (query_buf->len == 0)
 			{
@@ -308,10 +328,7 @@ MainLoop(FILE *source)
 				line = gets_interactive(get_prompt(prompt_status, cond_stack),
 									query_buf);
 			if (line && db_mode == DB_ORACLE && psqlplus_heading_paste(line))
-			{
 				paste = paste_next = line;
-				paste_has_heading = false;
-			}
 		}
 		else if (!pset.cur_cmd_interactive)
 		{
@@ -321,14 +338,7 @@ MainLoop(FILE *source)
 		}
 
 		if (paste)
-		{
 			line = pg_strdup(strsep(&paste_next, "\n"));
-			if (!paste_next || !*paste_next)
-			{
-				free(paste);
-				paste = NULL;
-			}
-		}
 
 		/*
 		 * query_buf holds query already accumulated.  line is the malloc'd
@@ -356,11 +366,11 @@ MainLoop(FILE *source)
 				pg_log_error("Usage: SET HEA[DING] [=] {ON | OFF}");
 				pset.lineno = lineno;
 				pending_heading_lineno = 0;
-				in_set_comment = ora_scan_state->xcstate;
+				in_client_comment = ora_scan_state->xcstate;
 				resetPQExpBuffer(query_buf);
 				ora_psql_scan_reset(ora_scan_state);
 				pset.stmt_lineno = 1;
-				if (pset.cur_cmd_interactive && !in_set_comment)
+				if (pset.cur_cmd_interactive && !in_client_comment)
 					pg_send_history(history_buf);
 				if (die_on_error && !pset.cur_cmd_interactive)
 				{
@@ -430,7 +440,7 @@ MainLoop(FILE *source)
 		}
 
 		/* Recognize "help", "quit", "exit" only in interactive mode */
-		if (pset.cur_cmd_interactive && !in_set_comment)
+		if (pset.cur_cmd_interactive && !in_client_comment)
 		{
 			char	   *first_word = line;
 			char	   *rest_of_line = NULL;
@@ -567,10 +577,10 @@ MainLoop(FILE *source)
 			fflush(stdout);
 		}
 
-		/* A SET command's trailing comment is not part of the next query. */
-		if (in_set_comment)
+		/* A client command's trailing comment is not part of the next query. */
+		if (in_client_comment)
 		{
-			char	   *rest = psqlplus_skip_space(line, &in_set_comment);
+			char	   *rest = psqlplus_skip_space(line, &in_client_comment);
 
 			if (pset.cur_cmd_interactive)
 			{
@@ -579,7 +589,7 @@ MainLoop(FILE *source)
 				*rest = '\0';
 				pg_append_history(line, history_buf);
 				*rest = save;
-				if (!in_set_comment)
+				if (!in_client_comment)
 					pg_send_history(history_buf);
 			}
 			if (*rest == '\0')
@@ -722,12 +732,8 @@ MainLoop(FILE *source)
 						{
 							psqlplus_cmd_set *cmd = (psqlplus_cmd_set *) psqlpluscmd;
 
-							in_set_comment = pstate->xcstate;
 							if (cmd->cmd_type == PSQLPLUS_CMD_HEADING)
-							{
 								pset.hide_heading = !cmd->enabled;
-								paste_has_heading = true;
-							}
 							else
 							{
 								pset.show_invisible_columns = cmd->enabled;
@@ -784,6 +790,7 @@ MainLoop(FILE *source)
 							line = pg_strdup(newline_buf->data);
 							destroyPQExpBuffer(newline_buf);
 							/* reset parsing state since we are rewritten whole line */
+							resetPQExpBuffer(query_buf);
 							ora_psql_scan_reset(ora_scan_state);
 							ora_psql_scan_setup(ora_scan_state, line, strlen(line),
 											pset.encoding, standard_strings());
@@ -799,10 +806,11 @@ MainLoop(FILE *source)
 		        }
 
 psqlplus_next:
+				in_client_comment = pstate->xcstate || psqlplus_open_comment(psqlplus_line);
 				if (pset.cur_cmd_interactive)
 				{
 					pg_append_history(line, history_buf);
-					if (!in_set_comment)
+					if (!in_client_comment)
 						pg_send_history(history_buf);
 				}
 
@@ -829,15 +837,13 @@ psqlplus_next:
 					(pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE ||
 					 pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_HEADING))
 				{
-					bool		bare = psqlplus_bare_set(psqlplus_line, &in_set_comment);
 					bool		heading = pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_HEADING;
 
 					pg_free(pstate->psqlpluscmd);
 					pstate->psqlpluscmd = NULL;
-					if (heading && bare && !pset.singleline)
+					if (heading && !pset.singleline && psqlplus_bare_set(psqlplus_line))
 					{
 						pending_heading_lineno = pset.lineno;
-						in_set_comment = false;
 						goto non_psqlplus_cmd;
 					}
 					if (heading)
@@ -1306,19 +1312,31 @@ non_psqlplus_cmd:
 					}
 					added_nl_pos = -1;
 
-					/* save backslash command in history */
+					/* Defer saving history only while the paste can continue. */
 					if (pset.cur_cmd_interactive && !line_saved_in_history)
 					{
 						pg_append_history(line, history_buf);
-						pg_send_history(history_buf);
+						if (!paste || !paste_next || !*paste_next)
+							pg_send_history(history_buf);
 						line_saved_in_history = true;
 					}
 
-					/* execute backslash command */
+					/* Quoted arguments can consume more of the same paste. */
+					ora_scan_state->paste_next = paste ? paste_next : NULL;
 					slashCmdStatus = HandleSlashCmds(ora_scan_state,
 													 cond_stack,
 													 query_buf,
 													 previous_buf);
+
+					if (paste && paste_next && *paste_next)
+					{
+						if (paste_next != ora_scan_state->paste_next)
+							appendBinaryPQExpBuffer(history_buf, paste_next,
+													ora_scan_state->paste_next - paste_next);
+						pg_send_history(history_buf);
+						paste_next = ora_scan_state->paste_next;
+					}
+					ora_scan_state->paste_next = NULL;
 
 					success = slashCmdStatus != PSQL_CMD_ERROR;
 

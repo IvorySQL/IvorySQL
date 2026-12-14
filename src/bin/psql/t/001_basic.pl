@@ -573,6 +573,22 @@ psql_fails_like(
 	is($stdout, '', 'the command following a missing value is not run');
 	like($stderr, qr/Usage: SET HEA\[DING\]/, 'missing HEADING value reported');
 
+	# Local commands see the new mode after reading the Sync response.
+	my $pipeline = <<'SQL';
+\pset tuples_only off
+\pset format unaligned
+VARIABLE n NUMBER = 42
+SET HEADING OFF
+\startpipeline
+SET ivorysql.compatible_mode = pg;
+\syncpipeline
+\getresults
+PRINT n
+\endpipeline
+SQL
+	is($oracle_node->safe_psql('postgres', $pipeline, connstr => $connstr),
+		"N\n42", 'PRINT sees the mode change after getting pipeline results');
+
 	# SET HEADING affects column headings only.  Check each output format
 	# with a title and compare the expanded output with and without headings.
 	for my $format (

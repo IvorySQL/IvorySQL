@@ -219,18 +219,49 @@ SQL
 	unlike($bind, qr/^N\r?$/m, 'pasted PRINT honors HEADING OFF');
 	is($h->{stderr}, '', 'pasted SQL*Plus commands emit no error');
 
+	my $before = paste(<<'SQL');
+SELECT 1 AS first_row;
+VARIABLE x NUMBER = 43 /*
+SET HEADING OFF
+*/
+PRINT x
+SET HEADING OFF
+PRINT x
+SET HEADING ON
+SQL
+	like($before, qr/^first_row\r?\n1\r?\nX\r?\n43\r?\n43\r?$/m,
+		'VARIABLE and PRINT also work before the first pasted SET HEADING');
+	is($h->{stderr}, '', 'pasted commands leave no pending SQL');
+
+	my $echo = paste(<<'SQL');
+\echo 'first
+SET HEADING OFF
+last'
+SELECT 44 AS still_visible;
+SET HEADING OFF
+SELECT 45 AS hidden;
+SET HEADING ON
+SQL
+	like($echo,
+		qr/^first\r?\nSET HEADING OFF\r?\nlast\r?\nstill_visible\r?\n44\r?\n45\r?$/m,
+		'only a SET outside a quoted slash argument affects subsequent rows');
+	is($h->{stderr}, '', 'a quoted slash argument can span pasted lines');
+
 	my $quoted = paste(<<'SQL');
 PREPARE paste_q AS SELECT 47 AS prepared;
 SELECT length(q'[
 SET HEADING OFF
 ]') AS quoted FROM dual;
 EXECUTE paste_q;
+SET HEADING OFF
+EXECUTE paste_q;
+SET HEADING ON
 DEALLOCATE paste_q;
 SQL
 	like($quoted, qr/^quoted\r?\n17\r?$/m,
 		'a pasted SET HEADING inside a quoted string remains text');
-	like($quoted, qr/^prepared\r?\n47\r?$/m,
-		'a quoted SET HEADING does not change SQL EXECUTE into a client command');
+	like($quoted, qr/^prepared\r?\n47\r?\n47\r?$/m,
+		'pasted SQL EXECUTE works before and after SET HEADING');
 	is($h->{stderr}, '', 'pasted quoted text and prepared query emit no errors');
 	$h->query_safe("\\pset tuples_only on");
 	$h->query_safe("\\pset footer on");
