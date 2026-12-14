@@ -57,8 +57,6 @@ static List *ExpandSingleTable(ParseState *pstate, ParseNamespaceItem *nsitem,
 							   bool make_target_entry);
 static List *ExpandRowReference(ParseState *pstate, Node *expr,
 								bool make_target_entry);
-static List *ExpandRowFields(ParseState *pstate, Node *expr,
-							 bool make_target_entry);
 static int	FigureColnameInternal(Node *node, char **name);
 
 
@@ -1454,6 +1452,11 @@ static List *
 ExpandRowReference(ParseState *pstate, Node *expr,
 				   bool make_target_entry)
 {
+	List	   *result = NIL;
+	TupleDesc	tupleDesc;
+	int			numAttrs;
+	int			i;
+
 	/*
 	 * If the rowtype expression is a whole-row Var, we can expand the fields
 	 * as simple Vars.  Note: if the RTE is a relation, this case leaves us
@@ -1473,22 +1476,12 @@ ExpandRowReference(ParseState *pstate, Node *expr,
 		return ExpandSingleTable(pstate, nsitem, var->varlevelsup, var->location, make_target_entry);
 	}
 
-	return ExpandRowFields(pstate, expr, make_target_entry);
-}
-
-/*
- * Expand the live fields of a composite value using its tuple descriptor.
- * FieldSelect requires a separate copy of the expression for each field.
- */
-static List *
-ExpandRowFields(ParseState *pstate, Node *expr, bool make_target_entry)
-{
-	List	   *result = NIL;
-	TupleDesc	tupleDesc;
-	int			numAttrs;
-	int			i;
-
 	/*
+	 * Otherwise we have to do it the hard way.  Our current implementation is
+	 * to generate multiple copies of the expression and do FieldSelects.
+	 * (This can be pretty inefficient if the expression involves nontrivial
+	 * computation :-(.)
+	 *
 	 * Verify it's a composite type, and get the tupdesc.
 	 * get_expr_result_tupdesc() handles this conveniently.
 	 *
@@ -2212,16 +2205,7 @@ transformRowTargetList(ParseState *pstate, List *targetlist,
 				 errmsg("unsupported syntax")));
 
 		e = transformExpr(pstate, e, exprKind);
-
-		/*
-		 * SET ROW consumes the complete row value, including invisible
-		 * fields.  Expanding a table Var as s.* would omit those fields.
-		 * Keep namespace expansion for anonymous rows such as joins.
-		 */
-		if (IsA(e, Var) && ((Var *) e)->vartype == RECORDOID)
-			p_target = list_concat(p_target, ExpandRowReference(pstate, e, true));
-		else
-			p_target = list_concat(p_target, ExpandRowFields(pstate, e, true));
+		p_target =  list_concat(p_target, ExpandRowReference(pstate, e, true));
 	}
 
 	/*

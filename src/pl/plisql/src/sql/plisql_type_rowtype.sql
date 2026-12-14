@@ -2661,38 +2661,41 @@ INSERT INTO setrow_hidden(a, note, c) VALUES (1, 'old', 3);
 UPDATE setrow_hidden SET ROW = s FROM setrow_source s;
 SELECT a, note, c FROM setrow_hidden;
 
--- A whole row includes invisible fields, unlike a wildcard.  Dropped
--- fields on either side must not change the position of the live fields.
+-- A table reference expands like s.*, skipping dropped and invisible fields.
 UPDATE setrow_hidden SET note = 'hidden', c = 32;
-SELECT s.* FROM setrow_hidden s;
-UPDATE setrow_holes SET ROW = s FROM setrow_hidden s;
-SELECT a, note, c FROM setrow_holes;
-UPDATE setrow_hidden SET note = 'nested', c = 33;
-UPDATE setrow_holes SET ROW = (SELECT s FROM setrow_hidden s);
-SELECT a, note, c FROM setrow_holes;
-
--- Do not silently assign the two visible fields to a two-column target.
 CREATE TABLE setrow_pair(a integer, c integer);
 INSERT INTO setrow_pair VALUES (1, 2);
-UPDATE setrow_pair SET ROW = s FROM setrow_hidden s; -- error: too many fields
+UPDATE setrow_pair SET ROW = s FROM setrow_hidden s;
 SELECT a, c FROM setrow_pair;
-DROP TABLE setrow_pair;
+UPDATE setrow_holes SET ROW = s FROM setrow_hidden s; -- error: too few fields
+SELECT a, note, c FROM setrow_holes;
+
+-- A scalar subquery returns the composite value, including invisible fields.
+UPDATE setrow_holes SET ROW = (SELECT s FROM setrow_hidden s);
+SELECT a, note, c FROM setrow_holes;
 
 -- Permission checks use the same live physical columns as assignment.
 CREATE ROLE regress_setrow_user;
 GRANT SELECT ON setrow_source TO regress_setrow_user;
 GRANT SELECT(a), UPDATE(a, note, c) ON setrow_holes TO regress_setrow_user;
+-- A whole-row reference still requires SELECT on the invisible field.
+GRANT UPDATE ON setrow_pair TO regress_setrow_user;
 GRANT SELECT(a, c) ON setrow_hidden TO regress_setrow_user;
 UPDATE setrow_hidden SET note = 'authorized', c = 34;
 SET ROLE regress_setrow_user;
-UPDATE setrow_holes SET ROW = s FROM setrow_hidden s; -- error: missing SELECT(note)
+UPDATE setrow_pair SET ROW = s FROM setrow_hidden s; -- error: missing SELECT(note)
+UPDATE setrow_holes SET ROW = (SELECT s FROM setrow_hidden s); -- error: missing SELECT(note)
 RESET ROLE;
+SELECT a, c FROM setrow_pair;
 SELECT a, note, c FROM setrow_holes;
 GRANT SELECT(note) ON setrow_hidden TO regress_setrow_user;
 SET ROLE regress_setrow_user;
-UPDATE setrow_holes SET ROW = s FROM setrow_hidden s;
+UPDATE setrow_pair SET ROW = s FROM setrow_hidden s;
+UPDATE setrow_holes SET ROW = (SELECT s FROM setrow_hidden s);
 RESET ROLE;
+SELECT a, c FROM setrow_pair;
 SELECT a, note, c FROM setrow_holes;
+DROP TABLE setrow_pair;
 UPDATE setrow_source SET note = 'granted', c = 40;
 SET ROLE regress_setrow_user;
 UPDATE setrow_holes SET ROW = s FROM setrow_source s WHERE setrow_holes.a = 10;
