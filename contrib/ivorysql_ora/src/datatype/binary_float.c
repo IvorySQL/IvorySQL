@@ -600,7 +600,7 @@ binary_float_recv(PG_FUNCTION_ARGS)
 {
 	StringInfo	buf = (StringInfo) PG_GETARG_POINTER(0);
 
-	PG_RETURN_FLOAT4(ora_binary_float_result(pq_getmsgfloat4(buf)));
+	PG_RETURN_FLOAT4(pq_getmsgfloat4(buf));
 }
 
 /*

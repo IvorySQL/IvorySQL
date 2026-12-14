@@ -24,18 +24,19 @@ my $node = PostgreSQL::Test::Cluster->new('binary_zero');
 $node->init(extra => [qw(-m oracle -E UTF8 --no-locale)]);
 $node->start;
 
-# Send identical IEEE values through the Oracle and PostgreSQL receivers.
+# Seed negative zero via binary-compatible casts, bypassing Oracle text input.
 # Compare the stored bits because the display format can hide a zero's sign.
 my $file = abs_path(PostgreSQL::Test::Utils::tempdir()) . '/floats.bin';
 my $result = $node->safe_psql(
 	'postgres',
 	q{
 		SET ivorysql.compatible_mode = pg;
-		COPY (SELECT id, f, d, f, d FROM (VALUES
-			(1, '-0'::float4, '-0'::float8),
-			(2, '-2'::float4, '-2'::float8),
-			(3, NULL, NULL)
-		) AS src(id, f, d)) TO :'file' WITH (FORMAT binary);
+		COPY (SELECT id, f::sys.binary_float, d::sys.binary_double, f, d
+			FROM (VALUES
+				(1, '-0'::float4, '-0'::float8),
+				(2, '-2'::float4, '-2'::float8),
+				(3, NULL, NULL)
+			) AS src(id, f, d)) TO :'file' WITH (FORMAT binary);
 		CREATE TEMP TABLE floats (
 			id int, f sys.binary_float, d sys.binary_double, pf float4, pd float8);
 		COPY floats FROM :'file' WITH (FORMAT binary);
@@ -47,10 +48,10 @@ my $result = $node->safe_psql(
 	extra_params => [ '-v', "file=$file" ]);
 
 is($result, join("\n",
-		'1|00000000|0000000000000000|80000000|8000000000000000',
+		'1|80000000|8000000000000000|80000000|8000000000000000',
 		'2|c0000000|c000000000000000|c0000000|c000000000000000',
 		'3||||'),
-	'binary COPY normalizes negative zero only in Oracle floating-point types');
+	'binary COPY preserves negative zero in Oracle and PostgreSQL floats');
 
 $node->stop;
 done_testing();
