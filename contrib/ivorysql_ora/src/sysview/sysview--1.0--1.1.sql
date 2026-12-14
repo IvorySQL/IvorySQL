@@ -56,6 +56,9 @@ DECLARE
 	type_start integer;
 	type_end integer;
 	type_fields text;
+	type_join text;
+	field_name text;
+	ref_alias text := CASE WHEN shared_view IS NULL THEN 'arg' ELSE 'a' END;
 	view_options text;
 	old_projection text;
 	new_projection text;
@@ -96,7 +99,7 @@ BEGIN
 			base_cases := pg_catalog.format($expr$WHEN (t.typtype = 'b'::"char" OR t.typtype = 'c'::"char") AND %2$I.pls_type IS NOT NULL THEN sys.ora_case_trans(%2$I.pls_type::%1$s)
             WHEN t.typtype = 'b'::"char" AND %2$I.pls_type IS NULL THEN sys.ora_case_trans(t.oid::regtype::%1$s(4000))$expr$,
 				pls_type_oid::pg_catalog.regtype,
-				CASE WHEN shared_view IS NULL THEN 'arg' ELSE 'a' END);
+				ref_alias);
 		END IF;
 
 		/* Only replace a recognized CASE, including the output alias. */
@@ -150,6 +153,57 @@ BEGIN
 		   OR pg_catalog.strpos(type_fields, 't.typname') > 0 THEN
 			RAISE EXCEPTION 'cannot update %: unexpected argument type fields', view_oid;
 		END IF;
+
+		/* Identify standalone composites by the argument OID. Match only
+		 * known NULL or reference-type projections, including legacy views
+		 * where the USER view had no reference-type information. */
+		type_join := CASE WHEN shared_view IS NULL THEN ') t ON sq.data_type = t.oid'
+		                  ELSE ') t ON t.oid = a.data_type' END;
+		IF pg_catalog.strpos(updated_definition, 'obj.reltype = t.oid') = 0 THEN
+			IF pg_catalog.array_length(pg_catalog.string_to_array(updated_definition, type_join), 1) <> 2
+			   OR pg_catalog.strpos(updated_definition, 'obj.') > 0 THEN
+				RAISE EXCEPTION 'cannot update %: unexpected object type join', view_oid;
+			END IF;
+			updated_definition := pg_catalog.replace(updated_definition, type_join, type_join ||
+				$join$
+				LEFT JOIN (
+					SELECT c.reltype, c.relname::text COLLATE pg_catalog.default AS relname,
+					       n.nspname::text COLLATE pg_catalog.default AS nspname
+					FROM pg_catalog.pg_class c
+					JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+					WHERE c.relkind = 'c' AND n.nspname NOT IN ('sys', 'information_schema')
+					  AND n.nspname !~ '^pg_'
+				) obj ON t.typtype = 'c' AND obj.reltype = t.oid$join$);
+		END IF;
+
+		FOREACH field_name IN ARRAY ARRAY['type_owner', 'type_name', 'type_object_type']
+		LOOP
+			base_cases := '';
+			old_projection := pg_catalog.format('NULL::%s(128) AS %I,', pls_type_oid::regtype, field_name);
+			IF field_name <> 'type_owner'
+			   AND pg_catalog.strpos(updated_definition, 'WHEN ' || ref_alias || '.' || field_name || ' <> ') > 0 THEN
+				base_cases := pg_catalog.format($expr$
+            WHEN %1$I.%2$I <> '_NULL_'::text THEN sys.ora_case_trans(%1$I.%2$I::%3$s(4000))::%3$s(128)$expr$,
+					ref_alias, field_name, pls_type_oid::regtype);
+				old_projection := pg_catalog.format($expr$CASE%1$s
+            ELSE NULL::%2$s
+        END::%2$s(128) AS %3$I,$expr$, base_cases, pls_type_oid::regtype, field_name);
+			END IF;
+			new_projection := pg_catalog.format($expr$CASE
+            WHEN obj.reltype IS NOT NULL THEN %1$s%2$s
+            ELSE NULL::%3$s
+        END::%3$s(128) AS %4$I,$expr$,
+				pg_catalog.format(CASE field_name
+					WHEN 'type_owner' THEN 'sys.ora_case_trans(obj.nspname::%s(4000))'
+					WHEN 'type_name' THEN 'sys.ora_case_trans(obj.relname::%s(4000))'
+					ELSE '''TYPE''::%s(4000)' END, pls_type_oid::regtype),
+				base_cases, pls_type_oid::regtype, field_name);
+			IF pg_catalog.strpos(updated_definition, old_projection) > 0 THEN
+				updated_definition := pg_catalog.replace(updated_definition, old_projection, new_projection);
+			ELSIF pg_catalog.strpos(updated_definition, new_projection) = 0 THEN
+				RAISE EXCEPTION 'cannot update %: unexpected % definition', view_oid, field_name;
+			END IF;
+		END LOOP;
 
 		IF updated_definition <> view_definition THEN
 			SELECT pg_catalog.string_agg(pg_catalog.format('%I = %L', o.option_name, o.option_value), ', ')

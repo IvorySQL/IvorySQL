@@ -55,6 +55,46 @@ DROP PROCEDURE args_names;
 DROP TYPE ora_args.float8;
 DROP TYPE ora_args.int4;
 
+-- Resolve schema objects by OID even when the caller's search path changes.
+RESET ROLE;
+CREATE SCHEMA "ArgsTypes" AUTHORIZATION regress_args_owner;
+SET ROLE regress_args_owner;
+CREATE TYPE ora_args.item AS OBJECT (n INTEGER);
+CREATE TYPE "ArgsTypes".item AS OBJECT (n INTEGER);
+CREATE TYPE "ArgsTypes"."ObjectWithNameLongerThanThirtyCharacters" AS OBJECT (n INTEGER);
+CREATE FUNCTION args_objects(a ora_args.item, b "ArgsTypes".item)
+RETURN "ArgsTypes"."ObjectWithNameLongerThanThirtyCharacters" IS
+BEGIN RETURN NULL; END;
+/
+CREATE TABLE args_refs(n NUMBER);
+CREATE PACKAGE args_objects_pkg AS
+  TYPE local_type IS RECORD(n NUMBER);
+  FUNCTION f(a "ArgsTypes"."ObjectWithNameLongerThanThirtyCharacters", b "ArgsTypes".item)
+    RETURN ora_args.item;
+  PROCEDURE p(a args_refs%ROWTYPE, b args_refs.n%TYPE, c local_type);
+END;
+/
+SELECT position, type_owner, type_name, type_object_type
+FROM user_arguments WHERE object_name = 'ARGS_OBJECTS' ORDER BY position;
+SET SEARCH_PATH = "ArgsTypes", sys, public;
+SELECT object_name, position, type_owner, type_name, type_object_type
+FROM all_arguments WHERE package_name = 'ARGS_OBJECTS_PKG' ORDER BY object_name, position;
+SELECT position, pg_catalog.to_regtype(pg_catalog.format('%I.%I', type_owner, type_name)) =
+       CASE position
+           WHEN 0 THEN '"ArgsTypes"."ObjectWithNameLongerThanThirtyCharacters"'::regtype
+           WHEN 1 THEN 'ora_args.item'::regtype
+           WHEN 2 THEN '"ArgsTypes".item'::regtype
+       END AS resolves_type
+FROM dba_arguments WHERE object_name = 'ARGS_OBJECTS' ORDER BY position;
+SET SEARCH_PATH = ora_args, sys, public;
+DROP PACKAGE args_objects_pkg;
+DROP FUNCTION args_objects;
+DROP TABLE args_refs;
+DROP TYPE "ArgsTypes"."ObjectWithNameLongerThanThirtyCharacters";
+DROP TYPE "ArgsTypes".item;
+DROP TYPE ora_args.item;
+DROP SCHEMA "ArgsTypes";
+
 -- Public package declarations, including overloads, are visible without a body.
 CREATE PACKAGE args_pkg AS
   PROCEDURE empty_p;
