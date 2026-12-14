@@ -1558,3 +1558,18 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+-- Issue #4025: TRIM/LTRIM/RTRIM and REGEXP_REPLACE return NULL when all characters are removed
+CREATE TABLE test_empty_result (name varchar2(200));
+INSERT INTO test_empty_result VALUES ('hello'), (' ');
+SELECT trim(translate(name, 'hello', ' ')) IS NULL AS trim_null FROM test_empty_result;
+SELECT regexp_replace(translate(name, 'hello', ' '), ' ') IS NULL AS re_null FROM test_empty_result;
+DROP TABLE test_empty_result;
+
+SELECT trim('   ') IS NULL AS t1,
+       ltrim('aaa', 'a') IS NULL AS t2,
+       rtrim('bbb', 'b') IS NULL AS t3,
+       trim(BOTH 'x' FROM 'xxx') IS NULL AS t4,
+       regexp_replace('12345', '[0-9]') IS NULL AS r1,
+       regexp_replace('12345', '[0-9]', '') IS NULL AS r2
+FROM dual;

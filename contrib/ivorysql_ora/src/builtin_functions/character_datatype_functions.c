@@ -409,6 +409,12 @@ rtrim1(PG_FUNCTION_ARGS)
 					" ", 1,
 					false, true);
 
+	if (VARSIZE_ANY_EXHDR(ret) == 0)
+	{
+		pfree(ret);
+		PG_RETURN_NULL();
+	}
+
 	PG_RETURN_VARCHAR_P(ret);
 }
 
@@ -422,6 +428,12 @@ rtrim2(PG_FUNCTION_ARGS)
 	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
 					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
 					false, true);
+
+	if (VARSIZE_ANY_EXHDR(ret) == 0)
+	{
+		pfree(ret);
+		PG_RETURN_NULL();
+	}
 
 	PG_RETURN_VARCHAR_P(ret);
 }
@@ -437,6 +449,12 @@ ltrim2(PG_FUNCTION_ARGS)
 					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
 					true, false);
 
+	if (VARSIZE_ANY_EXHDR(ret) == 0)
+	{
+		pfree(ret);
+		PG_RETURN_NULL();
+	}
+
 	PG_RETURN_VARCHAR_P(ret);
 }
 
@@ -449,6 +467,12 @@ ltrim1(PG_FUNCTION_ARGS)
 	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
 					" ", 1,
 					true, false);
+
+	if (VARSIZE_ANY_EXHDR(ret) == 0)
+	{
+		pfree(ret);
+		PG_RETURN_NULL();
+	}
 
 	PG_RETURN_VARCHAR_P(ret);
 }
@@ -464,6 +488,12 @@ trim2(PG_FUNCTION_ARGS)
 					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
 					true, true);
 
+	if (VARSIZE_ANY_EXHDR(ret) == 0)
+	{
+		pfree(ret);
+		PG_RETURN_NULL();
+	}
+
 	PG_RETURN_VARCHAR_P(ret);
 }
 
@@ -476,6 +506,12 @@ trim1(PG_FUNCTION_ARGS)
 	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
 					" ", 1,
 					true, true);
+
+	if (VARSIZE_ANY_EXHDR(ret) == 0)
+	{
+		pfree(ret);
+		PG_RETURN_NULL();
+	}
 
 	PG_RETURN_VARCHAR_P(ret);
 }
@@ -519,7 +555,7 @@ ora_regexp_replace(PG_FUNCTION_ARGS)
 	 */
 	if (PG_NARGS() >= 2)
 	{
-		if(PG_ARGISNULL(0))
+		if(PG_ARGISNULL(0) || VARSIZE_ANY_EXHDR(src_text) == 0)
 			PG_RETURN_NULL();
 
 		/*
@@ -591,6 +627,14 @@ ora_regexp_replace(PG_FUNCTION_ARGS)
 	ora_parse_re_flags(&flags, match_para);
 	re = ora_re_compile_and_cache(pattern_arg, flags.cflags, PG_GET_COLLATION());
 	tem = ora_replace_text_regexp(src_text, re, replace_str, start_posn, occur_posn);
+
+	/* Removing all characters produces Oracle's NULL string. */
+	if (VARSIZE_ANY_EXHDR(tem) == 0)
+	{
+		pfree(tem);
+		PG_RETURN_NULL();
+	}
+
 	PG_RETURN_TEXT_P(tem);
 }
 
