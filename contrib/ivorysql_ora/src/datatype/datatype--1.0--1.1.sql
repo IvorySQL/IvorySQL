@@ -90,9 +90,9 @@ AS 'SELECT sys.length($1::pg_catalog.text)'
 LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
 
 /*
- * Preserve CHAR padding for both VARCHAR2 length semantics.  Existing index
- * entries still reflect the old trimming conversions.  REINDEX affected
- * expression and partial indexes before resuming queries (see UPGRADING.md).
+ * Preserve CHAR padding for both VARCHAR2 length semantics.  Rebuild affected
+ * expression and partial indexes and recompute stored generated columns
+ * before resuming queries (see UPGRADING.md).
  */
 CREATE OR REPLACE FUNCTION sys.orachar_oravarchar(sys.oracharchar)
 RETURNS sys.oravarcharchar

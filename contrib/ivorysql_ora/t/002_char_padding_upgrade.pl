@@ -19,29 +19,27 @@ use PostgreSQL::Test::Cluster;
 use PostgreSQL::Test::Utils;
 use Test::More;
 
+# The ordinary TAP driver defaults to a PostgreSQL cluster and does not
+# support connect_to_oraport. Select Oracle mode at initdb and in each session.
 my $node = PostgreSQL::Test::Cluster->new('char_padding');
-$node->init;
+$node->init(extra => [qw(-m oracle -E UTF8 --no-locale)]);
 $node->start;
-$node->safe_psql('postgres',
-	"CREATE DATABASE padding TEMPLATE template0 ENCODING 'UTF8' LOCALE 'C'");
 
 sub ora_sql
 {
 	my ($sql) = @_;
-	return $node->safe_psql('padding',
-		"SET ivorysql.identifier_case_switch = interchange; $sql",
-		connect_to_oraport => 1);
+	return $node->safe_psql('postgres',
+		"SET ivorysql.compatible_mode = oracle;
+		 SET ivorysql.identifier_case_switch = interchange; $sql");
 }
 
 ora_sql(q{
 	DROP EXTENSION ivorysql_ora CASCADE;
 	CREATE EXTENSION ivorysql_ora VERSION '1.0';
-	CREATE TABLE pad_source (b char(5 byte), c char(5 char));
-	INSERT INTO pad_source VALUES ('A', 'A');
 });
 
 # Fresh 1.0 installs already preserve padding. Restore the old bindings
-# before building the index, as on a database created before the fix.
+# before storing generated values and building the index.
 for my $type (qw(oracharbyte oracharchar))
 {
 	for my $suffix ('', 'byte')
@@ -55,12 +53,22 @@ for my $type (qw(oracharbyte oracharchar))
 	}
 }
 
+ora_sql(q{
+	CREATE TABLE pad_source (
+		b char(5 byte), c char(5 char),
+		v sys.oravarcharchar GENERATED ALWAYS AS (sys.orachar_oravarchar(b)) STORED);
+	INSERT INTO pad_source (b, c) VALUES ('A', 'A');
+});
 my $lengths = q{
 	SELECT length(sys.orachar_oravarchar(b)), length(sys.orachar_oravarchar(c)),
 	       length(sys.orachar_oravarcharbyte(b)), length(sys.orachar_oravarcharbyte(c))
 	FROM pad_source
 };
+my $stored = q{
+	SELECT length(v), length(sys.orachar_oravarchar(b)) FROM pad_source
+};
 is(ora_sql($lengths), '1|1|1|1', 'legacy conversions trim all four inputs');
+is(ora_sql($stored), '1|1', 'generated value uses the old conversion');
 ora_sql(q{
 	CREATE INDEX pad_ix ON pad_source (sys.orachar_oravarchar(b));
 	ALTER EXTENSION ivorysql_ora UPDATE TO '1.1';
@@ -69,6 +77,7 @@ is(ora_sql($lengths), '5|5|5|5', 'upgrade restores all four padded conversions')
 
 # Follow the documented upgrade procedure before using the existing index.
 ora_sql('REINDEX INDEX public.pad_ix');
+is(ora_sql($stored), '1|5', 'reindexing does not refresh stored generated values');
 my $lookup = q{SELECT count(*) FROM pad_source
 	WHERE sys.orachar_oravarchar(b) = 'A    '::sys.oravarcharchar};
 is(ora_sql("SET enable_indexscan = off; SET enable_bitmapscan = off; $lookup"),
@@ -77,6 +86,10 @@ my $use_index = 'SET enable_seqscan = off; SET enable_bitmapscan = off;';
 like(ora_sql("$use_index EXPLAIN (COSTS OFF) $lookup"),
 	qr/Index (?:Only )?Scan using pad_ix/, 'lookup uses the rebuilt index');
 is(ora_sql("$use_index $lookup"), '1', 'index lookup finds the same row');
+
+ora_sql('UPDATE pad_source SET b = b');
+is(ora_sql($stored), '5|5', 'updating the source recomputes the stored value');
+is(ora_sql("$use_index $lookup"), '1', 'index still finds the updated row');
 
 $node->stop;
 done_testing();
