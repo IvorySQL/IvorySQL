@@ -100,7 +100,8 @@ oracle_protect_owner_identifiers(Datum script)
 		if (strncmp(sql + loc, "@extowner@", strlen("@extowner@")) != 0)
 			continue;
 		appendBinaryStringInfo(&buf, start, sql + loc - start);
-		appendStringInfoString(&buf, "U&");
+		/* Keep TO@extowner@ from becoming a single TOU token followed by &. */
+		appendStringInfoString(&buf, " U&");
 		start = sql + loc;
 	}
 	ora_scanner_finish(scanner);

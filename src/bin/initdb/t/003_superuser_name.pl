@@ -58,6 +58,8 @@ append_to_file("$dir/extension/owner_probe--1.0.sql", q{
 			   $tag$@extowner@$tag$::text AS owner_dollar,
 			   q'[it's @extowner@]'::text AS owner_oracle;
 	ALTER TABLE owner_probe OWNER TO @extowner@;
+	-- A quoted identifier can immediately follow TO without whitespace.
+	ALTER TABLE owner_probe OWNER TO@extowner@;
 });
 $dir =~ s!\\!/!g if $windows_os;
 
