@@ -21880,9 +21880,26 @@ ATExecAttachPartition(List **wqueue, Relation rel, PartitionCmd *cmd,
 		partConstraint = map_partition_varattnos(partConstraint, 1, attachrel,
 												 rel);
 
-		/* Validate partition constraints against the table being attached. */
-		QueuePartitionConstraintValidation(wqueue, attachrel, partConstraint,
-										   false);
+		/*
+		 * Validate partition constraints against the table being attached,
+		 * unless the user has explicitly requested to skip it.  This is the
+		 * equivalent of Oracle's EXCHANGE PARTITION ... WITHOUT VALIDATION:
+		 * the data is trusted as-is, and no "validated" state is recorded.
+		 *
+		 * A table being attached *as* the default partition is still
+		 * validated, because any row that belongs to another partition would
+		 * silently break pruning for that partition.  Likewise, the
+		 * validation of an existing default partition below is not skipped.
+		 */
+		if (attach_exchange_partition && !cmd->bound->is_default)
+			ereport(WARNING,
+					(errmsg("skipping partition constraint validation for relation \"%s\"",
+							RelationGetRelationName(attachrel)),
+					 errdetail("The relation may contain rows that do not satisfy the partition bound."),
+					 errhint("The data was not validated, as requested by \"ivorysql.attach_exchange_partition\". Queries on the partitioned table may return incorrect results; verify the data manually.")));
+		else
+			QueuePartitionConstraintValidation(wqueue, attachrel, partConstraint,
+											   false);
 	}
 
 	/*

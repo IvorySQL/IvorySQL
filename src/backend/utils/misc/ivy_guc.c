@@ -40,6 +40,8 @@ static char	   *nls_iso_currency = "AMERICA";
 
 bool		enable_emptystring_to_NULL = false;
 
+bool		attach_exchange_partition = false;
+
 int			database_mode = DB_PG;
 int			compatible_db = PG_PARSER;
 

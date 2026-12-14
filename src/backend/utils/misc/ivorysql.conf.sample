@@ -11,5 +11,8 @@
 #ivorysql.port = 1521		# (change requires restart)
 
 ivorysql.enable_emptystring_to_NULL = 'on'
+#ivorysql.attach_exchange_partition = off		# skip validation of the data in a relation being attached
+					# as a partition, like Oracle EXCHANGE PARTITION ... WITHOUT VALIDATION;
+					# the default partition, if any, is still validated
 shared_preload_libraries = 'liboracle_parser, ivorysql_ora'		# (change requires restart)
 #ivorysql.identifier_case_switch = interchange				# set the case conversion mode. range [normal,interchange,lowercase]

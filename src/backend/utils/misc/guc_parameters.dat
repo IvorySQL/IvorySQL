@@ -1449,6 +1449,13 @@
   boot_val => 'false',
 },
 
+{ name => 'ivorysql.attach_exchange_partition', type => 'bool', context => 'PGC_USERSET', group => 'COMPAT_ORACLE_OPTIONS',
+  short_desc => 'Skip validation of the data in a relation being attached as a partition.',
+  long_desc => 'When enabled, ALTER TABLE ... ATTACH PARTITION does not scan the relation being attached to verify that its rows satisfy the partition bound. This is similar to Oracle EXCHANGE PARTITION ... WITHOUT VALIDATION. The default partition, if any, is still validated.',
+  variable => 'attach_exchange_partition',
+  boot_val => 'false',
+},
+
 { name => 'ivorysql.compatible_mode', type => 'enum', context => 'PGC_USERSET', group => 'CLIENT_CONN_STATEMENT',
   short_desc => 'Set default sql parser compatibility mode',
   flags => 'GUC_REPORT | GUC_NOT_IN_SAMPLE | GUC_DISALLOW_IN_FILE | GUC_DISALLOW_IN_DB_ROLE_SETTING',
