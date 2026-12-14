@@ -27,6 +27,7 @@
 #include "parser/parse_target.h"
 #include "parser/parse_type.h"
 #include "parser/parsetree.h"
+#include "rewrite/rewriteManip.h"
 #include "utils/builtins.h"
 #include "utils/guc.h"
 #include "utils/lsyscache.h"
@@ -57,6 +58,8 @@ static List *ExpandSingleTable(ParseState *pstate, ParseNamespaceItem *nsitem,
 							   bool make_target_entry);
 static List *ExpandRowReference(ParseState *pstate, Node *expr,
 								bool make_target_entry);
+static List *ExpandRowFields(ParseState *pstate, Node *expr,
+							 TupleDesc tupleDesc, bool make_target_entry);
 static int	FigureColnameInternal(Node *node, char **name);
 
 
@@ -1452,10 +1455,7 @@ static List *
 ExpandRowReference(ParseState *pstate, Node *expr,
 				   bool make_target_entry)
 {
-	List	   *result = NIL;
 	TupleDesc	tupleDesc;
-	int			numAttrs;
-	int			i;
 
 	/*
 	 * If the rowtype expression is a whole-row Var, we can expand the fields
@@ -1496,8 +1496,18 @@ ExpandRowReference(ParseState *pstate, Node *expr,
 		tupleDesc = get_expr_result_tupdesc(expr, false);
 	Assert(tupleDesc);
 
-	/* Generate a list of references to the individual fields */
-	numAttrs = tupleDesc->natts;
+	return ExpandRowFields(pstate, expr, tupleDesc, make_target_entry);
+}
+
+/* Generate references to the live fields of a composite expression. */
+static List *
+ExpandRowFields(ParseState *pstate, Node *expr, TupleDesc tupleDesc,
+				bool make_target_entry)
+{
+	List	   *result = NIL;
+	int			numAttrs = tupleDesc->natts;
+	int			i;
+
 	for (i = 0; i < numAttrs; i++)
 	{
 		Form_pg_attribute att = TupleDescAttr(tupleDesc, i);
@@ -2150,6 +2160,56 @@ transformRowExpression(ParseState *pstate, List *exprlist,
 }
 
 /*
+ * Project the fields of a single composite result, as in
+ *   SET (a, b) = (SELECT (r.v).* FROM (<original query>) r(v)).
+ * Expanding the scalar SubLink itself would run it once per field, possibly
+ * picking different rows.  Leave outer casts that perform work in their
+ * original evaluation context.
+ */
+static List *
+transformRowSubLink(ParseState *pstate, SubLink *sublink)
+{
+	ParseState *substate = make_parsestate(pstate);
+	Query	   *projection = makeNode(Query);
+	Query	   *source = castNode(Query, sublink->subselect);
+	TupleDesc	tupleDesc;
+	ParseNamespaceItem *nsitem;
+	Var		   *row;
+	List	   *result = NIL;
+	ListCell   *lc;
+
+	tupleDesc = get_expr_result_tupdesc((Node *) sublink, false);
+	/* The new projection adds one level to references outside the source. */
+	IncrementVarSublevelsUp((Node *) source, 1, 1);
+	nsitem = addRangeTableEntryForSubquery(substate, source,
+										   makeAlias("r", list_make1(makeString("v"))),
+										   false, true);
+	addNSItemToQuery(substate, nsitem, true, false, false);
+	row = makeVarFromTargetEntry(nsitem->p_rtindex,
+								 linitial_node(TargetEntry, source->targetList));
+	row->location = sublink->location;
+	projection->commandType = CMD_SELECT;
+	projection->targetList = ExpandRowFields(substate, (Node *) row, tupleDesc, true);
+	projection->rtable = substate->p_rtable;
+	projection->jointree = makeFromExpr(substate->p_joinlist, NULL);
+	free_parsestate(substate);
+
+	/* SET ROW is the only assignment, so it has just one MULTIEXPR source. */
+	sublink->subLinkType = MULTIEXPR_SUBLINK;
+	sublink->subLinkId = 1;
+	sublink->subselect = (Node *) projection;
+	foreach(lc, projection->targetList)
+	{
+		TargetEntry *field = lfirst_node(TargetEntry, lc);
+		Param	   *param = makeMultiAssignParam(sublink, field);
+
+		result = lappend(result, makeTargetEntry((Expr *) param, field->resno,
+												 field->resname, false));
+	}
+	return lappend(result, makeTargetEntry((Expr *) sublink, 0, NULL, true));
+}
+
+/*
  * transformRowTargetList
  * Turns a row which may be a single row variable, an array element,
  * or a row.filed into a list of TargetEntry.
@@ -2205,6 +2265,10 @@ transformRowTargetList(ParseState *pstate, List *targetlist,
 				 errmsg("unsupported syntax")));
 
 		e = transformExpr(pstate, e, exprKind);
+		/* Transformation removes no-op casts around scalar subqueries. */
+		if (IsA(e, SubLink) && ((SubLink *) e)->subLinkType == EXPR_SUBLINK)
+			return transformRowSubLink(pstate, (SubLink *) e);
+
 		p_target =  list_concat(p_target, ExpandRowReference(pstate, e, true));
 	}
 

@@ -4328,7 +4328,7 @@ transformUpdateRowTargetList(ParseState *pstate, List *origTlist)
 		if (!TupleDescAttr(tupdesc, attrno - 1)->attisdropped)
 			nattrs++;
 	}
-	nvalues = list_length(tlist);
+	nvalues = count_nonjunk_tlist_entries(tlist);
 
 	if (nattrs > nvalues)
 		ereport(ERROR,
@@ -4369,6 +4369,15 @@ transformUpdateRowTargetList(ParseState *pstate, List *origTlist)
 													  attrno - FirstLowInvalidHeapAttributeNumber);
 
 		tl = lnext(tlist, tl);
+	}
+
+	/* Keep the shared subquery after all physical assignment targets. */
+	if (tl != NULL)
+	{
+		TargetEntry *source = lfirst_node(TargetEntry, tl);
+
+		Assert(source->resjunk && lnext(tlist, tl) == NULL);
+		source->resno = pstate->p_next_resno++;
 	}
 
 	return tlist;
@@ -4448,7 +4457,8 @@ transformIvyUpdateTargetList(ParseState *pstate, List *origTlist)
 		TargetEntry *row_tle;
 		Oid			value_type;
 
-		tlist = transformTargetList(pstate, origTlist,
+		/* The type probe must not transform a SubLink in the original tree. */
+		tlist = transformTargetList(pstate, copyObject(origTlist),
 									EXPR_KIND_UPDATE_SOURCE);
 
 		/* Get the transformed value of the target row */

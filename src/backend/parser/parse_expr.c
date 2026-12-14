@@ -2064,6 +2064,24 @@ transformColumnRefOrFunCall(ParseState *pstate, ColumnRefOrFuncCall *cref_func)
 	return node;
 }
 
+/* Build the reference to one output of a multi-column assignment. */
+Param *
+makeMultiAssignParam(SubLink *sublink, TargetEntry *tle)
+{
+	Param	   *param = makeNode(Param);
+
+	Assert(sublink->subLinkType == MULTIEXPR_SUBLINK);
+	Assert(!tle->resjunk);
+	param->paramkind = PARAM_MULTIEXPR;
+	param->paramid = (sublink->subLinkId << 16) | tle->resno;
+	param->paramtype = exprType((Node *) tle->expr);
+	param->paramtypmod = exprTypmod((Node *) tle->expr);
+	param->paramcollid = exprCollation((Node *) tle->expr);
+	param->location = exprLocation((Node *) tle->expr);
+
+	return param;
+}
+
 static Node *
 transformMultiAssignRef(ParseState *pstate, MultiAssignRef *maref)
 {
@@ -2165,25 +2183,11 @@ transformMultiAssignRef(ParseState *pstate, MultiAssignRef *maref)
 	 */
 	if (IsA(tle->expr, SubLink))
 	{
-		Param	   *param;
-
 		sublink = (SubLink *) tle->expr;
-		Assert(sublink->subLinkType == MULTIEXPR_SUBLINK);
 		qtree = castNode(Query, sublink->subselect);
-
-		/* Build a Param representing the current subquery output column */
-		tle = (TargetEntry *) list_nth(qtree->targetList, maref->colno - 1);
-		Assert(!tle->resjunk);
-
-		param = makeNode(Param);
-		param->paramkind = PARAM_MULTIEXPR;
-		param->paramid = (sublink->subLinkId << 16) | maref->colno;
-		param->paramtype = exprType((Node *) tle->expr);
-		param->paramtypmod = exprTypmod((Node *) tle->expr);
-		param->paramcollid = exprCollation((Node *) tle->expr);
-		param->location = exprLocation((Node *) tle->expr);
-
-		return (Node *) param;
+		tle = list_nth_node(TargetEntry, qtree->targetList, maref->colno - 1);
+		Assert(tle->resno == maref->colno);
+		return (Node *) makeMultiAssignParam(sublink, tle);
 	}
 
 	if (IsA(tle->expr, RowExpr))

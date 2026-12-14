@@ -2723,10 +2723,58 @@ UPDATE setrow_source SET c = NULL;
 UPDATE setrow_drop SET ROW = s FROM setrow_source s WHERE setrow_drop.a = 1; -- error: NOT NULL
 SELECT a, note, c FROM setrow_drop ORDER BY a;
 
+-- One composite subquery result supplies all live fields, even with holes.
+CREATE TABLE setrow_choice(a integer, gone integer, note text);
+ALTER TABLE setrow_choice DROP COLUMN gone;
+INSERT INTO setrow_choice VALUES (1, 'first'), (2, 'second');
+CREATE TABLE setrow_dest(gone integer, a integer, note text);
+ALTER TABLE setrow_dest DROP COLUMN gone;
+INSERT INTO setrow_dest VALUES (0, 'original');
+CREATE SEQUENCE setrow_counter NOCACHE;
+UPDATE setrow_dest SET ROW = (
+    SELECT s FROM setrow_choice s WHERE s.a = (SELECT nextval('setrow_counter'))
+);
+SELECT a, note, last_value FROM setrow_dest CROSS JOIN setrow_counter;
+
+-- Explicit casts must preserve both the chosen row and single evaluation.
+UPDATE setrow_dest SET ROW = CAST((
+    SELECT s FROM setrow_choice s WHERE s.a = (SELECT nextval('setrow_counter'))
+)::setrow_choice AS setrow_choice);
+SELECT a, note, last_value FROM setrow_dest CROSS JOIN setrow_counter;
+
+-- A correlated subquery runs once per target, including a volatile projection.
+INSERT INTO setrow_dest VALUES (1, 'other');
+UPDATE setrow_dest d SET ROW = (
+    SELECT (s.a, nextval('setrow_counter')::text)::setrow_choice
+    FROM setrow_choice s WHERE s.a = d.a
+);
+SELECT a FROM setrow_dest ORDER BY a;
+SELECT note FROM setrow_dest ORDER BY note;
+SELECT last_value FROM setrow_counter;
+UPDATE setrow_dest SET ROW = (SELECT s FROM setrow_choice s); -- error: multiple rows
+SELECT note FROM setrow_dest ORDER BY note;
+UPDATE setrow_dest SET ROW = (SELECT s FROM setrow_choice s WHERE false);
+SELECT count(*) AS null_rows FROM setrow_dest WHERE a IS NULL AND note IS NULL;
+
+-- Reparse a stored assignment with an outer reference to the rule's NEW row.
+CREATE TABLE setrow_action(n integer);
+CREATE RULE setrow_rule AS ON INSERT TO setrow_action DO ALSO
+    UPDATE setrow_dest SET ROW = (SELECT s FROM setrow_choice s WHERE s.a = NEW.n);
+CREATE TEMP TABLE setrow_def AS
+    SELECT pg_get_ruledef(oid) AS stmt FROM pg_rewrite WHERE rulename = 'setrow_rule';
+DROP RULE setrow_rule ON setrow_action;
+SELECT stmt FROM setrow_def \gexec
+INSERT INTO setrow_action VALUES (2);
+SELECT a, note FROM setrow_dest;
+DROP TABLE setrow_def, setrow_action, setrow_dest, setrow_choice;
+DROP SEQUENCE setrow_counter;
+
 -- A real column named row still follows ordinary column assignment.
 CREATE TABLE setrow_scalar(row integer, marker text);
 INSERT INTO setrow_scalar VALUES (1, 'scalar');
 UPDATE setrow_scalar SET row = 7;
+SELECT row, marker FROM setrow_scalar;
+UPDATE setrow_scalar SET row = (SELECT 8);
 SELECT row, marker FROM setrow_scalar;
 CREATE TABLE setrow_composite(row setrow_source, marker integer);
 INSERT INTO setrow_composite VALUES (NULL, 1);
