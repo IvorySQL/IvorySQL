@@ -17,6 +17,7 @@
  */
 
 #include "postgres_fe.h"
+#include "common.h"
 #include "common/string.h"
 #include "fe_utils/psqlscan_int.h"
 #include "libpq-fe.h"
@@ -70,6 +71,7 @@ static void startlit(yyscan_t yyscanner);
 static void addlitchar(unsigned char ychar, yyscan_t yyscanner);
 static void addlit(char *ytext, int yleng, yyscan_t yyscanner);
 static char *litbufdup(char *prefix, yyscan_t yyscanner);
+static bool continue_literal(PsqlScanState state, yyscan_t yyscanner);
 
 %}
 
@@ -249,6 +251,8 @@ xlinside		[^ ]+
 				}
 
 <xq><<EOF>>		{
+					if (continue_literal(cur_state, yyscanner))
+						break;
 					/*
 					 * However, the expectation of this parser is that
 					 * no errors are produced and the parser runs quietly.
@@ -279,6 +283,8 @@ xlinside		[^ ]+
 				}
 
 <xd><<EOF>>		{
+					if (continue_literal(cur_state, yyscanner))
+						break;
 					BEGIN(INITIAL);
 					yylval->str = litbufdup("\"", yyscanner);
 					cur_state->token_count++;
@@ -405,6 +411,24 @@ xlinside		[^ ]+
 %%
 
 /* LCOV_EXCL_STOP */
+
+/*
+ * Only VARIABLE and PRINT read quoted arguments here.  SET has already
+ * built its command node and cannot take a quoted option value.  Keep a
+ * pointer to the original line for checking text after the last token.
+ */
+static bool
+continue_literal(PsqlScanState state, yyscan_t yyscanner)
+{
+	char	   *part = state->paste_next;
+
+	if (!state->is_sqlplus_cmd || state->psqlpluscmd ||
+		!psqlplus_continue_quote(state))
+		return false;
+	state->refline = part;
+	addlitchar('\n', yyscanner);
+	return true;
+}
 
 void orapsql_yyerror(yyscan_t yyscanner, const char *message)
 {

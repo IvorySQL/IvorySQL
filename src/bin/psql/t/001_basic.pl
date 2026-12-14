@@ -573,6 +573,23 @@ psql_fails_like(
 	is($stdout, '', 'the command following a missing value is not run');
 	like($stderr, qr/Usage: SET HEA\[DING\]/, 'missing HEADING value reported');
 
+	# The SQL*Plus lexer consumes /* inside an unquoted LITERAL.  Only
+	# text after the initializer can start a trailing block comment.
+	my $literals = <<'SQL';
+VARIABLE v VARCHAR2(20) = ?/*.sql
+SELECT 123;
+PRINT v
+VARIABLE v = ?/*.txt
+SELECT 124;
+PRINT v
+VARIABLE n NUMBER = 43 /*
+SELECT 0;
+*/ PRINT n
+SQL
+	is($oracle_node->safe_psql('postgres', $literals, connstr => $connstr),
+		"123\n/*.sql\n124\n/*.txt\n43",
+		'VARIABLE distinguishes literal values from trailing comments');
+
 	# Local commands see the new mode after reading the Sync response.
 	my $pipeline = <<'SQL';
 \pset tuples_only off

@@ -53,6 +53,7 @@ extern void expand_tilde(char **filename);
 extern void clean_extended_state(void);
 
 extern bool recognized_connection_string(const char *connstr);
+extern bool psqlplus_continue_quote(PsqlScanState state);
 extern char *psqlplus_skip_space(char *query, bool *in_comment);
 extern HostVariable *get_hostvariables(const char *sql, bool *error);
 extern bool SendQuery_PBE(const char *query, HostVariable *hv);

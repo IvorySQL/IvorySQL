@@ -34,9 +34,32 @@ const Ora_psqlScanCallbacks Ora_psqlscan_callbacks = {
 };
 
 /*
- * SQL*Plus commands occupy a single line, but comments around SET can
- * span lines.  Don't interrupt pending SQL or reinterpret EXECUTE after
- * a comment, which can refer to a server-side prepared statement.
+ * On later lines of a Readline paste, EXECUTE name [(...)] can refer to
+ * a prepared statement.  Only treat unambiguous PL/SQL forms as client
+ * commands.  In particular, := in an argument or comment isn't assignment.
+ */
+static bool
+psqlplus_execute_body(char *arg)
+{
+	bool		bind = *arg == ':';
+	char	   *name;
+
+	if (bind)
+		arg++;
+	name = strtokx(arg, " \t\n\r\f", "(:;./-", "\"", 0, false, false,
+				   pset.encoding);
+	if (!name)
+		return false;
+	arg = psqlplus_skip_space(arg + strlen(name), NULL);
+	if (bind)
+		return strncmp(arg, ":=", 2) == 0;
+	return *arg == '.' || pg_strcasecmp(name, "null") == 0;
+}
+
+/*
+ * Look for a SQL*Plus command at the beginning of a line.  Comments
+ * around SET can span lines.  Don't interrupt pending SQL or reinterpret
+ * EXECUTE after a comment, which can refer to a prepared statement.
  */
 static char *
 psqlplus_command_line(PsqlScanState state, PQExpBuffer query_buf, char *line,
@@ -60,13 +83,9 @@ psqlplus_command_line(PsqlScanState state, PQExpBuffer query_buf, char *line,
 	 * SET HEADING.  Preserve SQL EXECUTE of a prepared statement, but let
 	 * SQL*Plus handle assignments such as EXECUTE :n := 42.
 	 */
-	if (pasted_sql && pg_strncasecmp(line, "execute", 7) == 0)
-	{
-		char	   *arg = psqlplus_skip_space(line + 7, NULL);
-
-		if (*arg != ':' || !strstr(arg, ":="))
-			return NULL;
-	}
+	if (pasted_sql && pg_strncasecmp(line, "execute", 7) == 0 &&
+		!psqlplus_execute_body(psqlplus_skip_space(line + 7, NULL)))
+		return NULL;
 	return pg_strdup(line);
 }
 
@@ -86,12 +105,13 @@ psqlplus_bare_set(char *line)
 }
 
 /*
- * Some client commands (notably VARIABLE with an initial value) and
- * syntax errors stop parsing before the end of the line.  Distinguish
- * trailing comments from quoted text without expanding variables.
+ * Check for a trailing comment even when the parser stopped early at a
+ * VARIABLE initializer.  EXECUTE passes its entire body straight through
+ * the parser, so use the SQL lexer to find its closing quote as well.
+ * Never expand variables in this pass.
  */
 static bool
-psqlplus_open_comment(const char *line)
+psqlplus_scan_command(const char *line, char **next)
 {
 	PsqlScanState state;
 	PQExpBufferData buf;
@@ -99,20 +119,73 @@ psqlplus_open_comment(const char *line)
 	Ora_PsqlScanResult result;
 	bool		in_comment;
 
-	if (!strstr(line, "/*"))
+	if (next && (!*next || !**next || !strpbrk(line, "'\"$")))
+		return false;
+	if (!next && !strstr(line, "/*"))
 		return false;
 
 	state = ora_psql_scan_create(&psqlplus_callbacks);
 	initPQExpBuffer(&buf);
+	state->paste_next = next ? *next : NULL;
 	ora_psql_scan_setup(state, line, strlen(line), pset.encoding, standard_strings());
-	do
+	for (;;)
 	{
 		result = ora_psql_scan(state, &buf, &prompt);
-	} while (result == ORAPSCAN_SEMICOLON || result == ORAPSCAN_BACKSLASH);
+		if (result == ORAPSCAN_SEMICOLON || result == ORAPSCAN_BACKSLASH)
+			continue;
+		if (state->xcstate || !ora_psql_scan_in_quote(state) ||
+			!psqlplus_continue_quote(state))
+			break;
+		/* The q-quote lexer checks the preceding character in buf. */
+		appendPQExpBufferChar(&buf, '\n');
+	}
+	if (next)
+		*next = state->paste_next;
 	in_comment = state->xcstate;
 	ora_psql_scan_destroy(state);
 	termPQExpBuffer(&buf);
 	return in_comment;
+}
+
+/*
+ * Flex temporarily terminates curline at the end of the current token.
+ * Use the corresponding offset in the original input, as for EXECUTE in
+ * psqlplusparse.y.  A VARIABLE value may contain comment delimiters that
+ * are ordinary text to the SQL*Plus lexer.
+ */
+static bool
+psqlplus_trailing_comment(PsqlScanState state)
+{
+	const char *rest = state->scanline;
+
+	if (state->xcstate)
+		return true;
+	if (state->psqlpluscmd &&
+		state->psqlpluscmd->cmd_type == PSQLPLUS_CMD_VARIABLE)
+	{
+		rest = state->refline + strlen(state->curline);
+		if (state->buffer_stack)
+		{
+			/* refline still includes later commands from the same paste. */
+			char	   *tail = pnstrdup(rest, strcspn(rest, "\n"));
+			bool		open = psqlplus_scan_command(tail, NULL);
+
+			free(tail);
+			return open;
+		}
+	}
+	return psqlplus_scan_command(rest, NULL);
+}
+
+/* Finish a history entry with any additional lines read by the lexer. */
+static void
+psqlplus_paste_history(PQExpBuffer history, char **next, PsqlScanState state)
+{
+	if (*next != state->paste_next)
+	{
+		appendBinaryPQExpBuffer(history, *next, state->paste_next - *next);
+		*next = state->paste_next;
+	}
 }
 
 /*
@@ -648,6 +721,7 @@ MainLoop(FILE *source)
 
 		    // Initialize lexical analyzer
 		    yyscanner = psqlplus_scanner_init(pstate);
+			pstate->paste_next = paste ? paste_next : NULL;
 
 			if (psqlplus_yyparse(yyscanner) == 0)
 		    {
@@ -770,6 +844,19 @@ MainLoop(FILE *source)
 
 							appendPQExpBufferStr(newline_buf, "BEGIN ");
 							appendPQExpBuffer(newline_buf, "%s", tmpline);
+							if (paste)
+							{
+								psqlplus_scan_command(tmpline, &pstate->paste_next);
+								if (paste_next != pstate->paste_next)
+								{
+									char	   *end = pstate->paste_next;
+
+									if (end[-1] == '\n')
+										end--;
+									appendPQExpBufferChar(newline_buf, '\n');
+									appendBinaryPQExpBuffer(newline_buf, paste_next, end - paste_next);
+								}
+							}
 							if (newline_buf->data[newline_buf->len - 1] != ';')
 								appendPQExpBufferChar(newline_buf, ';');
 							appendPQExpBufferStr(newline_buf, " END;");
@@ -780,7 +867,9 @@ MainLoop(FILE *source)
 							/* save client command in history */
 							if (pset.cur_cmd_interactive)
 							{
-								pg_append_history(psqlplus_line, history_buf);
+								pg_append_history(line, history_buf);
+								if (paste)
+									psqlplus_paste_history(history_buf, &paste_next, pstate);
 								pg_send_history(history_buf);
 							}
 
@@ -806,10 +895,12 @@ MainLoop(FILE *source)
 		        }
 
 psqlplus_next:
-				in_client_comment = pstate->xcstate || psqlplus_open_comment(psqlplus_line);
+				in_client_comment = psqlplus_trailing_comment(pstate);
 				if (pset.cur_cmd_interactive)
 				{
 					pg_append_history(line, history_buf);
+					if (paste)
+						psqlplus_paste_history(history_buf, &paste_next, pstate);
 					if (!in_client_comment)
 						pg_send_history(history_buf);
 				}
@@ -1192,7 +1283,9 @@ non_psqlplus_cmd:
 					if (pset.cur_cmd_interactive && !line_saved_in_history)
 					{
 						pg_append_history(line, history_buf);
-						pg_send_history(history_buf);
+						/* A later slash command can extend the pasted line. */
+						if (!paste)
+							pg_send_history(history_buf);
 						line_saved_in_history = true;
 					}
 
@@ -1316,7 +1409,7 @@ non_psqlplus_cmd:
 					if (pset.cur_cmd_interactive && !line_saved_in_history)
 					{
 						pg_append_history(line, history_buf);
-						if (!paste || !paste_next || !*paste_next)
+						if (!paste)
 							pg_send_history(history_buf);
 						line_saved_in_history = true;
 					}
@@ -1328,14 +1421,8 @@ non_psqlplus_cmd:
 													 query_buf,
 													 previous_buf);
 
-					if (paste && paste_next && *paste_next)
-					{
-						if (paste_next != ora_scan_state->paste_next)
-							appendBinaryPQExpBuffer(history_buf, paste_next,
-													ora_scan_state->paste_next - paste_next);
-						pg_send_history(history_buf);
-						paste_next = ora_scan_state->paste_next;
-					}
+					if (paste)
+						psqlplus_paste_history(history_buf, &paste_next, ora_scan_state);
 					ora_scan_state->paste_next = NULL;
 
 					success = slashCmdStatus != PSQL_CMD_ERROR;
@@ -1410,7 +1497,7 @@ non_psqlplus_cmd:
 		{
 			if (!line_saved_in_history)
 				pg_append_history(line, history_buf);
-			if (query_buf->len == 0)
+			if (query_buf->len == 0 || (paste && line_saved_in_history))
 				pg_send_history(history_buf);
 		}
 

@@ -3640,6 +3640,28 @@ is_select_command(const char *query)
 }
 
 /*
+ * Read another physical line of the current paste without changing lexer
+ * state.  The scanner copies the line, so restore it for history.
+ */
+bool
+psqlplus_continue_quote(PsqlScanState state)
+{
+	char	   *part = state->paste_next;
+	char	   *end;
+
+	if (!part || !*part)
+		return false;
+	end = strchr(part, '\n');
+	if (end)
+		*end = '\0';
+	ora_psqlscan_push_new_buffer(state, part, NULL);
+	if (end)
+		*end = '\n';
+	state->paste_next = end ? end + 1 : part + strlen(part);
+	return true;
+}
+
+/*
  * Skip whitespace and Oracle-style comments, possibly starting inside a
  * block comment carried over from the previous line.
  */

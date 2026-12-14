@@ -603,23 +603,14 @@ ora_psql_scan_slash_option(PsqlScanState state,
 	/*
 	 * MainLoop splits some Readline pastes into physical lines.  A newline
 	 * inside a quoted argument is data, so continue in the same lexer state.
-	 * The scanner copies the line.  Restore the original for history.
 	 */
-	while (lexresult == LEXRES_EOL && state->paste_next && *state->paste_next &&
+	while (lexresult == LEXRES_EOL &&
 		   (state->start_state == xslashquote ||
 			state->start_state == xslashdquote ||
-			state->start_state == xslashbackquote))
+			state->start_state == xslashbackquote) &&
+		   psqlplus_continue_quote(state))
 	{
-		char	   *part = state->paste_next;
-		char	   *end = strchr(part, '\n');
-
-		if (end)
-			*end = '\0';
 		appendPQExpBufferChar(&mybuf, '\n');
-		ora_psqlscan_push_new_buffer(state, part, NULL);
-		if (end)
-			*end = '\n';
-		state->paste_next = end ? end + 1 : part + strlen(part);
 		lexresult = yylex(NULL, state->scanner);
 	}
 

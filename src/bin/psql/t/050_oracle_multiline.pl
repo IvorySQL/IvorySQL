@@ -247,7 +247,44 @@ SQL
 		'only a SET outside a quoted slash argument affects subsequent rows');
 	is($h->{stderr}, '', 'a quoted slash argument can span pasted lines');
 
+	my $values = paste(<<'SQL');
+VARIABLE msg VARCHAR2(100) = 'first
+SET HEADING OFF
+last' /*
+SET HEADING OFF
+*/
+PRINT msg
+EXECUTE :msg := q'[next]
+'line
+SET HEADING OFF
+value]';
+PRINT msg
+SET HEADING OFF
+EXECUTE NULL;
+SELECT 46 AS hidden;
+SET HEADING ON
+SQL
+	like($values, qr/^MSG\r?\nfirst\r?\nSET HEADING OFF\r?\nlast\r?$/m,
+		'VARIABLE preserves SET HEADING inside a pasted string');
+	like($values, qr/^MSG\r?\nnext\]\r?\n'line\r?\nSET HEADING OFF\r?\nvalue\r?$/m,
+		'EXECUTE keeps a closing bracket and a quote on separate lines');
+	like($values, qr/^46\r?$/m, 'the statement after EXECUTE NULL runs');
+	is($h->{stderr}, '', 'multiline VARIABLE and EXECUTE emit no errors');
+
+	# Recall the last entry before query() sends its own separator commands.
+	my $entry = "SELECT 48 AS n; \\echo 'start\nSET HEADING OFF\nend'";
+	my $replay = $h->query("\e[200~$entry\e[201~\n\020\n", verbose => 0);
+	my @results =
+	  ($replay =~ /^n\r?\n48\r?\nstart\r?\nSET HEADING OFF\r?\nend\r?$/mg);
+	is(scalar @results, 2,
+		'Readline recalls the complete command including its quoted argument');
+	is($h->{stderr}, '', 'recalling the pasted line emits no error');
+
+	$h->query_safe("\\set stmt paste_arg");
 	my $quoted = paste(<<'SQL');
+PREPARE paste_arg(text) AS SELECT $1 AS arg;
+EXECUTE :stmt(':=');
+DEALLOCATE paste_arg;
 PREPARE paste_q AS SELECT 47 AS prepared;
 SELECT length(q'[
 SET HEADING OFF
@@ -258,6 +295,8 @@ EXECUTE paste_q;
 SET HEADING ON
 DEALLOCATE paste_q;
 SQL
+	like($quoted, qr/^arg\r?\n:=\r?$/m,
+		'an assignment operator in a prepared query argument remains text');
 	like($quoted, qr/^quoted\r?\n17\r?$/m,
 		'a pasted SET HEADING inside a quoted string remains text');
 	like($quoted, qr/^prepared\r?\n47\r?\n47\r?$/m,
