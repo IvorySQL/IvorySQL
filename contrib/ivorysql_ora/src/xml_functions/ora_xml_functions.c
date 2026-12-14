@@ -743,6 +743,12 @@ ivy_xml_xpathobjtoxmltype(xmlXPathObjectPtr xpathobj)
 		}
 	}
 
+	if (buf.len == 0)
+	{
+		pfree(buf.data);
+		return NULL;
+	}
+
 	return ivy_stringinfo_to_xmltype(&buf);
 }
 
@@ -1106,7 +1112,17 @@ ivy_extractvalue(PG_FUNCTION_ARGS)
 
 	ret = ivy_xml_xpathobjtostring(res);
 
+	if (ret == NULL || ret[0] == '\0')
+	{
+		if (ret)
+			pfree(ret);
+		pfree(result.data);
+		cleanup_ws(&ws);
+		PG_RETURN_NULL();
+	}
+
 	appendStringInfoString(&result, ret);
+	pfree(ret);
 	rval = cstring_to_text_with_len(result.data, result.len);
 	pfree(result.data);
 
@@ -1172,7 +1188,17 @@ ivy_extractvalue2(PG_FUNCTION_ARGS)
 
 	ret = ivy_xml_xpathobjtostring(res);
 
+	if (ret == NULL || ret[0] == '\0')
+	{
+		if (ret)
+			pfree(ret);
+		pfree(result.data);
+		cleanup_ws(&ws);
+		PG_RETURN_NULL();
+	}
+
 	appendStringInfoString(&result, ret);
+	pfree(ret);
 	rval = cstring_to_text_with_len(result.data, result.len);
 	pfree(result.data);
 
@@ -1195,11 +1221,8 @@ ivy_extract(PG_FUNCTION_ARGS)
 	xmltype    *data = NULL;
 	xmltype    *ret = NULL;
 	text	   *xpath_expr_text = NULL;
-	text	   *rval = NULL;
 	xpath_ws	ws;
 	xmlXPathObjectPtr res;
-
-	StringInfoData result;
 
 	if (fcinfo->args[0].isnull)
 		PG_RETURN_NULL();
@@ -1210,8 +1233,6 @@ ivy_extract(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 	else
 		xpath_expr_text = PG_GETARG_TEXT_PP(1);
-
-	initStringInfo(&result);
 
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, NULL);
 	ret = ivy_xml_xpathobjtoxmltype(res);
@@ -1224,13 +1245,7 @@ ivy_extract(PG_FUNCTION_ARGS)
 		PG_RETURN_XML_P(ret);
 	}
 	else
-	{
-		appendStringInfoString(&result, "");
-		rval = cstring_to_text_with_len(result.data, result.len);
-		pfree(result.data);
-
-		PG_RETURN_TEXT_P(rval);
-	}
+		PG_RETURN_NULL();
 #else
 	NO_XML_SUPPORT();
 	return 0;
@@ -1244,13 +1259,10 @@ ivy_extract2(PG_FUNCTION_ARGS)
 	xmltype    *data = NULL;
 	xmltype    *ret = NULL;
 	text	   *xpath_expr_text = NULL;
-	text	   *rval = NULL;
 	text	   *ns = NULL;
 	char	   *cns = NULL;
 	xpath_ws	ws;
 	xmlXPathObjectPtr res;
-
-	StringInfoData result;
 
 	if (fcinfo->args[0].isnull)
 		PG_RETURN_NULL();
@@ -1268,8 +1280,6 @@ ivy_extract2(PG_FUNCTION_ARGS)
 		cns = text_to_cstring(ns);
 	}
 
-	initStringInfo(&result);
-
 	res = ivy_xml_xpath(&ws, xpath_expr_text, data, cns);
 	ret = ivy_xml_xpathobjtoxmltype(res);
 
@@ -1281,13 +1291,7 @@ ivy_extract2(PG_FUNCTION_ARGS)
 		PG_RETURN_XML_P(ret);
 	}
 	else
-	{
-		appendStringInfoString(&result, "");
-		rval = cstring_to_text_with_len(result.data, result.len);
-		pfree(result.data);
-
-		PG_RETURN_TEXT_P(rval);
-	}
+		PG_RETURN_NULL();
 #else
 	NO_XML_SUPPORT();
 	return 0;
