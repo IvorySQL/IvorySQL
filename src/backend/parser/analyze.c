@@ -3111,14 +3111,15 @@ transformUpdateTargetList(ParseState *pstate, List *origTlist, ForPortionOfExpr 
 						 parser_errposition(pstate, origTarget->location)));
 			}
 		}
-		if (attrno == InvalidAttrNumber && compatible_db == PG_PARSER)
+		if (attrno == InvalidAttrNumber)
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_UNDEFINED_COLUMN),
 					 errmsg("column \"%s\" of relation \"%s\" does not exist",
-							origTarget->name,
+							colname_temp ? colname_temp : origTarget->name,
 							RelationGetRelationName(pstate->p_target_relation)),
-					 (origTarget->indirection != NIL &&
+					 (compatible_db == PG_PARSER &&
+					  origTarget->indirection != NIL &&
 					  strcmp(origTarget->name, pstate->p_target_nsitem->p_names->aliasname) == 0) ?
 					 errhint("SET target columns cannot be qualified with the relation name.") : 0,
 					 parser_errposition(pstate, origTarget->location)));
