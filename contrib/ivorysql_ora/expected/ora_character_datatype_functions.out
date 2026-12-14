@@ -2040,7 +2040,6 @@ SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 2147483648, 'c') COUNT FROM DUAL;
 ERROR:  integer out of range
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 4, 'o') COUNT FROM DUAL;
 ERROR:  the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.
-
 -- Every match_param character is validated, not just the first:
 -- PostgreSQL-only options (g, b, e, p, q, s, t, w) are not Oracle
 -- match parameters, wherever they appear in the string.
