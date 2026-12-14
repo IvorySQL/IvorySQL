@@ -232,9 +232,6 @@ xlinside		[^ ]+
 <xq>{xqdouble}	{
 					addlitchar('\'', yyscanner);
 				}
-<xq>{xqinside}	{
-					addlit(yytext, yyleng, yyscanner);
-				}
 
 <xq>{quote}		{
 					BEGIN(INITIAL);
@@ -262,6 +259,8 @@ xlinside		[^ ]+
 <xd>{xddouble}	{
 					addlitchar('"', yyscanner);
 				}
+
+<xq>{xqinside}	|
 <xd>{xdinside}	{
 					char	   *str = ora_psqlscan_extract_substring(cur_state,
 																	 yytext, yyleng);

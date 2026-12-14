@@ -679,7 +679,12 @@ COPY (SELECT command FROM (VALUES
     (18, 'variable sjis_exec number = 7'),
     (19, 'exec :sjis_exec := :sjis_exec + 4;'),
     (20, 'print sjis_exec'),
-    (21, 'print')) AS commands(seq, command) ORDER BY seq)
+    -- Restore both sides of a doubled quote, including a final 83 5C (U+30BD).
+    (21, U&'variable sjis_str varchar2(20) = ''Aa\30C2Bb'''),
+    (22, 'print sjis_str'),
+    (23, U&'variable sjis_str = ''C\30C2''''D\30BD'''),
+    (24, 'print sjis_str'),
+    (25, 'print')) AS commands(seq, command) ORDER BY seq)
 TO :'ora_psql_sjis_script' WITH (ENCODING 'SJIS');
 
 \set ora_psql_sjis_saved_echo :ECHO
@@ -711,7 +716,9 @@ WITH captured AS (
     ('ascii_exec', '534a49535f45584543', ARRAY['3131', '3131']),
     ('bare_ident_values', '534a49535f54455854',
      ARRAY['616283616364', '6566ce6768', '6566ce6768']),
-    ('quoted_ascii_value', '534a49535f51554f544544', ARRAY['4d69586544', '4d69586544'])
+    ('quoted_ascii_value', '534a49535f51554f544544', ARRAY['4d69586544', '4d69586544']),
+    ('single_quoted_values', '534a49535f535452',
+     ARRAY['416183614262', '4383612744835c', '4383612744835c'])
 )
 SELECT test_name,
        COALESCE((SELECT array_agg(value ORDER BY n) FROM captured c WHERE c.header = e.header)
