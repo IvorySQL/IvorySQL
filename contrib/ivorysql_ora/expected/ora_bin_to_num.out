@@ -35,7 +35,7 @@ FROM dual;
  18446744073709551616
 (1 row)
 
--- NULL propagation
+-- NULL propagation and explicit VARIADIC edge cases
 SELECT bin_to_num(1, NULL, 0) IS NULL AS has_null,
        bin_to_num(NULL) IS NULL AS single_null
 FROM dual;
@@ -44,10 +44,20 @@ FROM dual;
  t        | t
 (1 row)
 
+SELECT bin_to_num(VARIADIC ARRAY[]::number[]) AS empty_arr,
+       bin_to_num(VARIADIC NULL::number[]) IS NULL AS null_arr
+FROM dual;
+ empty_arr | null_arr 
+-----------+----------
+         0 | t
+(1 row)
+
 -- Out-of-range arguments must error
 SELECT bin_to_num(2) FROM dual;
 ERROR:  argument '2' is out of range
 SELECT bin_to_num(1, -1, 0) FROM dual;
 ERROR:  argument '-1' is out of range
 SELECT bin_to_num(2, NULL) FROM dual;
+ERROR:  argument '2' is out of range
+SELECT bin_to_num(NULL, 2) FROM dual;
 ERROR:  argument '2' is out of range

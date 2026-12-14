@@ -19,12 +19,16 @@ SELECT bin_to_num(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                   0) AS two_pow_64
 FROM dual;
 
--- NULL propagation
+-- NULL propagation and explicit VARIADIC edge cases
 SELECT bin_to_num(1, NULL, 0) IS NULL AS has_null,
        bin_to_num(NULL) IS NULL AS single_null
+FROM dual;
+SELECT bin_to_num(VARIADIC ARRAY[]::number[]) AS empty_arr,
+       bin_to_num(VARIADIC NULL::number[]) IS NULL AS null_arr
 FROM dual;
 
 -- Out-of-range arguments must error
 SELECT bin_to_num(2) FROM dual;
 SELECT bin_to_num(1, -1, 0) FROM dual;
 SELECT bin_to_num(2, NULL) FROM dual;
+SELECT bin_to_num(NULL, 2) FROM dual;
