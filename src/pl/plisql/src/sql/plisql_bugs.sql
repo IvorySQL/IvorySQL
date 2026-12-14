@@ -286,3 +286,23 @@ SELECT proname, prostatus
 FROM pg_proc
 WHERE proname = 'f' AND pronamespace = 'pkg_nil_body'::regnamespace;
 DROP SCHEMA pkg_nil_body CASCADE;
+
+--
+-- Test 8: a NIL body must set fn_no_return even though add_dummy_return()
+-- supplies a RETURN for the OUT parameter.  Calling the function must raise
+-- "Function returned without value" rather than returning through the dummy
+-- RETURN added for OUT parameters.
+--
+CREATE OR REPLACE FUNCTION nil_body_no_return(id integer, x OUT integer) RETURN integer IS
+BEGIN
+    NULL;
+END;
+/
+DECLARE
+    result integer;
+    outval integer;
+BEGIN
+    result := nil_body_no_return(1, outval);
+END;
+/
+DROP FUNCTION nil_body_no_return(integer, integer);

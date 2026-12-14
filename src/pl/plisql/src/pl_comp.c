@@ -1073,11 +1073,18 @@ do_compile(FunctionCallInfo fcinfo,
 	}
 	PG_END_TRY();
 
+	/*
+	 * A non-VOID function with OUT parameters needs an explicit RETURN in its
+	 * body.  An empty body (for example, BEGIN NULL; END) also lacks a RETURN,
+	 * so it must set fn_no_return too; add_dummy_return() below still adds the
+	 * OUT-parameter return path, but executing that path raises the expected
+	 * "Function returned without value" error.
+	 */
 	if (num_out_args > 0 &&
 		is_plisql_function &&
 		procStruct->prorettype != VOIDOID &&
-		function->action->body != NIL &&
-		((PLiSQL_stmt *) llast(function->action->body))->cmd_type != PLISQL_STMT_RETURN)
+		(function->action->body == NIL ||
+		 ((PLiSQL_stmt *) llast(function->action->body))->cmd_type != PLISQL_STMT_RETURN))
 	{
 		function->fn_no_return = true;
 	}
