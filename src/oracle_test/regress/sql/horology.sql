@@ -653,6 +653,13 @@ SELECT to_timestamp('2015-02-11 03723 04', 'YYYY-MM-DD SSSSS HH24');
 SELECT to_date('2015-02-11 00 03723', 'YYYY-MM-DD MI SSSSS');
 SELECT to_timestamp('2015-02-11 00000 01', 'YYYY-MM-DD sssss ss');
 SELECT to_timestamp('2015-02-11 86400 11', 'YYYY-MM-DD SSSSS HH24');
+-- A repeated field must not discard an earlier explicit zero.
+COPY (SELECT to_char(to_timestamp('2015-02-11 00 00 01 01 00060',
+                                  'YYYY-MM-DD HH24 HH24 MI MI SSSSS'), 'HH24:MI:SS')) TO STDOUT;
+SELECT to_timestamp('2015-02-11 00 01 03600', 'YYYY-MM-DD HH24 HH24 SSSSS');
+SELECT to_timestamp('2015-02-11 00 01 00060', 'YYYY-MM-DD MI MI SSSSS');
+SELECT to_timestamp('2015-02-11 00 01 00001', 'YYYY-MM-DD SS SS SSSSS');
+SELECT to_timestamp('2015-02-11 00000 00001 01', 'YYYY-MM-DD SSSSS SSSSS SS');
 SELECT to_date('2016-13-10', 'YYYY-MM-DD');
 SELECT to_date('2016-02-30', 'YYYY-MM-DD');
 SELECT to_date('2016-02-29', 'YYYY-MM-DD');  -- ok

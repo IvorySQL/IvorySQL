@@ -3349,8 +3349,12 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				value;
 	bool		fx_mode = std;
 	bool		pmamflg = false;
-	bool		has_seconds_in_day = false;
-	int			time_mask = 0;	/* explicit clock fields, including zero */
+
+	/* Preserve the first value of each clock field.  -1 means absent. */
+	int			first_hh24 = -1;
+	int			first_mi = -1;
+	int			first_ss = -1;
+	int			seconds_in_day = -1;
 
 	/* number of extra skipped characters (more than given in format string) */
 	int			extra_skip = 0;
@@ -3561,7 +3565,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				}
 				if (from_char_parse_int_len(&out->hh, &s, 2, n, escontext) < 0)
 					return;
-				time_mask |= DTK_M(HOUR);
+				if (first_hh24 < 0)
+					first_hh24 = out->hh;
 				SKIP_THth(s, n->suffix);
 				if (ORA_PARSER == compatible_db)
 				{
@@ -3592,7 +3597,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				}
 				if (from_char_parse_int(&out->mi, &s, n, escontext) < 0)
 					return;
-				time_mask |= DTK_M(MINUTE);
+				if (first_mi < 0)
+					first_mi = out->mi;
 				SKIP_THth(s, n->suffix);
 				if (ORA_PARSER == compatible_db)
 				{
@@ -3623,7 +3629,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				}
 				if (from_char_parse_int(&out->ss, &s, n, escontext) < 0)
 					return;
-				time_mask |= DTK_M(SECOND);
+				if (first_ss < 0)
+					first_ss = out->ss;
 				SKIP_THth(s, n->suffix);
 				if (ORA_PARSER == compatible_db)
 				{
@@ -3736,8 +3743,17 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				if (from_char_parse_int(&out->ssss, &s, n, escontext) < 0)
 					return;
 				/* SSSS and SSSSS share a keyword ID. */
-				if (n->key->len == 5)
-					has_seconds_in_day = true;
+				if (ORA_PARSER == compatible_db && n->key->len == 5)
+				{
+					if (out->ssss < 0 || out->ssss >= SECS_PER_DAY)
+					{
+						DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
+										   in, "timestamp", escontext);
+						return;
+					}
+					if (seconds_in_day < 0)
+						seconds_in_day = out->ssss;
+				}
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_tz:
@@ -4323,30 +4339,30 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				errmsg("datetime format picture ends before converting entire input string")));
 
 		/*
-		 * SSSSS already specifies a complete time.  Check any explicit HH24,
-		 * MI or SS before a nonzero field can override that time.  An omitted
-		 * field, including a trailing one, imposes no constraint.
+		 * SSSSS specifies a complete time.  Check the first and last values
+		 * because from_char_set_int() only rejects changes once a field is
+		 * nonzero.  A repeated field must not hide an earlier zero.
 		 */
-		if (has_seconds_in_day)
+		if (seconds_in_day >= 0)
 		{
-			int			secs = out->ssss;
-
-			if (secs < 0 || secs >= SECS_PER_DAY)
-			{
-				DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
-								   in, "timestamp", escontext);
-				return;
-			}
-			if ((time_mask & DTK_M(HOUR)) && out->hh != secs / SECS_PER_HOUR)
+			if (seconds_in_day != out->ssss)
+				ereturn(escontext,,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("conflicting values for \"%s\" field in formatting string",
+								"SSSSS")));
+			if (first_hh24 >= 0 &&
+				(first_hh24 != out->hh || first_hh24 != seconds_in_day / SECS_PER_HOUR))
 				ereturn(escontext,,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("hour conflicts with seconds since midnight")));
-			if ((time_mask & DTK_M(MINUTE)) &&
-				out->mi != (secs / SECS_PER_MINUTE) % MINS_PER_HOUR)
+			if (first_mi >= 0 &&
+				(first_mi != out->mi ||
+				 first_mi != (seconds_in_day / SECS_PER_MINUTE) % MINS_PER_HOUR))
 				ereturn(escontext,,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("minute conflicts with seconds since midnight")));
-			if ((time_mask & DTK_M(SECOND)) && out->ss != secs % SECS_PER_MINUTE)
+			if (first_ss >= 0 &&
+				(first_ss != out->ss || first_ss != seconds_in_day % SECS_PER_MINUTE))
 				ereturn(escontext,,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("second conflicts with seconds since midnight")));
