@@ -43,6 +43,76 @@ $$ LANGUAGE plpgsql;
 
 GRANT SELECT ON sys.all_sequences TO PUBLIC;
 
+/* Update only the shared argument projection, preserving other view changes. */
+DO $$
+DECLARE
+	view_oid oid := pg_catalog.to_regclass('sys._ora_arguments');
+	pls_type_oid oid;
+	view_definition text;
+	view_options text;
+	old_projection text;
+	new_projection text;
+	old_search_path text := pg_catalog.current_setting('search_path');
+	old_length_semantics text := pg_catalog.current_setting('nls_length_semantics');
+	old_compatible_mode text := pg_catalog.current_setting('ivorysql.compatible_mode');
+	old_quote_all text := pg_catalog.current_setting('quote_all_identifiers');
+BEGIN
+	/* Installations predating package support have no shared view. */
+	IF view_oid IS NULL THEN
+		RETURN;
+	END IF;
+	PERFORM pg_catalog.set_config('ivorysql.compatible_mode', 'pg', true);
+	PERFORM pg_catalog.set_config('search_path', 'pg_catalog', true);
+	PERFORM pg_catalog.set_config('quote_all_identifiers', 'off', true);
+	SELECT a.atttypid INTO STRICT pls_type_oid
+	FROM pg_catalog.pg_attribute a
+	WHERE a.attrelid = view_oid AND a.attname = 'pls_type' AND NOT a.attisdropped;
+	IF pls_type_oid = 'sys.oravarcharbyte'::pg_catalog.regtype THEN
+		PERFORM pg_catalog.set_config('nls_length_semantics', 'byte', true);
+	ELSIF pls_type_oid = 'sys.oravarcharchar'::pg_catalog.regtype THEN
+		PERFORM pg_catalog.set_config('nls_length_semantics', 'char', true);
+	ELSE
+		RAISE EXCEPTION 'cannot update sys._ora_arguments: unexpected PLS_TYPE type';
+	END IF;
+
+	/* Match the complete CASE, including its output alias, before replacing it. */
+	view_definition := pg_catalog.pg_get_viewdef(view_oid, true);
+	old_projection := pg_catalog.format($expr$CASE
+            WHEN (t.typtype = 'b'::"char" OR t.typtype = 'c'::"char") AND a.pls_type IS NOT NULL THEN sys.ora_case_trans(a.pls_type::%1$s)
+            WHEN t.typtype = 'b'::"char" AND a.pls_type IS NULL THEN sys.ora_case_trans(t.oid::regtype::%1$s(4000))
+            WHEN t.typtype = 'd'::"char" AND t.typname = 'raw'::name THEN 'RAW'::%1$s
+            WHEN t.typtype = 'd'::"char" AND t.typname = 'blob'::name THEN 'BLOB'::%1$s
+            WHEN t.typtype = 'd'::"char" AND t.typname = 'clob'::name THEN 'CLOB'::%1$s
+            WHEN t.typtype = 'd'::"char" AND t.typname = 'nclob'::name THEN 'CLOB'::%1$s
+            WHEN t.typtype = 'd'::"char" AND t.typname = 'long'::name THEN 'LONG'::%1$s
+            WHEN t.typtype = 'd'::"char" AND t.typname = 'long_raw'::name THEN 'LONG_RAW'::%1$s
+            ELSE NULL::%1$s
+        END::%1$s(30) AS pls_type,$expr$, pls_type_oid::pg_catalog.regtype);
+	new_projection := pg_catalog.format($expr$CASE
+            WHEN t.typcategory = 'N'::"char" AND (t.typtype = 'b'::"char" OR t.typtype = 'c'::"char") AND a.pls_type IS NOT NULL THEN sys.ora_case_trans(a.pls_type::%1$s)
+            WHEN t.typcategory = 'N'::"char" AND t.typtype = 'b'::"char" AND a.pls_type IS NULL THEN sys.ora_case_trans(t.oid::regtype::%1$s(4000))
+            ELSE NULL::%1$s
+        END::%1$s(30) AS pls_type,$expr$, pls_type_oid::pg_catalog.regtype);
+	IF pg_catalog.strpos(view_definition, old_projection) > 0 THEN
+		SELECT pg_catalog.string_agg(pg_catalog.format('%I = %L', o.option_name, o.option_value), ', ')
+		INTO view_options
+		FROM pg_catalog.pg_class c
+		CROSS JOIN LATERAL pg_catalog.pg_options_to_table(c.reloptions) o
+		WHERE c.oid = view_oid;
+		EXECUTE pg_catalog.format('CREATE OR REPLACE VIEW %s%s AS %s',
+			view_oid::pg_catalog.regclass,
+			CASE WHEN view_options IS NULL THEN '' ELSE pg_catalog.format(' WITH (%s)', view_options) END,
+			pg_catalog.replace(view_definition, old_projection, new_projection));
+	ELSIF pg_catalog.strpos(view_definition, new_projection) = 0 THEN
+		RAISE EXCEPTION 'cannot update sys._ora_arguments: unexpected PLS_TYPE definition';
+	END IF;
+	PERFORM pg_catalog.set_config('quote_all_identifiers', old_quote_all, true);
+	PERFORM pg_catalog.set_config('nls_length_semantics', old_length_semantics, true);
+	PERFORM pg_catalog.set_config('ivorysql.compatible_mode', old_compatible_mode, true);
+	PERFORM pg_catalog.set_config('search_path', old_search_path, true);
+END
+$$ LANGUAGE plpgsql;
+
 CREATE OR REPLACE FUNCTION sys._ora_package_source(pkgname pg_catalog.name,
 	spec_source text, body_source text)
 RETURNS TABLE (type text, line bigint, text text)

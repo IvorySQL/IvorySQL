@@ -42,19 +42,27 @@ SELECT (SELECT count(*) FROM all_arguments WHERE object_name = 'ARGS_EMPTY') AS 
 (1 row)
 
 CREATE PROCEDURE args_pls(a IN DATE, b IN VARCHAR2, c IN NUMBER,
-                          d IN BINARY_FLOAT, e IN BINARY_DOUBLE) IS
+                          d IN BINARY_FLOAT, e IN BINARY_DOUBLE,
+                          f IN RAW, g IN BLOB, h IN CLOB, i IN NCLOB,
+                          j IN LONG, k IN LONG RAW) IS
 BEGIN NULL; END;
 /
-SELECT object_name, argument_name, data_type, pls_type
+SELECT object_name, argument_name, pls_type, data_type
 FROM user_arguments WHERE object_name = 'ARGS_PLS' ORDER BY sequence;
- object_name | argument_name |   data_type   |   pls_type    
+ object_name | argument_name |   pls_type    |   data_type   
 -------------+---------------+---------------+---------------
- ARGS_PLS    | A             | DATE          | 
- ARGS_PLS    | B             | VARCHAR2      | 
+ ARGS_PLS    | A             |               | DATE
+ ARGS_PLS    | B             |               | VARCHAR2
  ARGS_PLS    | C             | NUMBER        | NUMBER
  ARGS_PLS    | D             | BINARY_FLOAT  | BINARY_FLOAT
  ARGS_PLS    | E             | BINARY_DOUBLE | BINARY_DOUBLE
-(5 rows)
+ ARGS_PLS    | F             |               | RAW
+ ARGS_PLS    | G             |               | BLOB
+ ARGS_PLS    | H             |               | CLOB
+ ARGS_PLS    | I             |               | NCLOB
+ ARGS_PLS    | J             |               | LONG
+ ARGS_PLS    | K             |               | LONG_RAW
+(11 rows)
 
 -- Public package declarations, including overloads, are visible without a body.
 CREATE PACKAGE args_pkg AS

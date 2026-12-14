@@ -28,10 +28,12 @@ SELECT (SELECT count(*) FROM all_arguments WHERE object_name = 'ARGS_EMPTY') AS 
        (SELECT count(*) FROM dba_arguments WHERE object_name = 'ARGS_EMPTY') AS dba_rows;
 
 CREATE PROCEDURE args_pls(a IN DATE, b IN VARCHAR2, c IN NUMBER,
-                          d IN BINARY_FLOAT, e IN BINARY_DOUBLE) IS
+                          d IN BINARY_FLOAT, e IN BINARY_DOUBLE,
+                          f IN RAW, g IN BLOB, h IN CLOB, i IN NCLOB,
+                          j IN LONG, k IN LONG RAW) IS
 BEGIN NULL; END;
 /
-SELECT object_name, argument_name, data_type, pls_type
+SELECT object_name, argument_name, pls_type, data_type
 FROM user_arguments WHERE object_name = 'ARGS_PLS' ORDER BY sequence;
 
 -- Public package declarations, including overloads, are visible without a body.
