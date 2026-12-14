@@ -215,6 +215,7 @@ SELECT TO_YMINTERVAL('-P0.5Y2147483642M');
 SELECT TO_DSINTERVAL('-P142857142W5D');
 SELECT TO_DSINTERVAL('-PT2H');
 SELECT TO_DSINTERVAL('-PT0.75S0.75S');
+SELECT '-P999999999D'::sys.dsinterval;
 \pset tuples_only off
 
 -- Reject overflow in the accumulated value, including whole days from a fraction.
@@ -233,4 +234,7 @@ SELECT TO_DSINTERVAL('-P2147483647M0.5Y');
 SELECT TO_DSINTERVAL('-P2147483648DT24H');
 -- INT_MIN fits the day field but exceeds its nine-digit precision.
 SELECT TO_DSINTERVAL('-P2147483648D');
+-- Unqualified casts can reach INT_MIN directly or by carrying a day.
+SELECT '-P2147483648D'::sys.dsinterval;
+SELECT '-P2147483647DT24H'::sys.dsinterval;
 \set VERBOSITY default

@@ -735,6 +735,16 @@ AppendSeconds(char *cp, int sec, fsec_t fsec, int precision, bool fillzeros)
 	}
 }
 
+/* Neither negation nor abs() can produce the magnitude of INT_MIN. */
+static void
+CheckDsintervalDay(int32 day)
+{
+	if (day == PG_INT32_MIN)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("Leading precision of the interval is too small")));
+}
+
 /*
  * EncodeDsinterval()
  * Interpret time structure as a delta time and convert to string.
@@ -749,6 +759,9 @@ EncodeDsinterval(struct pg_tm *tm, fsec_t fsec, int style, char *str, int day_pr
 	int			hour = tm->tm_hour;
 	int			min = tm->tm_min;
 	int			sec = tm->tm_sec;
+
+	/* Stored values need not have passed through the current input code. */
+	CheckDsintervalDay(mday);
 
 	switch (style)
 	{
@@ -1036,6 +1049,9 @@ AdjustIntervalForTypmod(Interval *interval, int32 typmod)
 static void
 AdjustTypmodForDay(Interval *interval, int32 typmod)
 {
+	/* An unqualified cast has no typmod, but still needs a printable day. */
+	CheckDsintervalDay(interval->day);
+
 	if (typmod > 0)
 	{
 		int			range = INTERVAL_RANGE(typmod);
