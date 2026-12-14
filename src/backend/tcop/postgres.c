@@ -35,6 +35,7 @@
 #include "access/parallel.h"
 #include "access/printtup.h"
 #include "access/xact.h"
+#include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
 #include "commands/async.h"
 #include "commands/event_trigger.h"
@@ -1481,7 +1482,8 @@ exec_parse_message(const char *query_string,	/* string to execute */
 	bool		is_named;
 	bool		save_log_statement_stats = log_statement_stats;
 	char		msec_str[32];
-	char 	   *paramModes = palloc0(sizeof(char) * numParams);
+	int			origNumParams = numParams;
+	char	   *paramModes = palloc0(sizeof(char) * numParams);
 
 	/* get the parameter type mode */
 	GetParamMode(paramTypes, numParams, paramModes);
@@ -1633,6 +1635,13 @@ exec_parse_message(const char *query_string,	/* string to execute */
 														  &paramTypes,
 														  &numParams,
 														  NULL);
+
+		if (numParams > origNumParams)
+		{
+			paramModes = (char *) repalloc(paramModes, sizeof(char) * numParams);
+			memset(paramModes + origNumParams, PROARGMODE_IN,
+				   sizeof(char) * (numParams - origNumParams));
+		}
 
 		/* Done with the snapshot used for parsing */
 		if (snapshot_set)
