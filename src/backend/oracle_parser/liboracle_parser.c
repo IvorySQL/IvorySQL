@@ -118,7 +118,7 @@ oracle_rename_package_source(const char *source, const char *old_name,
 	int			token;
 	int			last_token = 0;
 	int			label_location = -1;
-	int			label_length = 0;
+	int			label_end = 0;
 	char	   *result = NULL;
 
 	yyscanner = ora_scanner_init(source, &yyextra,
@@ -126,7 +126,6 @@ oracle_rename_package_source(const char *source, const char *old_name,
 	while ((token = ora_core_yylex(&yylval, &location, yyscanner)) != 0)
 	{
 		const char *raw_token = yyextra.scanbuf + location;
-		int			length = strlen(raw_token);
 		const char *identifier = NULL;
 
 		CHECK_FOR_INTERRUPTS();
@@ -149,7 +148,7 @@ oracle_rename_package_source(const char *source, const char *old_name,
 			if (identifier != NULL && strcmp(identifier, old_name) == 0)
 			{
 				label_location = location;
-				label_length = length;
+				label_end = ora_scanner_token_end(yyscanner);
 			}
 		}
 		last_token = token;
@@ -189,7 +188,7 @@ oracle_rename_package_source(const char *source, const char *old_name,
 			}
 			appendStringInfoChar(&buf, '"');
 		}
-		appendStringInfoString(&buf, source + label_location + label_length);
+		appendStringInfoString(&buf, source + label_end);
 		if (switched_name != NULL)
 			pfree(switched_name);
 		result = buf.data;

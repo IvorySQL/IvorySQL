@@ -6673,6 +6673,35 @@ JOIN pg_package_body b ON b.pkgoid = p.oid;
  t                     | t
 (1 row)
 
+-- Looking past a trailing # must not make the label consume the following text.
+CREATE PACKAGE rename_hash# AS
+$$FUNCTION f RETURN INTEGER; END rename_hash#; /* keep spec */$$;
+/
+CREATE PACKAGE BODY rename_hash# AS
+  FUNCTION f RETURN INTEGER AS
+  BEGIN
+    RETURN 29;
+  END f;
+END rename_hash#
+  /* keep body */;
+/
+CREATE TEMP TABLE rename_hash_source AS
+SELECT p.oid, p.pkgsrc, b.bodysrc
+FROM pg_package p JOIN pg_package_body b ON b.pkgoid = p.oid
+WHERE p.pkgname = 'rename_hash#';
+ALTER PACKAGE rename_hash# RENAME TO rename_hash_new;
+SELECT p.pkgsrc = replace(saved.pkgsrc, 'rename_hash#', 'rename_hash_new') AS spec_preserved,
+       b.bodysrc = replace(saved.bodysrc, 'rename_hash#', 'rename_hash_new') AS body_preserved,
+       rename_hash_new.f() = 29 AS callable
+FROM pg_package p JOIN rename_hash_source saved ON saved.oid = p.oid
+JOIN pg_package_body b ON b.pkgoid = p.oid;
+ spec_preserved | body_preserved | callable 
+----------------+----------------+----------
+ t              | t              | t
+(1 row)
+
+DROP PACKAGE rename_hash_new;
+DROP TABLE rename_hash_source;
 -- INTERCHANGE maps a quoted lowercase name to an uppercase catalog name.
 SET ivorysql.identifier_case_switch = interchange;
 CREATE PACKAGE "rename_lower" AS
