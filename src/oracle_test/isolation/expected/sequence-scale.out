@@ -1,0 +1,48 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1insert s2insert s1check s1next s2check s1check2
+step s1insert: INSERT INTO generated_keys (owner_id) VALUES (1);
+step s2insert: INSERT INTO generated_keys (owner_id) VALUES (2);
+step s1check: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 1;
+matches
+-------
+t      
+(1 row)
+
+step s1next: INSERT INTO generated_keys (owner_id) VALUES (3);
+step s2check: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 2;
+matches
+-------
+t      
+(1 row)
+
+step s1check2: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 3;
+matches
+-------
+t      
+(1 row)
+
+
+starting permutation: s1insert s2insert s2restart s1check s1next s2check s1check2
+step s1insert: INSERT INTO generated_keys (owner_id) VALUES (1);
+step s2insert: INSERT INTO generated_keys (owner_id) VALUES (2);
+step s2restart: ALTER SEQUENCE scaled_key RESTART START WITH 100;
+step s1check: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 1;
+matches
+-------
+t      
+(1 row)
+
+step s1next: INSERT INTO generated_keys (owner_id) VALUES (3);
+step s2check: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 2;
+matches
+-------
+t      
+(1 row)
+
+step s1check2: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 3;
+matches
+-------
+t      
+(1 row)
+
