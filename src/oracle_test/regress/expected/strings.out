@@ -864,19 +864,19 @@ ERROR:  illegal argument for function
 SELECT regexp_instr('abcdefghi', 'd.f');
  regexp_instr 
 --------------
-            4
+ 4
 (1 row)
 
 SELECT regexp_instr('abcdefghi', 'd.q');
  regexp_instr 
 --------------
-            0
+ 0
 (1 row)
 
 SELECT regexp_instr('abcabcabc', 'a.c');
  regexp_instr 
 --------------
-            1
+ 1
 (1 row)
 
 SELECT regexp_instr('abcabcabc', 'a.c', 2);

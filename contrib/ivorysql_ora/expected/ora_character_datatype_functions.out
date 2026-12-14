@@ -1086,25 +1086,25 @@ HINT:  No function matches the given name and argument types. You might need to 
 select regexp_instr('', '[0-9]+') from dual;
  regexp_instr 
 --------------
-             
+ 
 (1 row)
 
 select regexp_instr('345 REGEXP_instr 789', '') from dual;
  regexp_instr 
 --------------
-             
+ 
 (1 row)
 
 select regexp_instr('345 REGEXP_instr 789', '') from dual;
  regexp_instr 
 --------------
-             
+ 
 (1 row)
 
 select regexp_instr('345 REGEXP_instr 789', NULL) from dual;
  regexp_instr 
 --------------
-             
+ 
 (1 row)
 
 ----three parameters
@@ -1274,7 +1274,7 @@ ERROR:  not enough arguments for function
 select regexp_instr('345 REGEXP_instr 789', '[0-9]+') from dual;
  regexp_instr 
 --------------
-            1
+ 1
 (1 row)
 
 --Return the first string location that matches to the specified position
@@ -1377,13 +1377,13 @@ HINT:  No function matches the given name and argument types. You might need to 
 select regexp_instr('500 Oracle Parkway, Redwood Shores, CA',',[^,]+,') from dual;
  regexp_instr 
 --------------
-           19
+ 19
 (1 row)
 
 select regexp_instr('http://www.example.com/products','/([[:alnum:]]+\.?){3,4}/?') from dual;
  regexp_instr 
 --------------
-            7
+ 7
 (1 row)
 
 select regexp_instr('515.123.4444 515.123.4888','([[:digit:]]{3})\.([[:digit:]]{3})', 1, 2, 0) from dual;
