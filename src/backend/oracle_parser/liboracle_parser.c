@@ -50,6 +50,7 @@ static raw_parser_hook_type prev_raw_parser = NULL;
 static get_keywords_hook_type prev_pg_get_keywords = NULL;
 static fill_in_constant_lengths_hook_type prev_fill_in_contant_lengths = NULL;
 static quote_identifier_hook_type prev_quote_identifier = NULL;
+static protect_owner_identifiers_hook_type prev_protect_owner_identifiers = NULL;
 
 void _PG_init(void);
 void _PG_fini(void);
@@ -62,6 +63,53 @@ static void oracle_fill_in_constant_lengths(void *jjstate, const char *query, in
 static const char * oracle_quote_identifier(const char *ident);
 
 /*
+ * Oracle case conversion can change a quoted role name such as "ci-runner".
+ * Prefix a standalone @extowner@ with U& to preserve its spelling.  Inside
+ * a string literal the prefix would become data, breaking e.g. a cast to
+ * regrole.  Use the Oracle scanner so apostrophes in q-quoted strings do
+ * not end the literal.  Leave all substitutions to the caller.
+ */
+static Datum
+oracle_protect_owner_identifiers(Datum script)
+{
+	const char *sql = TextDatumGetCString(script);
+	const char *start = sql;
+	StringInfoData buf;
+	ora_core_yyscan_t scanner;
+	ora_core_yy_extra_type extra;
+	ora_core_YYSTYPE value;
+	YYLTYPE		loc;
+	char	   *match;
+
+	scanner = ora_scanner_init(sql, &extra, &OraScanKeywords,
+							   OraScanKeywordTokens);
+	extra.escape_string_warning = false;
+
+	/*
+	 * Make the placeholder a quoted identifier in the scanner's private
+	 * copy, keeping byte offsets intact even next to an operator.  Only
+	 * top-level occurrences will then appear at the start of a token.
+	 */
+	for (match = extra.scanbuf; (match = strstr(match, "@extowner@")) != NULL;
+		 match += strlen("@extowner@"))
+		match[0] = match[strlen("@extowner@") - 1] = '"';
+
+	initStringInfo(&buf);
+	while (ora_core_yylex(&value, &loc, scanner))
+	{
+		if (strncmp(sql + loc, "@extowner@", strlen("@extowner@")) != 0)
+			continue;
+		appendBinaryStringInfo(&buf, start, sql + loc - start);
+		appendStringInfoString(&buf, "U&");
+		start = sql + loc;
+	}
+	ora_scanner_finish(scanner);
+	appendStringInfoString(&buf, start);
+
+	return CStringGetTextDatum(buf.data);
+}
+
+/*
  * Module load callback
  */
 void
@@ -71,11 +119,13 @@ _PG_init(void)
 	prev_pg_get_keywords 		  = get_keywords_hook;
 	prev_fill_in_contant_lengths  = fill_in_constant_lengths_hook;
 	prev_quote_identifier 		  = quote_identifier_hook;
+	prev_protect_owner_identifiers = protect_owner_identifiers_hook;
 
 	ora_raw_parser 			  	  = oracle_raw_parser;
 	get_keywords_hook 			  = oracle_pg_get_keywords;
 	fill_in_constant_lengths_hook = oracle_fill_in_constant_lengths;
 	quote_identifier_hook		  = oracle_quote_identifier;
+	protect_owner_identifiers_hook = oracle_protect_owner_identifiers;
 }
 
 /*
@@ -88,6 +138,7 @@ _PG_fini(void)
 	get_keywords_hook 			  = prev_pg_get_keywords;
 	fill_in_constant_lengths_hook = prev_fill_in_contant_lengths;
 	quote_identifier_hook		  = prev_quote_identifier;
+	protect_owner_identifiers_hook = prev_protect_owner_identifiers;
 }
 
 /*

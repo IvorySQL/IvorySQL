@@ -52,13 +52,12 @@
 #include "commands/defrem.h"
 #include "commands/extension.h"
 #include "commands/schemacmds.h"
-#include "common/keywords.h"
 #include "funcapi.h"
 #include "mb/pg_wchar.h"
 #include "miscadmin.h"
 #include "nodes/pg_list.h"
 #include "nodes/queryjumble.h"
-#include "parser/scanner.h"
+#include "oracle_parser/ora_parser_hook.h"
 #include "storage/fd.h"
 #include "tcop/utility.h"
 #include "utils/acl.h"
@@ -79,6 +78,8 @@
 
 /* GUC */
 char	   *Extension_control_path;
+
+protect_owner_identifiers_hook_type protect_owner_identifiers_hook = NULL;
 
 /* Globally visible state variables */
 bool		creating_extension = false;
@@ -1277,50 +1278,6 @@ extension_is_trusted(ExtensionControlFile *control)
 }
 
 /*
- * Oracle case conversion can change a quoted role name such as "ci-runner".
- * Prefix a standalone @extowner@ with U& to preserve its spelling.  Inside
- * a string literal the prefix would become data, breaking e.g. a cast to
- * regrole.  Leave those occurrences for ordinary text substitution below.
- */
-static Datum
-protect_owner_identifiers(Datum script)
-{
-	const char *sql = TextDatumGetCString(script);
-	const char *start = sql;
-	StringInfoData buf;
-	core_yyscan_t scanner;
-	core_yy_extra_type extra;
-	core_YYSTYPE value;
-	YYLTYPE		loc;
-	char	   *match;
-
-	scanner = scanner_init(sql, &extra, &ScanKeywords, ScanKeywordTokens);
-
-	/*
-	 * Make the placeholder a quoted identifier in the scanner's private
-	 * copy, keeping byte offsets intact even next to an operator.  Only
-	 * top-level occurrences will then appear at the start of a token.
-	 */
-	for (match = extra.scanbuf; (match = strstr(match, "@extowner@")) != NULL;
-		 match += strlen("@extowner@"))
-		match[0] = match[strlen("@extowner@") - 1] = '"';
-
-	initStringInfo(&buf);
-	while (core_yylex(&value, &loc, scanner))
-	{
-		if (strncmp(sql + loc, "@extowner@", strlen("@extowner@")) != 0)
-			continue;
-		appendBinaryStringInfo(&buf, start, sql + loc - start);
-		appendStringInfoString(&buf, "U&");
-		start = sql + loc;
-	}
-	scanner_finish(scanner);
-	appendStringInfoString(&buf, start);
-
-	return CStringGetTextDatum(buf.data);
-}
-
-/*
  * Execute the appropriate script file for installing or updating the extension
  *
  * If from_version isn't NULL, it's an update
@@ -1519,8 +1476,9 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 
 			if (qUserName != userName &&
 				compatible_db == ORA_PARSER && enable_case_switch &&
-				identifier_case_switch != NORMAL && !identifier_case_from_pg_dump)
-				t_sql = protect_owner_identifiers(t_sql);
+				identifier_case_switch != NORMAL && !identifier_case_from_pg_dump &&
+				protect_owner_identifiers_hook)
+				t_sql = protect_owner_identifiers_hook(t_sql);
 
 			t_sql = DirectFunctionCall3Coll(replace_text,
 											C_COLLATION_OID,

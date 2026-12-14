@@ -55,7 +55,8 @@ append_to_file("$dir/extension/owner_probe--1.0.sql", q{
 	-- An apostrophe here shouldn't affect the next substitution.
 	CREATE TABLE owner_probe AS
 		SELECT '@extowner@'::text AS owner_name,
-			   $tag$@extowner@$tag$::text AS owner_dollar;
+			   $tag$@extowner@$tag$::text AS owner_dollar,
+			   q'[it's @extowner@]'::text AS owner_oracle;
 	ALTER TABLE owner_probe OWNER TO @extowner@;
 });
 $dir =~ s!\\!/!g if $windows_os;
@@ -79,6 +80,7 @@ for my $role ('Mixed-Owner', 'ci-runner')
 			SET ROLE U&"$role";
 			CREATE EXTENSION owner_probe;
 			SELECT $check
+				AND owner_oracle = 'it''s ' || owner_name
 				AND pg_get_userbyid(relowner) = current_user
 			FROM owner_probe JOIN pg_class ON oid = 'owner_probe'::regclass;
 			DROP EXTENSION owner_probe;
