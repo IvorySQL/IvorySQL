@@ -638,6 +638,60 @@ WHERE table_name = 'TYPE_OWNER_PROBE' AND column_name = 'QUOTED_TYPE';
 DROP TABLE type_owner_probe;
 DROP TYPE type_owner_schema.owner_probe;
 DROP TYPE "MixedTypeSchema"."MixedType";
+-- A schema can contain both an object and the built-in alias it would map to.
+CREATE TYPE type_owner_schema.int4 AS OBJECT (n INTEGER);
+CREATE TYPE type_owner_schema.number AS OBJECT (v INTEGER);
+CREATE TYPE type_owner_schema.float8 AS OBJECT (n INTEGER);
+CREATE TYPE type_owner_schema.text AS OBJECT (n INTEGER);
+CREATE TYPE type_owner_schema.clob AS OBJECT (v INTEGER);
+CREATE TYPE type_owner_schema.oravarcharbyte AS OBJECT (n INTEGER);
+CREATE TABLE type_name_probe (
+    i type_owner_schema.int4,
+    f type_owner_schema.float8,
+    t type_owner_schema.text,
+    v type_owner_schema.oravarcharbyte,
+    real_i pg_catalog.int4,
+    real_t pg_catalog.text,
+    real_v VARCHAR2(5 BYTE)
+);
+\pset format unaligned
+SELECT column_name, data_type, data_type_owner, data_length, data_precision,
+       data_scale, character_set_name, char_col_decl_length, char_length, char_used
+FROM sys.all_tab_columns
+WHERE table_name = 'TYPE_NAME_PROBE'
+ORDER BY column_id;
+column_name|data_type|data_type_owner|data_length|data_precision|data_scale|character_set_name|char_col_decl_length|char_length|char_used
+I|INT4|TYPE_OWNER_SCHEMA|0||||||
+F|FLOAT8|TYPE_OWNER_SCHEMA|0||||||
+T|TEXT|TYPE_OWNER_SCHEMA|0||||||
+V|ORAVARCHARBYTE|TYPE_OWNER_SCHEMA|0||||||
+REAL_I|NUMBER||4|10|0||||
+REAL_T|CLOB||4000|||CHAR_CS|||
+REAL_V|VARCHAR2||5|||CHAR_CS|5|5|B
+(7 rows)
+-- Compare with the actual column type, even when the wrong alias also exists.
+SELECT c.column_name,
+       pg_catalog.to_regtype(c.data_type_owner::text || '.' || c.data_type::text)::oid
+           = a.atttypid AS matches_column
+FROM sys.all_tab_columns c
+JOIN pg_catalog.pg_attribute a ON a.attrelid = 'type_name_probe'::regclass
+    AND a.attnum = c.column_id
+WHERE c.table_name = 'TYPE_NAME_PROBE' AND c.data_type_owner IS NOT NULL
+ORDER BY c.column_id;
+column_name|matches_column
+I|t
+F|t
+T|t
+V|t
+(4 rows)
+\pset format aligned
+DROP TABLE type_name_probe;
+DROP TYPE type_owner_schema.int4;
+DROP TYPE type_owner_schema.number;
+DROP TYPE type_owner_schema.float8;
+DROP TYPE type_owner_schema.text;
+DROP TYPE type_owner_schema.clob;
+DROP TYPE type_owner_schema.oravarcharbyte;
 DROP SCHEMA type_owner_schema;
 DROP SCHEMA "MixedTypeSchema";
 -- ALL_SEQUENCES must follow the current user's schema and sequence privileges.

@@ -1136,7 +1136,7 @@ SELECT
     WHEN pg_type.typname IN ('timestamp', 'timestamptz', 'oratimestamp', 'oratimestamptz') THEN 'TIMESTAMP'
     WHEN pg_type.typname = 'raw' THEN 'RAW'
     WHEN pg_type.typname = 'rowid' THEN 'ROWID'
-    ELSE sys.ora_case_trans(pg_type.typname::varchar2)::varchar2(128)
+    ELSE sys.ora_case_trans(pg_type.declared_name::varchar2)::varchar2(128)
   END::varchar2(128) AS data_type,
 
   NULL::varchar2(3) AS data_type_mod,
@@ -1256,7 +1256,14 @@ SELECT
 FROM pg_class
 JOIN pg_namespace ON pg_class.relnamespace = pg_namespace.oid
 JOIN pg_attribute ON pg_class.oid = pg_attribute.attrelid
-JOIN pg_type ON pg_type.oid = pg_attribute.atttypid
+-- Only built-in names participate in the alias, size and precision rules.
+-- Keep the declared name for the fallback, including user-defined types.
+JOIN (
+  SELECT t.oid, t.typnamespace, t.typname AS declared_name,
+         CASE WHEN t.typnamespace IN ('pg_catalog'::regnamespace, 'sys'::regnamespace)
+              THEN t.typname END AS typname
+  FROM pg_type t
+) pg_type ON pg_type.oid = pg_attribute.atttypid
 JOIN pg_namespace AS type_namespace ON type_namespace.oid = pg_type.typnamespace
 
 LEFT JOIN pg_stats ON
