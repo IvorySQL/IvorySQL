@@ -7705,7 +7705,10 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			else
 				Np->sign_wrote = false; /* need sign */
 
-			if (Np->Num->lsign == NUM_LSIGN_PRE && Np->Num->pre == Np->Num->pre_lsign_num)
+			if (Np->Num->lsign == NUM_LSIGN_PRE &&
+				Np->Num->pre == Np->Num->pre_lsign_num &&
+				!(ORA_PARSER == compatible_db &&
+				  Np->Num->pre == 0 && IS_DECIMAL(Np->Num)))
 				Np->Num->lsign = NUM_LSIGN_POST;
 		}
 	}
@@ -8134,6 +8137,51 @@ do { \
 } while (0)
 
 /*
+ * In Oracle mode, a format model with a decimal character and no integer digit
+ * positions (e.g. '.99', 'D99', '.') still accommodates values whose rounded
+ * integer part is zero: TO_CHAR(0.5, '.99') is ' .50' there.  PostgreSQL's
+ * formatted number string always includes a leading '0' before the decimal
+ * point (or is the bare "0" when Num.post == 0), so numstr_pre_len == 1 >
+ * Num.pre == 0 and the caller would otherwise classify the value as an
+ * overflow.  A value that does not fit, such as 1 or 0.995 with '.99', has
+ * numstr[0] != '0' after rounding and still takes the normal overflow path.
+ *
+ * When this applies, strip the leading '0' so numstr begins at '.' (forming
+ * "." when Num.post == 0), set *numstr_pre_len = 0, and return true.
+ *
+ * "nonzero_float" is true for float4/float8 input whose value is not zero.
+ * Oracle overflows every non-zero BINARY_FLOAT/BINARY_DOUBLE value in a format
+ * model that has no fractional digit position either (e.g. '.'), instead of
+ * rounding it to the bare decimal character as it does for NUMBER, so such a
+ * value is left to the overflow path.
+ */
+static bool
+ora_strip_zero_int_for_leading_decimal(const NUMDesc *num, char **numstr,
+									   size_t *numstr_pre_len,
+									   bool nonzero_float)
+{
+	if (ORA_PARSER != compatible_db)
+		return false;
+
+	if (num->pre != 0 || !IS_DECIMAL(num))
+		return false;
+
+	if (*numstr_pre_len != 1 || (*numstr)[0] != '0')
+		return false;
+
+	if (nonzero_float && num->post == 0)
+		return false;
+
+	if ((*numstr)[1] == '.')
+		*numstr += 1;
+	else
+		*numstr = pstrdup(".");
+
+	*numstr_pre_len = 0;
+	return true;
+}
+
+/*
  * Oracle replaces a value that does not fit the format model with a string of
  * '#', including the positions of the sign and of the decimal character.
  *
@@ -8401,16 +8449,20 @@ numeric_to_char(PG_FUNCTION_ARGS)
 		else
 			numstr_pre_len = strlen(numstr);
 
-		/* needs padding? */
-		if (numstr_pre_len < Num.pre)
-			out_pre_spaces = Num.pre - numstr_pre_len;
-		/* overflowed prefix digit format? */
-		else if (numstr_pre_len > Num.pre)
+		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
+													false))
 		{
-			overflow = true;
-			numstr = (char *) palloc(Num.pre + Num.post + 2);
-			fill_str(numstr, '#', Num.pre + Num.post + 1);
-			*(numstr + Num.pre) = '.';
+			/* needs padding? */
+			if (numstr_pre_len < Num.pre)
+				out_pre_spaces = Num.pre - numstr_pre_len;
+			/* overflowed prefix digit format? */
+			else if (numstr_pre_len > Num.pre)
+			{
+				overflow = true;
+				numstr = (char *) palloc(Num.pre + Num.post + 2);
+				fill_str(numstr, '#', Num.pre + Num.post + 1);
+				*(numstr + Num.pre) = '.';
+			}
 		}
 	}
 
@@ -8496,16 +8548,20 @@ int4_to_char(PG_FUNCTION_ARGS)
 		else
 			numstr = orgnum;
 
-		/* needs padding? */
-		if (numstr_pre_len < Num.pre)
-			out_pre_spaces = Num.pre - numstr_pre_len;
-		/* overflowed prefix digit format? */
-		else if (numstr_pre_len > Num.pre)
+		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
+													false))
 		{
-			overflow = true;
-			numstr = (char *) palloc(Num.pre + Num.post + 2);
-			fill_str(numstr, '#', Num.pre + Num.post + 1);
-			*(numstr + Num.pre) = '.';
+			/* needs padding? */
+			if (numstr_pre_len < Num.pre)
+				out_pre_spaces = Num.pre - numstr_pre_len;
+			/* overflowed prefix digit format? */
+			else if (numstr_pre_len > Num.pre)
+			{
+				overflow = true;
+				numstr = (char *) palloc(Num.pre + Num.post + 2);
+				fill_str(numstr, '#', Num.pre + Num.post + 1);
+				*(numstr + Num.pre) = '.';
+			}
 		}
 	}
 
@@ -8609,16 +8665,20 @@ int8_to_char(PG_FUNCTION_ARGS)
 		else
 			numstr = orgnum;
 
-		/* needs padding? */
-		if (numstr_pre_len < Num.pre)
-			out_pre_spaces = Num.pre - numstr_pre_len;
-		/* overflowed prefix digit format? */
-		else if (numstr_pre_len > Num.pre)
+		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
+													false))
 		{
-			overflow = true;
-			numstr = (char *) palloc(Num.pre + Num.post + 2);
-			fill_str(numstr, '#', Num.pre + Num.post + 1);
-			*(numstr + Num.pre) = '.';
+			/* needs padding? */
+			if (numstr_pre_len < Num.pre)
+				out_pre_spaces = Num.pre - numstr_pre_len;
+			/* overflowed prefix digit format? */
+			else if (numstr_pre_len > Num.pre)
+			{
+				overflow = true;
+				numstr = (char *) palloc(Num.pre + Num.post + 2);
+				fill_str(numstr, '#', Num.pre + Num.post + 1);
+				*(numstr + Num.pre) = '.';
+			}
 		}
 	}
 
@@ -8723,16 +8783,20 @@ float4_to_char(PG_FUNCTION_ARGS)
 		else
 			numstr_pre_len = strlen(numstr);
 
-		/* needs padding? */
-		if (numstr_pre_len < Num.pre)
-			out_pre_spaces = Num.pre - numstr_pre_len;
-		/* overflowed prefix digit format? */
-		else if (numstr_pre_len > Num.pre)
+		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
+													value != 0))
 		{
-			overflow = true;
-			numstr = (char *) palloc(Num.pre + Num.post + 2);
-			fill_str(numstr, '#', Num.pre + Num.post + 1);
-			*(numstr + Num.pre) = '.';
+			/* needs padding? */
+			if (numstr_pre_len < Num.pre)
+				out_pre_spaces = Num.pre - numstr_pre_len;
+			/* overflowed prefix digit format? */
+			else if (numstr_pre_len > Num.pre)
+			{
+				overflow = true;
+				numstr = (char *) palloc(Num.pre + Num.post + 2);
+				fill_str(numstr, '#', Num.pre + Num.post + 1);
+				*(numstr + Num.pre) = '.';
+			}
 		}
 	}
 
@@ -8837,16 +8901,20 @@ float8_to_char(PG_FUNCTION_ARGS)
 		else
 			numstr_pre_len = strlen(numstr);
 
-		/* needs padding? */
-		if (numstr_pre_len < Num.pre)
-			out_pre_spaces = Num.pre - numstr_pre_len;
-		/* overflowed prefix digit format? */
-		else if (numstr_pre_len > Num.pre)
+		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
+													value != 0))
 		{
-			overflow = true;
-			numstr = (char *) palloc(Num.pre + Num.post + 2);
-			fill_str(numstr, '#', Num.pre + Num.post + 1);
-			*(numstr + Num.pre) = '.';
+			/* needs padding? */
+			if (numstr_pre_len < Num.pre)
+				out_pre_spaces = Num.pre - numstr_pre_len;
+			/* overflowed prefix digit format? */
+			else if (numstr_pre_len > Num.pre)
+			{
+				overflow = true;
+				numstr = (char *) palloc(Num.pre + Num.post + 2);
+				fill_str(numstr, '#', Num.pre + Num.post + 1);
+				*(numstr + Num.pre) = '.';
+			}
 		}
 	}
 

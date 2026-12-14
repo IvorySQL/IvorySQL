@@ -71,11 +71,106 @@ SELECT TO_CHAR('1e20'::float8, '.99') AS no_int_position,
        TO_CHAR('1e20'::float4, '.99') AS no_int_position_f4,
        TO_CHAR('1e20'::float4, '.0') AS one_decimal_f4;
 
+-- A format model with no digit position before the decimal character ('.99',
+-- 'D99', '.') also accommodates a value whose rounded integer part is zero.
+-- Oracle never puts a '0' in front of the decimal character for such a model:
+--
+--   SQL> SELECT TO_CHAR(0.5, '.99') FROM dual;
+--
+--   TO_CHAR(0
+--   ---------
+--    .50
+SELECT TO_CHAR(0.5, '.99') AS frac,
+       TO_CHAR(0.5, 'FM.99') AS fm_frac,
+       TO_CHAR(0, '.99') AS zero,
+       TO_CHAR(0, 'FM.99') AS fm_zero,
+       TO_CHAR(0.123, '.999') AS milli,
+       TO_CHAR(0.123, 'FM.999') AS fm_milli;
+
+SELECT TO_CHAR(-0.5, '.99') AS neg,
+       TO_CHAR(-0.5, 'FM.99') AS fm_neg,
+       TO_CHAR(-0.123, '.999') AS neg_milli,
+       TO_CHAR(-0.123, 'FM.999') AS fm_neg_milli,
+       TO_CHAR(0.005, '.00') AS round_up,
+       TO_CHAR(0.005, 'FM.00') AS fm_round_up;
+
+-- 'D' is the same model spelled with the session's decimal character
+SELECT TO_CHAR(0.5, 'D99') AS d_frac,
+       TO_CHAR(0.5, 'FMD99') AS fm_d_frac,
+       TO_CHAR(0, 'D') AS d_zero,
+       TO_CHAR(0, 'FMD') AS fm_d_zero;
+
+-- MI, PR and S take the positions they take around the integer digit positions
+-- of '9.99', and a leading 'S' stays in front of the decimal character
+SELECT TO_CHAR(0.5, '.99MI') AS mi,
+       TO_CHAR(-0.5, '.99MI') AS neg_mi,
+       TO_CHAR(0.5, '.99PR') AS pr,
+       TO_CHAR(-0.5, '.99PR') AS neg_pr,
+       TO_CHAR(0.5, '.99S') AS s_post,
+       TO_CHAR(-0.5, '.99S') AS neg_s_post,
+       TO_CHAR(0.5, 'S.99') AS s_pre,
+       TO_CHAR(-0.5, 'S.99') AS neg_s_pre,
+       TO_CHAR(0.5, 'FM.99PR') AS fm_pr,
+       TO_CHAR(-0.5, 'FM.99PR') AS fm_neg_pr;
+
+-- A model that consists of the decimal character alone accommodates zero and
+-- values that round to zero; the sign takes the position in front of the
+-- decimal character
+SELECT TO_CHAR(0, '.') AS dot,
+       TO_CHAR(0, 'FM.') AS fm_dot,
+       TO_CHAR(0, 'S.') AS s_dot,
+       TO_CHAR(0, '.PR') AS pr_dot,
+       TO_CHAR(0.4, '.') AS round_down,
+       TO_CHAR(0.5, '.') AS round_up,
+       TO_CHAR(1, '.') AS one;
+
+-- A value of one or more, or one that rounds up to one, still overflows
+SELECT TO_CHAR(1, '.99') AS one,
+       TO_CHAR(-1, '.99') AS neg_one,
+       TO_CHAR(0.995, '.99') AS round_up,
+       TO_CHAR(-0.995, '.99') AS neg_round_up,
+       TO_CHAR(1, 'FM.99') AS fm_one,
+       TO_CHAR(1, 'S.99') AS s_one,
+       TO_CHAR(-1, '.99PR') AS neg_pr_one;
+
+-- The input types follow the same rule.  Oracle has no equivalent for int8,
+-- float4 and float8, so only the IvorySQL behaviour is pinned for them.
+SELECT TO_CHAR(0::int4, '.99') AS int4_zero,
+       TO_CHAR(0::int8, '.99') AS int8_zero,
+       TO_CHAR(0::int8, '.') AS int8_dot,
+       TO_CHAR(0.5::float4, '.99') AS float4_frac,
+       TO_CHAR(0.5::float8, '.99') AS float8_frac,
+       TO_CHAR(-0.5::float8, '.99S') AS float8_neg_s,
+       TO_CHAR(0::float8, '.') AS float8_dot_zero,
+       TO_CHAR(0.5::float8, '.') AS float8_dot_frac;
+
+-- BINARY_FLOAT and BINARY_DOUBLE input is formatted like NUMBER when the model
+-- has fractional digit positions
+SELECT TO_CHAR(CAST(0 AS BINARY_FLOAT), '.99') AS bf_zero,
+       TO_CHAR(CAST(0.5 AS BINARY_FLOAT), '.99') AS bf_frac,
+       TO_CHAR(CAST(0.5 AS BINARY_DOUBLE), '.99') AS bd_frac,
+       TO_CHAR(CAST(0.5 AS BINARY_DOUBLE), '.99PR') AS bd_pr,
+       TO_CHAR(CAST(-0.5 AS BINARY_DOUBLE), '.99S') AS bd_neg_s,
+       TO_CHAR(CAST(0 AS BINARY_DOUBLE), 'D99') AS bd_d_zero,
+       TO_CHAR(CAST(0.5 AS BINARY_DOUBLE), 'D99') AS bd_d_frac;
+
+-- ... but only zero fits a model that has no fractional digit position ('.'):
+-- every other BINARY_FLOAT/BINARY_DOUBLE value overflows there
+SELECT TO_CHAR(CAST(0 AS BINARY_FLOAT), '.') AS bf_zero,
+       TO_CHAR(CAST(0 AS BINARY_DOUBLE), '.') AS bd_zero,
+       TO_CHAR(CAST(0 AS BINARY_DOUBLE), 'S.') AS bd_s_zero,
+       TO_CHAR(CAST(0.5 AS BINARY_DOUBLE), '.') AS bd_frac,
+       TO_CHAR(CAST(-0.5 AS BINARY_FLOAT), '.') AS bf_neg,
+       TO_CHAR(CAST(0.5 AS BINARY_DOUBLE), 'S.') AS bd_s_frac,
+       TO_CHAR(CAST(1 AS BINARY_DOUBLE), '.') AS bd_one;
+
 -- The overflow decision follows the session mode, not the mode the cluster was
 -- initialised with: an Oracle cluster whose session switched to PostgreSQL mode
 -- keeps the PostgreSQL output.  Without this the check could silently regress to
 -- an initdb-time test.
 SET ivorysql.compatible_mode = pg;
 SELECT TO_CHAR(12345, '999') AS pg_session,
-       TO_CHAR(12345, 'FM9999') AS pg_session_fm;
+       TO_CHAR(12345, 'FM9999') AS pg_session_fm,
+       TO_CHAR(0.5, '.99') AS pg_session_leading,
+       TO_CHAR(0, '.') AS pg_session_dot;
 RESET ivorysql.compatible_mode;
