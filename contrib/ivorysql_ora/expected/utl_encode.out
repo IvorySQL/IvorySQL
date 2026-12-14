@@ -30,6 +30,7 @@ SELECT utl_encode.base64_decode(utl_encode.base64_encode(
 ----------
  t
 (1 row)
+
 SELECT rawtohex(utl_encode.base64_encode(
     hextoraw(rpad('0', 96, '0'))
 )) = rpad('41', 128, '41') || '0D0A';
@@ -46,6 +47,7 @@ SELECT utl_encode.base64_decode(utl_encode.base64_encode(
 ----------
  t
 (1 row)
+
 SELECT rawtohex(utl_encode.base64_encode(
     hextoraw(rpad('0', 98, '0'))
 )) = rpad('41', 128, '41') || '0D0A41413D3D0D0A';
