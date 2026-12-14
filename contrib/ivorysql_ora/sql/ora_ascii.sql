@@ -19,3 +19,18 @@ select ascii(to_char('2026-01-11 01:02:03.00'::timestamp,'DD-MON-YYYY HH24:MI:SS
 select ascii(to_char('2026-01-22 01:02:03.00 +01:00'::timestamptz,'DD-MON-YYYY HH24:MI:SS TZH:TZM')) from dual;
 
 select ascii('') is null from dual;
+
+-- Exact-match overloads for every character type: an all-blank CHAR must
+-- not be rtrimmed to the empty string (NULL) by the implicit cast to
+-- VARCHAR2; Oracle returns the code of the first character, a space.
+select ascii(cast('abc' as char(5 char))) from dual;
+
+select ascii(cast('abc' as char(5 byte))) from dual;
+
+select ascii(cast('   ' as char(3 char))) from dual;
+
+select ascii(cast('   ' as char(3 byte))) from dual;
+
+select ascii(cast('xyz' as varchar2(5 byte))) from dual;
+
+select ascii(cast(null as char(3 char))) is null from dual;
