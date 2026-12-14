@@ -77,6 +77,52 @@ begin
     utl_file.fremove('data_directory', 'put-budget-other.txt');
 end;
 /
+-- PUT_RAW counts unflushed bytes per file, including embedded zero bytes.
+declare
+    f UTL_FILE.FILE_TYPE;
+    other UTL_FILE.FILE_TYPE;
+    chunk bytea := pg_catalog.decode(repeat('00', 20000), 'hex');
+    tail_bytes bytea := pg_catalog.decode(repeat('ab', 12767), 'hex');
+begin
+    f := utl_file.fopen('data_directory', 'raw-budget.dat', 'w', 32767);
+    other := utl_file.fopen('data_directory', 'raw-other.dat', 'w', 32767);
+    utl_file.put_raw(f, chunk);
+    utl_file.put_raw(other, chunk);
+    utl_file.put_raw(f, tail_bytes, false);
+    -- The rejected RAW write must not free space for a text write.
+    for attempt in 1..2 loop
+        begin
+            if attempt = 1 then
+                utl_file.put_raw(f, pg_catalog.decode('ff', 'hex'));
+            else
+                utl_file.put(f, 'x');
+            end if;
+            raise exception 'write exceeded the cumulative PUT limit';
+        exception when others then
+            if sqlerrm <> 'VALUE_ERROR' then
+                raise;
+            end if;
+        end;
+        if utl_file.fgetpos(f) <> 32767 then
+            raise exception 'rejected write changed the file position';
+        end if;
+    end loop;
+    utl_file.fflush(f);
+    if pg_catalog.pg_read_binary_file('raw-budget.dat') <> chunk || tail_bytes then
+        raise exception 'PUT_RAW changed the buffered bytes after an error';
+    end if;
+    utl_file.put_raw(f, chunk, true);
+    utl_file.put_raw(f, chunk);
+    utl_file.put_raw(other, tail_bytes);
+    if utl_file.fgetpos(f) <> 72767 or utl_file.fgetpos(other) <> 32767 then
+        raise exception 'PUT_RAW did not resume after flushing or affected another file';
+    end if;
+    utl_file.fclose(f);
+    utl_file.fclose(other);
+    utl_file.fremove('data_directory', 'raw-budget.dat');
+    utl_file.fremove('data_directory', 'raw-other.dat');
+end;
+/
 -- test case for fopen with invalid directory object name
 declare
     f UTL_FILE.FILE_TYPE;

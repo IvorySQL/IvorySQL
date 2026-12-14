@@ -196,6 +196,9 @@ typedef struct FileSlot
 	uint32	id;
 } FileSlot;
 
+static FileSlot *get_file_slot(uint32 sid);
+static void write_buffer(FILE *fd, const char *buf, size_t len, size_t *put_bytes);
+
 #define MAX_SLOTS		50			/* Oracle 10g supports 50 files */
 #define MAX_PUT_BYTES	32767	/* Maximum bytes in consecutive PUT calls */
 #define INVALID_SLOTID	0			/* invalid slot id */
@@ -942,30 +945,23 @@ ora_utl_file_put_line(PG_FUNCTION_ARGS)
 	PG_RETURN_BOOL(true);
 }
 
-Datum ora_utl_file_put_raw(PG_FUNCTION_ARGS)
+Datum
+ora_utl_file_put_raw(PG_FUNCTION_ARGS)
 {
-	FILE   *fd;
-	bool    autoflush;
+	FileSlot   *slot;
+	bytea	   *data;
 
 	CHECK_FILE_HANDLE();
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), NULL, NULL);
-
+	slot = get_file_slot(PG_GETARG_UINT32(0));
 	NOT_NULL_ARG(1);
-	{
-		bytea  *data = PG_GETARG_BYTEA_PP(1);
-		char   *buf = VARDATA_ANY(data);
-		size_t  len = VARSIZE_ANY_EXHDR(data);
+	data = PG_GETARG_BYTEA_PP(1);
+	write_buffer(slot->fd, VARDATA_ANY(data), VARSIZE_ANY_EXHDR(data),
+				 &slot->put_bytes);
+	if (PG_GETARG_IF_EXISTS(2, BOOL, false))
+		do_flush(slot->fd);
+	PG_FREE_IF_COPY(data, 1);
 
-		if (fwrite(buf, 1, len, fd) != len)
-			CHECK_ERRNO_PUT();
-		reset_put_bytes(fd);
-
-		autoflush = PG_GETARG_IF_EXISTS(2, BOOL, false);
-		if (autoflush)
-			do_flush(fd);
-
-		PG_FREE_IF_COPY(data, 1);
-	}	PG_RETURN_VOID();
+	PG_RETURN_VOID();
 }
 
 /*
@@ -1275,28 +1271,30 @@ put_lines(FILE *fd, int lines)
 static FILE *
 do_put(PG_FUNCTION_ARGS)
 {
-	FILE   *fd;
-	size_t	max_linesize = 0;
-	int		encoding = 0;
+	FileSlot   *slot;
 
-	if (PG_ARGISNULL(0))
-		INVALID_FILEHANDLE_EXCEPTION();
-
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), &max_linesize, &encoding);
-
+	CHECK_FILE_HANDLE();
+	slot = get_file_slot(PG_GETARG_UINT32(0));
 	NOT_NULL_ARG(1);
-	for (int i = 0; i < MAX_SLOTS; i++)
-	{
-		if (slots[i].fd == fd)
-		{
-			size_t		remaining = MAX_PUT_BYTES - slots[i].put_bytes;
+	do_write(fcinfo, 1, slot->fd, slot->max_linesize, slot->encoding,
+			 &slot->put_bytes);
+	return slot->fd;
+}
 
-			do_write(fcinfo, 1, fd, Min(max_linesize, remaining), encoding,
-					 &slots[i].put_bytes);
-			break;
-		}
-	}
-	return fd;
+/* PUTF enforces its own format length and passes no cumulative counter. */
+static void
+write_buffer(FILE *fd, const char *buf, size_t len, size_t *put_bytes)
+{
+	size_t		written;
+
+	if (put_bytes != NULL && len > MAX_PUT_BYTES - *put_bytes)
+		CUSTOM_EXCEPTION(VALUE_ERROR, "buffer is too short");
+
+	written = fwrite(buf, 1, len, fd);
+	if (put_bytes != NULL)
+		*put_bytes += written;
+	if (written != len)
+		CHECK_ERRNO_PUT();
 }
 
 /* fwrite(encode(args[n], encoding), fd) */
@@ -1307,16 +1305,10 @@ do_write(PG_FUNCTION_ARGS, int n, FILE *fd, size_t max_linesize, int encoding,
 	text	*arg = PG_GETARG_TEXT_P(n);
 	char	*str;
 	size_t	len;
-	size_t		written;
 
 	str = encode_text(encoding, arg, &len);
 	CHECK_LENGTH(len);
-
-	written = fwrite(str, 1, len, fd);
-	if (put_bytes != NULL)
-		*put_bytes += written;
-	if (written != len)
-		CHECK_ERRNO_PUT();
+	write_buffer(fd, str, len, put_bytes);
 
 	if (VARDATA(arg) != str)
 		pfree(str);
@@ -1325,32 +1317,32 @@ do_write(PG_FUNCTION_ARGS, int n, FILE *fd, size_t max_linesize, int encoding,
 	return len;
 }
 
-/* 
- * Returns stored FILE handle
- * Also, sets max_linesize and encoding
- */
-static FILE *
-get_file_handle_from_slot(uint32 sid, size_t *max_linesize, int *encoding)
+static FileSlot *
+get_file_slot(uint32 sid)
 {
-	int i;
-
 	if (sid == INVALID_SLOTID)
 		INVALID_FILEHANDLE_EXCEPTION();
 
-	for (i = 0; i < MAX_SLOTS; i++)
+	for (int i = 0; i < MAX_SLOTS; i++)
 	{
 		if (slots[i].id == sid)
-		{
-			if (max_linesize)
-				*max_linesize = slots[i].max_linesize;
-			if (encoding)
-				*encoding = slots[i].encoding;
-			return slots[i].fd;
-		}
+			return &slots[i];
 	}
 
 	INVALID_FILEHANDLE_EXCEPTION();
 	pg_unreachable();  /* ereport(ERROR) does not return */
+}
+
+static FILE *
+get_file_handle_from_slot(uint32 sid, size_t *max_linesize, int *encoding)
+{
+	FileSlot   *slot = get_file_slot(sid);
+
+	if (max_linesize)
+		*max_linesize = slot->max_linesize;
+	if (encoding)
+		*encoding = slot->encoding;
+	return slot->fd;
 }
 
 static void
