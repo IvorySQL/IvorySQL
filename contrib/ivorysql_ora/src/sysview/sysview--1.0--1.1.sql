@@ -190,5 +190,70 @@ LEFT JOIN pg_catalog.pg_package_body b ON b.pkgoid = p.oid
 CROSS JOIN LATERAL sys._ora_package_source(p.pkgname, p.pkgsrc, b.bodysrc) s
 WHERE p.pkgowner = current_user::pg_catalog.regrole
 	$view$, varchar2_type);
+
+	EXECUTE pg_catalog.format($view$
+CREATE OR REPLACE VIEW sys.all_tables AS
+SELECT
+	sys.ora_case_trans(n.nspname::%1$s)::%1$s(128) AS owner,
+	sys.ora_case_trans(c.relname::%1$s)::%1$s(128) AS table_name,
+	CASE
+		WHEN c.relkind = 'p' OR c.relpersistence = 't' THEN NULL
+		ELSE sys.ora_case_trans(
+			COALESCE(
+				ts.spcname,
+				(SELECT dts.spcname
+				 FROM pg_catalog.pg_database AS d
+				 JOIN pg_catalog.pg_tablespace AS dts
+				   ON dts.oid = d.dattablespace
+				 WHERE d.datname = current_database())
+			)::%1$s
+		)
+	END::%1$s(128) AS tablespace_name,
+	'VALID'::%1$s(8) AS status,
+	CASE
+		WHEN c.reltuples >= 0 THEN c.reltuples::sys.number
+		ELSE NULL::sys.number
+	END AS num_rows,
+	c.relpages::sys.number AS blocks,
+	GREATEST(st.last_analyze, st.last_autoanalyze)::timestamp AS last_analyzed,
+	CASE
+		WHEN c.relkind = 'p' THEN 'YES'
+		ELSE 'NO'
+	END::%1$s(3) AS partitioned,
+	CASE
+		WHEN c.relpersistence = 't' THEN 'Y'
+		ELSE 'N'
+	END::%1$s(1) AS temporary,
+	CASE
+		WHEN c.relkind = 'p' THEN NULL
+		WHEN c.relpersistence = 'u' THEN 'NO'
+		ELSE 'YES'
+	END::%1$s(3) AS logging,
+	CASE
+		WHEN c.relkind = 'p' THEN 'ENABLED'
+		ELSE 'DISABLED'
+	END::%1$s(8) AS row_movement,
+	'NO'::%1$s(3) AS read_only
+FROM pg_catalog.pg_class AS c
+JOIN pg_catalog.pg_namespace AS n
+  ON c.relnamespace = n.oid
+LEFT JOIN pg_catalog.pg_tablespace AS ts
+  ON c.reltablespace = ts.oid
+LEFT JOIN pg_catalog.pg_stat_all_tables AS st
+  ON st.relid = c.oid
+WHERE c.relkind IN ('r', 'p', 'f')
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+  AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace)
+  AND pg_catalog.has_schema_privilege(c.relnamespace, 'USAGE')
+  AND (
+    pg_catalog.has_table_privilege(current_user, c.oid,
+      'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+    OR pg_catalog.has_any_column_privilege(current_user, c.oid,
+      'SELECT,INSERT,UPDATE,REFERENCES')
+  )
+  AND NOT c.relispartition
+	$view$, varchar2_type);
 END
 $$ LANGUAGE plpgsql;
+
+GRANT SELECT ON sys.all_tables TO PUBLIC;
