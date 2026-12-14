@@ -66,6 +66,7 @@ PG_FUNCTION_INFO_V1(trim2);
 PG_FUNCTION_INFO_V1(ora_regexp_replace);
 PG_FUNCTION_INFO_V1(ora_regexp_substr);
 PG_FUNCTION_INFO_V1(ora_regexp_instr);
+PG_FUNCTION_INFO_V1(ora_regexp_instr_number);
 PG_FUNCTION_INFO_V1(ora_regexp_like);
 PG_FUNCTION_INFO_V1(ora_regexp_like_no_flags);
 PG_FUNCTION_INFO_V1(ora_regexp_count);
@@ -701,8 +702,8 @@ ora_regexp_substr(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 }
 
-Datum
-ora_regexp_instr(PG_FUNCTION_ARGS)
+static Datum
+ora_regexp_instr_common(FunctionCallInfo fcinfo, bool numeric_result)
 {
 	text	*src_text = NULL;       /* source_char */
 	text	*pattern_arg = NULL;    /* pattern */
@@ -712,8 +713,8 @@ ora_regexp_instr(PG_FUNCTION_ARGS)
 	text	*match_para = NULL;     /* match_parameter */
 	int	     subexpr_pos = 0;	    /* subexpr for pattern */
 	char	*match_pa_to_str = NULL;
-	bool	 find_subpattern = false;
-	Datum	 substr;
+	int32	 position = 0;
+	char	 buffer[12];
 
 	/*
 	 * When there is only one parameter, error processing is performed
@@ -801,21 +802,34 @@ ora_regexp_instr(PG_FUNCTION_ARGS)
 				ereport(ERROR,
 					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 					errmsg("argument '%d' is out of range", subexpr_pos)));
-			else if (subexpr_pos >= 10)
-				return PointerGetDatum(cstring_to_text("0"));
 		}
 		else
 			PG_RETURN_NULL();
 	}
 
-	find_subpattern = ora_instr_text_regexp(src_text, pattern_arg,
-						match_para,PG_GET_COLLATION(),
-						start_posn, occur_posn,ret_opt,
-						subexpr_pos,&substr);
-	if(find_subpattern == true)
-		return substr;
-	else
-		return PointerGetDatum(cstring_to_text("0"));
+	if (subexpr_pos < 10)
+		position = ora_regexp_instr_position(src_text, pattern_arg, match_para,
+											 PG_GET_COLLATION(), start_posn,
+											 occur_posn, ret_opt, subexpr_pos);
+
+	if (numeric_result)
+		PG_RETURN_NUMERIC(int64_to_numeric(position));
+
+	pg_ltoa(position, buffer);
+	PG_RETURN_TEXT_P(cstring_to_text(buffer));
+}
+
+/* Stored expressions from older extension versions still use this entry. */
+Datum
+ora_regexp_instr(PG_FUNCTION_ARGS)
+{
+	return ora_regexp_instr_common(fcinfo, false);
+}
+
+Datum
+ora_regexp_instr_number(PG_FUNCTION_ARGS)
+{
+	return ora_regexp_instr_common(fcinfo, true);
 }
 
 /*
