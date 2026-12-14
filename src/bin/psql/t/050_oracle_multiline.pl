@@ -208,6 +208,21 @@ SQL
 		'the first pasted query has no heading');
 	is($h->{stderr}, '', 'pasted SET HEADING emits no error');
 
+	# A candidate in quoted text must not hide the only real SET in a paste.
+	my $text = 'prefix set /* set /* still text';
+	for my $gap (' ', ' /* output */ ')
+	{
+		my $candidate = paste(<<SQL);
+SELECT '$text' AS marker FROM dual;
+sEt${gap}hEa OFF
+SELECT 49 AS hidden FROM dual;
+SQL
+		like($candidate, qr/^marker\r?\n\Q$text\E\r?\n49\r?$/m,
+			'a quoted comment opener does not hide a later SET HEA');
+		is($h->{stderr}, '', 'the later command is handled locally');
+		$h->query_safe('SET HEADING ON');
+	}
+
 	my $bind = paste(<<'SQL');
 SET HEADING OFF
 VARIABLE n NUMBER = 1

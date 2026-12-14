@@ -198,20 +198,54 @@ psqlplus_paste_history(PQExpBuffer history, char **next, PsqlScanState state)
  * a candidate is a command, quoted text, or part of a pending statement.
  */
 static bool
-psqlplus_heading_paste(char *line)
+psqlplus_heading_paste(const char *line)
 {
-	char	   *p;
+	const char *p;
+	const char *option = NULL;
+	const char *block_start = NULL;
+	bool		in_block = false;
+	bool		in_line = false;
 
 	if (!strchr(line, '\n'))
 		return false;
 
-	for (p = line; (p = strpbrk(p, "sS")) != NULL; p++)
+	/*
+	 * Don't rescan the rest of the paste for every SET before a long
+	 * comment.  Candidates waiting for the same comment end can share
+	 * the search.  Keep looking for new SETs in the meantime, since an
+	 * earlier SET and comment opener could be inside a quoted string.
+	 */
+	for (p = line; *p; p += PQmblenBounded(p, pset.encoding))
 	{
-		if (p != line && !isspace((unsigned char) p[-1]) && p[-1] != '/')
-			continue;
-		if (pg_strncasecmp(p, "set", 3) == 0 &&
-			pg_strncasecmp(psqlplus_skip_space(p + 3, NULL), "hea", 3) == 0)
-			return true;
+		/* The opening star cannot also close the same comment. */
+		if (p == block_start)
+			in_block = true;
+
+		if (in_block && p[0] == '*' && p[1] == '/')
+		{
+			in_block = false;
+			option = p + 2;
+		}
+		else if (in_line && *p == '\n')
+		{
+			in_line = false;
+			option = p + 1;
+		}
+		else if (p == option)
+		{
+			if (isspace((unsigned char) *p))
+				option++;
+			else if (p[0] == '/' && p[1] == '*')
+				block_start = p + 2;
+			else if (p[0] == '-' && p[1] == '-')
+				in_line = true;
+			else if (pg_strncasecmp(p, "hea", 3) == 0)
+				return true;
+		}
+
+		if ((p == line || isspace((unsigned char) p[-1]) || p[-1] == '/') &&
+			pg_strncasecmp(p, "set", 3) == 0)
+			option = p + 3;
 	}
 	return false;
 }
