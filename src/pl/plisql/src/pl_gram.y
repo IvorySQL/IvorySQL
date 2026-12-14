@@ -5306,6 +5306,24 @@ parse_datatype(const char *string, int location, yyscan_t yyscanner)
 		return result;
 	}
 
+	/*
+	 * If the package that provides this datatype was dropped,
+	 * plisql_parse_package_type() cannot resolve the stored
+	 * schema.package.type name any more.  Do not pass it to the generic
+	 * type lookup below: that would read three names as a
+	 * database.schema.type reference and raise "cross-database references
+	 * are not implemented" instead of a normal "type does not exist".
+	 */
+	if (IsDroppedPkgTypeName(typeName))
+	{
+		MemoryContextSwitchTo(oldCxt);
+		error_context_stack = syntax_errcontext.previous;
+		ereport(ERROR,
+				(errcode(ERRCODE_UNDEFINED_OBJECT),
+				 errmsg("type \"%s\" does not exist",
+						TypeNameToString(typeName))));
+	}
+
 	typenameTypeIdAndMod(NULL, typeName, &type_id, &typmod);
     MemoryContextSwitchTo(oldCxt);
 

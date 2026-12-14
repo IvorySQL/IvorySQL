@@ -6298,17 +6298,16 @@ SELECT oid::regprocedure, prostatus,
        pg_get_function_result(oid) AS result
 FROM pg_proc
   WHERE proname = 'g' AND pronamespace::regnamespace::text LIKE 'pkgarg%'
-  ORDER BY 1::text;
+  ORDER BY oid::regprocedure::text;
 SELECT g(p.mk(8)) AS after_drop;
 DROP SCHEMA pkgarg_a CASCADE;
 DROP PACKAGE pkgarg_b.p CASCADE;
 DROP PACKAGE pkgarg_c.p CASCADE;
 DROP SCHEMA pkgarg_b, pkgarg_c CASCADE;
-SELECT set_config('search_path', :'saved_search_path', false) IS NOT NULL AS restored;
+SELECT set_config('search_path', :'saved_search_path', false) = :'saved_search_path' AS restored;
 
 --clean data
 RESET ivorysql.allow_out_parameter_const;
-DROP FUNCTION test_event_trigger;
 DROP TABLE mds;
 DROP TABLE mdss;
 DROP SCHEMA shared_ns cascade;
