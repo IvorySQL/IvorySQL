@@ -1040,12 +1040,16 @@ rewriteTargetListIU(List *targetList,
 					Node	   *numvar;
 					FuncExpr   *fun = (FuncExpr *) new_tle->expr;
 					char	   *funname = get_func_name(fun->funcid);
-					if (pg_strcasecmp(funname, "number") == 0)
+					if (funname != NULL &&
+						pg_strcasecmp(funname, "number") == 0 &&
+						fun->args != NIL)
 					{
 						numvar = (Node *) linitial(fun->args);
 						if (IsA(numvar, Const) && ((Const *) numvar)->constisnull)
 							apply_default = true;
 					}
+					if (funname != NULL)
+						pfree(funname);
 				}
 			}
 
