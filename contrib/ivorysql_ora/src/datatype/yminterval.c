@@ -956,17 +956,6 @@ AdjustYmintervalForTypmod(Interval *interval, int32 typmod)
 	}
 }
 
-static int
-ora_AddISO8601Field(int *field, int64 delta)
-{
-	int64		sum = (int64) *field + delta;
-
-	if (sum > INT_MAX || sum < INT_MIN)
-		return DTERR_FIELD_OVERFLOW;
-	*field = (int) sum;
-	return 0;
-}
-
 /* copy&pasted from .../src/backend/utils/adt/datetime.c */
 static int
 ora_ISO8601IntegerWidth(const char *fieldstart)
@@ -975,17 +964,6 @@ ora_ISO8601IntegerWidth(const char *fieldstart)
 	if (*fieldstart == '-')
 		fieldstart++;
 	return strspn(fieldstart, "0123456789");
-}
-
-static int
-ora_AddISO8601Field(int *field, int64 delta)
-{
-	int64		sum = (int64) *field + delta;
-
-	if (sum > INT_MAX || sum < INT_MIN)
-		return DTERR_FIELD_OVERFLOW;
-	*field = (int) sum;
-	return 0;
 }
 
 /* copy&pasted from .../src/backend/utils/adt/datetime.c */
