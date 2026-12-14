@@ -190,5 +190,109 @@ LEFT JOIN pg_catalog.pg_package_body b ON b.pkgoid = p.oid
 CROSS JOIN LATERAL sys._ora_package_source(p.pkgname, p.pkgsrc, b.bodysrc) s
 WHERE p.pkgowner = current_user::pg_catalog.regrole
 	$view$, varchar2_type);
+
+	EXECUTE pg_catalog.format($view$
+CREATE OR REPLACE VIEW sys.user_objects AS
+SELECT
+	sys.ora_case_trans(c.relname::%1$s)::%1$s(128) AS object_name,
+	NULL::%1$s(128) AS subobject_name,
+	c.oid::%1$s(10)::sys.number AS object_id,
+	c.relfilenode::%1$s(10)::sys.number AS data_object_id,
+	CASE c.relkind
+		WHEN 'r' THEN 'TABLE'
+		WHEN 'p' THEN 'TABLE'
+		WHEN 'v' THEN 'VIEW'
+		WHEN 'm' THEN 'MATERIALIZED VIEW'
+		WHEN 'i' THEN 'INDEX'
+		WHEN 'I' THEN 'INDEX'
+		WHEN 'S' THEN 'SEQUENCE'
+		WHEN 'f' THEN 'FOREIGN TABLE'
+	END::%1$s(23) AS object_type,
+	NULL::timestamp AS created,
+	NULL::timestamp AS last_ddl_time,
+	CASE
+		WHEN c.relkind = 'v' AND NOT EXISTS (
+			SELECT 1
+			FROM pg_catalog.pg_rewrite AS r
+			WHERE r.ev_class = c.oid
+			  AND r.rulename = '_RETURN'
+		) THEN 'INVALID'
+		ELSE 'VALID'
+	END::%1$s(7) AS status,
+	CASE WHEN c.relpersistence = 't' THEN 'Y' ELSE 'N' END::%1$s(1) AS temporary,
+	'N'::%1$s(1) AS generated,
+	'N'::%1$s(1) AS secondary
+FROM pg_catalog.pg_class AS c
+JOIN pg_catalog.pg_namespace AS n
+  ON c.relnamespace = n.oid
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'i', 'I', 'S', 'f')
+  AND pg_catalog.pg_get_userbyid(c.relowner) = current_user
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+  AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace)
+UNION ALL
+SELECT
+	sys.ora_case_trans(p.proname::%1$s)::%1$s(128) AS object_name,
+	NULL::%1$s(128) AS subobject_name,
+	p.oid::%1$s(10)::sys.number AS object_id,
+	NULL::sys.number AS data_object_id,
+	CASE p.prokind
+		WHEN 'f' THEN 'FUNCTION'
+		WHEN 'p' THEN 'PROCEDURE'
+		WHEN 'a' THEN 'AGGREGATE'
+		WHEN 'w' THEN 'FUNCTION'
+	END::%1$s(23) AS object_type,
+	NULL::timestamp AS created,
+	NULL::timestamp AS last_ddl_time,
+	'VALID'::%1$s(7) AS status,
+	'N'::%1$s(1) AS temporary,
+	'N'::%1$s(1) AS generated,
+	'N'::%1$s(1) AS secondary
+FROM pg_catalog.pg_proc AS p
+JOIN pg_catalog.pg_namespace AS n
+  ON p.pronamespace = n.oid
+WHERE pg_catalog.pg_get_userbyid(p.proowner) = current_user
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+UNION ALL
+SELECT
+	sys.ora_case_trans(t.tgname::%1$s)::%1$s(128) AS object_name,
+	NULL::%1$s(128) AS subobject_name,
+	t.oid::%1$s(10)::sys.number AS object_id,
+	NULL::sys.number AS data_object_id,
+	'TRIGGER'::%1$s(23) AS object_type,
+	NULL::timestamp AS created,
+	NULL::timestamp AS last_ddl_time,
+	'VALID'::%1$s(7) AS status,
+	'N'::%1$s(1) AS temporary,
+	'N'::%1$s(1) AS generated,
+	'N'::%1$s(1) AS secondary
+FROM pg_catalog.pg_trigger AS t
+JOIN pg_catalog.pg_class AS c
+  ON t.tgrelid = c.oid
+JOIN pg_catalog.pg_namespace AS n
+  ON c.relnamespace = n.oid
+WHERE NOT t.tgisinternal
+  AND pg_catalog.pg_get_userbyid(c.relowner) = current_user
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+UNION ALL
+SELECT
+	sys.ora_case_trans(pkg.pkgname::%1$s)::%1$s(128) AS object_name,
+	NULL::%1$s(128) AS subobject_name,
+	pkg.oid::%1$s(10)::sys.number AS object_id,
+	NULL::sys.number AS data_object_id,
+	'PACKAGE'::%1$s(23) AS object_type,
+	NULL::timestamp AS created,
+	NULL::timestamp AS last_ddl_time,
+	'VALID'::%1$s(7) AS status,
+	'N'::%1$s(1) AS temporary,
+	'N'::%1$s(1) AS generated,
+	'N'::%1$s(1) AS secondary
+FROM pg_catalog.pg_package AS pkg
+JOIN pg_catalog.pg_namespace AS n
+  ON pkg.pkgnamespace = n.oid
+WHERE pg_catalog.pg_get_userbyid(pkg.pkgowner) = current_user
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+	$view$, varchar2_type);
 END
 $$ LANGUAGE plpgsql;
+
+GRANT SELECT ON sys.user_objects TO PUBLIC;
