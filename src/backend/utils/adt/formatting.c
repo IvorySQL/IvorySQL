@@ -3505,6 +3505,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				if (!from_char_set_int(&out->pm, value % 2, n, escontext))
 					return;
 				out->clock_12_hour = true;
+				pmamflg = true;
 				break;
 			case DCH_HH:
 			case DCH_HH12:
@@ -4283,6 +4284,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 		}
 	}
 
+	/* Default 12 to noon only when the input omitted the meridiem. */
 	if (!pmamflg && out->clock_12_hour && out->hh == 12 && out->pm == 0)
 		out->pm = 1;
 	/*
