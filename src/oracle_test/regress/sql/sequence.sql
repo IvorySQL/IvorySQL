@@ -5,6 +5,7 @@ SET ivorysql.enable_seq_scale_fixed = TRUE;
 -- A failed first SCALE call must not expose internal session-ID allocation.
 CREATE SEQUENCE lastval_first_error MAXVALUE 999 NOCACHE SCALE;
 SELECT nextval('lastval_first_error'); -- error
+SELECT currval('lastval_first_error'); -- error: no value was returned
 SELECT pg_catalog.lastval(); -- error: no successful NEXTVAL in this session
 DROP SEQUENCE lastval_first_error;
 
@@ -596,10 +597,12 @@ DROP SEQUENCE lastval_session;
 -- SETVAL(false) preserves the returned value; SETVAL(true) replaces it.
 SELECT setval('lastval_scale', 9, false);
 SELECT pg_catalog.lastval() = :lastval_value AS setval_false;
+SELECT currval('lastval_scale') = :lastval_value AS currval_preserved;
 SELECT nextval('lastval_scale') AS lastval_value \gset
 SELECT pg_catalog.lastval() = :lastval_value AS next_after_setval;
 SELECT setval('lastval_scale', 99, true);
 SELECT pg_catalog.lastval() = 99 AS setval_true;
+SELECT currval('lastval_scale') AS currval_set;
 SELECT nextval('lastval_plain') AS lastval_plain_value \gset
 SELECT setval('lastval_scale', 50, true);
 SELECT pg_catalog.lastval() = :lastval_plain_value AS setval_other_sequence;
@@ -609,6 +612,7 @@ SELECT pg_catalog.lastval() = :lastval_value AS scaled_after_setval;
 -- Changing SCALE options does not reinterpret the previously returned value.
 ALTER SEQUENCE lastval_scale SCALE NOEXTEND;
 SELECT pg_catalog.lastval() = :lastval_value AS after_noextend;
+SELECT currval('lastval_scale') = :lastval_value AS currval_after_alter;
 ALTER SEQUENCE lastval_scale MAXVALUE 99999999999999 NOSCALE;
 SELECT pg_catalog.lastval() = :lastval_value AS after_noscale;
 SELECT nextval('lastval_scale') AS lastval_value \gset
@@ -649,12 +653,39 @@ SELECT nextval('lastval_width_error') AS lastval_value \gset
 SELECT nextval('lastval_width_error') AS lastval_value \gset
 SELECT nextval('lastval_width_error'); -- error
 SELECT pg_catalog.lastval() = :lastval_value AS after_failed_cached;
+SELECT lastval_width_error.currval = :lastval_value AS currval_after_error FROM dual;
 SELECT nextval('lastval_plain') AS lastval_plain_value \gset
 SELECT nextval('lastval_width_error'); -- error
 SELECT pg_catalog.lastval() = :lastval_plain_value AS after_failed_switch;
 ALTER SEQUENCE lastval_width_error NOCACHE;
 SELECT nextval('lastval_width_error'); -- error
 SELECT pg_catalog.lastval() = :lastval_plain_value AS after_failed_uncached;
+SELECT currval('lastval_width_error') = :lastval_value AS currval_after_refill_error;
+
+-- A failed cache fill can still leave reserved numbers for a later call.
+CREATE SEQUENCE first_cached_error START WITH 10 MAXVALUE 9999999 CACHE 3 SCALE;
+SELECT nextval('first_cached_error'); -- error
+SELECT nextval('first_cached_error'); -- error from the cache
+SELECT currval('first_cached_error'); -- error: still no successful NEXTVAL
+ALTER SEQUENCE first_cached_error SCALE EXTEND;
+SELECT nextval('first_cached_error') AS recovered_value \gset
+SELECT currval('first_cached_error') = :recovered_value AS currval_after_recovery;
+DROP SEQUENCE first_cached_error;
+\unset recovered_value
+
+-- Switching to SESSION must not publish a failed counter or select an unused sequence.
+CREATE SEQUENCE scaled_conversion START WITH 9 MAXVALUE 9999999 CACHE 3 SCALE;
+SELECT nextval('scaled_conversion') AS converted_value \gset
+SELECT nextval('scaled_conversion'); -- error: counter 10 does not fit
+ALTER SEQUENCE scaled_conversion SESSION;
+SELECT currval('scaled_conversion') = :converted_value AS currval_after_conversion,
+       pg_catalog.lastval() = :converted_value AS lastval_after_conversion;
+CREATE SEQUENCE unused_conversion MAXVALUE 99999999 SCALE EXTEND;
+ALTER SEQUENCE unused_conversion SESSION;
+SELECT currval('unused_conversion'); -- error: no value was returned
+SELECT pg_catalog.lastval() = :converted_value AS lastval_after_unused_conversion;
+DROP SEQUENCE scaled_conversion, unused_conversion;
+\unset converted_value
 
 -- Taking a scaled parent key and then LASTVAL must link the child to that parent.
 CREATE SEQUENCE lastval_parent_key MAXVALUE 99999999 CACHE 2 SCALE EXTEND;

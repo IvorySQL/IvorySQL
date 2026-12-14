@@ -74,9 +74,9 @@ typedef struct SeqTableData
 	Oid			relid;			/* pg_class OID of this sequence (hash key) */
 	RelFileNumber filenumber;	/* last seen relfilenumber of this sequence */
 	LocalTransactionId lxid;	/* xact in which we last did a seq op */
-	bool		last_valid;		/* do we have a valid "last" value? */
+	bool		last_valid;		/* is last_returned valid? */
 	int64		last;			/* last value of the underlying counter */
-	int64		last_returned;	/* value for lastval(), including SCALE offset */
+	int64		last_returned;	/* session value for currval() and lastval() */
 	int64		cached;			/* last value already cached for nextval */
 	/* if last != cached, we have not used up all the cached values */
 	int64		increment;		/* copy of sequence's increment field */
@@ -635,6 +635,19 @@ nextval_oid(PG_FUNCTION_ARGS)
 	PG_RETURN_INT64(nextval_internal(relid, true));
 }
 
+/*
+ * A SCALE width error can occur after reserving a block or using part of
+ * it.  Only publish the value to currval() and lastval() on success.
+ */
+static inline int64
+remember_nextval(SeqTable elm, int64 result)
+{
+	elm->last_returned = result;
+	elm->last_valid = true;
+	last_used_seq = elm;
+	return result;
+}
+
 int64
 nextval_internal(Oid relid, bool check_permissions)
 {
@@ -685,19 +698,17 @@ nextval_internal(Oid relid, bool check_permissions)
 		{
 			seq = read_seq_tuple(seqrel, &buf, &seqdatatuple);
 			elm->last = seq->last_value;
-			elm->last_valid = true;
 
 			relation_close(seqrel, NoLock);
 			ReleaseSysCache(pgstuple);
 			UnlockReleaseBuffer(buf);
 
-			elm->last_returned = elm->last;
-			last_used_seq = elm;
-			return elm->last;
+			return remember_nextval(elm, elm->last);
 		}
 
 		elm->increment = pgsform->seqincrement;
-		result = elm->last + elm->increment;
+		/* After ALTER ... SESSION, continue from the value actually issued. */
+		result = elm->last_returned + elm->increment;
 		if(result > pgsform->seqmax && !pgsform->seqcycle)
 			elog(ERROR, "sequence %s.nextval exceeds MAXVALUE and cannot be instantiated",get_rel_name(relid));
 		else if(result < pgsform->seqmin && !pgsform->seqcycle)
@@ -707,14 +718,12 @@ nextval_internal(Oid relid, bool check_permissions)
 		else if(result < pgsform->seqmin && pgsform->seqcycle && pgsform->seqincrement < 0)
 			elm->last = pgsform->seqmax;
 		else
-			elm->last += elm->increment;
+			elm->last = result;
 
 		relation_close(seqrel, NoLock);
 		ReleaseSysCache(pgstuple);
 
-		elm->last_returned = elm->last;
-		last_used_seq = elm;
-		return elm->last;
+		return remember_nextval(elm, elm->last);
 	}
 
 	if (check_permissions &&
@@ -738,7 +747,10 @@ nextval_internal(Oid relid, bool check_permissions)
 
 	if (elm->last != elm->cached)	/* some numbers were cached */
 	{
-		Assert(elm->last_valid);
+		/*
+		 * A failed SCALE call can leave a cache with no valid currval,
+		 * even if another session has since changed the sequence to NOSCALE.
+		 */
 		Assert(elm->increment != 0);
 		elm->last += elm->increment;
 		sequence_close(seqrel, NoLock);
@@ -824,9 +836,7 @@ nextval_internal(Oid relid, bool check_permissions)
 		result = elm->last;
 		if (isScale)
 			result += elm->scale_value;
-		elm->last_returned = result;
-		last_used_seq = elm;
-		return result;
+		return remember_nextval(elm, result);
 	}
 
 	incby = pgsform->seqincrement;
@@ -940,9 +950,8 @@ nextval_internal(Oid relid, bool check_permissions)
 
 	/* save info in local cache */
 	elm->increment = incby;
-	elm->last = result;			/* last returned number */
+	elm->last = result;			/* current counter before applying SCALE */
 	elm->cached = last;			/* last fetched number */
-	elm->last_valid = true;
 
 	/*
 	 * If something needs to be WAL logged, acquire an xid, so this
@@ -1068,9 +1077,7 @@ nextval_internal(Oid relid, bool check_permissions)
 		result = elm->scale_value + elm->last;
 	}
 
-	elm->last_returned = result;
-	last_used_seq = elm;
-	return result;
+	return remember_nextval(elm, result);
 }
 
 Datum
@@ -1082,16 +1089,7 @@ currval_oid(PG_FUNCTION_ARGS)
 	Relation	seqrel;
 	HeapTuple	pgstuple;
 	Form_pg_sequence pgsform;
-	bool		isScale = false;
-	bool		isExtend = false;
-	bool		isSession = false;
-	int		maxvalue_bits = 0;
-	int		minvalue_bits = 0;
-	char		maxstr[MAXINT8LEN + 1];
-	Buffer		buf;
-	Form_pg_sequence_data	seq;
-	HeapTupleData	seqdatatuple;
-
+	bool		isSession;
 
 	/* open and lock sequence */
 	init_sequence(relid, &elm, &seqrel);
@@ -1101,30 +1099,10 @@ currval_oid(PG_FUNCTION_ARGS)
 		elog(ERROR, "cache lookup failed for sequence %u", relid);
 	pgsform = (Form_pg_sequence) GETSTRUCT(pgstuple);
 	isSession = seq_is_session(pgsform->flags);
-	maxvalue_bits = pg_lltoa((int64)Abs(pgsform->seqmax), maxstr);
-	minvalue_bits = pg_lltoa((int64)Abs(pgsform->seqmin), maxstr);
-	maxvalue_bits = minvalue_bits > maxvalue_bits ? minvalue_bits : maxvalue_bits;
-	isScale = seq_is_scale(pgsform->flags);
-	isExtend = seq_is_extend(pgsform->flags);
-
-	seq = read_seq_tuple(seqrel, &buf, &seqdatatuple);
-
-	if (isSession)
-	{
-		if (!elm->last_valid)
-			ereport(ERROR,
-					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-					errmsg("currval of sequence \"%s\" is not yet defined in this session",
-							RelationGetRelationName(seqrel))));
-		relation_close(seqrel, NoLock);
-		ReleaseSysCache(pgstuple);
-		UnlockReleaseBuffer(buf);
-
-		PG_RETURN_INT64(elm->last);
-	}
 	ReleaseSysCache(pgstuple);
 
-	if (pg_class_aclcheck(elm->relid, GetUserId(),
+	if (!isSession &&
+		pg_class_aclcheck(elm->relid, GetUserId(),
 						  ACL_SELECT | ACL_USAGE) != ACLCHECK_OK)
 		ereport(ERROR,
 				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
@@ -1137,61 +1115,12 @@ currval_oid(PG_FUNCTION_ARGS)
 				 errmsg("currval of sequence \"%s\" is not yet defined in this session",
 						RelationGetRelationName(seqrel))));
 
-	result = elm->last;
-
+	/*
+	 * Another session can change the sequence's is_called flag without
+	 * affecting the value returned here, including any SCALE prefix.
+	 */
+	result = elm->last_returned;
 	sequence_close(seqrel, NoLock);
-	UnlockReleaseBuffer(buf);
-
-	if (isScale && seq->is_called)
-	{
-		int64	instanc_id;
-		int64	sessionid;
-
-		/* Check whether the scale value is cached */
-		if (!elm->scale_value)
-		{
-			if (!scale_value)
-			{
-				instanc_id = GetSystemIdentifier();
-				instanc_id = instanc_id%100 + 100;
-				sessionid = session_id%1000;
-				if (!session_id)
-					session_id = get_sessionid();
-
-				if (seq_scale_fixed)
-					scale_value = 199999;
-				else
-					scale_value = instanc_id * pow(10, 3) + sessionid;
-			}
-
-			if (isExtend)
-			{
-				if (result >= 0)
-					elm->scale_value = (int64)(scale_value * (int64)pow(10, maxvalue_bits));
-				else
-					elm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits));
-			}
-			else
-			{
-				if (result >= 0)
-					elm->scale_value = (int64)(scale_value * (int64)pow(10, maxvalue_bits - 6));
-				else
-					elm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits - 6));
-			}
-		}
-		if (isExtend)
-		{
-			result = elm->scale_value + result;
-
-			PG_RETURN_INT64(result);
-		}
-		else
-		{
-			result = elm->scale_value + result;
-
-			PG_RETURN_INT64(result);
-		}
-	}
 
 	PG_RETURN_INT64(result);
 }
@@ -2221,53 +2150,9 @@ init_params(ParseState *pstate, List *options, bool for_identity,
 		}
 	}
 
+	/* Changing the mode does not issue a value or select a last sequence. */
 	if (session_flag)
-	{
-		int64	instanc_id;
-		int64	sessionid;
-		int 		maxvalue_bits;
-		int			minvalue_bits;
-		char		maxstr[MAXINT8LEN + 1];
-
 		seqform->flags |= SESSION_FLAG;
-		if (!isInit && seq_is_scale(seqform->flags))
-		{
-			maxvalue_bits = pg_lltoa((int64)Abs(seqform->seqmax), maxstr);
-			minvalue_bits = pg_lltoa((int64)Abs(seqform->seqmin), maxstr);
-			maxvalue_bits = minvalue_bits > maxvalue_bits ? minvalue_bits : maxvalue_bits;
-			if (!seqelm->scale_value)
-			{
-				instanc_id = GetSystemIdentifier();
-				instanc_id = instanc_id%100 + 100;
-				if (!session_id)
-					session_id = get_sessionid();
-				sessionid = session_id;
-				sessionid = sessionid%1000;
-				last_used_seq = seqelm;
-				if (seq_scale_fixed)
-					scale_value = 199999;
-				else
-					scale_value = instanc_id * pow(10, 3) + sessionid;
-			}
-
-			if (seq_is_extend(seqform->flags))
-			{
-				if (seqelm->last >= 0)
-					seqelm->scale_value = (int64)(scale_value * (int64)pow(10, maxvalue_bits));
-				else
-					seqelm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits));
-			}
-			else
-			{
-				if(seqelm->last >= 0)
-					seqelm->scale_value = scale_value * (int64)pow(10, maxvalue_bits - 6);
-				else
-					seqelm->scale_value = -(scale_value * (int64)pow(10, maxvalue_bits - 6));
-			}
-			seqelm->last += seqelm->scale_value;
-			seqelm->last_returned = seqelm->last;
-		}
-	}
 	else if(global_flag)
 	{
 		if (seq_is_session(seqform->flags))

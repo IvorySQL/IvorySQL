@@ -6,6 +6,8 @@ SET ivorysql.enable_seq_scale_fixed = TRUE;
 CREATE SEQUENCE lastval_first_error MAXVALUE 999 NOCACHE SCALE;
 SELECT nextval('lastval_first_error'); -- error
 ERROR:  NEXTVAL cannot be instantiated for lastval_first_error. Widen the sequence by 4 digits or alter sequence with SCALE EXTEND
+SELECT currval('lastval_first_error'); -- error: no value was returned
+ERROR:  currval of sequence "lastval_first_error" is not yet defined in this session
 SELECT pg_catalog.lastval(); -- error: no successful NEXTVAL in this session
 ERROR:  lastval is not yet defined in this session
 DROP SEQUENCE lastval_first_error;
@@ -1244,6 +1246,12 @@ SELECT pg_catalog.lastval() = :lastval_value AS setval_false;
  t
 (1 row)
 
+SELECT currval('lastval_scale') = :lastval_value AS currval_preserved;
+ currval_preserved 
+-------------------
+ t
+(1 row)
+
 SELECT nextval('lastval_scale') AS lastval_value \gset
 SELECT pg_catalog.lastval() = :lastval_value AS next_after_setval;
  next_after_setval 
@@ -1261,6 +1269,12 @@ SELECT pg_catalog.lastval() = 99 AS setval_true;
  setval_true 
 -------------
  t
+(1 row)
+
+SELECT currval('lastval_scale') AS currval_set;
+ currval_set 
+-------------
+          99
 (1 row)
 
 SELECT nextval('lastval_plain') AS lastval_plain_value \gset
@@ -1288,6 +1302,12 @@ ALTER SEQUENCE lastval_scale SCALE NOEXTEND;
 SELECT pg_catalog.lastval() = :lastval_value AS after_noextend;
  after_noextend 
 ----------------
+ t
+(1 row)
+
+SELECT currval('lastval_scale') = :lastval_value AS currval_after_alter;
+ currval_after_alter 
+---------------------
  t
 (1 row)
 
@@ -1384,6 +1404,12 @@ SELECT pg_catalog.lastval() = :lastval_value AS after_failed_cached;
  t
 (1 row)
 
+SELECT lastval_width_error.currval = :lastval_value AS currval_after_error FROM dual;
+ currval_after_error 
+---------------------
+ t
+(1 row)
+
 SELECT nextval('lastval_plain') AS lastval_plain_value \gset
 SELECT nextval('lastval_width_error'); -- error
 ERROR:  NEXTVAL cannot be instantiated for lastval_width_error. Widen the sequence by 1 digits or alter sequence with SCALE EXTEND
@@ -1402,6 +1428,55 @@ SELECT pg_catalog.lastval() = :lastval_plain_value AS after_failed_uncached;
  t
 (1 row)
 
+SELECT currval('lastval_width_error') = :lastval_value AS currval_after_refill_error;
+ currval_after_refill_error 
+----------------------------
+ t
+(1 row)
+
+-- A failed cache fill can still leave reserved numbers for a later call.
+CREATE SEQUENCE first_cached_error START WITH 10 MAXVALUE 9999999 CACHE 3 SCALE;
+SELECT nextval('first_cached_error'); -- error
+ERROR:  NEXTVAL cannot be instantiated for first_cached_error. Widen the sequence by 1 digits or alter sequence with SCALE EXTEND
+SELECT nextval('first_cached_error'); -- error from the cache
+ERROR:  NEXTVAL cannot be instantiated for first_cached_error. Widen the sequence by 1 digits or alter sequence with SCALE EXTEND
+SELECT currval('first_cached_error'); -- error: still no successful NEXTVAL
+ERROR:  currval of sequence "first_cached_error" is not yet defined in this session
+ALTER SEQUENCE first_cached_error SCALE EXTEND;
+SELECT nextval('first_cached_error') AS recovered_value \gset
+SELECT currval('first_cached_error') = :recovered_value AS currval_after_recovery;
+ currval_after_recovery 
+------------------------
+ t
+(1 row)
+
+DROP SEQUENCE first_cached_error;
+\unset recovered_value
+-- Switching to SESSION must not publish a failed counter or select an unused sequence.
+CREATE SEQUENCE scaled_conversion START WITH 9 MAXVALUE 9999999 CACHE 3 SCALE;
+SELECT nextval('scaled_conversion') AS converted_value \gset
+SELECT nextval('scaled_conversion'); -- error: counter 10 does not fit
+ERROR:  NEXTVAL cannot be instantiated for scaled_conversion. Widen the sequence by 1 digits or alter sequence with SCALE EXTEND
+ALTER SEQUENCE scaled_conversion SESSION;
+SELECT currval('scaled_conversion') = :converted_value AS currval_after_conversion,
+       pg_catalog.lastval() = :converted_value AS lastval_after_conversion;
+ currval_after_conversion | lastval_after_conversion 
+--------------------------+--------------------------
+ t                        | t
+(1 row)
+
+CREATE SEQUENCE unused_conversion MAXVALUE 99999999 SCALE EXTEND;
+ALTER SEQUENCE unused_conversion SESSION;
+SELECT currval('unused_conversion'); -- error: no value was returned
+ERROR:  currval of sequence "unused_conversion" is not yet defined in this session
+SELECT pg_catalog.lastval() = :converted_value AS lastval_after_unused_conversion;
+ lastval_after_unused_conversion 
+---------------------------------
+ t
+(1 row)
+
+DROP SEQUENCE scaled_conversion, unused_conversion;
+\unset converted_value
 -- Taking a scaled parent key and then LASTVAL must link the child to that parent.
 CREATE SEQUENCE lastval_parent_key MAXVALUE 99999999 CACHE 2 SCALE EXTEND;
 CREATE TABLE lastval_parent (id bigint PRIMARY KEY, label text);
