@@ -281,6 +281,10 @@ ROLLBACK;
  * regexp_replace
  */
 set ivorysql.enable_emptystring_to_null to on;
+-- Removing all matching characters returns NULL.
+SELECT regexp_replace(translate(name, 'hello', ' '), ' ') IS NULL AS is_empty
+FROM (VALUES ('hello'::varchar2), (' '::varchar2)) AS test(name);
+
 --Return empty
 
 select regexp_replace('', '[0-9]+','') from  dual;
