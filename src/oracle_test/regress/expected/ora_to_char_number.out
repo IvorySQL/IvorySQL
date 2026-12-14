@@ -211,6 +211,20 @@ SELECT TO_CHAR(0::int4, '.99') AS int4_zero,
   .00      |  .00      |  .       |  .50        |  .50        | .50-         |  .              | ##
 (1 row)
 
+-- float4 and float8 input has 6 and 15 significant digits.  When the model has
+-- more fractional digit positions than that, not every position gets a digit,
+-- and the value keeps the overflow result instead of a number with missing
+-- positions, as it does with integer digit positions ('9.999999').
+SELECT TO_CHAR(0.5::float4, '.999999') AS float4_long,
+       TO_CHAR(-0.5::float4, '.999999MI') AS float4_long_mi,
+       TO_CHAR(0.5::float8, '.999999999999999') AS float8_long,
+       TO_CHAR(0.5::float4, '.99999') AS float4_last,
+       TO_CHAR(-0.5::float4, '.99999MI') AS float4_last_mi;
+ float4_long | float4_long_mi |    float8_long    | float4_last | float4_last_mi 
+-------------+----------------+-------------------+-------------+----------------
+ ########    | ########       | ################# |  .50000     | .50000-
+(1 row)
+
 -- BINARY_FLOAT and BINARY_DOUBLE input is formatted like NUMBER when the model
 -- has fractional digit positions
 SELECT TO_CHAR(CAST(0 AS BINARY_FLOAT), '.99') AS bf_zero,

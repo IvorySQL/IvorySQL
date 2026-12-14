@@ -8154,11 +8154,17 @@ do { \
  * model that has no fractional digit position either (e.g. '.'), instead of
  * rounding it to the bare decimal character as it does for NUMBER, so such a
  * value is left to the overflow path.
+ *
+ * "post_clamped" is true for float4/float8 input when the caller had to reduce
+ * Num.post below the number of fractional digit positions of the format model,
+ * because the type has no significant digits left for them (see
+ * float4_to_char()).  Such a model is not rendered completely, so the value
+ * keeps the overflow result as well.
  */
 static bool
 ora_strip_zero_int_for_leading_decimal(const NUMDesc *num, char **numstr,
 									   size_t *numstr_pre_len,
-									   bool nonzero_float)
+									   bool nonzero_float, bool post_clamped)
 {
 	if (ORA_PARSER != compatible_db)
 		return false;
@@ -8170,6 +8176,9 @@ ora_strip_zero_int_for_leading_decimal(const NUMDesc *num, char **numstr,
 		return false;
 
 	if (nonzero_float && num->post == 0)
+		return false;
+
+	if (post_clamped)
 		return false;
 
 	if ((*numstr)[1] == '.')
@@ -8450,7 +8459,7 @@ numeric_to_char(PG_FUNCTION_ARGS)
 			numstr_pre_len = strlen(numstr);
 
 		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
-													false))
+													false, false))
 		{
 			/* needs padding? */
 			if (numstr_pre_len < Num.pre)
@@ -8549,7 +8558,7 @@ int4_to_char(PG_FUNCTION_ARGS)
 			numstr = orgnum;
 
 		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
-													false))
+													false, false))
 		{
 			/* needs padding? */
 			if (numstr_pre_len < Num.pre)
@@ -8666,7 +8675,7 @@ int8_to_char(PG_FUNCTION_ARGS)
 			numstr = orgnum;
 
 		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
-													false))
+													false, false))
 		{
 			/* needs padding? */
 			if (numstr_pre_len < Num.pre)
@@ -8748,6 +8757,7 @@ float4_to_char(PG_FUNCTION_ARGS)
 		float4		val = value;
 		char	   *orgnum;
 		size_t		numstr_pre_len;
+		bool		post_clamped;
 
 		if (IS_MULTI(&Num))
 		{
@@ -8761,9 +8771,10 @@ float4_to_char(PG_FUNCTION_ARGS)
 		numstr_pre_len = strlen(orgnum);
 
 		/* adjust post digits to fit max float digits */
+		post_clamped = numstr_pre_len + Num.post > FLT_DIG;
 		if (numstr_pre_len >= FLT_DIG)
 			Num.post = 0;
-		else if (numstr_pre_len + Num.post > FLT_DIG)
+		else if (post_clamped)
 			Num.post = FLT_DIG - numstr_pre_len;
 		orgnum = psprintf("%.*f", Num.post, val);
 
@@ -8784,7 +8795,8 @@ float4_to_char(PG_FUNCTION_ARGS)
 			numstr_pre_len = strlen(numstr);
 
 		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
-													value != 0))
+													value != 0,
+													post_clamped))
 		{
 			/* needs padding? */
 			if (numstr_pre_len < Num.pre)
@@ -8866,6 +8878,7 @@ float8_to_char(PG_FUNCTION_ARGS)
 		float8		val = value;
 		char	   *orgnum;
 		size_t		numstr_pre_len;
+		bool		post_clamped;
 
 		if (IS_MULTI(&Num))
 		{
@@ -8879,9 +8892,10 @@ float8_to_char(PG_FUNCTION_ARGS)
 		numstr_pre_len = strlen(orgnum);
 
 		/* adjust post digits to fit max double digits */
+		post_clamped = numstr_pre_len + Num.post > DBL_DIG;
 		if (numstr_pre_len >= DBL_DIG)
 			Num.post = 0;
-		else if (numstr_pre_len + Num.post > DBL_DIG)
+		else if (post_clamped)
 			Num.post = DBL_DIG - numstr_pre_len;
 		orgnum = psprintf("%.*f", Num.post, val);
 
@@ -8902,7 +8916,8 @@ float8_to_char(PG_FUNCTION_ARGS)
 			numstr_pre_len = strlen(numstr);
 
 		if (!ora_strip_zero_int_for_leading_decimal(&Num, &numstr, &numstr_pre_len,
-													value != 0))
+													value != 0,
+													post_clamped))
 		{
 			/* needs padding? */
 			if (numstr_pre_len < Num.pre)
