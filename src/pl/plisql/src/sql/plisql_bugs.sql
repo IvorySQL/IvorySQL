@@ -260,3 +260,29 @@ DROP FUNCTION fn_functup_ov(varchar2);
 DROP FUNCTION fn_functup_ov(numeric);
 DROP PACKAGE pkg_functup_out;
 DROP PACKAGE pkg_functup_ov;
+
+--
+-- Test 7: ALTER FUNCTION ... COMPILE must not inspect the last statement of a
+-- NIL body.  A function with OUT parameters and a package record return type
+-- can have a body consisting solely of NULL; after DROP PACKAGE ... CASCADE,
+-- the type fallback makes compilation reach the OUT-parameter check with an
+-- empty statement list.
+--
+SET check_function_bodies = false;
+CREATE SCHEMA pkg_nil_body;
+CREATE OR REPLACE PACKAGE pkg_nil_body.p AS
+    TYPE t IS RECORD (a int);
+END p;
+/
+CREATE OR REPLACE FUNCTION pkg_nil_body.f(x OUT int) RETURN pkg_nil_body.p.t IS
+BEGIN
+    NULL;
+END;
+/
+RESET check_function_bodies;
+DROP PACKAGE pkg_nil_body.p CASCADE;
+ALTER FUNCTION pkg_nil_body.f COMPILE;
+SELECT proname, prostatus
+FROM pg_proc
+WHERE proname = 'f' AND pronamespace = 'pkg_nil_body'::regnamespace;
+DROP SCHEMA pkg_nil_body CASCADE;
