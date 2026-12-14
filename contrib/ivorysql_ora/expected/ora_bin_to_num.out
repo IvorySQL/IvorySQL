@@ -1,0 +1,53 @@
+SET ivorysql.compatible_mode = oracle;
+-- Issue #2385: basic Oracle BIN_TO_NUM cases
+SELECT bin_to_num(1, 0, 1, 0) AS ten FROM dual;
+ ten 
+-----
+  10
+(1 row)
+
+SELECT bin_to_num() AS empty_zero,
+       bin_to_num(0) AS zero_bit,
+       bin_to_num(1) AS one_bit,
+       bin_to_num(1, 1, 1, 1, 1, 1, 1, 1) AS byte_max
+FROM dual;
+ empty_zero | zero_bit | one_bit | byte_max 
+------------+----------+---------+----------
+          0 |        0 |       1 |      255
+(1 row)
+
+-- Fractional values truncate toward zero as in Oracle
+SELECT bin_to_num(1.9, 0.4, -0.5, 1.0) AS truncated FROM dual;
+ truncated 
+-----------
+         9
+(1 row)
+
+-- Arbitrary precision beyond 64 bits
+SELECT bin_to_num(1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                  0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+                  0) AS two_pow_64
+FROM dual;
+      two_pow_64      
+----------------------
+ 18446744073709551616
+(1 row)
+
+-- NULL propagation
+SELECT bin_to_num(1, NULL, 0) IS NULL AS has_null,
+       bin_to_num(NULL) IS NULL AS single_null
+FROM dual;
+ has_null | single_null 
+----------+-------------
+ t        | t
+(1 row)
+
+-- Out-of-range arguments must error
+SELECT bin_to_num(2) FROM dual;
+ERROR:  argument '2' is out of range
+SELECT bin_to_num(1, -1, 0) FROM dual;
+ERROR:  argument '-1' is out of range
+SELECT bin_to_num(2, NULL) FROM dual;
+ERROR:  argument '2' is out of range
