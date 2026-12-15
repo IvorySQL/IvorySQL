@@ -113,14 +113,15 @@ PackageCacheIsValid(PackageCacheKey *key, bool check_body)
 	if (!is_valid)
 		return false;
 
-	if (check_body)
-	{
-		/* has no body or body has been updated */
-		if (!PACKAGE_HAS_BODY(item->cachestatus) ||
-			PACKAGE_BODY_IS_UPDATED(item->cachestatus))
-			is_valid = false;
-	}
-	return is_valid;
+	/*
+	 * A specification lookup need not load a body, but it can expose public
+	 * variables initialized by one.  Never reuse a cached body after it
+	 * has been invalidated, even when the caller only needs the spec.
+	 */
+	if (!PACKAGE_HAS_BODY(item->cachestatus))
+		return !check_body;
+
+	return !PACKAGE_BODY_IS_UPDATED(item->cachestatus);
 }
 
 

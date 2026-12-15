@@ -129,3 +129,30 @@ END;
 
 SELECT test_bug1124_order() AS result FROM dual;
 DROP FUNCTION test_bug1124_order;
+
+-- A public variable must not retain state from an invalidated package body.
+CREATE PACKAGE pkg_body_state AS
+    g integer;
+END;
+/
+CREATE PACKAGE BODY pkg_body_state AS
+BEGIN
+    g := 10;
+END;
+/
+BEGIN RAISE INFO 'g = %', pkg_body_state.g; END;
+/
+-- Defer validation to keep the cached instance, as with DDL in another session.
+SET check_function_bodies = off;
+CREATE OR REPLACE PACKAGE BODY pkg_body_state AS
+BEGIN
+    g := 20;
+END;
+/
+RESET check_function_bodies;
+-- Discard the old state once, then run the new initializer.
+BEGIN RAISE INFO 'g = %', pkg_body_state.g; END;
+/
+BEGIN RAISE INFO 'g = %', pkg_body_state.g; END;
+/
+DROP PACKAGE pkg_body_state;
