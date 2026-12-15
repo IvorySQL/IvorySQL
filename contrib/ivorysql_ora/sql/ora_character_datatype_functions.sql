@@ -955,6 +955,21 @@ SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 4, 'gg') COUNT FROM DUAL;
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 2147483648, 'c') COUNT FROM DUAL;
 SELECT REGEXP_COUNT('ABCabcabcABCABC', 'abc', 4, 'o') COUNT FROM DUAL;
 
+-- Every match_param character is validated, not just the first:
+-- PostgreSQL-only options (g, b, e, p, q, s, t, w) are not Oracle
+-- match parameters, wherever they appear in the string.
+SELECT REGEXP_COUNT('ABCabc', 'abc', 1, 'ig') COUNT FROM DUAL;
+SELECT REGEXP_COUNT('a+b', 'a+b', 1, 'iq') COUNT FROM DUAL;
+SELECT REGEXP_COUNT('aaa', 'a+', 1, 'ie') COUNT FROM DUAL;
+SELECT REGEXP_COUNT('ABCabc', 'abc', 1, 'g') COUNT FROM DUAL;
+-- Valid combinations still work; the last contradictory character wins.
+SELECT REGEXP_COUNT('ABCabcABC', 'abc', 1, 'im') COUNT FROM DUAL;
+SELECT REGEXP_COUNT('ABCabcABC', 'abc', 1, 'ic') COUNT FROM DUAL;
+SELECT REGEXP_COUNT('ABCabcABC', 'abc', 1, 'ci') COUNT FROM DUAL;
+-- Omitting match_param (or position) uses the default options, not 'g'.
+SELECT sys.REGEXP_COUNT('ABCabcabcABCABC'::varchar2, 'abc'::varchar2) COUNT FROM DUAL;
+SELECT sys.REGEXP_COUNT('ABCabcabcABCABC'::text, 'abc'::text, 1) COUNT FROM DUAL;
+
 --20
 select regexp_count('
 hello

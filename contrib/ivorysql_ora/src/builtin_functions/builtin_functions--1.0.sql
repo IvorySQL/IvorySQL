@@ -655,7 +655,7 @@ $$ LANGUAGE SQL
 PARALLEL SAFE
 STABLE;
 
-CREATE FUNCTION sys.regexp_count(varchar2, varchar2, number default 1, varchar2 default 'g')
+CREATE FUNCTION sys.regexp_count(varchar2, varchar2, number default 1, varchar2 default NULL)
 RETURNS int
 AS 'MODULE_PATHNAME','ora_regexp_count'
 LANGUAGE C
