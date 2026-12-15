@@ -1319,10 +1319,10 @@ PARALLEL SAFE
 IMMUTABLE;
 
 /* support hextoraw function for oracle compatibility */
-CREATE or REPLACE FUNCTION sys.hextoraw(text)
+CREATE OR REPLACE FUNCTION sys.hextoraw(text)
 RETURNS bytea
-AS $$ SELECT pg_catalog.decode($1, 'hex'); $$
-LANGUAGE SQL
+AS 'MODULE_PATHNAME', 'ora_hextoraw'
+LANGUAGE C
 PARALLEL SAFE
 STRICT
 IMMUTABLE;

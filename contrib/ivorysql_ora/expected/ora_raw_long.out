@@ -246,3 +246,32 @@ SELECT sys.rawtohex('\x'::bytea) IS NULL;
  t
 (1 row)
 
+-- hextoraw: odd-length left-zero-padding and strict hex validation (Oracle behavior)
+SELECT sys.rawtohex(sys.hextoraw('0')) AS hr_0,
+       sys.rawtohex(sys.hextoraw('f')) AS hr_f,
+       sys.rawtohex(sys.hextoraw('F')) AS hr_F_up,
+       sys.rawtohex(sys.hextoraw('123')) AS hr_123,
+       sys.rawtohex(sys.hextoraw('abcde')) AS hr_abcde,
+       sys.rawtohex(sys.hextoraw('aBcDeF019')) AS hr_mixed,
+       sys.hextoraw(NULL) IS NULL AS hr_null,
+       sys.hextoraw('') IS NULL AS hr_empty;
+ hr_0 | hr_f | hr_f_up | hr_123 | hr_abcde |  hr_mixed  | hr_null | hr_empty 
+------+------+---------+--------+----------+------------+---------+----------
+ 00   | 0F   | 0F      | 0123   | 0ABCDE   | 0ABCDEF019 | t       | t
+(1 row)
+
+-- hextoraw rejects whitespace and non-hex characters (Oracle ORA-01465)
+SELECT sys.hextoraw(' 12');
+ERROR:  invalid hexadecimal digit
+SELECT sys.hextoraw('12 ');
+ERROR:  invalid hexadecimal digit
+SELECT sys.hextoraw('1 2');
+ERROR:  invalid hexadecimal digit
+SELECT sys.hextoraw('0x12');
+ERROR:  invalid hexadecimal digit
+SELECT sys.hextoraw('1G');
+ERROR:  invalid hexadecimal digit
+SELECT sys.hextoraw('G');
+ERROR:  invalid hexadecimal digit
+SELECT sys.hextoraw('12G');
+ERROR:  invalid hexadecimal digit
