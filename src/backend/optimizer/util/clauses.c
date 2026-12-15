@@ -4680,7 +4680,11 @@ simplify_and_arguments(List *args,
  * example, partial index matching.
  *
  * We come here only if simplify_function has failed; therefore we cannot
- * see two constant inputs, nor a constant-NULL input.
+ * see two constant inputs, nor a constant-NULL input, except while argument
+ * evaluation is deferred (for example, in a later argument of Oracle
+ * GREATEST/LEAST).  In the latter case the strict operator's NULL result
+ * has not been folded yet, so the constant-NULL operand must be left alone
+ * instead of being treated as a Boolean value.
  */
 static Node *
 simplify_boolean_equality(Oid opno, List *args)
@@ -4693,7 +4697,8 @@ simplify_boolean_equality(Oid opno, List *args)
 	rightop = lsecond(args);
 	if (leftop && IsA(leftop, Const))
 	{
-		Assert(!((Const *) leftop)->constisnull);
+		if (((Const *) leftop)->constisnull)
+			return NULL;
 		if (opno == BooleanEqualOperator)
 		{
 			if (DatumGetBool(((Const *) leftop)->constvalue))
@@ -4711,7 +4716,8 @@ simplify_boolean_equality(Oid opno, List *args)
 	}
 	if (rightop && IsA(rightop, Const))
 	{
-		Assert(!((Const *) rightop)->constisnull);
+		if (((Const *) rightop)->constisnull)
+			return NULL;
 		if (opno == BooleanEqualOperator)
 		{
 			if (DatumGetBool(((Const *) rightop)->constvalue))

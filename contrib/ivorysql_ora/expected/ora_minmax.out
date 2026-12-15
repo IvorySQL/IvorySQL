@@ -133,6 +133,34 @@ FROM minmax_inputs WHERE id = 2;
   2 | t
 (1 row)
 
+-- A strict comparison with a constant NULL keeps its NULL result while a
+-- later GREATEST/LEAST argument is only simplified, not evaluated.
+SELECT id,
+       GREATEST(n, CASE WHEN (n > 0) = CAST(NULL AS boolean) THEN 10 ELSE 20 END) AS greatest,
+       LEAST(n, CASE WHEN (n > 0) <> CAST(NULL AS boolean) THEN 10 ELSE 20 END) AS least
+FROM minmax_inputs ORDER BY id;
+ id | greatest | least 
+----+----------+-------
+  1 | 20       | 1
+  2 |          | 
+(2 rows)
+
+-- Inputs where reading the NULL constant as false would change the result,
+-- and the same comparison with the NULL constant on the left-hand side.
+SELECT n,
+       GREATEST(n, CASE WHEN (n > 0) = CAST(NULL AS boolean) THEN 10 ELSE 20 END) AS greatest,
+       LEAST(n, CASE WHEN (n > 0) <> CAST(NULL AS boolean) THEN 10 ELSE 20 END) AS least,
+       GREATEST(n, CASE WHEN CAST(NULL AS boolean) = (n > 0) THEN 10 ELSE 20 END) AS left_null,
+       LEAST(n, CASE WHEN CAST(NULL AS boolean) <> (n > 0) THEN 10 ELSE 20 END) AS left_null_least
+FROM (VALUES (-1), (0), (1), (21)) AS t(n) ORDER BY n;
+ n  | greatest | least | left_null | left_null_least 
+----+----------+-------+-----------+-----------------
+ -1 | 20       | -1    | 20        | -1
+  0 | 20       | 0     | 20        | 0
+  1 | 20       | 1     | 20        | 1
+ 21 | 21       | 20    | 21        | 20
+(4 rows)
+
 -- Earlier errors and incompatible argument types must still be rejected.
 SELECT GREATEST(1, 'bad', NULL);
 ERROR:  invalid input syntax for type numeric: "bad"
