@@ -4,6 +4,12 @@
 -- tests for DBMS_LOCK
 --
 call dbms_lock.sleep(1);
+call dbms_lock.sleep(0);
+call dbms_lock.sleep(0.05);
+\set VERBOSITY terse
+call dbms_lock.sleep(-1);
+call dbms_lock.sleep('NaN'::float8);
+\set VERBOSITY default
 create table handle(h text);
 --
 -- test DBMS_LOCK.S
