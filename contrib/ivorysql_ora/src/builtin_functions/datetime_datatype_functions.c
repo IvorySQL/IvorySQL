@@ -295,6 +295,13 @@ ora_current_timestamp(PG_FUNCTION_ARGS)
 	{
 		int			n = PG_GETARG_INT32(0);
 
+		/* Oracle reports ORA-30088 outside [0, 9]; the old code silently clamped > 9 to 6 */
+		if (n < 0 || n > ORACLE_MAX_TIMESTAMP_PRECISION)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("timestamp(%d) precision must be between %d and %d",
+							n, 0, ORACLE_MAX_TIMESTAMP_PRECISION)));
+
 		if (n > MAX_TIMESTAMP_PRECISION && n <= ORACLE_MAX_TIMESTAMP_PRECISION)
 		{
 			ereport(WARNING,
@@ -338,6 +345,13 @@ ora_local_timestamp(PG_FUNCTION_ARGS)
 	if (argsnum == 1)
 	{
 		int			n = PG_GETARG_INT32(0);
+
+		/* Oracle reports ORA-30088 outside [0, 9]; the old code silently clamped > 9 to 6 */
+		if (n < 0 || n > ORACLE_MAX_TIMESTAMP_PRECISION)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("timestamp(%d) precision must be between %d and %d",
+							n, 0, ORACLE_MAX_TIMESTAMP_PRECISION)));
 
 		if (n > MAX_TIMESTAMP_PRECISION && n <= ORACLE_MAX_TIMESTAMP_PRECISION)
 		{
@@ -1080,6 +1094,10 @@ oradate_to_char2(PG_FUNCTION_ARGS)
 	text	   *fmt = PG_GETARG_TEXT_P(1);
 	VarChar    *res;
 
+	/* an empty format yields NULL, the same contract as the core to_char */
+	if ((VARSIZE(fmt) - VARHDRSZ) <= 0 || TIMESTAMP_NOT_FINITE(dt))
+		PG_RETURN_NULL();
+
 	res = DatumGetVarCharP(DirectFunctionCall2(timestamp_to_char,
 											   TimestampGetDatum(dt),
 											   PointerGetDatum(fmt)));
@@ -1099,6 +1117,10 @@ oradate_to_char3(PG_FUNCTION_ARGS)
 	 * errmsg("function \"to_char\" not support the parameter of
 	 * \"nlsparam\".")));
 	 */
+
+	/* an empty format yields NULL, the same contract as the core to_char */
+	if ((VARSIZE(fmt) - VARHDRSZ) <= 0 || TIMESTAMP_NOT_FINITE(dt))
+		PG_RETURN_NULL();
 
 	res = DatumGetVarCharP(DirectFunctionCall2(timestamp_to_char,
 											   TimestampGetDatum(dt),
@@ -1236,6 +1258,10 @@ oratimestamptz_to_char2(PG_FUNCTION_ARGS)
 	text	   *fmt = PG_GETARG_TEXT_P(1);
 	VarChar    *res;
 
+	/* an empty format yields NULL, the same contract as the core to_char */
+	if ((VARSIZE(fmt) - VARHDRSZ) <= 0 || TIMESTAMP_NOT_FINITE(dt))
+		PG_RETURN_NULL();
+
 	res = DatumGetVarCharP(DirectFunctionCall2(timestamptz_to_char,
 											   TimestampGetDatum(dt),
 											   PointerGetDatum(fmt)));
@@ -1254,6 +1280,10 @@ oratimestamptz_to_char3(PG_FUNCTION_ARGS)
 	 * errmsg("function \"to_char\" not support the parameter of
 	 * \"nlsparam\".")));
 	 */
+
+	/* an empty format yields NULL, the same contract as the core to_char */
+	if ((VARSIZE(fmt) - VARHDRSZ) <= 0 || TIMESTAMP_NOT_FINITE(dt))
+		PG_RETURN_NULL();
 
 	res = DatumGetVarCharP(DirectFunctionCall2(timestamptz_to_char,
 											   TimestampGetDatum(dt),
@@ -1281,6 +1311,10 @@ oratimestampltz_to_char2(PG_FUNCTION_ARGS)
 	text	   *fmt = PG_GETARG_TEXT_P(1);
 	text	   *res;
 
+	/* an empty format yields NULL, the same contract as the core to_char */
+	if ((VARSIZE(fmt) - VARHDRSZ) <= 0 || TIMESTAMP_NOT_FINITE(dt))
+		PG_RETURN_NULL();
+
 	res = DatumGetTextP(DirectFunctionCall2(timestamptz_to_char,
 											TimestampGetDatum(dt),
 											PointerGetDatum(fmt)));
@@ -1300,6 +1334,10 @@ oratimestampltz_to_char3(PG_FUNCTION_ARGS)
 	 * errmsg("function \"to_char\" not support the parameter of
 	 * \"nlsparam\".")));
 	 */
+
+	/* an empty format yields NULL, the same contract as the core to_char */
+	if ((VARSIZE(fmt) - VARHDRSZ) <= 0 || TIMESTAMP_NOT_FINITE(dt))
+		PG_RETURN_NULL();
 
 	res = DatumGetTextP(DirectFunctionCall2(timestamptz_to_char,
 											TimestampGetDatum(dt),
@@ -1520,7 +1558,7 @@ numtodsinterval(PG_FUNCTION_ARGS)
 	{
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("illegal argument for function numtoyminterval")));
+				 errmsg("illegal argument for function numtodsinterval")));
 	}
 
 	result = (Interval *) palloc(sizeof(Interval));
