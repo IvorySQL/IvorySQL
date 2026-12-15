@@ -41,6 +41,7 @@
 PG_FUNCTION_INFO_V1(uid);
 PG_FUNCTION_INFO_V1(stragg_transfn);
 PG_FUNCTION_INFO_V1(ora_vsize);
+PG_FUNCTION_INFO_V1(ora_hextoraw);
 
 
 /*
@@ -161,4 +162,70 @@ stragg_transfn(PG_FUNCTION_ARGS)
 	if (state)
 		PG_RETURN_POINTER(state);
 	PG_RETURN_NULL();
+}
+
+static inline int
+ora_hex_nibble(unsigned char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	return -1;
+}
+
+/*
+ * ora_hextoraw
+ *
+ * Oracle-compatible HEXTORAW(text) -> bytea.
+ *
+ * Unlike PostgreSQL's decode(text, 'hex'):
+ *   - Odd-length hexadecimal inputs are left-padded with an implicit '0'
+ *     nibble (e.g. 'F' -> 0x0F, '123' -> 0x0123), matching Oracle.
+ *   - Every byte must be a hexadecimal digit (0-9, A-F, a-f); whitespace
+ *     and other non-hex characters are rejected (Oracle ORA-01465).
+ */
+Datum
+ora_hextoraw(PG_FUNCTION_ARGS)
+{
+	text	   *hex = PG_GETARG_TEXT_PP(0);
+	const unsigned char *src = (const unsigned char *) VARDATA_ANY(hex);
+	size_t		len = (size_t) VARSIZE_ANY_EXHDR(hex);
+	size_t		res_len = (len + 1) / 2;
+	bytea	   *result;
+	unsigned char *dst;
+	size_t		i = 0;
+
+	result = (bytea *) palloc(VARHDRSZ + res_len);
+	SET_VARSIZE(result, VARHDRSZ + res_len);
+	dst = (unsigned char *) VARDATA(result);
+
+	if (len % 2 == 1)
+	{
+		int			lo = ora_hex_nibble(src[0]);
+
+		if (lo < 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("invalid hexadecimal digit")));
+		*dst++ = (unsigned char) lo;
+		i = 1;
+	}
+
+	while (i < len)
+	{
+		int			hi = ora_hex_nibble(src[i]);
+		int			lo = ora_hex_nibble(src[i + 1]);
+
+		if (hi < 0 || lo < 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("invalid hexadecimal digit")));
+		*dst++ = (unsigned char) ((hi << 4) | lo);
+		i += 2;
+	}
+
+	PG_RETURN_BYTEA_P(result);
 }
