@@ -841,3 +841,37 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- FF7-FF9 sub-microsecond rounding and second-carry normalization
+SET TIME ZONE 'UTC';
+SET NLS_TIMESTAMP_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF6';
+SET NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM';
+
+SELECT to_timestamp('2026-01-01 12:34:56.0000005', 'YYYY-MM-DD HH24:MI:SS.FF7') AS ff7_half_up_even,
+       to_timestamp('2026-01-01 12:34:56.1234564', 'YYYY-MM-DD HH24:MI:SS.FF7') AS ff7_round_down,
+       to_timestamp('2026-01-01 12:34:56.999999499', 'YYYY-MM-DD HH24:MI:SS.FF9') AS ff9_no_carry;
+
+SELECT to_timestamp('2026-01-01 12:34:56.9999999', 'YYYY-MM-DD HH24:MI:SS.FF7') AS ff7_carry_sec,
+       to_timestamp('2024-02-28 23:59:59.99999999', 'YYYY-MM-DD HH24:MI:SS.FF8') AS ff8_carry_leap,
+       to_timestamp('2026-02-28 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9') AS ff9_carry_nonleap,
+       to_timestamp('2026-12-31 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9') AS ff9_carry_year;
+
+SELECT to_timestamp_tz('2026-01-01 23:59:59.999999999 +00:00', 'YYYY-MM-DD HH24:MI:SS.FF9 TZH:TZM') AS ts_tz_ff9_carry;
+
+-- Invalid dates must still fail before carry; year 9999 carry must not exceed Oracle max year
+SELECT to_timestamp('2026-02-30 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9');
+SELECT to_timestamp('9999-12-31 23:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9');
+SELECT to_timestamp('2026-01-01 12:34:56.-000014', 'YYYY-MM-DD HH24:MI:SS.FF7');
+SELECT to_char(to_timestamp('0005-02-28 23:59:59.999999999 BC', 'YYYY-MM-DD HH24:MI:SS.FF9 BC'), 'YYYY-MM-DD HH24:MI:SS.FF6 BC') AS bc_leap_carry,
+       to_char(to_timestamp('0003-12-31 23:59:59.999999999 BC', 'YYYY-MM-DD HH24:MI:SS.FF9 BC'), 'YYYY-MM-DD HH24:MI:SS.FF6 BC') AS bc_year_carry;
+SELECT pg_catalog.to_timestamp('2026-01-01 12:34:56.1000000', 'YYYY-MM-DD HH24:MI:SS.US');
+SELECT pg_catalog.to_timestamp('2026-01-01 12:34:56.999999999 1000000', 'YYYY-MM-DD HH24:MI:SS.FF9 US');
+SELECT to_timestamp('02-30 23:59:59.999999999', 'MM-DD HH24:MI:SS.FF9');
+SELECT pg_catalog.to_timestamp('02-30 23:59:59.999999999', 'MM-DD HH24:MI:SS.FF9');
+SET TIME ZONE 'America/New_York';
+SELECT pg_catalog.to_char(pg_catalog.to_timestamp('2024-11-03 00:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF'), 'YYYY-MM-DD HH24:MI:SS.US TZH:TZM') AS pg_dst_carry,
+       to_char(to_timestamp_tz('2024-11-03 00:59:59.999999999', 'YYYY-MM-DD HH24:MI:SS.FF9'), 'YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM') AS ora_dst_carry;
+
+RESET NLS_TIMESTAMP_TZ_FORMAT;
+RESET NLS_TIMESTAMP_FORMAT;
+RESET TIME ZONE;
