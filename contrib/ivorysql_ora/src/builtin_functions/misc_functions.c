@@ -1,12 +1,12 @@
 /*-------------------------------------------------------------------------
  * Copyright 2025 IvorySQL Global Development Team
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *     http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -40,6 +40,7 @@
 
 PG_FUNCTION_INFO_V1(uid);
 PG_FUNCTION_INFO_V1(stragg_transfn);
+PG_FUNCTION_INFO_V1(ora_listagg_distinct_transfn);
 PG_FUNCTION_INFO_V1(ora_vsize);
 
 
@@ -83,10 +84,10 @@ ora_vsize(PG_FUNCTION_ARGS)
 	{
 		/*
 		 * varlena type.  toast_raw_datum_size() normalizes 1-byte/4-byte
-		 * headers, compression and external (toasted) storage to the
-		 * logical (decompressed) size using the 4-byte header convention,
-		 * so subtracting VARHDRSZ yields the payload byte count in every
-		 * case -- the same pattern octet_length() uses.
+		 * headers, compression and external (toasted) storage to the logical
+		 * (decompressed) size using the 4-byte header convention, so
+		 * subtracting VARHDRSZ yields the payload byte count in every case --
+		 * the same pattern octet_length() uses.
 		 */
 		result = toast_raw_datum_size(value) - VARHDRSZ;
 	}
@@ -161,4 +162,58 @@ stragg_transfn(PG_FUNCTION_ARGS)
 	if (state)
 		PG_RETURN_POINTER(state);
 	PG_RETURN_NULL();
+}
+
+/*
+ * Convert the measure after DISTINCT processing and ordering.
+ */
+Datum
+ora_listagg_distinct_transfn(PG_FUNCTION_ARGS)
+{
+	LOCAL_FCINFO(callinfo, 3);
+	Datum		result;
+	text	   *value = NULL;
+
+	InitFunctionCallInfoData(*callinfo, fcinfo->flinfo, 3,
+							 fcinfo->fncollation, fcinfo->context,
+							 fcinfo->resultinfo);
+
+	callinfo->args[0] = fcinfo->args[0];
+	callinfo->args[1] = fcinfo->args[1];
+	callinfo->args[2] = fcinfo->args[2];
+
+	if (!PG_ARGISNULL(1))
+	{
+		FmgrInfo   *outfunc = fcinfo->flinfo->fn_extra;
+		char	   *str;
+
+		if (outfunc == NULL)
+		{
+			Oid			argtype;
+			Oid			outoid;
+			bool		typisvarlena;
+
+			argtype = get_fn_expr_argtype(fcinfo->flinfo, 1);
+			getTypeOutputInfo(argtype, &outoid, &typisvarlena);
+
+			outfunc = MemoryContextAlloc(fcinfo->flinfo->fn_mcxt,
+										 sizeof(FmgrInfo));
+			fmgr_info_cxt(outoid, outfunc, fcinfo->flinfo->fn_mcxt);
+			fcinfo->flinfo->fn_extra = outfunc;
+		}
+
+		str = OutputFunctionCall(outfunc, PG_GETARG_DATUM(1));
+		value = cstring_to_text(str);
+		pfree(str);
+
+		callinfo->args[1].value = PointerGetDatum(value);
+	}
+
+	result = string_agg_transfn(callinfo);
+
+	if (value != NULL)
+		pfree(value);
+
+	fcinfo->isnull = callinfo->isnull;
+	return result;
 }

@@ -19477,7 +19477,17 @@ func_expr: func_application within_group_clause filter_clause null_treatment ove
 					if (list_length($4) == 1)
 						$4 = lappend($4, makeStringConst("", @4));
 
-					string_agg_n = makeFuncCall(SystemFuncName("string_agg"),
+					/*
+					 * Convert non-character measures to text for string_agg.
+					 * DISTINCT measures are converted after sorting and deduplication.
+					 */
+					if (!$3)
+						linitial($4) = makeTypeCast((Node *) linitial($4),
+													 SystemTypeName("text"), @4);
+
+					string_agg_n = makeFuncCall($3 ?
+												OracleSystemFuncName("ora_listagg_distinct") :
+												SystemFuncName("string_agg"),
 												$4, COERCE_EXPLICIT_CALL, @1);
 					string_agg_n->agg_distinct = $3;
 					string_agg_n->agg_order = $6;
