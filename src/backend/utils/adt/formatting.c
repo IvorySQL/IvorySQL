@@ -3370,9 +3370,10 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	 * era indicators (BC/AD/B.C./A.D.) in datetime parsing format models
 	 * (ORA-01819).  Validate the parsed format nodes upfront so quoted
 	 * literals (e.g. "BC") are ignored and short inputs still report the
-	 * format conflict.
+	 * format conflict.  An input that is empty is not checked: Oracle
+	 * treats it as NULL and returns NULL for it.
 	 */
-	if (ORA_PARSER == compatible_db)
+	if (ORA_PARSER == compatible_db && *in != '\0')
 	{
 		bool		has_syyyy = false;
 		bool		has_bcad = false;
