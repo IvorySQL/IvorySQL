@@ -651,8 +651,8 @@ typedef struct ResultRelInfo
 	 * ri_RootResultRelInfo gives the target relation mentioned in the query.
 	 * Used as the root for tuple routing and/or transition capture.
 	 *
-	 * ri_PartitionTupleSlot is non-NULL if the relation is a partition to
-	 * route tuples into and ri_RootToChildMap conversion is needed.
+	 * ri_PartitionTupleSlot is non-NULL for a partition that requires
+	 * ri_RootToChildMap conversion or stores ROWIDs.
 	 */
 	struct ResultRelInfo *ri_RootResultRelInfo;
 	TupleTableSlot *ri_PartitionTupleSlot;

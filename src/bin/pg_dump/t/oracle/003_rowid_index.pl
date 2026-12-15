@@ -99,5 +99,45 @@ SELECT 'rowid_schema.tb1_tioro019161645'::regclass::oid,
 	}
 }
 
+# Attached ROWID partitions can have an index on the system column even
+# when the root table does not.  Exercise matching and reordered columns.
+$node->safe_psql('postgres', q{
+	CREATE TABLE route_root (id integer, payload integer)
+	  PARTITION BY LIST (id) WITH ROWID;
+	CREATE TABLE route_same (id integer, payload integer) WITH ROWID;
+	ALTER TABLE route_root ATTACH PARTITION route_same FOR VALUES IN (1);
+	CREATE TABLE route_reordered (payload integer, id integer) WITH ROWID;
+	ALTER TABLE route_root ATTACH PARTITION route_reordered FOR VALUES IN (2);
+}, connect_to_oraport => 1);
+my ($route_stdout, $route_stderr) = ('', '');
+is($node->psql('postgres', q{
+	INSERT INTO route_root VALUES (1, 10), (2, 20)
+	  RETURNING id, payload, (rowid).rowno;
+}, connect_to_oraport => 1, stdout => \$route_stdout, stderr => \$route_stderr),
+	0, 'insert through a ROWID partition root') or diag($route_stderr);
+is($route_stdout, "1|10|1\n2|20|1", 'both partitions return their assigned ROWIDs');
+
+# A dump can recreate a leaf through CREATE TABLE ... WITH ROWID and
+# ATTACH PARTITION.  With the root as its INSERT target it must still load
+# the original row numbers, including gaps.
+$node->safe_psql('rowid_source', q{
+	CREATE TABLE dump_root (id integer) PARTITION BY LIST (id) WITH ROWID;
+	CREATE TABLE dump_leaf PARTITION OF dump_root FOR VALUES IN (1, 2);
+	INSERT INTO dump_leaf VALUES (1), (2);
+	DELETE FROM dump_leaf WHERE id = 1;
+}, connect_to_oraport => 1);
+my $root_dump = "$tempdir/partition_root.dump";
+$node->command_ok(
+	['pg_dump', '-p', $port, '-Fc', '--load-via-partition-root',
+	 '-t', 'public.dump_*', '-f', $root_dump, 'rowid_source'],
+	'dump a ROWID table with partition root routing');
+$node->safe_psql('postgres', 'CREATE DATABASE restore_root');
+$node->command_ok(
+	['pg_restore', '--exit-on-error', '-p', $port, '-d', 'restore_root', $root_dump],
+	'restore ROWID rows through the partition root');
+is($node->safe_psql('restore_root', q{
+	SELECT id, (rowid).rowno FROM dump_root;
+}, connect_to_oraport => 1), '2|2', 'partition-root restore preserves row number');
+
 $node->stop;
 done_testing();
