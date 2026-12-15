@@ -14,7 +14,7 @@
 --   * half-transpositions are truncated (integer t/2)
 --   * Winkler prefix boost is unconditional (no 0.7 threshold), capped at 4
 --   * Jaro match window is floor(max(len)/2) - 1
---   * similarities are rounded half-up
+--   * EDIT_DISTANCE_SIMILARITY rounds up (ceiling / 100 - floor(ed*100/max))
 --
 
 SET ivorysql.compatible_mode = oracle;
@@ -75,8 +75,19 @@ SELECT UTL_MATCH.EDIT_DISTANCE(repeat('a',3000), repeat('b',3000));
 
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('shackleford','shackelford');
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('kitten','sitting');
--- rounding boundary: (1 - 3/8) * 100 = 62.5 -> 63 (half-up, as in Oracle)
+-- ceiling rounding: (1 - 3/8) * 100 = 62.5 -> 63 (as in Oracle)
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('saturday','sunday');
+-- ceiling rounding on non-half fractional percentages (verified on Oracle)
+-- 1/3 -> 33.33% -> 34; 5/7 -> 71.43% -> 72; 1/7 -> 14.29% -> 15
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('abc','xxc');
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('aaaaaaa','aaaaabb');
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('aaaaaaa','abbbbbb');
+-- boundary fractions: 100/101 (99.01%) -> 100; 99/100 (99.00%) -> 99;
+-- 1/1000 (0.10%) -> 1; exact half 23/40 (57.50%) -> 58
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a',101), repeat('a',100) || 'b');
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a',100), repeat('a',99) || 'b');
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a',1000), 'a' || repeat('b',999));
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a',40), repeat('a',23) || repeat('b',17));
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('abc','abc');
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('abc','xyz');
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('','abc');
