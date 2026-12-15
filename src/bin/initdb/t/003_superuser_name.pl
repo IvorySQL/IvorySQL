@@ -369,6 +369,84 @@ install_probe('owner_exception', q{
 	WHERE oid = 'owner_caught'::regclass;
 });
 
+# A speculative scan must respect deferred validation just as EXECUTE
+# respects a PL exception handler. Verify the stored source, too.
+install_probe('owner_deferred', q{
+	SET LOCAL check_function_bodies = off;
+	CREATE FUNCTION owner_deferred_sql() RETURNS text LANGUAGE sql
+		AS $$SELECT '@extowner@$$;
+	CREATE FUNCTION owner_deferred_pl() RETURNS text LANGUAGE plpgsql
+		AS $$BEGIN RETURN '@extowner@; END$$;
+}, 'ci-runner', q{
+	SELECT count(*) = 2 AND bool_and(position(quote_ident(current_user) IN prosrc) > 0)
+	FROM pg_proc WHERE proname IN ('owner_deferred_sql', 'owner_deferred_pl');
+});
+
+# Decoding a string can reproduce a literal scan marker even when it
+# doesn't appear in the original source. It must not redirect a rewrite.
+install_probe('owner_marker_data', q{
+	CREATE TABLE owner_marker_data AS SELECT '@extowner@'::text AS val;
+	DO LANGUAGE plpgsql U&'BEGIN EXECUTE ''SELECT 1 AS "\0061ee0facade0b0f"''; END';
+}, 'ci-runner', q{
+	SELECT val = quote_ident(current_user) FROM owner_marker_data;
+});
+
+install_probe('owner_equivalent', q{
+	CREATE TABLE owner_const(i int);
+	CREATE TABLE owner_cast(i int);
+	CREATE TABLE owner_width(i int);
+	DO LANGUAGE plpgsql $body$
+	DECLARE
+		cmd CONSTANT pg_catalog.text := 'ALTER TABLE owner_const OWNER TO @extowner@';
+	BEGIN
+		EXECUTE (cmd);
+		EXECUTE CAST(cmd AS text);
+		EXECUTE format(CAST(('ALTER TABLE owner_cast OWNER TO %s') AS text),
+			('@extowner@')::pg_catalog.text);
+		EXECUTE format('ALTER TABLE %2$*1$I OWNER TO @extowner@', 20, 'owner_width');
+		EXECUTE format('CREATE TABLE owner_padding AS SELECT %1$L::text AS %1$*2$s',
+			'@extowner@', 30);
+	END
+	$body$;
+}, 'ci-runner', q{
+	SELECT count(*) = 3 AND bool_and(pg_get_userbyid(relowner) = current_user)
+		AND (SELECT U&"ci-runner" = quote_ident(current_user) FROM owner_padding)
+	FROM pg_class WHERE relname IN ('owner_const','owner_cast','owner_width');
+});
+
+# Library upgrades replay existing catalog names, including grants to
+# roles that differ only by case. Check the OIDs and caller's setting.
+my $acl_result = $probe->safe_psql(
+	'postgres', q{
+		BEGIN;
+		SET LOCAL client_min_messages = warning;
+		DROP EXTENSION ivorysql_ora CASCADE;
+		SET LOCAL ivorysql.identifier_case_switch = interchange;
+		CREATE EXTENSION ivorysql_ora VERSION '1.1';
+		SET LOCAL ivorysql.identifier_case_switch = normal;
+		CREATE ROLE "acl-reader";
+		CREATE ROLE "ACL-READER";
+		ALTER FUNCTION sys.regexp_instr(text, text, integer) OWNER TO "ci-runner";
+		REVOKE EXECUTE ON FUNCTION sys.regexp_instr(text, text, integer) FROM PUBLIC;
+		GRANT EXECUTE ON FUNCTION sys.regexp_instr(text, text, integer) TO "acl-reader" WITH GRANT OPTION;
+		SET LOCAL ivorysql.identifier_case_switch = interchange;
+		SET LOCAL ivorysql.enable_case_switch = on;
+		ALTER EXTENSION ivorysql_ora UPDATE TO '1.2';
+		SELECT pg_get_userbyid(proowner) = 'ci-runner'
+		    AND has_function_privilege(
+		        (SELECT oid FROM pg_roles WHERE rolname = 'acl-reader'),
+		        p.oid, 'EXECUTE WITH GRANT OPTION')
+		    AND NOT has_function_privilege(
+		        (SELECT oid FROM pg_roles WHERE rolname = 'ACL-READER'),
+		        p.oid, 'EXECUTE')
+		    AND current_setting('ivorysql.enable_case_switch')::boolean
+		    FROM pg_proc p WHERE p.oid='sys.regexp_instr(text,text,integer)'::pg_catalog.regprocedure;
+		ROLLBACK;
+	},
+	extra_params => [ '--dbname', $connstr ]);
+$acl_result =~ s/\r\z// if $windows_os;
+is($acl_result, 't', 'upgrade preserves owner, grants and case setting');
+
 $probe->stop;
 
 done_testing();
