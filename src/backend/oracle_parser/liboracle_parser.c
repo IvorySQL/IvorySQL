@@ -34,6 +34,7 @@
 #include "ora_gramparse.h"
 #include "parser/parser.h"
 #include "utils/builtins.h"
+#include "utils/memutils.h"
 #include "oracle_parser/ora_parser_hook.h"
 #include "parser/parser.h"
 #include "parser/scansup.h"
@@ -73,6 +74,7 @@ typedef struct OwnerOccurrence
 	const char *location;
 	bool		identifier;
 	bool		alias;
+	List	   *escapes;		/* enclosing Unicode strings, inside out */
 } OwnerOccurrence;
 
 #define OWNER_PLACEHOLDER "@extowner@"
@@ -82,6 +84,19 @@ static bool check_uescapechar(unsigned char escape);
 static char *str_udeescape(const char *str, char escape,
 						   int position, ora_core_yyscan_t yyscanner);
 
+/* Return the original occurrence represented by a numbered scan marker. */
+static OwnerOccurrence *
+owner_marker(const char *str, OwnerOccurrence *owners, int count)
+{
+	const char *digits = str + strlen(OWNER_MARKER);
+	char	   *end;
+	long		index = strtol(digits, &end, 10);
+
+	if (end == digits || *end != '"' || index < 0 || index >= count)
+		return NULL;
+	return &owners[index];
+}
+
 /*
  * The temporary markers aren't part of the user's Unicode string.  A
  * custom UESCAPE (notably '@') must not interpret their spelling as an
@@ -89,18 +104,23 @@ static char *str_udeescape(const char *str, char escape,
  */
 static char *
 decode_owner_string(const char *str, char escape, int loc,
-					ora_core_yyscan_t scanner)
+					ora_core_yyscan_t scanner, OwnerOccurrence *owners, int count)
 {
 	const char *marker;
 	StringInfoData buf;
 	char	   *decoded;
 
-	if (!strchr(OWNER_MARKER, escape) || !strstr(str, OWNER_MARKER))
+	/* Backslash cannot occur in a permitted owner or in the added SQL. */
+	if (escape == '\\' || !strstr(str, OWNER_MARKER))
 		return str_udeescape(str, escape, loc, scanner);
 
 	initStringInfo(&buf);
 	while ((marker = strstr(str, OWNER_MARKER)) != NULL)
 	{
+		OwnerOccurrence *owner = owner_marker(marker, owners, count);
+
+		if (owner)
+			owner->escapes = lcons_int(escape, owner->escapes);
 		appendBinaryStringInfo(&buf, str, marker - str);
 		for (const char *p = OWNER_MARKER; *p; p++)
 		{
@@ -116,36 +136,270 @@ decode_owner_string(const char *str, char escape, int loc,
 	return decoded;
 }
 
-/* Only SQL and the two PL dialects have bodies we can scan as SQL. */
-static bool
-owner_sql_language(int token, const ora_core_YYSTYPE *value)
+/*
+ * Keep the token kind and only the spellings needed for deciding which
+ * strings are commands.  Parenthesis links let us skip whole arguments
+ * without treating literals in them as independent commands.
+ */
+typedef struct OwnerToken
 {
-	if (token == SQL_P)
-		return true;
-	if (token != IDENT && token != SCONST)
+	int			kind;
+	int			mate;
+	const char *text;
+} OwnerToken;
+
+static void scan_owner_identifiers(const char *sql, OwnerOccurrence *owners,
+								   int count, bool procedural);
+
+/*
+ * A PL variable initialized with a constant command can be inspected when
+ * its sole use is the EXECUTE operand.  Never change an initializer that
+ * is also read as data, reassigned, or shadowed in another block.
+ */
+static const char *
+owner_command_variable(const OwnerToken *tokens, int n, int use)
+{
+	const char *command = NULL;
+
+	for (int i = 0; i < n; i++)
+	{
+		if (i == use || tokens[i].kind != IDENT ||
+			strcmp(tokens[i].text, tokens[use].text) != 0)
+			continue;
+		if (command || i >= use || i + 4 >= n ||
+			tokens[i + 1].kind != TEXT_P ||
+			(tokens[i + 2].kind != COLON_EQUALS && tokens[i + 2].kind != '=' &&
+			 tokens[i + 2].kind != DEFAULT) ||
+			tokens[i + 3].kind != SCONST || tokens[i + 4].kind != ';')
+			return NULL;
+		command = tokens[i + 3].text;
+	}
+	return command;
+}
+
+/*
+ * Only the SQL template of format() is code.  %I and %L yield quoted
+ * atoms.  For %s the argument can contain arbitrary SQL, so only inline
+ * a known string constant.  Never execute a function in the scan pass.
+ */
+static bool
+owner_format(StringInfo buf, const OwnerToken *t, int first, int end)
+{
+	int			argument = 1;
+
+	if (first >= end || t[first].kind != SCONST ||
+		(first + 1 < end && t[first + 1].kind != ','))
 		return false;
-	return strcmp(value->str, "sql") == 0 ||
-		strcmp(value->str, "plpgsql") == 0 ||
-		strcmp(value->str, "plisql") == 0;
+	for (const char *p = t[first].text; *p; p++)
+	{
+		if (*p != '%' || *++p == '%')
+		{
+			appendStringInfoChar(buf, *p);
+			continue;
+		}
+		if (*p >= '0' && *p <= '9')
+		{
+			char	   *tail;
+			long		pos = strtol(p, &tail, 10);
+
+			if (*tail == '$')
+			{
+				if (pos < 1 || pos >= end - first)
+					return false;
+				argument = pos;
+				tail++;
+			}
+			p = tail;
+		}
+		if (*p == 'I')
+			appendStringInfoString(buf, " x ");
+		else if (*p == 'L')
+			appendStringInfoString(buf, " 'x' ");
+		else if (*p == 's')
+		{
+			int			arg = first;
+
+			for (int i = 0; i < argument; i++)
+			{
+				while (arg < end && t[arg].kind != ',')
+				{
+					if (t[arg].kind == '(' && t[arg].mate > arg)
+						arg = t[arg].mate;
+					arg++;
+				}
+				if (++arg >= end)
+					return false;
+			}
+			if (t[arg].kind != SCONST ||
+				(arg + 1 < end && t[arg + 1].kind != ','))
+				return false;
+			appendStringInfoString(buf, t[arg].text);
+		}
+		else
+			return false;
+		argument++;
+	}
+	return true;
+}
+
+/*
+ * Build a lexical copy of a complete dynamic command.  This never evaluates
+ * PL expressions.  A quoted identifier or literal is one opaque SQL token,
+ * so stand-ins suffice for those arguments.  Unknown expressions cannot
+ * safely be joined (they may supply part of a string or comment).
+ */
+static bool
+owner_command(StringInfo buf, const OwnerToken *tokens, int n, int first, int end)
+{
+	int			i = first;
+
+	check_stack_depth();
+	while (i < end)
+	{
+		int			kind;
+
+		if (i + 3 < end && tokens[i].kind == IDENT &&
+			strcmp(tokens[i].text, "pg_catalog") == 0 &&
+			tokens[i + 1].kind == '.' && tokens[i + 3].kind == '(')
+			i += 2;
+		kind = tokens[i].kind;
+
+		if (kind == SCONST)
+			appendStringInfoString(buf, tokens[i++].text);
+		else if (kind == '(' && tokens[i].mate > i && tokens[i].mate < end)
+		{
+			if (!owner_command(buf, tokens, n, i + 1, tokens[i].mate))
+				return false;
+			i = tokens[i].mate + 1;
+		}
+		else if (i + 1 < end && tokens[i + 1].kind == '(' &&
+				 tokens[i + 1].mate > i + 1 && tokens[i + 1].mate < end)
+		{
+			int			close = tokens[i + 1].mate;
+
+			if (kind == FORMAT)
+			{
+				if (!owner_format(buf, tokens, i + 2, close))
+					return false;
+			}
+			else if (kind == IDENT && strcmp(tokens[i].text, "quote_ident") == 0)
+				appendStringInfoString(buf, " x ");
+			else if (kind == IDENT && strcmp(tokens[i].text, "quote_literal") == 0)
+				appendStringInfoString(buf, " 'x' ");
+			else
+				return false;
+			i = close + 1;
+		}
+		else if (kind == IDENT && i == first && i + 1 == end)
+		{
+			const char *command = owner_command_variable(tokens, n, i);
+
+			if (!command)
+				return false;
+			appendStringInfoString(buf, command);
+			i++;
+		}
+		else
+			return false;
+
+		while (i + 1 < end && tokens[i].kind == TYPECAST &&
+			   tokens[i + 1].kind == TEXT_P)
+			i += 2;
+		if (i == end)
+			return true;
+		if (tokens[i].kind != Op || strcmp(tokens[i].text, "||") != 0)
+			return false;
+		i++;
+	}
+	return false;
+}
+
+/*
+ * Inspect a whole statement before entering a body: LANGUAGE may appear on
+ * either side of AS or the DO string.  Do not interpret comments, defaults,
+ * non-SQL bodies, format arguments or ordinary string values as SQL.
+ */
+static void
+owner_statement(const OwnerToken *t, int n, int start, int end, bool procedural,
+				OwnerOccurrence *owners, int count)
+{
+	bool		is_do = t[start].kind == DO;
+	bool		routine = false;
+	const char *language = NULL;
+	const char *body = NULL;
+
+	for (int i = start; i < end; i++)
+	{
+		int			kind = t[i].kind;
+
+		if (kind == '(' && t[i].mate > i && t[i].mate < end)
+		{
+			i = t[i].mate;
+			continue;
+		}
+		if (t[start].kind == CREATE && (kind == FUNCTION || kind == PROCEDURE))
+			routine = true;
+		if ((routine || is_do) && kind == LANGUAGE && i + 1 < end)
+		{
+			i++;
+			language = t[i].kind == SQL_P ? "sql" : t[i].text;
+			if (!language)
+				return;
+		}
+		else if (kind == SCONST && (is_do || (routine && i > start &&
+				 (t[i - 1].kind == AS || t[i - 1].kind == IS))))
+			body = t[i].text;
+		else if (procedural && kind == EXECUTE)
+		{
+			int			first = i + 1;
+			int			last;
+			StringInfoData command;
+
+			if (first < end && t[first].kind == IMMEDIATE)
+				first++;
+			for (last = first; last < end; last++)
+			{
+				if (t[last].kind == '(' && t[last].mate > last && t[last].mate < end)
+					last = t[last].mate;
+				else if (t[last].kind == INTO || t[last].kind == USING ||
+						 t[last].kind == LOOP_P)
+					break;
+			}
+			initStringInfo(&command);
+			if (owner_command(&command, t, n, first, last) &&
+				strstr(command.data, OWNER_MARKER))
+				scan_owner_identifiers(command.data, owners, count, false);
+			pfree(command.data);
+			i = last - 1;
+		}
+	}
+	if (body && strstr(body, OWNER_MARKER))
+	{
+		if (!language || strcmp(language, "plpgsql") == 0 ||
+			strcmp(language, "plisql") == 0)
+			scan_owner_identifiers(body, owners, count, true);
+		else if (strcmp(language, "sql") == 0)
+			scan_owner_identifiers(body, owners, count, false);
+	}
 }
 
 static void
-scan_owner_identifiers(const char *sql, OwnerOccurrence *owners, int count)
+scan_owner_identifiers(const char *sql, OwnerOccurrence *owners, int count,
+					   bool procedural)
 {
 	ora_core_yyscan_t scanner;
 	ora_core_yy_extra_type extra;
 	ora_core_YYSTYPE lookahead = {0};
 	YYLTYPE		nextloc;
 	int			next;
-	int			prev = 0;
-	int			before_prev = 0;
-	bool		in_do = false;
-	bool		in_routine = false;
-	bool		sql_language = true;
-	const char *body = NULL;
-	StringInfo	query = NULL;
+	int			n = 0;
+	int			capacity = 64;
+	int			open = -1;
+	int			start = 0;
+	OwnerToken *tokens;
 
 	check_stack_depth();
+	tokens = palloc_array(OwnerToken, capacity);
 	scanner = ora_scanner_init(sql, &extra, &OraScanKeywords,
 							   OraScanKeywordTokens);
 	extra.escape_string_warning = false;
@@ -157,10 +411,11 @@ scan_owner_identifiers(const char *sql, OwnerOccurrence *owners, int count)
 		YYLTYPE		loc = nextloc;
 		ora_core_YYSTYPE value = lookahead;
 
+		CHECK_FOR_INTERRUPTS();
 		next = ora_core_yylex(&lookahead, &nextloc, scanner);
 
-		/* Match the parser's U&'...' [UESCAPE '...'] decoding. */
-		if (token == USCONST)
+		/* Decode Unicode language names as well as Unicode bodies. */
+		if (token == USCONST || token == UIDENT)
 		{
 			char		escape = '\\';
 
@@ -173,79 +428,107 @@ scan_owner_identifiers(const char *sql, OwnerOccurrence *owners, int count)
 				escape = lookahead.str[0];
 				next = ora_core_yylex(&lookahead, &nextloc, scanner);
 			}
-			value.str = decode_owner_string(value.str, escape, loc, scanner);
-			token = SCONST;
+			value.str = decode_owner_string(value.str, escape, loc, scanner,
+											owners, count);
+			token = token == UIDENT ? IDENT : SCONST;
 		}
 
 		if (token == IDENT &&
 			strncmp(sql + loc, OWNER_MARKER, strlen(OWNER_MARKER)) == 0)
 		{
-			const char *digits = sql + loc + strlen(OWNER_MARKER);
-			char	   *end;
-			long		index = strtol(digits, &end, 10);
+			OwnerOccurrence *owner = owner_marker(sql + loc, owners, count);
 
-			if (end != digits && *end == '"' && index >= 0 && index < count)
+			if (owner)
 			{
-				owners[index].identifier = true;
+				owner->identifier = true;
 				/* U&"name" uescape would start a Unicode escape clause. */
-				owners[index].alias = (next == UESCAPE);
+				owner->alias = (next == UESCAPE);
 			}
-		}
-		else if (token == DO && prev == 0)
-			in_do = true;
-		else if ((token == FUNCTION || token == PROCEDURE) &&
-				 (prev == CREATE || prev == REPLACE))
-			in_routine = true;
-		else if ((in_do || in_routine) && prev == LANGUAGE)
-			sql_language = owner_sql_language(token, &value);
-		else if (token == SCONST)
-		{
-			if (in_do || (in_routine && (prev == AS || prev == IS)))
-				body = value.str;
-			else if (prev == EXECUTE || (prev == IMMEDIATE && before_prev == EXECUTE) ||
-					 query != NULL)
-			{
-				/*
-				 * Only scan complete commands.  A literal may end inside a
-				 * comment or quote.  Join constant fragments and leave
-				 * expressions needing runtime values to the executor.
-				 */
-				if (!query)
-					query = makeStringInfo();
-				appendStringInfoString(query, value.str);
-				if (next != Op || strcmp(lookahead.str, "||") != 0)
-				{
-					if ((next == ';' || next == 0 || next == INTO || next == USING) &&
-						strstr(query->data, OWNER_MARKER))
-						scan_owner_identifiers(query->data, owners, count);
-					destroyStringInfo(query);
-					query = NULL;
-				}
-			}
-		}
-		else if (query && (token != Op || (next != SCONST && next != USCONST)))
-		{
-			destroyStringInfo(query);
-			query = NULL;
 		}
 
-		/* LANGUAGE may precede or follow the body, and may itself be quoted. */
-		if (token == ';' || next == 0)
+		if (n == capacity)
 		{
-			if (sql_language && body && strstr(body, OWNER_MARKER))
-				scan_owner_identifiers(body, owners, count);
-			body = NULL;
-			in_do = in_routine = false;
-			sql_language = true;
+			capacity *= 2;
+			tokens = repalloc_array(tokens, OwnerToken, capacity);
 		}
-		before_prev = prev;
-		prev = token == ';' ? 0 : token;
+		tokens[n].kind = token;
+		tokens[n].text = (token == IDENT || token == SCONST || token == Op)
+			? value.str : NULL;
+		tokens[n].mate = -1;
+		if (token == '(')
+		{
+			tokens[n].mate = open;
+			open = n;
+		}
+		else if (token == ')' && open >= 0)
+		{
+			int			prev = tokens[open].mate;
+
+			tokens[open].mate = n;
+			open = prev;
+		}
+		n++;
 	}
 	ora_scanner_finish(scanner);
+	for (int i = 0; i <= n; i++)
+	{
+		if (i == n || tokens[i].kind == ';')
+		{
+			if (start < i)
+				owner_statement(tokens, n, start, i, procedural, owners, count);
+			start = i + 1;
+		}
+	}
+	pfree(tokens);
+}
+
+/*
+ * Re-encode the entire replacement, including the name and any alias
+ * separator, through each enclosing U& string.  An escape may be U, &,
+ * S, or a character in the name itself.  Do not rescan the replacement.
+ */
+static void
+append_owner(StringInfo buf, const OwnerOccurrence *owner, const char *quoted,
+			 bool guard_case)
+{
+	StringInfoData part;
+	ListCell   *lc;
+	StringInfo	dest = buf;
+
+	if (owner->escapes)
+	{
+		initStringInfo(&part);
+		dest = &part;
+	}
+	if (guard_case && owner->identifier)
+		appendStringInfoString(dest, " U&");
+	appendStringInfoString(dest, quoted);
+	if (guard_case && owner->alias)
+		appendStringInfoString(dest, " AS ");
+	if (!owner->escapes)
+		return;
+
+	foreach(lc, owner->escapes)
+	{
+		char		escape = lfirst_int(lc);
+		char	   *old = part.data;
+
+		initStringInfo(&part);
+		for (const char *p = old; *p; p += pg_mblen(p))
+		{
+			if (*p == escape)
+				appendStringInfoChar(&part, escape);
+			appendBinaryStringInfo(&part, p, pg_mblen(p));
+		}
+		pfree(old);
+	}
+	appendStringInfoString(buf, part.data);
+	pfree(part.data);
 }
 
 static Datum
-oracle_protect_owner_identifiers(Datum script, List *requires)
+oracle_protect_owner_identifiers(Datum script, List *requires,
+								 const char *quoted, bool guard_case)
 {
 	const char *sql = TextDatumGetCString(script);
 	const char *start = sql;
@@ -254,6 +537,8 @@ oracle_protect_owner_identifiers(Datum script, List *requires)
 	OwnerOccurrence *owners;
 	int			count = 0;
 	ListCell   *lc;
+	MemoryContext scanctx;
+	MemoryContext oldctx;
 
 	for (match = sql; (match = strstr(match, OWNER_PLACEHOLDER)) != NULL;
 		 match += strlen(OWNER_PLACEHOLDER))
@@ -276,7 +561,7 @@ oracle_protect_owner_identifiers(Datum script, List *requires)
 	/*
 	 * Dependency names such as dep-1beta need not be valid SQL tokens.
 	 * Mask the exact templates in the scan copy only.  extension.c still
-	 * performs all substitutions in the original order.
+	 * performs the remaining substitutions in the original order.
 	 */
 	foreach(lc, requires)
 	{
@@ -292,22 +577,24 @@ oracle_protect_owner_identifiers(Datum script, List *requires)
 		pfree(key);
 	}
 
-	scan_owner_identifiers(buf.data, owners, count);
+	/* Keep the per-occurrence escape lists until the rewrite is complete. */
+	scanctx = AllocSetContextCreate(CurrentMemoryContext,
+									"extension owner scan",
+									ALLOCSET_DEFAULT_SIZES);
+	oldctx = MemoryContextSwitchTo(scanctx);
+	scan_owner_identifiers(buf.data, owners, count, false);
+	MemoryContextSwitchTo(oldctx);
 	resetStringInfo(&buf);
 	start = sql;
 	for (int i = 0; i < count; i++)
 	{
-		if (!owners[i].identifier)
-			continue;
 		match = owners[i].location;
 		appendBinaryStringInfo(&buf, start, match - start);
-		/* Separate U& from a preceding keyword, as in TO@extowner@. */
-		appendStringInfoString(&buf, " U&" OWNER_PLACEHOLDER);
-		if (owners[i].alias)
-			appendStringInfoString(&buf, " AS ");
+		append_owner(&buf, &owners[i], quoted, guard_case);
 		start = match + strlen(OWNER_PLACEHOLDER);
 	}
 	appendStringInfoString(&buf, start);
+	MemoryContextDelete(scanctx);
 	pfree(owners);
 
 	return CStringGetTextDatum(buf.data);

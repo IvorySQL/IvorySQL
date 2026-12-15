@@ -95,7 +95,8 @@ for my $role ('Mixed-Owner', 'ci-runner')
 # Exercise each script separately so a parser error cannot hide another.
 sub install_probe
 {
-	my ($name, $script, $role, $check, $requires) = @_;
+	my ($name, $script, $role, $check, $requires, $mode) = @_;
+	$mode //= 'interchange';
 	my $control = "default_version = '1.0'\nrelocatable = true\n";
 	$control .= "requires = '$requires'\n" if defined $requires;
 	append_to_file("$dir/extension/$name.control", $control);
@@ -104,6 +105,7 @@ sub install_probe
 		'postgres', qq{
 			SET extension_control_path = '$dir';
 			SET ROLE U&"$role";
+			SET ivorysql.identifier_case_switch = '$mode';
 			CREATE EXTENSION U&"$name";
 			$check
 		},
@@ -221,6 +223,76 @@ install_probe('owner_quoted_language', q{
 	END
 	$body$;
 }, 'ci-runner', 'SELECT true;');
+
+install_probe('owner_language_ident', q{
+	CREATE TABLE lang_ident(i int);
+	DO LANGUAGE U&"pli!0073ql" UESCAPE '!' $body$
+	BEGIN
+		EXECUTE 'ALTER TABLE lang_ident OWNER TO @extowner@';
+	END
+	$body$;
+}, 'ci-runner', q{
+	SELECT pg_get_userbyid(relowner) = current_user FROM pg_class
+	WHERE oid = 'lang_ident'::regclass;
+});
+
+install_probe('owner_outer_escape', q{
+	CREATE TABLE outer_escape(i int);
+	DO LANGUAGE U&"plisql" U&'begin execute ''alter table outer_escape owner to @extowner@''; end'
+		UESCAPE 'U';
+	DO U&'begin execute ''alter table outer_escape owner to @extowner@''; end'
+		UESCAPE '&';
+	CREATE TABLE escaped_data AS SELECT U&'@extowner@' UESCAPE 'M' AS val;
+}, 'Mixed-Owner', q{
+	SELECT val = quote_ident(current_user) AND pg_get_userbyid(relowner) = current_user
+	FROM escaped_data, pg_class WHERE oid = 'outer_escape'::regclass;
+});
+
+install_probe('owner_normal_escape', q{
+	CREATE TABLE normal_data AS SELECT U&'@extowner@' UESCAPE '-' AS val;
+}, 'ci-runner', 'SELECT val = quote_ident(current_user) FROM normal_data;',
+	undef, 'normal');
+
+# A missing case guard can silently transfer ownership to the wrong role.
+# Keep both roles present and compare OIDs, even where ALTER TABLE succeeds.
+$probe->safe_psql('postgres', 'CREATE ROLE "CI-RUNNER" SUPERUSER;');
+install_probe('owner_commands', q{
+	CREATE TABLE owner_a(i int);
+	CREATE TABLE owner_b(i int);
+	CREATE TABLE owner_c(i int);
+	CREATE TABLE owner_d(i int);
+	CREATE TABLE owner_e(i int);
+	CREATE TABLE owner_f(i int);
+	CREATE TABLE owner_g(i int);
+	CREATE TABLE owner_h(i int);
+	CREATE TABLE owner_j(i int);
+	DO LANGUAGE plpgsql $body$
+	DECLARE
+		tab text := 'owner_e';
+		cmd text := 'ALTER TABLE owner_f OWNER TO @extowner@';
+	BEGIN
+		EXECUTE ('ALTER TABLE owner_a OWNER TO @extowner@');
+		EXECUTE ('ALTER TABLE owner_b ' || 'OWNER TO @extowner@');
+		EXECUTE 'ALTER TABLE owner_c OWNER TO @extowner@'::text;
+		EXECUTE format('ALTER TABLE %I OWNER TO @extowner@', 'owner_d');
+		EXECUTE 'ALTER TABLE ' || quote_ident(tab) || ' OWNER TO @extowner@';
+		EXECUTE cmd;
+		EXECUTE pg_catalog.format('ALTER TABLE %1$I OWNER TO @extowner@', 'owner_g');
+		EXECUTE format('ALTER TABLE %s OWNER TO @extowner@', 'owner_h');
+		EXECUTE 'ALTER TABLE ' || pg_catalog.quote_ident('owner_j')
+			|| ' OWNER TO @extowner@';
+		EXECUTE format('CREATE TABLE stored_owner AS SELECT %L::text AS val',
+			'@extowner@');
+	END
+	$body$;
+}, 'ci-runner', q{
+	SELECT (SELECT val = quote_ident(current_user) FROM stored_owner)
+		AND count(*) = 9 AND bool_and(relowner = (SELECT oid FROM pg_roles
+		WHERE rolname = current_user))
+	FROM pg_class WHERE relname IN
+		('owner_a','owner_b','owner_c','owner_d','owner_e','owner_f',
+		 'owner_g','owner_h','owner_j');
+});
 
 $probe->stop;
 

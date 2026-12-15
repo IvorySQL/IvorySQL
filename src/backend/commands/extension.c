@@ -1473,18 +1473,20 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			Oid			uid = switch_to_superuser ? save_userid : GetUserId();
 			const char *userName = GetUserNameFromId(uid, false);
 			const char *qUserName = quote_identifier(userName);
+			bool		guard_case = qUserName != userName && enable_case_switch &&
+				identifier_case_switch != NORMAL && !identifier_case_from_pg_dump;
 
-			if (qUserName != userName &&
-				compatible_db == ORA_PARSER && enable_case_switch &&
-				identifier_case_switch != NORMAL && !identifier_case_from_pg_dump &&
-				protect_owner_identifiers_hook)
-				t_sql = protect_owner_identifiers_hook(t_sql, control->requires);
-
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum("@extowner@"),
-											CStringGetTextDatum(qUserName));
+			/* A custom UESCAPE can also occur in the username itself. */
+			if (compatible_db == ORA_PARSER && protect_owner_identifiers_hook &&
+				(guard_case || strstr(c_sql, "U&") || strstr(c_sql, "u&")))
+				t_sql = protect_owner_identifiers_hook(t_sql, control->requires,
+													 qUserName, guard_case);
+			else
+				t_sql = DirectFunctionCall3Coll(replace_text,
+												C_COLLATION_OID,
+												t_sql,
+												CStringGetTextDatum("@extowner@"),
+												CStringGetTextDatum(qUserName));
 			if (strpbrk(userName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
