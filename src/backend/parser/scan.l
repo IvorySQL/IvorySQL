@@ -256,6 +256,7 @@ xnstart			[nN]{quote}
 /* Quoted string that allows backslash escapes */
 xestart			[eE]{quote}
 xeinside		[^\\']+
+xembslash		[\200-\377][\\]
 xeescape		[\\][^0-7]
 xeoctesc		[\\][0-7]{1,3}
 xehexesc		[\\]x[0-9A-Fa-f]{1,2}
@@ -624,6 +625,12 @@ other			.
 					addlit(yytext, yyleng, yyscanner);
 				}
 <xe>{xeinside}  {
+					addlit(yytext, yyleng, yyscanner);
+				}
+<xe>{xembslash} {
+					/* Keep the backslash only if it is a character trail byte. */
+					if (pg_mblen(yytext) != yyleng)
+						yyless(1);
 					addlit(yytext, yyleng, yyscanner);
 				}
 <xe>{xeunicode} {

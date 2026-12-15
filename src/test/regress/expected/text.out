@@ -136,6 +136,32 @@ select quote_literal(e'\\');
  E'\\'
 (1 row)
 
+select quote_literal('abc'), quote_nullable('abc'), quote_nullable(NULL::text);
+ quote_literal | quote_nullable | quote_nullable 
+---------------+----------------+----------------
+ 'abc'         | 'abc'          | NULL
+(1 row)
+
+DO $$
+DECLARE
+	input_text text;
+	output_text text;
+BEGIN
+	IF current_setting('server_encoding') = 'GB18030' THEN
+		input_text := convert_from(decode('815c', 'hex'), 'GB18030');
+		EXECUTE 'SELECT ' || quote_literal(input_text) INTO output_text;
+		IF output_text IS DISTINCT FROM input_text THEN
+			RAISE EXCEPTION 'quote_literal failed to round trip GB18030 text';
+		END IF;
+		EXECUTE 'SELECT ' || quote_nullable(input_text) INTO output_text;
+		IF output_text IS DISTINCT FROM input_text THEN
+			RAISE EXCEPTION 'quote_nullable failed to round trip GB18030 text';
+		END IF;
+	END IF;
+END
+$$;
+DO
+
 -- check variadic labeled argument
 select concat(variadic array[1,2,3]);
  concat 

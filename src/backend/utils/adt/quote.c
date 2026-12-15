@@ -47,7 +47,7 @@ quote_literal_internal(char *dst, const char *src, size_t len)
 	const char *s;
 	char	   *savedst = dst;
 
-	for (s = src; s < src + len; s++)
+	for (s = src; s < src + len; s += pg_mblen(s))
 	{
 		if (*s == '\\')
 		{
@@ -57,11 +57,16 @@ quote_literal_internal(char *dst, const char *src, size_t len)
 	}
 
 	*dst++ = '\'';
-	while (len-- > 0)
+	while (len > 0)
 	{
-		if (SQL_STR_DOUBLE(*src, true))
+		int			mlen = pg_mblen(src);
+
+		if (mlen == 1 && SQL_STR_DOUBLE(*src, true))
 			*dst++ = *src;
-		*dst++ = *src++;
+		memcpy(dst, src, mlen);
+		dst += mlen;
+		src += mlen;
+		len -= mlen;
 	}
 	*dst++ = '\'';
 
