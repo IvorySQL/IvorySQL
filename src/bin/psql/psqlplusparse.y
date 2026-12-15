@@ -26,6 +26,7 @@
 static psqlplus_cmd_var *make_variable_node(void);
 static psqlplus_cmd_print *make_print_node(void);
 static psqlplus_cmd_execute *make_exec_node(void);
+static psqlplus_cmd *make_feedback_node(yyscan_t yyscanner, bool show);
 static BindVarType *make_bindvartype(int32 oid, int32 typmod, const char *typname);
 static char *get_guc_settings(const char *gucname);
 static print_item *make_print_item(char *name, bool valid);
@@ -55,6 +56,8 @@ static print_list *merge_print_list(print_list *list1, print_list *list2);
 %type <psqlplus_cmd> variable_stmt variable_spec print_stmt exec_stmt
 %type <psqlplus_cmd> colinvisible_stmt colinvisible_prefix
 %type <ival> colinvisible_value
+%type <psqlplus_cmd> feedback_stmt feedback_prefix
+%type <ival> feedback_value
 %type <bindvartype> bind_vartype
 %type <print_item_list> print_items_list print_items
 %type <keyword> unreserved_keyword
@@ -64,7 +67,7 @@ static print_list *merge_print_list(print_list *list1, print_list *list2);
 
 %token <keyword>	K_VAR K_VARIABLE K_CHAR K_BYTE K_NCHAR K_VARCHAR2 K_NVARCHAR2
 	K_NUMBER K_BINARY_FLOAT K_BINARY_DOUBLE K_PRINT K_EXECUTE K_EXEC
-	K_SET K_COLINVISIBLE K_ON K_OFF
+	K_SET K_COLINVISIBLE K_ON K_OFF K_FEEDBACK K_ONLY K_SHOW
 %token <str>	IDENT FCONST LITERAL DQCONST SQCONST
 %token <ival>	ICONST
 %token <str>	SINGLE_QUOTE_NO_END DOUBLE_QUOTE_NO_END
@@ -90,10 +93,67 @@ psqlplus_toplevel_stmt:
 			{
 				psql_yyget_extra(yyscanner)->psqlpluscmd = $1;
 			}
+		| feedback_stmt opt_semi
+			{
+				psql_yyget_extra(yyscanner)->psqlpluscmd = $1;
+			}
+	;
+
+/*
+ * Leave qualified settings such as SET feedback.trace = 'on' to the
+ * server.  Only a dot directly following the option name has this
+ * meaning.  Other syntax errors belong to the client.
+ */
+feedback_stmt:
+		feedback_prefix '.'
+			{
+				PsqlScanState state = psql_yyget_extra(yyscanner);
+
+				pg_free($1);
+				state->psqlpluscmd = NULL;
+				state->is_sqlplus_cmd = false;
+				YYABORT;
+			}
+		| feedback_prefix
+			{
+				if (!((psqlplus_cmd_feedback *) $1)->show)
+					YYERROR;
+				$$ = $1;
+			}
+		| feedback_prefix opt_set_equals feedback_value
+			{
+				psqlplus_cmd_feedback *cmd = (psqlplus_cmd_feedback *) $1;
+
+				if (cmd->show)
+					YYERROR;
+				cmd->threshold = $3;
+				$$ = $1;
+			}
+		| feedback_prefix opt_set_equals K_ONLY
+			{
+				psqlplus_cmd_feedback *cmd = (psqlplus_cmd_feedback *) $1;
+
+				if (cmd->show)
+					YYERROR;
+				cmd->only = true;
+				cmd->threshold = 1;	/* keep command confirmations enabled */
+				$$ = $1;
+			}
+	;
+
+feedback_prefix:
+		K_SET K_FEEDBACK		{ $$ = make_feedback_node(yyscanner, false); }
+		| K_SHOW K_FEEDBACK		{ $$ = make_feedback_node(yyscanner, true); }
+	;
+
+feedback_value:
+		K_ON		{ $$ = 1; }
+		| K_OFF		{ $$ = 0; }
+		| ICONST	{ $$ = $1; }
 	;
 
 colinvisible_stmt:
-	colinvisible_prefix opt_colinvisible_equals colinvisible_value
+	colinvisible_prefix opt_set_equals colinvisible_value
 		{
 			psqlplus_cmd_colinvisible *cmd = (psqlplus_cmd_colinvisible *) $1;
 
@@ -116,7 +176,7 @@ colinvisible_prefix:
 		}
 	;
 
-opt_colinvisible_equals:
+opt_set_equals:
 		'='
 		| /* empty */
 	;
@@ -493,19 +553,36 @@ unreserved_keyword:
 		| K_COLINVISIBLE
 		| K_EXEC
 		| K_EXECUTE
+		| K_FEEDBACK
 		| K_NCHAR
 		| K_NUMBER
 		| K_NVARCHAR2
 		| K_OFF
 		| K_ON
+		| K_ONLY
 		| K_PRINT
 		| K_SET
+		| K_SHOW
 		| K_VAR
 		| K_VARCHAR2
 		| K_VARIABLE
 	;
 
 %%
+
+/* Save the prefix so that MainLoop can give a command-specific error. */
+static psqlplus_cmd *
+make_feedback_node(yyscan_t yyscanner, bool show)
+{
+	PsqlScanState state = psql_yyget_extra(yyscanner);
+	psqlplus_cmd_feedback *cmd = pg_malloc0(sizeof(*cmd));
+
+	cmd->cmd_type = PSQLPLUS_CMD_FEEDBACK;
+	cmd->show = show;
+	state->psqlpluscmd = (psqlplus_cmd *) cmd;
+	state->is_sqlplus_cmd = true;
+	return state->psqlpluscmd;
+}
 
 static psqlplus_cmd_var *
 make_variable_node(void)
