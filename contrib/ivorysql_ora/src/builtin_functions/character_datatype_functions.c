@@ -1958,6 +1958,11 @@ oracle_instr_4 (PG_FUNCTION_ARGS)
 	int arg3 = PG_GETARG_INT32(2);
 	int arg4 = PG_GETARG_INT32(3);
 
+	if (arg4 <= 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+				 errmsg("The parameter of occurrence must be positive")));
+
 	PG_RETURN_INT32(text_instring(arg1, arg2, arg3, arg4, false));
 }
 
