@@ -81,3 +81,22 @@ drop function s1.f_alter(arg1 number, arg2 number);
 drop function s1.f_alter(arg1 OUT int);
 drop function s1.f_alter(arg1 text);
 drop function s1.f_alter(arg1 number, arg2 number, arg3 number);
+
+-- Oracle mode: hour format specifiers (HH/HH12/HH24) may only appear once in parsing
+SELECT TO_DATE('2025-05-01 08 08', 'YYYY-MM-DD HH HH24') FROM dual;
+SELECT TO_DATE('2025-05-01 08 08', 'YYYY-MM-DD HH12 HH24') FROM dual;
+SELECT TO_DATE('2025-05-01 08 08', 'YYYY-MM-DD HH HH12') FROM dual;
+SELECT TO_DATE('2025-05-01 08 08', 'YYYY-MM-DD HH24 HH24') FROM dual;
+SELECT TO_DATE('2025-05-01 08 08', 'YYYY-MM-DD hh12 hh12') FROM dual;
+SELECT TO_DATE('2025-05-01 08 08', 'YYYY-MM-DD hh hh') FROM dual;
+SELECT TO_DATE('2025-05-01 08', 'YYYY-MM-DD HH HH24') FROM dual;
+SELECT TO_TIMESTAMP('2025-05-01 08 08', 'YYYY-MM-DD HH12 HH24') FROM dual;
+SELECT TO_TIMESTAMP_TZ('2025-05-01 08 08 +00:00', 'YYYY-MM-DD HH12 HH24 TZH:TZM') FROM dual;
+-- Quoted literal "HH24", NULL input, TO_CHAR, and single hour specifier remain valid
+SELECT TO_CHAR(TO_DATE('2025-05-01 08 HH24', 'YYYY-MM-DD HH "HH24"'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_DATE(NULL, 'YYYY-MM-DD HH12 HH24') IS NULL AS null_ok FROM dual;
+SELECT TO_CHAR(TIMESTAMP '2025-05-01 14:30:00', 'HH HH12 HH24') FROM dual;
+-- PostgreSQL mode is unaffected
+SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_timestamp('2025-05-01 08 08', 'YYYY-MM-DD HH12 HH24'), 'YYYY-MM-DD HH24:MI:SS');
+RESET ivorysql.compatible_mode;
