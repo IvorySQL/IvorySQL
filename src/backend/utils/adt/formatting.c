@@ -3365,6 +3365,49 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	/* cache localized days and months */
 	cache_locale_time();
 
+	/*
+	 * In Oracle mode, SYYYY (signed year) cannot be combined with BC/AD
+	 * era indicators (BC/AD/B.C./A.D.) in datetime parsing format models
+	 * (ORA-01819).  Validate the parsed format nodes upfront so quoted
+	 * literals (e.g. "BC") are ignored and short inputs still report the
+	 * format conflict.
+	 */
+	if (ORA_PARSER == compatible_db)
+	{
+		bool		has_syyyy = false;
+		bool		has_bcad = false;
+
+		for (n = node; n->type != NODE_TYPE_END; n++)
+		{
+			if (n->type != NODE_TYPE_ACTION)
+				continue;
+
+			switch (n->key->id)
+			{
+				case DCH_SYYYY:
+					has_syyyy = true;
+					break;
+				case DCH_A_D:
+				case DCH_B_C:
+				case DCH_a_d:
+				case DCH_b_c:
+				case DCH_AD:
+				case DCH_BC:
+				case DCH_ad:
+				case DCH_bc:
+					has_bcad = true;
+					break;
+				default:
+					break;
+			}
+		}
+
+		if (has_syyyy && has_bcad)
+			ereturn(escontext,,
+					(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+					 errmsg("signed year precludes use of BC/AD")));
+	}
+
 	for (n = node, s = in; n->type != NODE_TYPE_END && *s != '\0'; n++)
 	{
 
