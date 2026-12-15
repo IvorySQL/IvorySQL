@@ -1478,7 +1478,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 				compatible_db == ORA_PARSER && enable_case_switch &&
 				identifier_case_switch != NORMAL && !identifier_case_from_pg_dump &&
 				protect_owner_identifiers_hook)
-				t_sql = protect_owner_identifiers_hook(t_sql);
+				t_sql = protect_owner_identifiers_hook(t_sql, control->requires);
 
 			t_sql = DirectFunctionCall3Coll(replace_text,
 											C_COLLATION_OID,

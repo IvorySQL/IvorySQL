@@ -91,6 +91,81 @@ for my $role ('Mixed-Owner', 'ci-runner')
 	$result =~ s/\r\z// if $windows_os;
 	is($result, 't', "owner substitution in identifiers and literals for $role");
 }
+
+# Exercise each script separately so a parser error cannot hide another.
+sub install_probe
+{
+	my ($name, $script, $role, $check, $requires) = @_;
+	my $control = "default_version = '1.0'\nrelocatable = true\n";
+	$control .= "requires = '$requires'\n" if defined $requires;
+	append_to_file("$dir/extension/$name.control", $control);
+	append_to_file("$dir/extension/$name--1.0.sql", $script);
+	my ($status, $out, $err) = $probe->psql(
+		'postgres', qq{
+			SET extension_control_path = '$dir';
+			SET ROLE U&"$role";
+			CREATE EXTENSION U&"$name";
+			$check
+		},
+		on_error_stop => 1,
+		extra_params => [ '--dbname', $connstr ]);
+	$out =~ s/\r\z// if $windows_os;
+	ok($status == 0 && $out eq 't', $name) or diag("$err\n$out");
+}
+
+install_probe('owner_function', q{
+	CREATE TABLE function_probe(i int);
+	CREATE FUNCTION owner_set() RETURNS void LANGUAGE sql AS $body$
+		ALTER TABLE function_probe OWNER TO @extowner@;
+	$body$;
+	SELECT owner_set();
+	COMMENT ON FUNCTION owner_set() IS 'owner: @extowner@';
+}, 'ci-runner', q{
+	DO LANGUAGE plpgsql $$ BEGIN PERFORM owner_set(); END $$;
+	SELECT pg_get_userbyid(relowner) = current_user
+		AND obj_description('owner_set()'::regprocedure, 'pg_proc')
+			= 'owner: ' || quote_ident(current_user)
+	FROM pg_class
+	WHERE oid = 'function_probe'::regclass;
+});
+
+install_probe('owner_dynamic', q{
+	CREATE TABLE dynamic_probe(i int);
+	DO LANGUAGE plpgsql $body$
+	BEGIN
+		EXECUTE 'ALTER TABLE dynamic_probe OWNER TO @extowner@';
+	END
+	$body$;
+}, 'ci-runner', q{
+	SELECT pg_get_userbyid(relowner) = current_user FROM pg_class
+	WHERE oid = 'dynamic_probe'::regclass;
+});
+
+install_probe('owner_mixed', q{
+	DO $body$
+	BEGIN
+		EXECUTE 'CREATE TABLE mixed_probe AS SELECT ''@extowner@''::text AS @extowner@';
+	END
+	$body$ LANGUAGE plpgsql;
+}, 'ci-runner', q{
+	SELECT U&"ci-runner" = quote_ident(current_user) FROM mixed_probe;
+});
+
+install_probe('dep-1beta', 'SELECT 1;', 'Mixed-Owner', 'SELECT true;');
+install_probe('owner_dependency', q{
+	CREATE TABLE @extschema:dep-1beta@.schema_probe(i int);
+	ALTER TABLE @extschema:dep-1beta@.schema_probe OWNER TO @extowner@;
+}, 'Mixed-Owner', q{
+	SELECT pg_get_userbyid(relowner) = current_user FROM pg_class
+	WHERE oid = 'schema_probe'::regclass;
+}, 'dep-1beta');
+
+install_probe('owner_alias', q{
+	CREATE TABLE alias_probe(@extowner@ int);
+	INSERT INTO alias_probe VALUES (42);
+	CREATE VIEW owner_view AS SELECT @extowner@ uescape FROM alias_probe;
+}, 'ci-runner', 'SELECT uescape = 42 FROM owner_view;');
+
 $probe->stop;
 
 done_testing();

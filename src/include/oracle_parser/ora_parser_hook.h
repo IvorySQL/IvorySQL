@@ -45,7 +45,7 @@ typedef const char *(*quote_identifier_hook_type)(const char *ident);
 extern PGDLLIMPORT quote_identifier_hook_type quote_identifier_hook;
 
 /* Let the Oracle scanner distinguish @extowner@ identifiers from literals. */
-typedef Datum (*protect_owner_identifiers_hook_type)(Datum script);
+typedef Datum (*protect_owner_identifiers_hook_type)(Datum script, List *requires);
 extern PGDLLIMPORT protect_owner_identifiers_hook_type protect_owner_identifiers_hook;
 
 #endif							/* ORA_PARSER_HOOK_H */

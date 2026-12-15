@@ -24,6 +24,7 @@
 
 #include "postgres.h"
 #include "fmgr.h"
+#include "miscadmin.h"
 
 #include "catalog/pg_type.h"
 #include "oracle_parser/ora_keywords.h"
@@ -63,49 +64,151 @@ static void oracle_fill_in_constant_lengths(void *jjstate, const char *query, in
 static const char * oracle_quote_identifier(const char *ident);
 
 /*
- * Oracle case conversion can change a quoted role name such as "ci-runner".
- * Prefix a standalone @extowner@ with U& to preserve its spelling.  Inside
- * a string literal the prefix would become data, breaking e.g. a cast to
- * regrole.  Use the Oracle scanner so apostrophes in q-quoted strings do
- * not end the literal.  Leave all substitutions to the caller.
+ * A decoded SQL body has different byte offsets from its containing string.
+ * Number the placeholders in a private copy so nested scans can record edits
+ * against the original script without unquoting and re-quoting its literals.
  */
-static Datum
-oracle_protect_owner_identifiers(Datum script)
+typedef struct OwnerOccurrence
 {
-	const char *sql = TextDatumGetCString(script);
-	const char *start = sql;
-	StringInfoData buf;
+	const char *location;
+	bool		identifier;
+	bool		alias;
+} OwnerOccurrence;
+
+#define OWNER_PLACEHOLDER "@extowner@"
+#define OWNER_MARKER "\"" OWNER_PLACEHOLDER
+
+static void
+scan_owner_identifiers(const char *sql, OwnerOccurrence *owners, int count)
+{
 	ora_core_yyscan_t scanner;
 	ora_core_yy_extra_type extra;
 	ora_core_YYSTYPE value;
 	YYLTYPE		loc;
-	char	   *match;
+	int			token;
+	int			prev = 0;
+	int			before_prev = 0;
+	int			last_owner = -1;
+	bool		in_do = false;
+	bool		in_routine = false;
 
+	check_stack_depth();
 	scanner = ora_scanner_init(sql, &extra, &OraScanKeywords,
 							   OraScanKeywordTokens);
 	extra.escape_string_warning = false;
 
-	/*
-	 * Make the placeholder a quoted identifier in the scanner's private
-	 * copy, keeping byte offsets intact even next to an operator.  Only
-	 * top-level occurrences will then appear at the start of a token.
-	 */
-	for (match = extra.scanbuf; (match = strstr(match, "@extowner@")) != NULL;
-		 match += strlen("@extowner@"))
-		match[0] = match[strlen("@extowner@") - 1] = '"';
-
-	initStringInfo(&buf);
-	while (ora_core_yylex(&value, &loc, scanner))
+	while ((token = ora_core_yylex(&value, &loc, scanner)) != 0)
 	{
-		if (strncmp(sql + loc, "@extowner@", strlen("@extowner@")) != 0)
-			continue;
-		appendBinaryStringInfo(&buf, start, sql + loc - start);
-		/* Keep TO@extowner@ from becoming a single TOU token followed by &. */
-		appendStringInfoString(&buf, " U&");
-		start = sql + loc;
+		/* U&"name" uescape would start a Unicode escape clause. */
+		if (last_owner >= 0 && token == UESCAPE)
+			owners[last_owner].alias = true;
+		last_owner = -1;
+
+		if (token == IDENT &&
+			strncmp(sql + loc, OWNER_MARKER, strlen(OWNER_MARKER)) == 0)
+		{
+			const char *digits = sql + loc + strlen(OWNER_MARKER);
+			char	   *end;
+			long		index = strtol(digits, &end, 10);
+
+			if (end != digits && *end == '"' && index >= 0 && index < count)
+			{
+				owners[index].identifier = true;
+				last_owner = index;
+			}
+		}
+		else if (token == SCONST)
+		{
+			/*
+			 * Only descend into executable text.  In ordinary data (including
+			 * casts to regrole) the U& prefix would become part of the name.
+			 */
+			if ((in_do || (in_routine && (prev == AS || prev == IS)) ||
+				 prev == EXECUTE || (prev == IMMEDIATE && before_prev == EXECUTE)) &&
+				strstr(value.str, OWNER_MARKER))
+				scan_owner_identifiers(value.str, owners, count);
+			in_do = false;
+		}
+		else if (token == DO && prev == 0)
+			in_do = true;
+		/* COMMENT ON FUNCTION ... IS introduces data, not a body. */
+		else if ((token == FUNCTION || token == PROCEDURE) &&
+				 (prev == CREATE || prev == REPLACE))
+			in_routine = true;
+		else if (token == ';')
+			in_do = in_routine = false;
+
+		before_prev = prev;
+		prev = token == ';' ? 0 : token;
 	}
 	ora_scanner_finish(scanner);
+}
+
+static Datum
+oracle_protect_owner_identifiers(Datum script, List *requires)
+{
+	const char *sql = TextDatumGetCString(script);
+	const char *start = sql;
+	const char *match;
+	StringInfoData buf;
+	OwnerOccurrence *owners;
+	int			count = 0;
+	ListCell   *lc;
+
+	for (match = sql; (match = strstr(match, OWNER_PLACEHOLDER)) != NULL;
+		 match += strlen(OWNER_PLACEHOLDER))
+		count++;
+	if (!count)
+		return script;
+
+	owners = palloc0_array(OwnerOccurrence, count);
+	initStringInfo(&buf);
+	for (int i = 0; i < count; i++)
+	{
+		match = strstr(start, OWNER_PLACEHOLDER);
+		owners[i].location = match;
+		appendBinaryStringInfo(&buf, start, match - start);
+		appendStringInfo(&buf, OWNER_MARKER "%d\"", i);
+		start = match + strlen(OWNER_PLACEHOLDER);
+	}
 	appendStringInfoString(&buf, start);
+
+	/*
+	 * Dependency names such as dep-1beta need not be valid SQL tokens.
+	 * Mask the exact templates in the scan copy only.  extension.c still
+	 * performs all substitutions in the original order.
+	 */
+	foreach(lc, requires)
+	{
+		char	   *key = psprintf("@extschema:%s@", (char *) lfirst(lc));
+		Size		len = strlen(key);
+		char	   *pos;
+
+		for (pos = buf.data; (pos = strstr(pos, key)) != NULL; pos += len)
+		{
+			memset(pos, ' ', len);
+			memcpy(pos, "\"x\"", 3);
+		}
+		pfree(key);
+	}
+
+	scan_owner_identifiers(buf.data, owners, count);
+	resetStringInfo(&buf);
+	start = sql;
+	for (int i = 0; i < count; i++)
+	{
+		if (!owners[i].identifier)
+			continue;
+		match = owners[i].location;
+		appendBinaryStringInfo(&buf, start, match - start);
+		/* Separate U& from a preceding keyword, as in TO@extowner@. */
+		appendStringInfoString(&buf, " U&" OWNER_PLACEHOLDER);
+		if (owners[i].alias)
+			appendStringInfoString(&buf, " AS ");
+		start = match + strlen(OWNER_PLACEHOLDER);
+	}
+	appendStringInfoString(&buf, start);
+	pfree(owners);
 
 	return CStringGetTextDatum(buf.data);
 }
