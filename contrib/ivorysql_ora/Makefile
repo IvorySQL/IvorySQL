@@ -117,6 +117,12 @@ ORA_REGRESS = \
 	utl_match \
 	dbms_scheduler
 
+# Install pg_bigm via PGXS, then run oracle-installcheck with the Oracle
+# listener in PGPORT and PG_TEST_EXTRA=pg_bigm to include this test.
+ifneq ($(filter pg_bigm,$(PG_TEST_EXTRA)),)
+ORA_REGRESS += ora_pg_bigm
+endif
+
 TAP_TESTS = 1
 
 # Include path for plisql.h (needed by dbms_utility)
