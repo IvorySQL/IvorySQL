@@ -860,16 +860,11 @@ SELECT TO_CHAR(TIMESTAMP '2025-05-01 14:30:00', 'YYYY-MM-DD HH24:MI AM') FROM du
 SELECT TO_CHAR(TO_DATE('2025-05-01 08:30 PM', 'YYYY-MM-DD HH12:MI PM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
 -- A value that is empty at run time is not checked: Oracle treats an empty
 -- string as NULL, so the empty-input path is taken and the conflict is not
--- reported
-SELECT 1 AS empty_to_date_ok FROM dual
-WHERE TO_DATE(repeat('x', 0), 'YYYY-MM-DD HH24:MI AM') IS NOT NULL
-   OR TO_DATE(repeat('x', 0), 'YYYY-MM-DD HH24:MI AM') IS NULL;
-SELECT 1 AS empty_to_timestamp_ok FROM dual
-WHERE TO_TIMESTAMP(repeat('x', 0), 'YYYY-MM-DD HH24:MI:SS AM') IS NOT NULL
-   OR TO_TIMESTAMP(repeat('x', 0), 'YYYY-MM-DD HH24:MI:SS AM') IS NULL;
-SELECT 1 AS empty_to_timestamp_tz_ok FROM dual
-WHERE TO_TIMESTAMP_TZ(repeat('x', 0), 'YYYY-MM-DD HH24:MI:SS AM TZH:TZM') IS NOT NULL
-   OR TO_TIMESTAMP_TZ(repeat('x', 0), 'YYYY-MM-DD HH24:MI:SS AM TZH:TZM') IS NULL;
+-- reported.  The value is the one an empty value yields under the same model
+-- without the conflict
+SELECT (TO_DATE(repeat('x', 0), 'YYYY-MM-DD HH24:MI AM') = TO_DATE(repeat('x', 0), 'YYYY-MM-DD HH24:MI')) AS empty_to_date_ok FROM dual;
+SELECT (TO_TIMESTAMP(repeat('x', 0), 'YYYY-MM-DD HH24:MI:SS AM') = TO_TIMESTAMP(repeat('x', 0), 'YYYY-MM-DD HH24:MI:SS')) AS empty_to_timestamp_ok FROM dual;
+SELECT (TO_TIMESTAMP_TZ(repeat('x', 0), 'YYYY-MM-DD HH24:MI:SS AM TZH:TZM') = TO_TIMESTAMP_TZ(repeat('x', 0), 'YYYY-MM-DD HH24:MI:SS TZH:TZM')) AS empty_to_timestamp_tz_ok FROM dual;
 -- PostgreSQL mode is unaffected
 SET ivorysql.compatible_mode = pg;
 SELECT to_char(to_timestamp('2025-05-01 08:30 AM', 'YYYY-MM-DD HH24:MI AM'), 'YYYY-MM-DD HH24:MI:SS');
