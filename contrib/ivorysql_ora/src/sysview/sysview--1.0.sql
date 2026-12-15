@@ -488,8 +488,8 @@ ARGUMENT_ROWS AS
            P.ARGDEFAULTS[X.ORD] IS NOT NULL AND P.ARGDEFAULTS[X.ORD] <> '_NULL_',
            P.TYPE_NAMES[X.ORD], NULL::TEXT, P.TYPE_OBJECT_TYPES[X.ORD],
            NULLIF(P.DATA_LENGTHS[X.ORD], 0),
-           NULLIF(P.DATA_PRECISIONS[X.ORD], 0),
-           CASE WHEN P.DATA_PRECISIONS[X.ORD] > 0 THEN P.DATA_SCALES[X.ORD] ELSE NULL END,
+           NULLIF(NULLIF(P.DATA_PRECISIONS[X.ORD], 0), -1),
+           CASE WHEN P.DATA_PRECISIONS[X.ORD] <> 0 THEN P.DATA_SCALES[X.ORD] ELSE NULL END,
            P.ARGTYPENAMES[X.ORD]
     FROM PACKAGE_ROUTINES P
     CROSS JOIN LATERAL GENERATE_SUBSCRIPTS(P.ARGNAMES, 1) AS X(ORD)
@@ -1175,7 +1175,7 @@ SELECT
   END::numeric AS data_length,
 
   CASE
-    WHEN pg_type.typname IN ('number','numeric') AND pg_attribute.atttypmod > 4
+    WHEN pg_type.typname IN ('number','numeric') AND pg_attribute.atttypmod >= 4
       THEN nullif(((pg_attribute.atttypmod - 4) >> 16) & 65535, 0)
     WHEN pg_type.typname = 'int2' THEN 5
     WHEN pg_type.typname = 'int4' THEN 10
@@ -1186,7 +1186,7 @@ SELECT
   END::numeric AS data_precision,
 
   CASE
-    WHEN pg_type.typname IN ('number','numeric') AND pg_attribute.atttypmod > 4
+    WHEN pg_type.typname IN ('number','numeric') AND pg_attribute.atttypmod >= 4
       THEN (((pg_attribute.atttypmod - 4) & 2047) # 1024) - 1024
     WHEN pg_type.typname IN ('int2','int4','int8') THEN 0
     ELSE NULL

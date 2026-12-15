@@ -3544,7 +3544,9 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 				/* Unconstrained numeric has no precision or scale. */
 				if (typmode >= VARHDRSZ)
 				{
-					paramDataPrecisions[i] = Int32GetDatum(((typmode - VARHDRSZ) >> 16) & 0xffff);
+					int32		precision = ((typmode - VARHDRSZ) >> 16) & 0xffff;
+
+					paramDataPrecisions[i] = Int32GetDatum(precision == 0 ? -1 : precision);
 					/* Scale is stored as an 11-bit signed integer. */
 					paramDataScales[i] = Int32GetDatum(
 						(((typmode - VARHDRSZ) & 0x7ff) ^ 1024) - 1024);
@@ -3630,7 +3632,9 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 				/* Unconstrained numeric has no precision or scale. */
 				if (typmode >= VARHDRSZ)
 				{
-					paramDataPrecisions[i] = Int32GetDatum(((typmode - VARHDRSZ) >> 16) & 0xffff);
+					int32		precision = ((typmode - VARHDRSZ) >> 16) & 0xffff;
+
+					paramDataPrecisions[i] = Int32GetDatum(precision == 0 ? -1 : precision);
 					/* Scale is stored as an 11-bit signed integer. */
 					paramDataScales[i] = Int32GetDatum(
 						(((typmode - VARHDRSZ) & 0x7ff) ^ 1024) - 1024);
