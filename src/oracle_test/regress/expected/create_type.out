@@ -469,26 +469,26 @@ LANGUAGE internal IMMUTABLE PARALLEL SAFE STRICT AS 'lower';
 DROP FUNCTION myvarcharsend(myvarchar);  -- fail
 ERROR:  cannot drop function myvarcharsend(myvarchar) because other objects depend on it
 DETAIL:  type myvarchar depends on function myvarcharsend(myvarchar)
-function myvarcharin(cstring,oid,pg_catalog.int4) depends on type myvarchar
+function myvarcharin(cstring,oid,integer) depends on type myvarchar
 function myvarcharout(myvarchar) depends on type myvarchar
-function myvarcharrecv(internal,oid,pg_catalog.int4) depends on type myvarchar
+function myvarcharrecv(internal,oid,integer) depends on type myvarchar
 function myvarchar_lower(myvarchar) depends on type myvarchar
 type myvarchardom depends on function myvarcharsend(myvarchar)
 HINT:  Use DROP ... CASCADE to drop the dependent objects too.
 DROP TYPE myvarchar;  -- fail
 ERROR:  cannot drop type myvarchar because other objects depend on it
-DETAIL:  function myvarcharin(cstring,oid,pg_catalog.int4) depends on type myvarchar
+DETAIL:  function myvarcharin(cstring,oid,integer) depends on type myvarchar
 function myvarcharout(myvarchar) depends on type myvarchar
 function myvarcharsend(myvarchar) depends on type myvarchar
-function myvarcharrecv(internal,oid,pg_catalog.int4) depends on type myvarchar
+function myvarcharrecv(internal,oid,integer) depends on type myvarchar
 type myvarchardom depends on type myvarchar
 function myvarchar_lower(myvarchar) depends on type myvarchar
 HINT:  Use DROP ... CASCADE to drop the dependent objects too.
 DROP TYPE myvarchar CASCADE;
 NOTICE:  drop cascades to 6 other objects
-DETAIL:  drop cascades to function myvarcharin(cstring,oid,pg_catalog.int4)
+DETAIL:  drop cascades to function myvarcharin(cstring,oid,integer)
 drop cascades to function myvarcharout(myvarchar)
 drop cascades to function myvarcharsend(myvarchar)
-drop cascades to function myvarcharrecv(internal,oid,pg_catalog.int4)
+drop cascades to function myvarcharrecv(internal,oid,integer)
 drop cascades to type myvarchardom
 drop cascades to function myvarchar_lower(myvarchar)

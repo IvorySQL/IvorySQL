@@ -259,10 +259,32 @@ select trim('35' from id) from test_trim;
 --clean data
 drop table test_trim;
 
+-- Oracle TRIM returns NULL when it removes the entire string.
+SELECT trim(translate(name, 'hello', ' ')) IS NULL AS is_empty
+FROM (VALUES (1, 'hello'::varchar2), (2, 'hello world'::varchar2)) AS test(id, name)
+ORDER BY id;
+SELECT trim('x' FROM 'xx') IS NULL AS both_empty,
+       trim(LEADING FROM ' ') IS NULL AS leading_space,
+       trim(LEADING 'x' FROM 'xx') IS NULL AS leading_empty,
+       trim(TRAILING FROM ' ') IS NULL AS trailing_space,
+       trim(TRAILING 'x' FROM 'xx') IS NULL AS trailing_empty;
+
+-- PostgreSQL trimming keeps a zero-length result.
+SELECT pg_catalog.btrim(' ') IS NULL AS pg_catalog_trim_is_null;
+BEGIN;
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT trim(translate('hello', 'hello', ' ')) = '' AS pg_trim_is_empty,
+       trim(translate('hello', 'hello', ' ')) IS NULL AS pg_trim_is_null;
+ROLLBACK;
+
 /*
  * regexp_replace
  */
 set ivorysql.enable_emptystring_to_null to on;
+-- Removing all matching characters returns NULL.
+SELECT regexp_replace(translate(name, 'hello', ' '), ' ') IS NULL AS is_empty
+FROM (VALUES ('hello'::varchar2), (' '::varchar2)) AS test(name);
+
 --Return empty
 
 select regexp_replace('', '[0-9]+','') from  dual;

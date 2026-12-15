@@ -19,7 +19,7 @@ load the new library, then run this command in each existing database:
 ALTER EXTENSION ivorysql_ora UPDATE TO '1.1';
 ```
 
-New clusters automatically install the default version, 1.1. Existing expression
+New clusters include this change. Existing expression
 indexes or persisted expressions that depend on NUMBER's old text representation
 need to be rebuilt or refreshed when upgrading.
 
@@ -39,7 +39,7 @@ run this command in each existing database:
 ALTER EXTENSION ivorysql_ora UPDATE TO '1.1';
 ```
 
-New clusters automatically install version 1.1. The Oracle implementation
+New clusters include these changes. The Oracle implementation
 accepts only `i`, `c`, `n`, `m` and `x`, applies Oracle newline defaults and treats
 a NULL match parameter as the default options. Invalid options report
 `illegal argument for function`.
@@ -89,3 +89,17 @@ psql -X -v ON_ERROR_STOP=1 --single-transaction -d "$database" \
   -f contrib/ivorysql_ora/src/sysview/dual--1.0--1.1.sql \
   -c 'ALTER EXTENSION ivorysql_ora ADD FUNCTION sys._ora_dual_read_only()'
 ```
+
+# Updating REGEXP_INSTR
+
+Version 1.2 makes Oracle `REGEXP_INSTR` return `NUMBER`, including calls with
+two text arguments. Install the updated server and extension binaries, restart
+the server, and run the following command in each existing database.
+
+```sql
+ALTER EXTENSION ivorysql_ora UPDATE TO '1.2';
+```
+
+Stored expressions that used the old Oracle overloads keep their `VARCHAR2`
+type through the renamed functions. Recreate those expressions from their
+original SQL if they should use the numeric return type.

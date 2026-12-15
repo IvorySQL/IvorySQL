@@ -301,13 +301,8 @@ format_type_extended(Oid type_oid, int32 typemod, bits16 flags)
 			break;
 
 		case INT4OID:
-			if (typeform->typnamespace == PG_CATALOG_NAMESPACE && compatible_db == ORA_PARSER)
-			{
-				appendStringInfo(&tmpbuf, "%s.%s", get_namespace_name_or_temp(typeform->typnamespace), typeform->typname.data);
-				buf = pstrdup(tmpbuf.data);
-			}
-			else
-				buf = pstrdup("integer");
+			/* Both parsers map INTEGER to pg_catalog.int4. */
+			buf = pstrdup("integer");
 			break;
 
 		case INT8OID:

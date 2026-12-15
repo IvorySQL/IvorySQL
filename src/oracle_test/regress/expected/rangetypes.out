@@ -1640,7 +1640,7 @@ select anyarray_anyrange_func(ARRAY[1,2], int4range(10,20));
 
 -- should fail
 select anyarray_anyrange_func(ARRAY[1,2], numrange(10,20));
-ERROR:  function anyarray_anyrange_func(pg_catalog.int4[], numrange) does not exist
+ERROR:  function anyarray_anyrange_func(integer[], numrange) does not exist
 LINE 1: select anyarray_anyrange_func(ARRAY[1,2], numrange(10,20));
                ^
 HINT:  No function matches the given name and argument types. You might need to add explicit type casts.
@@ -1683,7 +1683,7 @@ select rangetypes_sql(int4range(1,10), ARRAY[2,20]);
 (1 row)
 
 select rangetypes_sql(numrange(1,10), ARRAY[2,20]);  -- match failure
-ERROR:  function rangetypes_sql(numrange, pg_catalog.int4[]) does not exist
+ERROR:  function rangetypes_sql(numrange, integer[]) does not exist
 LINE 1: select rangetypes_sql(numrange(1,10), ARRAY[2,20]);
                ^
 HINT:  No function matches the given name and argument types. You might need to add explicit type casts.

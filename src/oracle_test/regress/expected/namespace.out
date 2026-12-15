@@ -156,6 +156,6 @@ NOTICE:  current search_path: pg_catalog, pg_temp
 RESET search_path;
 DROP SCHEMA test_maint_search_path CASCADE;
 NOTICE:  drop cascades to 3 other objects
-DETAIL:  drop cascades to function test_maint_search_path.fn(pg_catalog.int4)
+DETAIL:  drop cascades to function test_maint_search_path.fn(integer)
 drop cascades to table test_maint_search_path.test_maint
 drop cascades to materialized view test_maint_search_path.test_maint_mv

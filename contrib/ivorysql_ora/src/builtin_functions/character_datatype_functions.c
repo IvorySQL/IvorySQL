@@ -56,6 +56,7 @@ PG_FUNCTION_INFO_V1(trim2);
 PG_FUNCTION_INFO_V1(ora_regexp_replace);
 PG_FUNCTION_INFO_V1(ora_regexp_substr);
 PG_FUNCTION_INFO_V1(ora_regexp_instr);
+PG_FUNCTION_INFO_V1(ora_regexp_instr_number);
 PG_FUNCTION_INFO_V1(ora_regexp_like);
 PG_FUNCTION_INFO_V1(ora_regexp_like_no_flags);
 PG_FUNCTION_INFO_V1(ora_regexp_count);
@@ -216,85 +217,68 @@ oravarcharoctetlen(PG_FUNCTION_ARGS)
 	PG_RETURN_INT32(toast_raw_datum_size(str) - VARHDRSZ);
 }
 
+static Datum
+ora_trim_result(FunctionCallInfo fcinfo, bool leading, bool trailing)
+{
+	text	   *string = PG_GETARG_TEXT_PP(0);
+	const char *set = " ";
+	int			setlen = 1;
+	text	   *result;
+
+	if (PG_NARGS() == 2)
+	{
+		text	   *trim_chars = PG_GETARG_TEXT_PP(1);
+
+		set = VARDATA_ANY(trim_chars);
+		setlen = VARSIZE_ANY_EXHDR(trim_chars);
+	}
+
+	result = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
+						set, setlen, leading, trailing);
+	/* Oracle treats a zero-length trim result as NULL. */
+	if (VARSIZE_ANY_EXHDR(result) == 0)
+	{
+		pfree(result);
+		PG_RETURN_NULL();
+	}
+
+	PG_RETURN_VARCHAR_P(result);
+}
+
 Datum
 rtrim1(PG_FUNCTION_ARGS)
 {
-	VarChar	*string = PG_GETARG_VARCHAR_P(0);
-	VarChar *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					" ", 1,
-					false, true);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, false, true);
 }
 
 Datum
 rtrim2(PG_FUNCTION_ARGS)
 {
-	VarChar	*string = PG_GETARG_VARCHAR_P(0);
-	VarChar	*set = PG_GETARG_VARCHAR_P(1);
-	VarChar *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
-					false, true);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, false, true);
 }
 
 Datum
 ltrim2(PG_FUNCTION_ARGS)
 {
-	VarChar	   *string = PG_GETARG_VARCHAR_P(0);
-	VarChar	   *set = PG_GETARG_VARCHAR_P(1);
-	VarChar	   *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
-					true, false);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, true, false);
 }
 
 Datum
 ltrim1(PG_FUNCTION_ARGS)
 {
-	VarChar	   *string = PG_GETARG_VARCHAR_P(0);
-	VarChar	   *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					" ", 1,
-					true, false);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, true, false);
 }
 
 Datum
 trim2(PG_FUNCTION_ARGS)
 {
-	VarChar	   *string = PG_GETARG_VARCHAR_P(0);
-	VarChar	   *set = PG_GETARG_VARCHAR_P(1);
-	VarChar	   *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					VARDATA_ANY(set), VARSIZE_ANY_EXHDR(set),
-					true, true);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, true, true);
 }
 
 Datum
 trim1(PG_FUNCTION_ARGS)
 {
-	VarChar	   *string = PG_GETARG_VARCHAR_P(0);
-	VarChar	   *ret;
-
-	ret = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
-					" ", 1,
-					true, true);
-
-	PG_RETURN_VARCHAR_P(ret);
+	return ora_trim_result(fcinfo, true, true);
 }
 
 #define MATCHPARAM(ch) (ch == 'i' || ch == 'c' || ch == 'n' || ch == 'm' || ch == 'x')
@@ -408,6 +392,12 @@ ora_regexp_replace(PG_FUNCTION_ARGS)
 	ora_parse_re_flags(&flags, match_para);
 	re = ora_re_compile_and_cache(pattern_arg, flags.cflags, PG_GET_COLLATION());
 	tem = ora_replace_text_regexp(src_text, re, replace_str, start_posn, occur_posn);
+	if (VARSIZE_ANY_EXHDR(tem) == 0)
+	{
+		pfree(tem);
+		PG_RETURN_NULL();
+	}
+
 	PG_RETURN_TEXT_P(tem);
 }
 
@@ -529,8 +519,8 @@ ora_regexp_substr(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 }
 
-Datum
-ora_regexp_instr(PG_FUNCTION_ARGS)
+static Datum
+ora_regexp_instr_common(FunctionCallInfo fcinfo, bool numeric_result)
 {
 	text	*src_text = NULL;       /* source_char */
 	text	*pattern_arg = NULL;    /* pattern */
@@ -540,8 +530,8 @@ ora_regexp_instr(PG_FUNCTION_ARGS)
 	text	*match_para = NULL;     /* match_parameter */
 	int	     subexpr_pos = 0;	    /* subexpr for pattern */
 	char	*match_pa_to_str = NULL;
-	bool	 find_subpattern = false;
-	Datum	 substr;
+	int32	 position = 0;
+	char	 buffer[12];
 
 	/*
 	 * When there is only one parameter, error processing is performed
@@ -629,21 +619,34 @@ ora_regexp_instr(PG_FUNCTION_ARGS)
 				ereport(ERROR,
 					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 					errmsg("argument '%d' is out of range", subexpr_pos)));
-			else if (subexpr_pos >= 10)
-				return PointerGetDatum(cstring_to_text("0"));
 		}
 		else
 			PG_RETURN_NULL();
 	}
 
-	find_subpattern = ora_instr_text_regexp(src_text, pattern_arg,
-						match_para,PG_GET_COLLATION(),
-						start_posn, occur_posn,ret_opt,
-						subexpr_pos,&substr);
-	if(find_subpattern == true)
-		return substr;
-	else
-		return PointerGetDatum(cstring_to_text("0"));
+	if (subexpr_pos < 10)
+		position = ora_regexp_instr_position(src_text, pattern_arg, match_para,
+											 PG_GET_COLLATION(), start_posn,
+											 occur_posn, ret_opt, subexpr_pos);
+
+	if (numeric_result)
+		PG_RETURN_NUMERIC(int64_to_numeric(position));
+
+	pg_ltoa(position, buffer);
+	PG_RETURN_TEXT_P(cstring_to_text(buffer));
+}
+
+/* Stored expressions from older extension versions still use this entry. */
+Datum
+ora_regexp_instr(PG_FUNCTION_ARGS)
+{
+	return ora_regexp_instr_common(fcinfo, false);
+}
+
+Datum
+ora_regexp_instr_number(PG_FUNCTION_ARGS)
+{
+	return ora_regexp_instr_common(fcinfo, true);
 }
 
 /*

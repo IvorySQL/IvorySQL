@@ -173,7 +173,7 @@ UNION ALL
     SELECT n+1 FROM t WHERE n < 10
 )
 SELECT n, pg_typeof(n) FROM t;
-ERROR:  operator does not exist: text + pg_catalog.int4
+ERROR:  operator does not exist: text + integer
 LINE 4:     SELECT n+1 FROM t WHERE n < 10
                     ^
 HINT:  No operator matches the given name and argument types. You might need to add explicit type casts.
@@ -1521,7 +1521,7 @@ with recursive search_graph(f, t, label) as (
 	where g.f = sg.t
 ) cycle f, t set is_cycle to true default 55 using path
 select * from search_graph;
-ERROR:  CYCLE types pg_catalog.bool and pg_catalog.int4 cannot be matched
+ERROR:  CYCLE types pg_catalog.bool and integer cannot be matched
 LINE 7: ) cycle f, t set is_cycle to true default 55 using path
                                                   ^
 with recursive search_graph(f, t, label) as (
@@ -2237,7 +2237,7 @@ WITH RECURSIVE foo(i) AS
    UNION ALL
    SELECT (i+1)::numeric(10,0) FROM foo WHERE i < 10)
 SELECT * FROM foo;
-ERROR:  recursive query "foo" column 1 has type pg_catalog.int4 in non-recursive term but type pg_catalog.numeric overall
+ERROR:  recursive query "foo" column 1 has type integer in non-recursive term but type pg_catalog.numeric overall
 LINE 2:    (SELECT i FROM (VALUES(1),(2)) t(i)
                    ^
 HINT:  Cast the output of the non-recursive term to the correct type.

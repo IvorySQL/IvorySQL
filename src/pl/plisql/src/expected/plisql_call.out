@@ -218,9 +218,9 @@ $$;
 /
 CALL test_proc7cc(10);
 ERROR:  invalid transaction termination
-CONTEXT:  PL/iSQL function test_proc7c(pg_catalog.int4,pg_catalog.int4,pg_catalog.numeric) line 5 at COMMIT
+CONTEXT:  PL/iSQL function test_proc7c(integer,integer,pg_catalog.numeric) line 5 at COMMIT
 SQL statement "CALL test_proc7c(_x, _a, _b)"
-PL/iSQL function test_proc7cc(pg_catalog.int4) line 4 at CALL
+PL/iSQL function test_proc7cc(integer) line 4 at CALL
 -- named parameters and defaults
 CREATE PROCEDURE test_proc8a(INOUT a int, INOUT b int)
 LANGUAGE plisql
@@ -324,7 +324,7 @@ BEGIN
   RAISE NOTICE '_a: %, _b: %, _c: %', _a, _b, _c;
 END
 $$;
-ERROR:  procedure test_proc8c(pg_catalog.int4, pg_catalog.int4) does not exist
+ERROR:  procedure test_proc8c(integer, integer) does not exist
 LINE 1: CALL test_proc8c(_a, _b)
              ^
 HINT:  No procedure matches the given name and argument types. You might need to add explicit type casts.
@@ -338,7 +338,7 @@ BEGIN
   RAISE NOTICE '_a: %, _b: %, _c: %', _a, _b, _c;
 END
 $$;
-ERROR:  procedure test_proc8c(pg_catalog.int4, b => pg_catalog.int4) does not exist
+ERROR:  procedure test_proc8c(integer, b => integer) does not exist
 LINE 1: CALL test_proc8c(_a, b => _b)
              ^
 HINT:  No procedure matches the given name and argument types. You might need to add explicit type casts.
@@ -468,7 +468,7 @@ BEGIN
   RAISE NOTICE '_a: %, _b: %, _c: %', _a, _b, _c;
 END
 $$;
-ERROR:  procedure test_proc12(pg_catalog.int4, pg_catalog.int4, text[]) does not exist
+ERROR:  procedure test_proc12(integer, integer, text[]) does not exist
 LINE 1: CALL test_proc12(_a, _b, _c)
              ^
 HINT:  No procedure matches the given name and argument types. You might need to add explicit type casts.
@@ -519,7 +519,7 @@ BEGIN
   RAISE NOTICE '%', v_Text;
 END;
 $$;
-ERROR:  procedure p1(v_cnt => pg_catalog.int4) does not exist
+ERROR:  procedure p1(v_cnt => integer) does not exist
 LINE 1: CALL p1(v_cnt := v_cnt)
              ^
 HINT:  No procedure matches the given name and argument types. You might need to add explicit type casts.
