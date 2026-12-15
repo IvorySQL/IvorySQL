@@ -1473,28 +1473,40 @@ ExecGetTriggerResultRel(EState *estate, Oid relid,
 bool
 ExecContextForcesRowId(PlanState *planstate, bool *hasrowid)
 {
-	ResultRelInfo *info = NULL;
-	Relation	rel;
-	ResultRelInfo **ri = planstate->state->es_result_relations;
+	EState	   *estate = planstate->state;
+	ResultRelInfo **ri = estate->es_result_relations;
+	bool		seen_true = (estate->es_top_eflags & EXEC_FLAG_WITH_ROWID) != 0;
+	bool		seen_false = (estate->es_top_eflags & EXEC_FLAG_WITHOUT_ROWID) != 0;
 
 	if (ri)
 	{
-		info = *ri;
-		if (info)
+		int			i;
+
+		for (i = 0; i < estate->es_range_table_size; i++)
 		{
-			rel = info->ri_RelationDesc;
-			*hasrowid = rel->rd_rel->relhasrowid;
-			return true;
+			if (ri[i] == NULL)
+				continue;
+
+			if (ri[i]->ri_RelationDesc->rd_rel->relhasrowid)
+				seen_true = true;
+			else
+				seen_false = true;
 		}
 	}
 
-	if (planstate->state->es_top_eflags & EXEC_FLAG_WITH_ROWID)
+	if (seen_true)
 	{
+		/*
+		 * If any result relation or top-level destination (such as CTAS)
+		 * requires ROWIDs, keep ROWID capability enabled while
+		 * tlist_matches_tupdesc() prevents raw scan-slot passthrough whenever
+		 * ROWID and non-ROWID layouts are mixed.
+		 */
 		*hasrowid = true;
 		return true;
 	}
 
-	if (planstate->state->es_top_eflags & EXEC_FLAG_WITHOUT_ROWID)
+	if (seen_false)
 	{
 		*hasrowid = false;
 		return true;
