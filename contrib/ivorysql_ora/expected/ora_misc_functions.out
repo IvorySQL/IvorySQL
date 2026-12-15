@@ -1469,7 +1469,7 @@ SELECT LNNVL(1 NOT IN (1,2));
 --The argument still has to be a boolean; there is no integer overload and no
 --implicit cast from integer
 SELECT LNNVL(1);--error
-ERROR:  function lnnvl(pg_catalog.int4) does not exist
+ERROR:  function lnnvl(integer) does not exist
 LINE 1: SELECT LNNVL(1);
                ^
 DETAIL:  No function of that name accepts the given argument types.
