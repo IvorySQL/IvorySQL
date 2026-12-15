@@ -41,6 +41,24 @@ SELECT extract(XMLType('<a><b>b1</b><b>b2</b></a>'),null) from dual;
 
 SELECT extract(data, 'soapenv:Envelope/soapenv:Body/web:BBB/typ:EEE', 'xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:typ="http://www.def.com" xmlns:web="http://www.abc.com"') from xmlnstest where id = 1;
 
+-- The namespace may also be passed as the third argument, next to the usual
+-- EXTRACT(field FROM source), and the call works wherever an expression does
+SELECT extract(XMLType('<a xmlns="urn:x"><b>1</b></a>'), '/x:a/x:b', 'xmlns:x="urn:x"') from dual;
+SELECT extract(XMLType('<a><b>100</b></a>'), '/a/b') from dual WHERE extract(YEAR FROM DATE '2025-05-01') = 2025;
+SELECT extractvalue(extract(XMLType('<a><b>100</b></a>'), '/a/b'), '/b') from dual;
+create view extract_v as select a, extract(b, '/a/b') as b from inaf;
+select * from extract_v;
+drop view extract_v;
+create index inaf_b_idx on inaf ((extract(b, '/a/b/text()')::text));
+drop index inaf_b_idx;
+CREATE FUNCTION extract_f(p xmltype) RETURN xmltype IS
+BEGIN
+  RETURN extract(p, '/a/b');
+END;
+/
+SELECT extract_f(XMLType('<a><b>100</b></a>')) from dual;
+DROP FUNCTION extract_f(xmltype);
+
 --
 -- extractvalue
 --
