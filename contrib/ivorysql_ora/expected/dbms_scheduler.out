@@ -226,6 +226,10 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
 ERROR:  invalid calendar string "BYHOUR=9"
 DETAIL:  FREQ clause is required.
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'BYMINUTE=30;FREQ=HOURLY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "BYMINUTE=30;FREQ=HOURLY"
+DETAIL:  FREQ must be the first clause.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=FORTNIGHTLY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 ERROR:  invalid calendar string "FREQ=FORTNIGHTLY"
 DETAIL:  FREQ must be one of YEARLY, MONTHLY, WEEKLY, DAILY, HOURLY, MINUTELY or SECONDLY.
