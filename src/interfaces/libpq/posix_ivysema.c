@@ -93,7 +93,7 @@ PosixSemaphoreCreate(sem_t * sem)
 	if (sem_init(sem, 1, 1) < 0)
 	{
 		fprintf(stderr, "sem_init failed: %m");
-		return -1;
+		return 0;
 	}
 
 	return 1;
