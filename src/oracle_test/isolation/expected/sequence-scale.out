@@ -1,0 +1,112 @@
+Parsed test spec with 2 sessions
+
+starting permutation: s1insert s2insert s1check s1next s2check s1check2
+step s1insert: INSERT INTO generated_keys (owner_id) VALUES (1);
+step s2insert: INSERT INTO generated_keys (owner_id) VALUES (2);
+step s1check: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 1;
+matches
+-------
+t      
+(1 row)
+
+step s1next: INSERT INTO generated_keys (owner_id) VALUES (3);
+step s2check: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 2;
+matches
+-------
+t      
+(1 row)
+
+step s1check2: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 3;
+matches
+-------
+t      
+(1 row)
+
+
+starting permutation: s1insert s2insert s2restart s1check s1next s2check s1check2
+step s1insert: INSERT INTO generated_keys (owner_id) VALUES (1);
+step s2insert: INSERT INTO generated_keys (owner_id) VALUES (2);
+step s2restart: ALTER SEQUENCE scaled_key RESTART START WITH 100;
+step s1check: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 1;
+matches
+-------
+t      
+(1 row)
+
+step s1next: INSERT INTO generated_keys (owner_id) VALUES (3);
+step s2check: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 2;
+matches
+-------
+t      
+(1 row)
+
+step s1check2: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 3;
+matches
+-------
+t      
+(1 row)
+
+
+starting permutation: s1insert s2insert s1local s2check s1last
+step s1insert: INSERT INTO generated_keys (owner_id) VALUES (1);
+step s2insert: INSERT INTO generated_keys (owner_id) VALUES (2);
+step s1local: SELECT nextval('session_key');
+nextval
+-------
+     41
+(1 row)
+
+step s2check: SELECT id = pg_catalog.lastval() AS matches FROM generated_keys WHERE owner_id = 2;
+matches
+-------
+t      
+(1 row)
+
+step s1last: SELECT pg_catalog.lastval();
+lastval
+-------
+     41
+(1 row)
+
+
+starting permutation: s1insert s2pending s1link s1owner s1next s1cached
+step s1insert: INSERT INTO generated_keys (owner_id) VALUES (1);
+step s2pending: SELECT setval('scaled_key', 11, false);
+setval
+------
+    11
+(1 row)
+
+step s1link: INSERT INTO child_keys VALUES (currval('scaled_key'));
+step s1owner: SELECT owner_id FROM generated_keys JOIN child_keys ON id = parent_id;
+owner_id
+--------
+       1
+(1 row)
+
+step s1next: INSERT INTO generated_keys (owner_id) VALUES (3);
+step s1cached: SELECT id = currval('scaled_key') AS matches FROM generated_keys WHERE owner_id = 3;
+matches
+-------
+t      
+(1 row)
+
+
+starting permutation: s1narrow s2noscale s1read s1narrow s1read
+step s1narrow: SELECT nextval('narrow_key');
+ERROR:  NEXTVAL cannot be instantiated for narrow_key. Widen the sequence by 1 digits or alter sequence with SCALE EXTEND
+step s2noscale: ALTER SEQUENCE narrow_key NOSCALE;
+step s1read: SELECT currval('narrow_key');
+ERROR:  currval of sequence "narrow_key" is not yet defined in this session
+step s1narrow: SELECT nextval('narrow_key');
+nextval
+-------
+     11
+(1 row)
+
+step s1read: SELECT currval('narrow_key');
+currval
+-------
+     11
+(1 row)
+
