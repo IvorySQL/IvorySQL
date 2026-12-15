@@ -258,6 +258,10 @@ oravarcharbyte(PG_FUNCTION_ARGS)
 	else
 	{
 		len = pg_mbcliplen(s_data, len, maxlen);
+
+		/* Oracle treats a zero-length character value as NULL. */
+		if (len == 0)
+			PG_RETURN_NULL();
 	}
 
 	result = (VarChar *) palloc(len + VARHDRSZ);
