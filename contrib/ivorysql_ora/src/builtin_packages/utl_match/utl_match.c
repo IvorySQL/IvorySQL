@@ -45,7 +45,10 @@
  *   JARO_WINKLER('AAAAAAB','AAAAAAC')           = 0.9428...
  * - The Jaro match window is floor(max(len1,len2) / 2) - 1, e.g.
  *   JARO_WINKLER('aaaa','aaabbba') = 0.8083...
- * - Similarity results are rounded half-up, e.g.
+ * - EDIT_DISTANCE_SIMILARITY rounds UP (ceiling), equivalently
+ *   100 - floor(ed * 100 / max), e.g.
+ *   EDIT_DISTANCE_SIMILARITY('kitten','sitting') = 58,
+ *   EDIT_DISTANCE_SIMILARITY('aaaaab','aaaaac') = 84,
  *   EDIT_DISTANCE_SIMILARITY('saturday','sunday') = 63.
  *
  * The algorithms also reproduce the golden values published in the
@@ -171,24 +174,26 @@ edit_distance(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 }
 
 /*
- * EDIT_DISTANCE_SIMILARITY = ROUND((1 - ED / MAX(LEN1, LEN2)) * 100),
+ * EDIT_DISTANCE_SIMILARITY = CEIL((1 - ED / MAX(LEN1, LEN2)) * 100)
+ *                          = 100 - FLOOR(ED * 100 / MAX(LEN1, LEN2)),
  * clamped to a minimum of 0, where LEN1/LEN2 are the lengths in bytes
  * (as in Oracle).  Two empty strings are considered 100% similar.
+ *
+ * Computed in exact 64-bit integer arithmetic to avoid floating-point
+ * rounding errors on exact boundaries (e.g. 23/40 = 57.5% -> 58).
  */
 static int
 edit_distance_similarity(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 {
 	int			ed = edit_distance(s1, n1, s2, n2);
 	int			max = n1 > n2 ? n1 : n2;
-	double		sim;
 
 	if (max == 0)
 		return 100;
+	if (ed >= max)
+		return 0;
 
-	sim = (1.0 - (double) ed / (double) max) * 100.0;
-	if (sim < 0.0)
-		sim = 0.0;
-	return round_to_int(sim);
+	return 100 - (int) (((int64) ed * 100) / max);
 }
 
 /* Jaro similarity (standard definition, range 0..1), byte-based. */
