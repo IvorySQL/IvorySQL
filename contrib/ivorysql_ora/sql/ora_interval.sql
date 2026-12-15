@@ -172,3 +172,69 @@ CREATE INDEX test_dsinterval_brin on TEST_DSINTERVAL USING brin (a);
 DROP TABLE TEST_YMINTERVAL;
 
 DROP TABLE TEST_DSINTERVAL;
+
+--
+-- ISO 8601 interval leading minus sign regression tests
+--
+SELECT TO_YMINTERVAL('-P1Y2M');
+SELECT TO_DSINTERVAL('-P1DT1H');
+
+SELECT TO_YMINTERVAL('-P1Y2M') = TO_YMINTERVAL('-1-2') AS ym_negative;
+SELECT TO_DSINTERVAL('-P1DT1H') = TO_DSINTERVAL('-1 01:00:00') AS ds_negative;
+
+-- Direct type input with explicit type modifiers
+SELECT '-P1Y2M'::interval year(9) to month =
+       '-1-2'::interval year(9) to month AS ym_qualified;
+SELECT '-P1DT1H'::interval day(9) to second(6) =
+       '-1 01:00:00'::interval day(9) to second(6) AS ds_qualified;
+
+-- Fractional values and sub-second negatives (including -PT0.5S)
+SELECT TO_DSINTERVAL('-PT0.5S') = TO_DSINTERVAL('-0 00:00:00.5') AS ds_neg_half_sec;
+SELECT TO_DSINTERVAL('-PT0.125S') = TO_DSINTERVAL('-0 00:00:00.125') AS ds_fraction_only;
+SELECT TO_DSINTERVAL('-P1DT2H3M4.125S') = TO_DSINTERVAL('-1 02:03:04.125') AS ds_all_fields;
+SELECT TO_DSINTERVAL('-P1.5D') = TO_DSINTERVAL('-1 12:00:00') AS ds_fraction_day;
+SELECT TO_DSINTERVAL('-P1WT0S') = TO_DSINTERVAL('-7 00:00:00') AS ds_negative_week;
+SELECT TO_YMINTERVAL('-P1.5Y') = TO_YMINTERVAL('-1-6') AS ym_fraction_year;
+SELECT TO_YMINTERVAL('-P0.5Y2M') = TO_YMINTERVAL('-0-8') AS ym_fraction_month;
+
+-- Alternate ISO 8601 basic and extended formats
+SELECT TO_YMINTERVAL('-P00010203') = TO_YMINTERVAL('-1-2') AS ym_iso_basic;
+SELECT TO_YMINTERVAL('-P0001-02') = TO_YMINTERVAL('-1-2') AS ym_iso_extended;
+SELECT TO_DSINTERVAL('-P00000001T020304.125') =
+       TO_DSINTERVAL('-1 02:03:04.125') AS ds_iso_basic;
+SELECT TO_DSINTERVAL('-P0000-00-01T02:03:04.125') =
+       TO_DSINTERVAL('-1 02:03:04.125') AS ds_iso_extended;
+SELECT TO_DSINTERVAL('-PT02:03') = TO_DSINTERVAL('-0 02:03:00') AS ds_iso_short;
+
+-- Component signs, fractional weeks and the limits of months and days.
+\pset tuples_only on
+SELECT TO_YMINTERVAL('P-1Y-2M');
+SELECT TO_DSINTERVAL('-P1W1D');
+SELECT TO_DSINTERVAL('-P1.5W1D');
+SELECT TO_YMINTERVAL('-P0.5Y2147483642M');
+SELECT TO_DSINTERVAL('-P142857142W5D');
+SELECT TO_DSINTERVAL('-PT2H');
+SELECT TO_DSINTERVAL('-PT0.75S0.75S');
+SELECT '-P999999999D'::sys.dsinterval;
+\pset tuples_only off
+
+-- Reject overflow in the accumulated value, including whole days from a fraction.
+\set VERBOSITY sqlstate
+SELECT TO_YMINTERVAL('-P0.5Y2147483643M');
+SELECT TO_YMINTERVAL('-P2147483647Y2147483647Y');
+SELECT TO_DSINTERVAL('-P306783379W');
+SELECT TO_DSINTERVAL('-P306783378.5W');
+SELECT TO_DSINTERVAL('-P306783378W2147483647D');
+SELECT TO_DSINTERVAL('-PT2147483647H2147483647H');
+SELECT TO_DSINTERVAL('-PT2147483647M2M');
+SELECT TO_DSINTERVAL('-PT2147483647S2S');
+SELECT TO_DSINTERVAL('-PT2147483647S0.5H');
+SELECT TO_DSINTERVAL('-P2147483647Y2Y');
+SELECT TO_DSINTERVAL('-P2147483647M0.5Y');
+SELECT TO_DSINTERVAL('-P2147483648DT24H');
+-- INT_MIN fits the day field but exceeds its nine-digit precision.
+SELECT TO_DSINTERVAL('-P2147483648D');
+-- Unqualified casts can reach INT_MIN directly or by carrying a day.
+SELECT '-P2147483648D'::sys.dsinterval;
+SELECT '-P2147483647DT24H'::sys.dsinterval;
+\set VERBOSITY default
