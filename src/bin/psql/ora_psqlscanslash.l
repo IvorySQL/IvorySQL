@@ -600,6 +600,20 @@ ora_psql_scan_slash_option(PsqlScanState state,
 	/* And lex. */
 	lexresult = yylex(NULL, state->scanner);
 
+	/*
+	 * MainLoop splits some Readline pastes into physical lines.  A newline
+	 * inside a quoted argument is data, so continue in the same lexer state.
+	 */
+	while (lexresult == LEXRES_EOL &&
+		   (state->start_state == xslashquote ||
+			state->start_state == xslashdquote ||
+			state->start_state == xslashbackquote) &&
+		   psqlplus_continue_quote(state))
+	{
+		appendPQExpBufferChar(&mybuf, '\n');
+		lexresult = yylex(NULL, state->scanner);
+	}
+
 	/* Save final state for a moment... */
 	final_state = state->start_state;
 

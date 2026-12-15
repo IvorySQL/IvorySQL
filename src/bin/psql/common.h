@@ -43,6 +43,8 @@ extern int	PSQLexecWatch(const char *query, const printQueryOpt *opt, FILE *prin
 extern bool SendQuery(const char *query);
 
 extern bool is_superuser(void);
+extern bool is_oracle_mode(void);
+extern bool hide_column_headings(bool oracle);
 extern bool standard_strings(void);
 extern const char *session_username(void);
 extern char *get_conninfo_value(const char *keyword);
@@ -51,7 +53,8 @@ extern void expand_tilde(char **filename);
 extern void clean_extended_state(void);
 
 extern bool recognized_connection_string(const char *connstr);
-extern char *psqlplus_skip_space(char *query);
+extern bool psqlplus_continue_quote(PsqlScanState state);
+extern char *psqlplus_skip_space(char *query, bool *in_comment);
 extern HostVariable *get_hostvariables(const char *sql, bool *error);
 extern bool SendQuery_PBE(const char *query, HostVariable *hv);
 

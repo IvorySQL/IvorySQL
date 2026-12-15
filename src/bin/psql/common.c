@@ -857,16 +857,32 @@ PrintNotifications(void)
  * Use the server-reported parser mode so SET and SET LOCAL affect display
  * immediately. Older servers have only psql's cached compatibility mode.
  */
+bool
+is_oracle_mode(void)
+{
+	const char *mode = PQparameterStatus(pset.db, "ivorysql.compatible_mode");
+
+	return mode ? strcmp(mode, "oracle") == 0 : db_mode == DB_ORACLE;
+}
+
+/* SQL*Plus settings apply only while both parsers are in Oracle mode. */
+bool
+hide_column_headings(bool oracle)
+{
+	return pset.hide_heading && db_mode == DB_ORACLE && oracle;
+}
+
 static void
 PrintQueryWithDisplayOptions(const PGresult *result, const printQueryOpt *opt,
 							 FILE *fout, bool is_pager)
 {
-	const char *mode = PQparameterStatus(pset.db, "ivorysql.compatible_mode");
-	bool		oracle_number_display =
-		mode ? strcmp(mode, "oracle") == 0 : db_mode == DB_ORACLE;
+	bool		oracle = is_oracle_mode();
+	printQueryOpt myopt = *opt;
 
-	printQueryWithNumberDisplay(result, opt, fout, is_pager, pset.logfile,
-								oracle_number_display);
+	/* \gdesc describes the result rather than displaying its rows. */
+	myopt.topt.hide_headers = !pset.gdesc_flag && hide_column_headings(oracle);
+	printQueryWithNumberDisplay(result, &myopt, fout, is_pager, pset.logfile,
+								oracle);
 }
 
 /*
@@ -3624,12 +3640,35 @@ is_select_command(const char *query)
 }
 
 /*
- * Advance the given char pointer over white space and oracle-style comments.
+ * Read another physical line of the current paste without changing lexer
+ * state.  The scanner copies the line, so restore it for history.
+ */
+bool
+psqlplus_continue_quote(PsqlScanState state)
+{
+	char	   *part = state->paste_next;
+	char	   *end;
+
+	if (!part || !*part)
+		return false;
+	end = strchr(part, '\n');
+	if (end)
+		*end = '\0';
+	ora_psqlscan_push_new_buffer(state, part, NULL);
+	if (end)
+		*end = '\n';
+	state->paste_next = end ? end + 1 : part + strlen(part);
+	return true;
+}
+
+/*
+ * Skip whitespace and Oracle-style comments, possibly starting inside a
+ * block comment carried over from the previous line.
  */
 char *
-psqlplus_skip_space(char *query)
+psqlplus_skip_space(char *query, bool *in_comment)
 {
-	bool	slashstar_start = false;
+	bool		slashstar_start = in_comment && *in_comment;
 
 	while (*query)
 	{
@@ -3679,6 +3718,8 @@ psqlplus_skip_space(char *query)
 			break;				/* found first token */
 	}
 
+	if (in_comment)
+		*in_comment = slashstar_start;
 	return query;
 }
 

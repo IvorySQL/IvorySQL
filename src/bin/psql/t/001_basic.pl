@@ -560,6 +560,108 @@ psql_fails_like(
 		'\\sf public.slash_semicolon_test ;',
 		qr/CREATE OR REPLACE FUNCTION public\.slash_semicolon_test\(\)/,
 		'Oracle \\sf strips a trailing semicolon');
+
+	my $ora_port = $oracle_node->safe_psql('postgres', 'SHOW ivorysql.port');
+	my $connstr = $oracle_node->connstr('postgres') . " port=$ora_port";
+
+	# Looking ahead for a qualifying dot must still honor ON_ERROR_STOP.
+	my ($status, $stdout, $stderr) = $oracle_node->psql(
+		'postgres',
+		"SET HEADING\n-- no value\n\\echo unexpected",
+		connstr => $connstr);
+	is($status, 3, 'a missing HEADING value stops the script');
+	is($stdout, '', 'the command following a missing value is not run');
+	like($stderr, qr/Usage: SET HEA\[DING\]/, 'missing HEADING value reported');
+
+	# The SQL*Plus lexer consumes /* inside an unquoted LITERAL.  Only
+	# text after the initializer can start a trailing block comment.
+	my $literals = <<'SQL';
+VARIABLE v VARCHAR2(20) = ?/*.sql
+SELECT 123;
+PRINT v
+VARIABLE v = ?/*.txt
+SELECT 124;
+PRINT v
+VARIABLE n NUMBER = 43 /*
+SELECT 0;
+*/ PRINT n
+SQL
+	is($oracle_node->safe_psql('postgres', $literals, connstr => $connstr),
+		"123\n/*.sql\n124\n/*.txt\n43",
+		'VARIABLE distinguishes literal values from trailing comments');
+
+	my $exec = <<'SQL';
+VARIABLE msg VARCHAR2(100)
+EXEC :msg := 'first'; :msg := 'second; --' -- note;
+PRINT msg
+EXECUTE BEGIN :msg := 'third'; END; -- note
+PRINT msg
+EXEC :msg := 'fourth' /* tail
+EXEC :msg := 'ignored'
+*/ PRINT msg
+SQL
+	is($oracle_node->safe_psql('postgres', $exec, connstr => $connstr),
+		"second; --\nthird\nfourth",
+		'EXECUTE keeps its wrapper outside trailing comments');
+
+	# Local commands see the new mode after reading the Sync response.
+	my $pipeline = <<'SQL';
+\pset tuples_only off
+\pset format unaligned
+VARIABLE n NUMBER = 42
+SET HEADING OFF
+\startpipeline
+SET ivorysql.compatible_mode = pg;
+\syncpipeline
+\getresults
+PRINT n
+\endpipeline
+SQL
+	is($oracle_node->safe_psql('postgres', $pipeline, connstr => $connstr),
+		"N\n42", 'PRINT sees the mode change after getting pipeline results');
+
+	# SET HEADING affects column headings only.  Check each output format
+	# with a title and compare the expanded output with and without headings.
+	for my $format (
+		qw(aligned wrapped unaligned csv html asciidoc
+		latex latex-longtable troff-ms))
+	{
+		my %expanded;
+		for my $setting (qw(ON OFF))
+		{
+			my $sql = <<SQL;
+\\pset tuples_only off
+\\pset format $format
+\\pset border 2
+\\pset title Report
+SET HEADING $setting
+SELECT 42 AS "headmarker";
+\\echo expanded
+\\pset expanded on
+SELECT 42 AS "headmarker";
+SQL
+			my $output =
+			  $oracle_node->safe_psql('postgres', $sql, connstr => $connstr);
+			my ($table, $record) = split /^expanded\r?\n/m, $output, 2;
+
+			like($table, qr/42/, "$format $setting shows the value");
+			like($table, qr/Report/, "$format $setting shows the title")
+			  unless $format eq 'csv';
+			if ($setting eq 'ON')
+			{
+				like($table, qr/headmarker/, "$format shows the heading");
+			}
+			else
+			{
+				unlike($table, qr/headmarker/, "$format hides the heading");
+			}
+			$expanded{$setting} = $record;
+		}
+		like($expanded{ON}, qr/headmarker.*42/s,
+			"$format shows the field label");
+		is($expanded{OFF}, $expanded{ON},
+			"$format expanded output is unchanged");
+	}
 }
 
 done_testing();
