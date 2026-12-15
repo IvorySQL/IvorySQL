@@ -44,13 +44,20 @@ static const PsqlScanKeyword psqlplus_keywords[] = {
 	PSQL_KEYWORD("colinvisible", K_COLINVISIBLE, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("exec", K_EXEC, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("execute", K_EXECUTE, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("feed", K_FEEDBACK, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("feedb", K_FEEDBACK, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("feedba", K_FEEDBACK, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("feedbac", K_FEEDBACK, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("feedback", K_FEEDBACK, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("nchar", K_NCHAR, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("number", K_NUMBER, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("nvarchar2", K_NVARCHAR2, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("off", K_OFF, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("on", K_ON, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("only", K_ONLY, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("print", K_PRINT, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("set", K_SET, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("show", K_SHOW, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("var", K_VAR, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("varchar2", K_VARCHAR2, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("variable", K_VARIABLE, UNRESERVED_PSQL_KEYWORD)
@@ -96,6 +103,7 @@ static char *litbufdup(char *prefix, yyscan_t yyscanner);
 %x xq
 %x xd
 %x xl
+%x xfeedbackcomment
 
 /*
  * Ignore spaces and C-style comments before client commands.
@@ -192,6 +200,22 @@ xlinside		[^ ]+
 {space}			{
 					/* ignore */
 				}
+
+	/* The same lexer also scans arbitrary SQL for bind references. */
+"--"			{
+					if (cur_state->psqlpluscmd &&
+						cur_state->psqlpluscmd->cmd_type == PSQLPLUS_CMD_FEEDBACK)
+						BEGIN(xfeedbackcomment);
+					else
+					{
+						yyless(1);
+						cur_state->token_count++;
+						return '-';
+					}
+				}
+
+<xfeedbackcomment>[^\r\n]+	{ /* ignore trailing comment */ }
+<xfeedbackcomment>[\r\n]	{ BEGIN(INITIAL); }
 
 {xcstart}		{
 					BEGIN(xc);

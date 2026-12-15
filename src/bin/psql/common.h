@@ -44,6 +44,7 @@ extern bool SendQuery(const char *query);
 
 extern bool is_superuser(void);
 extern bool standard_strings(void);
+extern bool session_is_oracle(void);
 extern const char *session_username(void);
 extern char *get_conninfo_value(const char *keyword);
 

@@ -86,7 +86,8 @@ typedef enum psqlplus_cmd_type
 	PSQLPLUS_CMD_VARIABLE,		/* VARIABLE command */
 	PSQLPLUS_CMD_EXECUTE,		/* EXECUTE command */
 	PSQLPLUS_CMD_PRINT,			/* PRINT command */
-	PSQLPLUS_CMD_COLINVISIBLE
+	PSQLPLUS_CMD_COLINVISIBLE,
+	PSQLPLUS_CMD_FEEDBACK
 } psqlplus_cmd_type;
 
 /*
@@ -180,6 +181,14 @@ typedef struct psqlplus_cmd_colinvisible
 	psqlplus_cmd_type	cmd_type;
 	bool				enabled;
 } psqlplus_cmd_colinvisible;
+
+typedef struct psqlplus_cmd_feedback
+{
+	psqlplus_cmd_type cmd_type;
+	bool		show;			/* true for SHOW FEEDBACK */
+	bool		only;			/* print the count instead of the table */
+	int			threshold;		/* zero means OFF */
+} psqlplus_cmd_feedback;
 
 /*
  * All working state of the lexer must be stored in PsqlScanStateData

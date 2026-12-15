@@ -34,6 +34,53 @@ const Ora_psqlScanCallbacks Ora_psqlscan_callbacks = {
 };
 
 /*
+ * SET [LOCAL] can change the server mode while the SQL scanner still
+ * matches the original connection.  Check the active scanner for pending
+ * input, then let the separate SQL*Plus parser validate the spelling.
+ * A completed block comment can occupy the query buffer by itself.
+ */
+static bool
+starts_feedback_command(PsqlScanState scan_state, PsqlScanState ora_scan_state,
+						PQExpBuffer query_buf, char *line)
+{
+	char	   *start;
+
+	if (db_mode == DB_PG ? psql_scan_in_quote(scan_state) :
+		ora_psql_scan_in_quote(ora_scan_state))
+		return false;
+
+	/* Check the candidate line before walking a potentially long buffer. */
+	start = psqlplus_skip_space(line);
+	if (pg_strncasecmp(start, "set", 3) == 0)
+		start += 3;
+	else if (pg_strncasecmp(start, "show", 4) == 0)
+		start += 4;
+	else
+		return false;
+
+	return pg_strncasecmp(psqlplus_skip_space(start), "feed", 4) == 0 &&
+		*psqlplus_skip_space(query_buf->data) == '\0' && session_is_oracle();
+}
+
+static void
+process_feedback(const psqlplus_cmd_feedback *cmd)
+{
+	if (!cmd->show)
+	{
+		pset.feedback_threshold = cmd->threshold;
+		pset.feedback_only = cmd->only;
+	}
+	else if (pset.feedback_only)
+		puts("feedback ONLY");
+	else if (pset.feedback_threshold == 0)
+		puts("feedback OFF");
+	else if (pset.feedback_threshold > 1)
+		printf(_("feedback ON for %d or more rows\n"), pset.feedback_threshold);
+	else
+		puts("feedback ON");
+}
+
+/*
  * Main processing loop for reading lines of input
  *	and sending them to the backend.
  *
@@ -55,6 +102,7 @@ MainLoop(FILE *source)
 	char	   *line;			/* current line of input */
 	int			added_nl_pos;
 	bool		success;
+	bool		feedback_candidate;
 	bool		line_saved_in_history;
 	volatile int successResult = EXIT_SUCCESS;
 	volatile backslashResult slashCmdStatus = PSQL_CMD_UNKNOWN;
@@ -436,9 +484,8 @@ MainLoop(FILE *source)
 		}
 		/*
 		 * Currently, compatible-oracle client commands are all single-line
-		 * commands, so we only scan the input when stmt_lineno = 1, which can
-		 * avoid the performance loss caused by the parser invoked by multi-line
-		 * commands.
+		 * commands.  Avoid invoking the parser on continuation lines, except
+		 * for settings immediately following a completed block comment.
 		 *
 		 * Note:
 		 * Oracle client commands can also extend over multiple lines, but
@@ -446,15 +493,18 @@ MainLoop(FILE *source)
 		 * Since we haven't implemented this continuation character yet, we
 		 * temporarily assume that these client commands are all single-line.
 		 */
-		if (db_mode == DB_ORACLE &&
-			pset.stmt_lineno == 1 &&
+		feedback_candidate = starts_feedback_command(scan_state, ora_scan_state,
+													 query_buf, line);
+		if (((db_mode == DB_ORACLE && pset.stmt_lineno == 1) ||
+			 feedback_candidate) &&
 			prompt_status != (promptStatus_t) ORAPROMPT_DOLLARQUOTE &&
 			prompt_status != (promptStatus_t) ORAPROMPT_SINGLEQUOTE &&
 			prompt_status != (promptStatus_t) ORAPROMPT_DOUBLEQUOTE)
 		{
-		    PsqlScanState	pstate;
-		    yyscan_t		yyscanner;
-		    char			*psqlplus_line = pg_strdup(line); // Copy current input line for Oracle command processing
+			PsqlScanState pstate;
+			yyscan_t	yyscanner;
+			int			parse_result;
+			char	   *psqlplus_line = pg_strdup(line);
 
 		    // Create and initialize Oracle compatibility mode scanning state
 		    pstate = ora_psql_scan_create(&psqlplus_callbacks);
@@ -466,8 +516,22 @@ MainLoop(FILE *source)
 		    // Initialize lexical analyzer
 		    yyscanner = psqlplus_scanner_init(pstate);
 
-		    // Try to parse the command using syntax analyzer
-		    if (psqlplus_yyparse(yyscanner) == 0)
+			parse_result = psqlplus_yyparse(yyscanner);
+
+			/*
+			 * A backslash command resets stmt_lineno even if it leaves SQL
+			 * in the buffer.  In particular, SET feedback = ... may be
+			 * the second line of an UPDATE.
+			 */
+			if (pstate->psqlpluscmd &&
+				pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_FEEDBACK &&
+				!feedback_candidate)
+			{
+				pg_free(pstate->psqlpluscmd);
+				pstate->psqlpluscmd = NULL;
+				goto non_psqlplus_cmd;
+			}
+			if (parse_result == 0)
 		    {
 		        /* Parsing succeeded, this is a valid Oracle client command */
 		        psqlplus_cmd	*psqlpluscmd = pstate->psqlpluscmd;
@@ -545,6 +609,12 @@ MainLoop(FILE *source)
 		                    PrintBindVariables(pset.vars, pb->print_items);
 		                }
 		                break;
+					case PSQLPLUS_CMD_FEEDBACK:
+						if (conditional_active(cond_stack))
+							process_feedback((psqlplus_cmd_feedback *) psqlpluscmd);
+						pg_free(psqlpluscmd);
+						pstate->psqlpluscmd = NULL;
+						break;
 					case PSQLPLUS_CMD_COLINVISIBLE:
 						{
 							psqlplus_cmd_colinvisible *cmd = (psqlplus_cmd_colinvisible *) psqlpluscmd;
@@ -646,11 +716,17 @@ psqlplus_next:
 		        const char	*whitespace = " \t\n\r";
 
 				if (pstate->psqlpluscmd &&
-					pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE)
+					(pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE ||
+					 pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_FEEDBACK))
 				{
 					if (conditional_active(cond_stack))
 					{
-						pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
+						if (pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE)
+							pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
+						else if (((psqlplus_cmd_feedback *) pstate->psqlpluscmd)->show)
+							pg_log_error("Usage: SHOW FEEDBACK");
+						else
+							pg_log_error("Usage: SET FEEDBACK [=] {ON | OFF | ONLY | n}");
 						if (pset.on_error_stop && !pset.cur_cmd_interactive)
 							successResult = EXIT_USER;
 					}
