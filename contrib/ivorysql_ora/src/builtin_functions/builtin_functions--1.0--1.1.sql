@@ -92,3 +92,33 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+/*
+ * Exact-match ASCII overloads for the character types that lacked one.
+ * Without them a CHAR argument reaches ascii(oravarcharchar) through the
+ * implicit orachar_oravarchar() cast, which is rtrim(): an all-blank CHAR
+ * becomes the empty string and ASCII returns NULL instead of 32.
+ */
+CREATE OR REPLACE FUNCTION sys.ascii(sys.oracharchar)
+RETURNS INT
+AS 'MODULE_PATHNAME','ora_ascii'
+LANGUAGE C
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.ascii(sys.oracharbyte)
+RETURNS INT
+AS 'MODULE_PATHNAME','ora_ascii'
+LANGUAGE C
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE OR REPLACE FUNCTION sys.ascii(sys.oravarcharbyte)
+RETURNS INT
+AS 'MODULE_PATHNAME','ora_ascii'
+LANGUAGE C
+STRICT
+PARALLEL SAFE
+IMMUTABLE;

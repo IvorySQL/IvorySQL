@@ -1838,6 +1838,37 @@ STRICT
 PARALLEL SAFE
 IMMUTABLE;
 
+/*
+ * Exact-match overloads for the remaining character types.  Without them
+ * a CHAR argument reaches ascii(oravarcharchar) through the implicit
+ * orachar_oravarchar() cast, which is rtrim(): an all-blank CHAR becomes
+ * the empty string and ASCII returns NULL instead of 32.  This mirrors
+ * the exact-match lengthc() overloads above.
+ */
+CREATE FUNCTION sys.ascii(sys.oracharchar)
+RETURNS INT
+AS 'MODULE_PATHNAME','ora_ascii'
+LANGUAGE C
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.ascii(sys.oracharbyte)
+RETURNS INT
+AS 'MODULE_PATHNAME','ora_ascii'
+LANGUAGE C
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.ascii(sys.oravarcharbyte)
+RETURNS INT
+AS 'MODULE_PATHNAME','ora_ascii'
+LANGUAGE C
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
 CREATE FUNCTION sys.ascii(sys.oradate)
 RETURNS INT
 AS 'MODULE_PATHNAME','ora_ascii'

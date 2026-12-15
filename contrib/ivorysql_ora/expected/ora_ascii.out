@@ -56,3 +56,42 @@ select ascii('') is null from dual;
  t
 (1 row)
 
+-- Exact-match overloads for every character type: an all-blank CHAR must
+-- not be rtrimmed to the empty string (NULL) by the implicit cast to
+-- VARCHAR2; Oracle returns the code of the first character, a space.
+select ascii(cast('abc' as char(5 char))) from dual;
+ ascii 
+-------
+    97
+(1 row)
+
+select ascii(cast('abc' as char(5 byte))) from dual;
+ ascii 
+-------
+    97
+(1 row)
+
+select ascii(cast('   ' as char(3 char))) from dual;
+ ascii 
+-------
+    32
+(1 row)
+
+select ascii(cast('   ' as char(3 byte))) from dual;
+ ascii 
+-------
+    32
+(1 row)
+
+select ascii(cast('xyz' as varchar2(5 byte))) from dual;
+ ascii 
+-------
+   120
+(1 row)
+
+select ascii(cast(null as char(3 char))) is null from dual;
+ ?column? 
+----------
+ t
+(1 row)
+
