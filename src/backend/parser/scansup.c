@@ -110,15 +110,19 @@ identifier_case_transform(const char *ident, int len)
 {
 	char *upper_ident = NULL, *lower_ident = NULL, *result = NULL;
 
-	upper_ident = upcase_identifier(ident, len, true, true);
-	lower_ident = downcase_identifier(ident, len, true, true);
+	/*
+	 * Do not truncate or warn before comparing against ident; callers perform
+	 * any length truncation once on the transformed identifier.
+	 */
+	upper_ident = upcase_identifier(ident, len, false, false);
+	lower_ident = downcase_identifier(ident, len, false, false);
 
-	if (strcmp(upper_ident, ident) == 0)
+	if (memcmp(upper_ident, ident, len) == 0)
 	{
 		result = lower_ident;
 		pfree(upper_ident);
 	}
-	else if (strcmp(lower_ident, ident) == 0)
+	else if (memcmp(lower_ident, ident, len) == 0)
 	{
 		result = upper_ident;
 		pfree(lower_ident);
