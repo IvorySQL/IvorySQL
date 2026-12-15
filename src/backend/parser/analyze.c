@@ -4285,6 +4285,7 @@ transformUpdateRowTargetList(ParseState *pstate, List *origTlist)
 {
 	List	   *tlist = NIL;
 	RTEPermissionInfo *target_perminfo = NULL;
+	TupleDesc	tupdesc = RelationGetDescr(pstate->p_target_relation);
 	ListCell   *tl;
 	int			nattrs;
 	int			nvalues;
@@ -4321,8 +4322,13 @@ transformUpdateRowTargetList(ParseState *pstate, List *origTlist)
 
 	location = ((ResTarget *) lfirst_node(ResTarget, list_head(origTlist)))->location;
 
-	nattrs = RelationGetNumberOfAttributes(pstate->p_target_relation);
-	nvalues = list_length(tlist);
+	nattrs = 0;
+	for (attrno = 1; attrno <= tupdesc->natts; attrno++)
+	{
+		if (!TupleDescAttr(tupdesc, attrno - 1)->attisdropped)
+			nattrs++;
+	}
+	nvalues = count_nonjunk_tlist_entries(tlist);
 
 	if (nattrs > nvalues)
 		ereport(ERROR,
@@ -4338,28 +4344,40 @@ transformUpdateRowTargetList(ParseState *pstate, List *origTlist)
 				 parser_errposition(pstate,
 									location)));
 
-	if (pstate->p_next_resno <= RelationGetNumberOfAttributes(pstate->p_target_relation))
-		pstate->p_next_resno = RelationGetNumberOfAttributes(pstate->p_target_relation) + 1;
+	if (pstate->p_next_resno <= tupdesc->natts)
+		pstate->p_next_resno = tupdesc->natts + 1;
 
 	target_perminfo = pstate->p_target_nsitem->p_perminfo;
 
-	attrno = 0;
-	foreach(tl, tlist)
+	tl = list_head(tlist);
+	for (attrno = 1; attrno <= tupdesc->natts; attrno++)
 	{
-		TargetEntry *tle = (TargetEntry *) lfirst(tl);
-		Form_pg_attribute att;
+		Form_pg_attribute att = TupleDescAttr(tupdesc, attrno - 1);
+		TargetEntry *tle;
 
-		att = TupleDescAttr(pstate->p_target_relation->rd_att, attrno);
+		if (att->attisdropped)
+			continue;
+
+		tle = lfirst_node(TargetEntry, tl);
 		updateTargetListEntry(pstate, tle, NameStr(att->attname),
-							  attrno + 1,
+							  attrno,
 							  NIL,
 							  location);
 
 		/* Mark the target column as requiring update permissions */
-		target_perminfo->updatedCols = bms_add_member(target_perminfo->updatedCols, attrno - FirstLowInvalidHeapAttributeNumber);
+		target_perminfo->updatedCols = bms_add_member(target_perminfo->updatedCols,
+													  attrno - FirstLowInvalidHeapAttributeNumber);
 
-		attrno++;
+		tl = lnext(tlist, tl);
+	}
 
+	/* Keep the shared subquery after all physical assignment targets. */
+	if (tl != NULL)
+	{
+		TargetEntry *source = lfirst_node(TargetEntry, tl);
+
+		Assert(source->resjunk && lnext(tlist, tl) == NULL);
+		source->resno = pstate->p_next_resno++;
 	}
 
 	return tlist;
@@ -4439,7 +4457,8 @@ transformIvyUpdateTargetList(ParseState *pstate, List *origTlist)
 		TargetEntry *row_tle;
 		Oid			value_type;
 
-		tlist = transformTargetList(pstate, origTlist,
+		/* The type probe must not transform a SubLink in the original tree. */
+		tlist = transformTargetList(pstate, copyObject(origTlist),
 									EXPR_KIND_UPDATE_SOURCE);
 
 		/* Get the transformed value of the target row */
