@@ -346,6 +346,169 @@ SELECT MIN(a) FROM TEST_DSINTERVAL;
 CREATE INDEX test_dsinterval_btree on TEST_DSINTERVAL(a);
 CREATE INDEX test_dsinterval_hash on TEST_DSINTERVAL USING hash (a);
 CREATE INDEX test_dsinterval_brin on TEST_DSINTERVAL USING brin (a);
+--
+-- Converting an interval to text uses the precision of its type
+--
+-- Column of INTERVAL DAY(4) TO SECOND(6)
+SELECT a, TO_CHAR(a), a || '', 'x' || a, a || 'x' FROM TEST_DSINTERVAL ORDER BY a;
+           a           |        to_char        |       ?column?        |        ?column?        |        ?column?        
+-----------------------+-----------------------+-----------------------+------------------------+------------------------
+ +0000 00:00:00.000000 | +0000 00:00:00.000000 | +0000 00:00:00.000000 | x+0000 00:00:00.000000 | +0000 00:00:00.000000x
+ +0001 01:01:01.123000 | +0001 01:01:01.123000 | +0001 01:01:01.123000 | x+0001 01:01:01.123000 | +0001 01:01:01.123000x
+ +0012 01:01:01.123456 | +0012 01:01:01.123456 | +0012 01:01:01.123456 | x+0012 01:01:01.123456 | +0012 01:01:01.123456x
+ +0123 01:01:01.123457 | +0123 01:01:01.123457 | +0123 01:01:01.123457 | x+0123 01:01:01.123457 | +0123 01:01:01.123457x
+ +1234 01:01:01.123457 | +1234 01:01:01.123457 | +1234 01:01:01.123457 | x+1234 01:01:01.123457 | +1234 01:01:01.123457x
+(5 rows)
+
+-- Column of INTERVAL YEAR(4) TO MONTH
+SELECT a, TO_CHAR(a), a || '' FROM TEST_YMINTERVAL ORDER BY a;
+    a     | to_char  | ?column? 
+----------+----------+----------
+ +0000-01 | +0000-01 | +0000-01
+ +0001-02 | +0001-02 | +0001-02
+ +0012-03 | +0012-03 | +0012-03
+ +0123-04 | +0123-04 | +0123-04
+ +1234-05 | +1234-05 | +1234-05
+(5 rows)
+
+-- Other precisions, including negative values
+CREATE TABLE TEST_INTERVAL_TEXT(a interval day(3) to second(2), b interval year(3) to month);
+INSERT INTO TEST_INTERVAL_TEXT VALUES ('5 01:02:03.45', '1-6');
+INSERT INTO TEST_INTERVAL_TEXT VALUES ('123 23:59:59.99', '123-11');
+INSERT INTO TEST_INTERVAL_TEXT VALUES ('-5 01:02:03.45', '-1-6');
+SELECT a, TO_CHAR(a), a || '', b, TO_CHAR(b), b || '' FROM TEST_INTERVAL_TEXT ORDER BY a;
+        a         |     to_char      |     ?column?     |    b    | to_char | ?column? 
+------------------+------------------+------------------+---------+---------+----------
+ -005 01:02:03.45 | -005 01:02:03.45 | -005 01:02:03.45 | -001-06 | -001-06 | -001-06
+ +005 01:02:03.45 | +005 01:02:03.45 | +005 01:02:03.45 | +001-06 | +001-06 | +001-06
+ +123 23:59:59.99 | +123 23:59:59.99 | +123 23:59:59.99 | +123-11 | +123-11 | +123-11
+(3 rows)
+
+-- Oracle raises ORA-25137 for CAST() of an interval to a character type, while
+-- IvorySQL converts the value; the conversion prints the precision as well
+SELECT a, CAST(a AS VARCHAR2(40)) AS a_vc2, a::varchar(30) AS a_vc, CAST(b AS VARCHAR2(10)) AS b_vc2
+FROM TEST_INTERVAL_TEXT ORDER BY a;
+        a         |      a_vc2       |       a_vc       |  b_vc2  
+------------------+------------------+------------------+---------
+ -005 01:02:03.45 | -005 01:02:03.45 | -005 01:02:03.45 | -001-06
+ +005 01:02:03.45 | +005 01:02:03.45 | +005 01:02:03.45 | +001-06
+ +123 23:59:59.99 | +123 23:59:59.99 | +123 23:59:59.99 | +123-11
+(3 rows)
+
+-- The precision of a cast of the interval itself
+SELECT TO_CHAR(CAST(INTERVAL '5 00:00:00.25' DAY TO SECOND AS INTERVAL DAY(4) TO SECOND(2)));
+      to_char      
+-------------------
+ +0005 00:00:00.25
+(1 row)
+
+SELECT CAST(a AS INTERVAL DAY(9) TO SECOND) || '', CAST(b AS INTERVAL YEAR(5) TO MONTH) || '' FROM TEST_INTERVAL_TEXT ORDER BY a;
+          ?column?          | ?column?  
+----------------------------+-----------
+ -000000005 01:02:03.450000 | -00001-06
+ +000000005 01:02:03.450000 | +00001-06
+ +000000123 23:59:59.990000 | +00123-11
+(3 rows)
+
+-- Literals follow the precision written in the literal
+SELECT TO_CHAR(INTERVAL '5' DAY), INTERVAL '5' DAY || '';
+   to_char    |   ?column?   
+--------------+--------------
+ +05 00:00:00 | +05 00:00:00
+(1 row)
+
+SELECT TO_CHAR(INTERVAL '90' MINUTE), INTERVAL '999' DAY(3) || '', TO_CHAR(INTERVAL '1-6' YEAR TO MONTH);
+   to_char    |   ?column?    | to_char 
+--------------+---------------+---------
+ +00 01:30:00 | +999 00:00:00 | +01-06
+(1 row)
+
+-- The result of a function or an arithmetic operator has no declared precision
+SELECT TO_CHAR(NUMTODSINTERVAL(90000, 'SECOND')), NUMTODSINTERVAL(90000, 'SECOND') || '',
+       TO_CHAR(TO_DSINTERVAL('5 01:02:03.45')), TO_YMINTERVAL('1-6') || '';
+            to_char            |           ?column?            |            to_char            |   ?column?    
+-------------------------------+-------------------------------+-------------------------------+---------------
+ +000000001 01:00:00.000000000 | +000000001 01:00:00.000000000 | +000000005 01:02:03.450000000 | +000000001-06
+(1 row)
+
+SELECT TO_CHAR(a + INTERVAL '1' DAY), (a + INTERVAL '1' DAY) || '' FROM TEST_INTERVAL_TEXT WHERE a = INTERVAL '5 01:02:03.45' DAY TO SECOND;
+            to_char            |           ?column?            
+-------------------------------+-------------------------------
+ +000000006 01:02:03.450000000 | +000000006 01:02:03.450000000
+(1 row)
+
+-- Conversions in WHERE and ORDER BY
+SELECT a FROM TEST_INTERVAL_TEXT WHERE TO_CHAR(a) LIKE '+005%';
+        a         
+------------------
+ +005 01:02:03.45
+(1 row)
+
+SELECT a FROM TEST_INTERVAL_TEXT WHERE a || '' = '+005 01:02:03.45';
+        a         
+------------------
+ +005 01:02:03.45
+(1 row)
+
+SELECT b FROM TEST_INTERVAL_TEXT WHERE b || '' = '-001-06';
+    b    
+---------
+ -001-06
+(1 row)
+
+SELECT a FROM TEST_INTERVAL_TEXT WHERE CAST(a AS VARCHAR2(40)) = '-005 01:02:03.45';
+        a         
+------------------
+ -005 01:02:03.45
+(1 row)
+
+SELECT a FROM TEST_INTERVAL_TEXT ORDER BY a || '';
+        a         
+------------------
+ +005 01:02:03.45
+ +123 23:59:59.99
+ -005 01:02:03.45
+(3 rows)
+
+-- Index on the text of an interval
+CREATE INDEX test_interval_text_idx ON TEST_INTERVAL_TEXT (TO_CHAR(a));
+SET enable_seqscan = off;
+SELECT a FROM TEST_INTERVAL_TEXT WHERE TO_CHAR(a) = '+123 23:59:59.99';
+        a         
+------------------
+ +123 23:59:59.99
+(1 row)
+
+RESET enable_seqscan;
+-- View
+CREATE VIEW test_interval_text_view AS SELECT a, TO_CHAR(a) AS a_text, a || '' AS a_cat FROM TEST_INTERVAL_TEXT;
+SELECT a_text, a_cat FROM test_interval_text_view ORDER BY a;
+      a_text      |      a_cat       
+------------------+------------------
+ -005 01:02:03.45 | -005 01:02:03.45
+ +005 01:02:03.45 | +005 01:02:03.45
+ +123 23:59:59.99 | +123 23:59:59.99
+(3 rows)
+
+DROP VIEW test_interval_text_view;
+-- PL/SQL variable
+DECLARE
+    v interval day(3) to second(2) := INTERVAL '5 01:02:03.45' DAY TO SECOND;
+    line TEXT;
+    status INTEGER;
+BEGIN
+    dbms_output.enable();
+    dbms_output.put_line(TO_CHAR(v));
+    dbms_output.get_line(line, status);
+    RAISE NOTICE 'PL/SQL TO_CHAR: [%]', line;
+    dbms_output.put_line(v || '');
+    dbms_output.get_line(line, status);
+    RAISE NOTICE 'PL/SQL concatenation: [%]', line;
+END;
+/
+NOTICE:  PL/SQL TO_CHAR: [+005 01:02:03.45]
+NOTICE:  PL/SQL concatenation: [+005 01:02:03.45]
+DROP TABLE TEST_INTERVAL_TEXT;
 -- drop table
 DROP TABLE TEST_YMINTERVAL;
 DROP TABLE TEST_DSINTERVAL;

@@ -83,6 +83,8 @@ PG_FUNCTION_INFO_V1(oratimestampltz_to_char2);
 PG_FUNCTION_INFO_V1(oratimestampltz_to_char3);
 PG_FUNCTION_INFO_V1(oradsinterval_to_char1);
 PG_FUNCTION_INFO_V1(orayminterval_to_char1);
+PG_FUNCTION_INFO_V1(oradsinterval_to_text);
+PG_FUNCTION_INFO_V1(orayminterval_to_text);
 PG_FUNCTION_INFO_V1(to_yminterval);
 PG_FUNCTION_INFO_V1(numtoyminterval);
 PG_FUNCTION_INFO_V1(to_dsinterval);
@@ -1337,6 +1339,49 @@ orayminterval_to_char1(PG_FUNCTION_ARGS)
 
 	res = cstring_to_text(aa);
 	vres = (VarChar *) res;
+	PG_RETURN_VARCHAR_P(vres);
+}
+
+/*
+ * Convert a yminterval value to text with the given typmod.  Unlike
+ * yminterval_out(), the conversion above gets no typmod, so it always
+ * prints nine digits for the year.
+ */
+Datum
+orayminterval_to_text(PG_FUNCTION_ARGS)
+{
+	Interval   *intervaldate = PG_GETARG_INTERVAL_P(0);
+	int32		typmod = PG_GETARG_INT32(1);
+	char	   *aa;
+	VarChar    *vres;
+
+	aa = DatumGetCString(DirectFunctionCall2(yminterval_out,
+											 IntervalPGetDatum(intervaldate),
+											 Int32GetDatum(typmod)));
+
+	vres = (VarChar *) cstring_to_text(aa);
+	PG_RETURN_VARCHAR_P(vres);
+}
+
+/*
+ * Convert a dsinterval value to text with the given typmod.  Unlike
+ * dsinterval_out(), the conversion above gets no typmod, so it always
+ * prints nine digits for the day and nine digits for the fraction of a
+ * second.
+ */
+Datum
+oradsinterval_to_text(PG_FUNCTION_ARGS)
+{
+	Interval   *intervaldate = PG_GETARG_INTERVAL_P(0);
+	int32		typmod = PG_GETARG_INT32(1);
+	char	   *aa;
+	VarChar    *vres;
+
+	aa = DatumGetCString(DirectFunctionCall2(dsinterval_out,
+											 IntervalPGetDatum(intervaldate),
+											 Int32GetDatum(typmod)));
+
+	vres = (VarChar *) cstring_to_text(aa);
 	PG_RETURN_VARCHAR_P(vres);
 }
 

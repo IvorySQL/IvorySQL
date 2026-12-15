@@ -2496,6 +2496,269 @@ rowtype_field_matches(Oid rowtypeid, int fieldnum,
 
 
 /*--------------------
+ * In Oracle mode, yminterval and dsinterval values are printed with the
+ * precision of their type: INTERVAL '5' DAY is '+05 00:00:00', while the
+ * result of a function such as NUMTODSINTERVAL() has no declared precision
+ * and is printed with nine digits for the day and nine for the fraction of
+ * a second.  The precision is the typmod of the expression.  It reaches
+ * the output function when a row is sent to the client, but neither when
+ * the value is cast to a character type nor in TO_CHAR() or ||, which
+ * printed every value with nine digits.
+ *
+ * In Oracle mode, eval_const_expressions() therefore starts by replacing
+ * such a conversion with a call of sys.dsinterval_text() or
+ * sys.yminterval_text(), which take the typmod as their second argument,
+ * followed by the conversion of that text to the target type.
+ *--------------------
+ */
+
+/*
+ * Return the typmod with which an expression is printed, or -1 if the
+ * expression is neither dsinterval nor yminterval or its typmod is unknown.
+ */
+static int32
+interval_text_typmod(Node *expr)
+{
+	Oid			exprtype;
+
+	if (expr == NULL)
+		return -1;
+
+	exprtype = exprType(expr);
+
+	if (exprtype == DSINTERVALOID || exprtype == YMINTERVALOID)
+		return exprTypmod(expr);
+
+	return -1;
+}
+
+/*
+ * Build a call of the function that prints an interval with the given
+ * typmod.  Returns NULL if the function is not installed.
+ */
+static Node *
+make_interval_text_func(Node *arg, int32 typmod)
+{
+	Oid			argtypes[2];
+	Oid			textfunc;
+	Oid			texttype;
+	Const	   *typmodarg;
+
+	argtypes[0] = exprType(arg);
+	argtypes[1] = INT4OID;
+	textfunc = LookupFuncName(list_make2(makeString("sys"),
+										 makeString(argtypes[0] == DSINTERVALOID ?
+													"dsinterval_text" : "yminterval_text")),
+							  2, argtypes,
+							  true);
+	if (!OidIsValid(textfunc))
+		return NULL;
+
+	texttype = get_func_rettype(textfunc);
+	typmodarg = makeConst(INT4OID, -1, InvalidOid, sizeof(int32),
+						  Int32GetDatum(typmod), false, true);
+
+	return (Node *) makeFuncExpr(textfunc, texttype,
+								 list_make2(arg, typmodarg),
+								 get_typcollation(texttype),
+								 InvalidOid,
+								 COERCE_EXPLICIT_CALL);
+}
+
+/*
+ * Build the conversion of an interval to resulttype, printed with its
+ * typmod: sys.*interval_text() first, then on to resulttype.
+ */
+static Node *
+make_interval_text_conversion(Node *arg, int32 typmod, Oid resulttype,
+							  Oid resultcollid, CoercionForm format,
+							  int location)
+{
+	Node	   *textarg;
+	Node	   *result;
+
+	textarg = make_interval_text_func(arg, typmod);
+	if (textarg == NULL)
+		return NULL;
+
+	if (IsBinaryCoercible(exprType(textarg), resulttype))
+	{
+		RelabelType *relabel = makeNode(RelabelType);
+
+		relabel->arg = (Expr *) textarg;
+		relabel->resulttype = resulttype;
+		relabel->resulttypmod = -1;
+		relabel->resultcollid = resultcollid;
+		relabel->relabelformat = format;
+		relabel->location = location;
+		result = (Node *) relabel;
+	}
+	else
+	{
+		CoerceViaIO *newio = makeNode(CoerceViaIO);
+
+		newio->arg = (Expr *) textarg;
+		newio->resulttype = resulttype;
+		newio->resultcollid = resultcollid;
+		newio->coerceformat = format;
+		newio->location = location;
+		result = (Node *) newio;
+	}
+
+	return result;
+}
+
+/*
+ * Is the function TO_CHAR() of an interval, without a format model?
+ */
+static bool
+is_interval_to_char(FuncExpr *funcexpr, Node *arg)
+{
+	Oid			argtype = exprType(arg);
+
+	return funcexpr->funcid == LookupFuncName(list_make2(makeString("sys"),
+														 makeString("to_char")),
+											  1, &argtype,
+											  true);
+}
+
+/*
+ * Replace the conversions of an interval with a known typmod to text by
+ * conversions that print the typmod.  Only the conversions that print the
+ * value without the precision are replaced: I/O casts, TO_CHAR() without a
+ * format model, and the "any" operand of ||.
+ *
+ * Callers may keep the tree that was passed to eval_const_expressions(),
+ * for example as the definition of an index, so this must not change it:
+ * a node is copied only when one of its children was replaced.
+ */
+static Node *
+rewrite_interval_text_mutator(Node *node, void *context)
+{
+	if (node == NULL)
+		return NULL;
+
+	if (IsA(node, CoerceViaIO))
+	{
+		CoerceViaIO *iocoerce = (CoerceViaIO *) node;
+		Node	   *arg;
+		int32		typmod;
+
+		arg = rewrite_interval_text_mutator((Node *) iocoerce->arg, context);
+		typmod = interval_text_typmod(arg);
+
+		/*
+		 * A cast to the interval's own type only applies a typmod, so it must
+		 * keep the value.
+		 */
+		if (typmod >= 0 && iocoerce->resulttype != exprType(arg))
+		{
+			Node	   *newnode;
+
+			newnode = make_interval_text_conversion(arg, typmod,
+													iocoerce->resulttype,
+													iocoerce->resultcollid,
+													iocoerce->coerceformat,
+													iocoerce->location);
+			if (newnode)
+				return newnode;
+		}
+
+		if (arg == (Node *) iocoerce->arg)
+			return node;
+
+		iocoerce = copyObject(iocoerce);
+		iocoerce->arg = (Expr *) arg;
+		return (Node *) iocoerce;
+	}
+
+	if (IsA(node, OpExpr))
+	{
+		OpExpr	   *op = (OpExpr *) node;
+		Oid			opfuncid = op->opfuncid;
+		List	   *newargs = NIL;
+		bool		changed = false;
+		ListCell   *lc;
+
+		/*
+		 * The polymorphic concatenation operators print their "any" operand
+		 * themselves, so an interval operand is converted to text here.
+		 */
+		if (!OidIsValid(opfuncid))
+			opfuncid = get_opcode(op->opno);
+		if (opfuncid != F_ANYTEXTCAT && opfuncid != F_TEXTANYCAT)
+			return expression_tree_mutator(node, rewrite_interval_text_mutator,
+										   context);
+
+		foreach(lc, op->args)
+		{
+			Node	   *arg;
+			int32		typmod;
+
+			arg = rewrite_interval_text_mutator(lfirst(lc), context);
+			typmod = interval_text_typmod(arg);
+			if (typmod >= 0)
+			{
+				Node	   *newnode;
+
+				newnode = make_interval_text_conversion(arg, typmod, TEXTOID,
+														InvalidOid,
+														COERCE_IMPLICIT_CAST,
+														exprLocation(arg));
+				if (newnode)
+					arg = newnode;
+			}
+			changed |= (arg != lfirst(lc));
+			newargs = lappend(newargs, arg);
+		}
+
+		if (!changed)
+			return node;
+
+		op = copyObject(op);
+		op->args = newargs;
+		return (Node *) op;
+	}
+
+	if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *funcexpr = (FuncExpr *) node;
+		Node	   *arg;
+		Node	   *newnode;
+		int32		typmod;
+
+		/* Only TO_CHAR(interval) without a format model prints the value */
+		if (list_length(funcexpr->args) != 1)
+			return expression_tree_mutator(node, rewrite_interval_text_mutator,
+										   context);
+
+		arg = rewrite_interval_text_mutator(linitial(funcexpr->args), context);
+		typmod = interval_text_typmod(arg);
+
+		if (typmod >= 0 && is_interval_to_char(funcexpr, arg))
+		{
+			newnode = make_interval_text_conversion(arg, typmod,
+													funcexpr->funcresulttype,
+													funcexpr->funccollid,
+													COERCE_IMPLICIT_CAST,
+													funcexpr->location);
+			if (newnode)
+				return newnode;
+		}
+
+		if (arg == linitial(funcexpr->args))
+			return node;
+
+		funcexpr = copyObject(funcexpr);
+		funcexpr->args = list_make1(arg);
+		return (Node *) funcexpr;
+	}
+
+	return expression_tree_mutator(node, rewrite_interval_text_mutator,
+								   context);
+}
+
+/*--------------------
  * eval_const_expressions
  *
  * Reduce any recognizably constant subexpressions of the given
@@ -2537,6 +2800,14 @@ Node *
 eval_const_expressions(PlannerInfo *root, Node *node)
 {
 	eval_const_expressions_context context;
+
+	/*
+	 * In Oracle mode, an interval is converted to text with the precision of
+	 * its type.  This must come first, so that the conversion of a literal is
+	 * folded below with that precision.
+	 */
+	if (ORA_PARSER == compatible_db)
+		node = rewrite_interval_text_mutator(node, NULL);
 
 	if (root)
 		context.boundParams = root->glob->boundParams;	/* bound Params */
