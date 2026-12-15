@@ -19,7 +19,9 @@ PGFILEDESC = "pg_stat_statements - execution statistics of SQL statements"
 LDFLAGS_SL += $(filter -lm, $(LIBS))
 
 REGRESS_OPTS = --temp-config $(top_srcdir)/contrib/pg_stat_statements/pg_stat_statements.conf
-ORACLE_REGRESS_OPTS = --temp-config $(top_srcdir)/contrib/pg_stat_statements/pg_stat_statements.conf
+ORACLE_REGRESS_OPTS = --temp-config $(top_srcdir)/contrib/pg_stat_statements/pg_stat_statements_oracle.conf
+
+ORA_REGRESS = ivy_oracle_squashing
 
 # Note: Test "cleanup" is kept second to last, removing the extension.
 REGRESS = \

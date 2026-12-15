@@ -2948,17 +2948,39 @@ fill_in_constant_lengths(const JumbleState *jstate, const char *query,
 {
 	if (fill_in_constant_lengths_hook && compatible_db != PG_PARSER)
 	{
+		JumbleState copy_jstate;
 		LocationLen *locs;
+		int			i;
 
 		if (jstate->clocations_count == 0)
 			return NULL;
 
-		/* The Oracle hook fills in the lengths on jstate->clocations. */
-		(*fill_in_constant_lengths_hook)((void *) jstate, query, query_loc);
+		/*
+		 * Copy jstate->clocations before calling the Oracle hook so we do not
+		 * mutate the caller's const JumbleState in place.
+		 */
 		locs = (LocationLen *) palloc(jstate->clocations_count *
-							  sizeof(LocationLen));
+									  sizeof(LocationLen));
 		memcpy(locs, jstate->clocations,
 			   jstate->clocations_count * sizeof(LocationLen));
+		copy_jstate = *jstate;
+		copy_jstate.clocations = locs;
+
+		/* The Oracle hook sorts copy_jstate.clocations and fills in lengths. */
+		(*fill_in_constant_lengths_hook)((void *) &copy_jstate, query, query_loc);
+
+		/*
+		 * Match ComputeConstantLengths(): ignore duplicate entries at the same
+		 * location (including duplicated squashed lists from BETWEEN or
+		 * composite row expansion) so generate_normalized_query() never sees
+		 * negative chunk lengths.
+		 */
+		for (i = 1; i < jstate->clocations_count; i++)
+		{
+			if (locs[i].location == locs[i - 1].location)
+				locs[i].length = -1;
+		}
+
 		return locs;
 	}
 
