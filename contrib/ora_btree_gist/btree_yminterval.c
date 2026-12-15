@@ -5,11 +5,9 @@
 
 #include "btree_gist.h"
 #include "btree_utils_num.h"
-#include "utils/builtins.h"
+#include "common/int.h"
 #include "utils/timestamp.h"
 
-
-#define SAMESIGN(a,b)	(((a) < 0) == ((b) < 0))
 
 typedef struct
 {
@@ -33,33 +31,13 @@ PG_FUNCTION_INFO_V1(gbt_ymintv_same);
 
 
 /*
- * Compatible oracle
- * For INTERVAL YEAR TO MONTH type the field of "day" and "time" is invalid.
- * Only calculate the value of "interval->month".
+ * Only the month field is significant.  Converting to microseconds would
+ * overflow int64 for large year-to-month intervals.
  */
-static inline TimeOffset
-yminterval_cmp_value(const Interval *interval)
-{
-	TimeOffset	span;
-
-	span = 0;
-
-#ifdef HAVE_INT64_TIMESTAMP
-	span += interval->month * INT64CONST(30) * USECS_PER_DAY;
-#else
-	span += interval->month * ((double) DAYS_PER_MONTH * SECS_PER_DAY);
-#endif
-
-	return span;
-}
-
 static int
-yminterval_cmp_internal(Interval *interval1, Interval *interval2)
+yminterval_cmp_internal(const Interval *interval1, const Interval *interval2)
 {
-	TimeOffset	span1 = yminterval_cmp_value(interval1);
-	TimeOffset	span2 = yminterval_cmp_value(interval2);
-
-	return ((span1 < span2) ? -1 : (span1 > span2) ? 1 : 0);
+	return pg_cmp_s32(interval1->month, interval2->month);
 }
 
 /*****************************************************************************
@@ -119,38 +97,6 @@ yminterval_cmp(PG_FUNCTION_ARGS)
 	PG_RETURN_INT32(yminterval_cmp_internal(interval1, interval2));
 }
 
-/*
- * '-' operator function
- * left operand = interval year to month
- * right operand = interval year to month
- */
-static Datum
-yminterval_mi(PG_FUNCTION_ARGS)
-{
-	Interval   *span1 = PG_GETARG_INTERVAL_P(0);
-	Interval   *span2 = PG_GETARG_INTERVAL_P(1);
-	Interval   *result;
-
-	result = (Interval *) palloc(sizeof(Interval));
-
-	result->month = span1->month - span2->month;
-	/* overflow check copied from int4mi */
-	if (!SAMESIGN(span1->month, span2->month) &&
-		!SAMESIGN(result->month, span1->month))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-
-	/*
-	 * compatible oracle
-	 * For Interval year to month, the field of datetime 'DAY' 'HOUR' 'MINUTE' 'SECOND' will be zero.
-	 */
-	result->day = 0;
-	result->time = 0;
-
-	PG_RETURN_INTERVAL_P(result);
-}
-
 static bool
 gbt_ymintvgt(const void *a, const void *b, FmgrInfo *flinfo)
 {
@@ -205,7 +151,8 @@ gbt_ymintvkey_cmp(const void *a, const void *b, FmgrInfo *flinfo)
 static double
 intr2num(const Interval *i)
 {
-	return INTERVAL_TO_SEC(i);
+	/* Month counts and their differences are exact in float8. */
+	return i->month;
 }
 
 static float8
@@ -239,29 +186,24 @@ static const gbtree_ninfo tinfo =
 };
 
 
-static Interval *
-abs_yminterval(Interval *a)
-{
-	static Interval zero = {0, 0, 0};
-
-	if (DatumGetBool(DirectFunctionCall2(yminterval_lt,
-										 IntervalPGetDatum(a),
-										 IntervalPGetDatum(&zero))))
-		a = DatumGetIntervalP(DirectFunctionCall1(interval_um,
-												  IntervalPGetDatum(a)));
-
-	return a;
-}
-
 PG_FUNCTION_INFO_V1(yminterval_dist);
 Datum
 yminterval_dist(PG_FUNCTION_ARGS)
 {
-	Datum		diff = DirectFunctionCall2(yminterval_mi,
-										   PG_GETARG_DATUM(0),
-										   PG_GETARG_DATUM(1));
+	Interval   *a = PG_GETARG_INTERVAL_P(0);
+	Interval   *b = PG_GETARG_INTERVAL_P(1);
+	int64		months = i64abs((int64) a->month - b->month);
+	Interval   *result;
 
-	PG_RETURN_INTERVAL_P(abs_yminterval(DatumGetIntervalP(diff)));
+	/* The absolute difference can exceed the range of the month field. */
+	if (months > PG_INT32_MAX)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("interval out of range")));
+
+	result = palloc0(sizeof(Interval));
+	result->month = (int32) months;
+	PG_RETURN_INTERVAL_P(result);
 }
 
 
