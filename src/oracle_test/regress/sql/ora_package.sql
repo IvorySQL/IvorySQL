@@ -6312,27 +6312,29 @@ SELECT set_config('search_path', :'saved_search_path', false) = :'saved_search_p
 -- be recognized as a package reference and keep its OID instead of being
 -- looked up as a database.schema.type SQL type name.  Derive the schema name
 -- from current_database() so the test also exercises a --dbname override.
--- The expansion is intentionally unquoted: this file sets
--- ivorysql.identifier_case_switch = INTERCHANGE above, which would fold a
--- quoted lowercase database name when the type name is parsed.
+-- Quote the substitution at every identifier site so database names that
+-- require quoting remain valid; use identifier_case_switch = NORMAL while
+-- these quoted lowercase names are parsed, because INTERCHANGE would fold
+-- them, then restore INTERCHANGE for the rest of the file.
 --
+SET ivorysql.identifier_case_switch = NORMAL;
 SELECT current_database() AS dbname \gset
-CREATE SCHEMA :dbname;
-CREATE OR REPLACE PACKAGE :dbname.p AS TYPE t IS RECORD (a int); END p;
+CREATE SCHEMA :"dbname";
+CREATE OR REPLACE PACKAGE :"dbname".p AS TYPE t IS RECORD (a int); END p;
 /
-CREATE OR REPLACE FUNCTION :dbname.f(x :dbname.p.t) RETURN int IS
+CREATE OR REPLACE FUNCTION :"dbname".f(x :"dbname".p.t) RETURN int IS
 BEGIN
   RETURN 1;
 END;
 /
-CREATE OR REPLACE FUNCTION :dbname.f_ret() RETURN :dbname.p.t IS
+CREATE OR REPLACE FUNCTION :"dbname".f_ret() RETURN :"dbname".p.t IS
 BEGIN
   RETURN NULL;
 END;
 /
-DROP PACKAGE :dbname.p CASCADE;
-ALTER FUNCTION :dbname.f COMPILE;
-ALTER FUNCTION :dbname.f_ret COMPILE;
+DROP PACKAGE :"dbname".p CASCADE;
+ALTER FUNCTION :"dbname".f COMPILE;
+ALTER FUNCTION :"dbname".f_ret COMPILE;
 SELECT proname, prostatus
 FROM pg_proc
 WHERE proname IN ('f', 'f_ret')
@@ -6343,34 +6345,35 @@ ORDER BY proname;
 -- declaration (database.schema.type).
 CREATE SCHEMA sqltype_schema;
 CREATE DOMAIN sqltype_schema.t AS int;
-CREATE OR REPLACE FUNCTION :dbname.f2() RETURN int IS
-  v :dbname.sqltype_schema.t;
+CREATE OR REPLACE FUNCTION :"dbname".f2() RETURN int IS
+  v :"dbname".sqltype_schema.t;
 BEGIN
   v := 42;
   RETURN v;
 END;
 /
-SELECT :dbname.f2() AS db_qualified_sql_type;
+SELECT :"dbname".f2() AS db_qualified_sql_type;
 
 -- The pg_temp schema alias is also a valid schema component of a
 -- database-qualified SQL type name.  It must be expanded the same way the
 -- SQL type lookup does, rather than being mistaken for a dropped package
 -- whose name happens to match the database name.
 CREATE TEMP TABLE tmp_sql_type (a int);
-CREATE OR REPLACE FUNCTION :dbname.f3() RETURN int IS
-  v :dbname.pg_temp.tmp_sql_type;
+CREATE OR REPLACE FUNCTION :"dbname".f3() RETURN int IS
+  v :"dbname".pg_temp.tmp_sql_type;
 BEGIN
   v.a := 42;
   RETURN v.a;
 END;
 /
-SELECT :dbname.f3() AS db_qualified_temp_type;
+SELECT :"dbname".f3() AS db_qualified_temp_type;
 DROP TABLE tmp_sql_type;
 
 SET client_min_messages = warning;
-DROP SCHEMA :dbname CASCADE;
+DROP SCHEMA :"dbname" CASCADE;
 RESET client_min_messages;
 DROP SCHEMA sqltype_schema CASCADE;
+SET ivorysql.identifier_case_switch = INTERCHANGE;
 
 --clean data
 RESET ivorysql.allow_out_parameter_const;

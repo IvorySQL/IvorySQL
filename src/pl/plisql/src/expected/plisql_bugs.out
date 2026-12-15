@@ -312,3 +312,35 @@ ERROR:  Function returned without value
 CONTEXT:  PL/iSQL function nil_body_no_return(pg_catalog.int4,pg_catalog.int4) line 0 at RETURN
 PL/iSQL function inline_code_block line 5 at assignment
 DROP FUNCTION nil_body_no_return(integer, integer);
+--
+-- Test 9: a nested function with an OUT parameter and a non-VOID return type
+-- must not inspect the last statement of a NIL body during compilation.
+-- plisql_set_subprocfunc_action() calls llast() on the nested body; a body
+-- consisting solely of NULL is NIL, so the check must guard it and still set
+-- fn_no_return.  Calling the nested function must raise "Function returned
+-- without value" rather than crash the backend while creating the outer
+-- function or return through the dummy RETURN added for OUT parameters.
+--
+CREATE OR REPLACE FUNCTION nil_subproc_body_outer() RETURNS integer AS $$
+DECLARE
+    FUNCTION inner_f(y OUT int) RETURN int IS
+    BEGIN
+        NULL;
+    END;
+    r integer;
+BEGIN
+    RETURN inner_f(r);
+END;
+$$ LANGUAGE plisql;
+/
+DECLARE
+    result integer;
+BEGIN
+    result := nil_subproc_body_outer();
+END;
+/
+ERROR:  Function returned without value
+CONTEXT:  PL/iSQL function inner_f line 0 at RETURN
+PL/iSQL function nil_subproc_body_outer() line 9 at RETURN
+PL/iSQL function inline_code_block line 4 at assignment
+DROP FUNCTION nil_subproc_body_outer;
