@@ -1057,7 +1057,6 @@ typedef struct NUMProc
 /* Return flags for DCH_from_char() */
 #define DCH_DATED	0x01
 #define DCH_TIMED	0x02
-#define DCH_ZONED	0x04
 
 /*
  * These macros are used in NUM_processor() and its subsidiary routines.
@@ -4365,6 +4364,9 @@ DCH_datetime_type(FormatNode *node)
 			case DCH_HH24:
 			case DCH_MI:
 			case DCH_SS:
+			case DCH_SSSS:
+				flags |= DCH_TIMED;
+				break;
 			case DCH_MS:		/* millisecond */
 			case DCH_US:		/* microsecond */
 			case DCH_FF1:
@@ -4377,8 +4379,7 @@ DCH_datetime_type(FormatNode *node)
 			case DCH_FF8:
 			case DCH_FF9:
 			case DCH_FF:
-			case DCH_SSSS:
-				flags |= DCH_TIMED;
+				flags |= DCH_TIMED | DCH_FRACTIONAL;
 				break;
 			case DCH_tz:
 			case DCH_TZ:

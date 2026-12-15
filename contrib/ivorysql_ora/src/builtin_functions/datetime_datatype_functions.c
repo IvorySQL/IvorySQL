@@ -813,30 +813,36 @@ ora_dbtimezone(PG_FUNCTION_ARGS)
 	PG_RETURN_TEXT_P(cstring_to_text(ivorysql_dbtimezone));
 }
 
-/*
- * Compatible with Oracle's to_date() function.
- *
- * Converts 'date_txt' to a value of DATE data type.
- */
-Datum
-to_oradate1(PG_FUNCTION_ARGS)
+/* Apply the DATE format restrictions to both explicit and NLS formats. */
+static Timestamp
+parse_oradate(text *date_txt, text *fmt, Oid collid)
 {
-	text	   *date_txt = PG_GETARG_TEXT_P(0);
-	Oid			collid = PG_GET_COLLATION();
 	Timestamp	result;
 	struct pg_tm tm;
 	fsec_t		fsec;
+	uint32		flags;
 
-	ora_do_to_timestamp(date_txt, cstring_to_text(nls_date_format), collid, false, &tm, &fsec, NULL, NULL, NULL, true);
+	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, &flags, NULL, true);
+	if (flags & (DCH_FRACTIONAL | DCH_ZONED))
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+				 errmsg("date format not recognized")));
 
-	/* no timezone and no fractional second */
-	fsec = 0;
-	if (tm2timestamp(&tm, fsec, NULL, &result) != 0)
+	if (tm2timestamp(&tm, 0, NULL, &result) != 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 				 errmsg("oradate out of range")));
 
-	PG_RETURN_TIMESTAMP(result);
+	return result;
+}
+
+Datum
+to_oradate1(PG_FUNCTION_ARGS)
+{
+	text	   *date_txt = PG_GETARG_TEXT_P(0);
+	text	   *fmt = cstring_to_text(nls_date_format);
+
+	PG_RETURN_TIMESTAMP(parse_oradate(date_txt, fmt, PG_GET_COLLATION()));
 }
 
 Datum
@@ -844,44 +850,15 @@ to_oradate2(PG_FUNCTION_ARGS)
 {
 	text	   *date_txt = PG_GETARG_TEXT_P(0);
 	text	   *fmt = PG_GETARG_TEXT_P(1);
-	Oid			collid = PG_GET_COLLATION();
-	Timestamp	result;
-	struct pg_tm tm;
-	fsec_t		fsec;
 
-	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
-
-	/* no timezone and no fractional second */
-	fsec = 0;
-	if (tm2timestamp(&tm, fsec, NULL, &result) != 0)
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("oradate out of range")));
-
-	PG_RETURN_TIMESTAMP(result);
+	PG_RETURN_TIMESTAMP(parse_oradate(date_txt, fmt, PG_GET_COLLATION()));
 }
 
 Datum
 to_oradate3(PG_FUNCTION_ARGS)
 {
-	text	   *date_txt = PG_GETARG_TEXT_P(0);
-	text	   *fmt = PG_GETARG_TEXT_P(1);
-	Oid			collid = PG_GET_COLLATION();
-	Timestamp	result;
-	struct pg_tm tm;
-	fsec_t		fsec;
-
-	/* nlsparam is not interpreted yet, but must not affect parsing. */
-	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
-
-	/* no timezone and no fractional second */
-	fsec = 0;
-	if (tm2timestamp(&tm, fsec, NULL, &result) != 0)
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("oradate out of range")));
-
-	PG_RETURN_TIMESTAMP(result);
+	/* The third argument (nlsparam) is not interpreted yet. */
+	return to_oradate2(fcinfo);
 }
 
 /*
