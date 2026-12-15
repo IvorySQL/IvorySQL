@@ -44,4 +44,10 @@ extern PGDLLIMPORT fill_in_constant_lengths_hook_type fill_in_constant_lengths_h
 typedef const char *(*quote_identifier_hook_type)(const char *ident);
 extern PGDLLIMPORT quote_identifier_hook_type quote_identifier_hook;
 
+/* Return rewritten source, or NULL when its final END label is unchanged. */
+typedef char *(*rename_package_source_hook_type) (const char *source,
+												  const char *old_name,
+												  const char *new_name);
+extern PGDLLIMPORT rename_package_source_hook_type rename_package_source_hook;
+
 #endif							/* ORA_PARSER_HOOK_H */

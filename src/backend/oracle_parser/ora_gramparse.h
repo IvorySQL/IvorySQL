@@ -112,6 +112,9 @@ typedef struct ora_base_yy_extra_type
 #define pg_yyget_extra(yyscanner) (*((ora_base_yy_extra_type **) (yyscanner)))
 
 
+/* from ora_scan.l */
+extern int	ora_scanner_token_end(ora_core_yyscan_t yyscanner);
+
 /* from libparser_oracle.c */
 extern int	ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp,
 					   	   ora_core_yyscan_t yyscanner);
