@@ -3370,8 +3370,10 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	 * once in a datetime parsing format model (ORA-01813 / ORA-01810).
 	 * Validate the parsed format nodes upfront so quoted literals (e.g.
 	 * "HH24") are ignored and short or matching duplicate inputs still fail.
+	 * An input that is empty is not checked: Oracle treats it as NULL and
+	 * returns NULL for it.
 	 */
-	if (ORA_PARSER == compatible_db)
+	if (ORA_PARSER == compatible_db && *in != '\0')
 	{
 		int			hour_count = 0;
 
