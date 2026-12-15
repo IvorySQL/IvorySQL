@@ -3349,6 +3349,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				value;
 	bool		fx_mode = std;
 	bool		pmamflg = false;
+	bool		has_hh12 = false;
 
 	/* number of extra skipped characters (more than given in format string) */
 	int			extra_skip = 0;
@@ -3529,6 +3530,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				if (from_char_parse_int_len(&out->hh, &s, 2, n, escontext) < 0)
 					return;
 				out->clock_12_hour = true;
+				has_hh12 = true;
 				SKIP_THth(s, n->suffix);
 				if (ORA_PARSER == compatible_db)
 				{
@@ -4285,6 +4287,14 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 	if (!pmamflg && out->clock_12_hour && out->hh == 12 && out->pm == 0)
 		out->pm = 1;
+
+	/*
+	 * In Oracle mode, a meridian indicator (AM/PM/A.M./P.M.) without an
+	 * explicit 12-hour specifier (HH/HH12) does not force 12-hour clock
+	 * validation or shift SSSSS seconds-past-midnight by 12 hours.
+	 */
+	if (ORA_PARSER == compatible_db && !has_hh12)
+		out->clock_12_hour = false;
 	/*
 	 * Standard parsing mode doesn't allow unmatched format patterns or
 	 * trailing characters in the input string.
