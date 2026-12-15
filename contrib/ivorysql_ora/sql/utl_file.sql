@@ -344,5 +344,33 @@ end;
 /
 
 -- clean up
+-- FFLUSH is a write-side operation and must reject read-only handles.
+declare
+    f UTL_FILE.FILE_TYPE;
+    rejected boolean := false;
+begin
+    f := utl_file.fopen('data_directory', 'regress.txt', 'r');
+    begin
+        utl_file.fflush(f);
+    exception when others then
+        rejected := sqlerrm = 'INVALID_OPERATION';
+    end;
+    utl_file.fclose(f);
+    if not rejected then
+        raise exception 'FFLUSH unexpectedly accepted a read-only handle';
+    end if;
+end;
+/
+
+-- FFLUSH must also continue to work for append handles.
+declare
+    f UTL_FILE.FILE_TYPE;
+begin
+    f := utl_file.fopen('data_directory', 'regress.txt', 'a');
+    utl_file.fflush(f);
+    utl_file.fclose(f);
+end;
+/
+
 delete from sys.utl_file_directory where dirname = 'data_directory';
 /
