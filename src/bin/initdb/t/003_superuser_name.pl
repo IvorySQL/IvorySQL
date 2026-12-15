@@ -95,9 +95,10 @@ for my $role ('Mixed-Owner', 'ci-runner')
 # Exercise each script separately so a parser error cannot hide another.
 sub install_probe
 {
-	my ($name, $script, $role, $check, $requires, $mode) = @_;
+	my ($name, $script, $role, $check, $requires, $mode, $fixed_schema) = @_;
 	$mode //= 'interchange';
-	my $control = "default_version = '1.0'\nrelocatable = true\n";
+	my $relocatable = $fixed_schema ? 'false' : 'true';
+	my $control = "default_version = '1.0'\nrelocatable = $relocatable\n";
 	$control .= "requires = '$requires'\n" if defined $requires;
 	append_to_file("$dir/extension/$name.control", $control);
 	append_to_file("$dir/extension/$name--1.0.sql", $script);
@@ -292,6 +293,80 @@ install_probe('owner_commands', q{
 	FROM pg_class WHERE relname IN
 		('owner_a','owner_b','owner_c','owner_d','owner_e','owner_f',
 		 'owner_g','owner_h','owner_j');
+});
+
+$probe->safe_psql('postgres', 'CREATE ROLE bob SUPERUSER;');
+install_probe('owner_delimiters', q{
+	CREATE TABLE owner_plain AS SELECT U&'x' AS "@extowner@";
+}, 'bob', q{SELECT "bob" = 'x' FROM owner_plain;}, undef, 'normal');
+
+install_probe('owner_target', q{
+	CREATE TABLE owner_schema AS
+		SELECT '@extowner@' AS who, U&'@extschema@' UESCAPE '@' AS ns;
+}, 'Mixed-Owner', q{
+	SELECT who = quote_ident(current_user) AND ns = 'public' FROM owner_schema;
+}, undef, 'interchange', 1);
+
+install_probe('owner_repeated', q{
+	CREATE TABLE owner_repeat(i int);
+	CREATE TABLE owner_fmtcast(i int);
+	CREATE TABLE owner_qualified(i int);
+	DO LANGUAGE plpgsql $body$
+	DECLARE
+		cmd text := 'ALTER TABLE owner_repeat OWNER TO @extowner@';
+	BEGIN
+		EXECUTE cmd;
+		EXECUTE cmd;
+		EXECUTE cmd::pg_catalog.text;
+		EXECUTE pg_catalog.format('ALTER TABLE owner_fmtcast OWNER TO @extowner@'::text);
+		EXECUTE 'ALTER TABLE owner_qualified OWNER TO @extowner@'::pg_catalog.text;
+	END
+	$body$;
+}, 'ci-runner', q{
+	SELECT count(*) = 3 AND bool_and(pg_get_userbyid(relowner) = current_user)
+	FROM pg_class WHERE relname IN ('owner_repeat','owner_fmtcast','owner_qualified');
+});
+
+install_probe('owner_shared', q{
+	DO LANGUAGE plpgsql $body$
+	BEGIN
+		EXECUTE pg_catalog.format(
+			'CREATE TABLE owner_shared_arg AS SELECT ''%1$s''::text AS %1$s',
+			'@extowner@');
+	END
+	$body$;
+}, 'ci-runner', q{
+	SELECT U&"ci-runner" = quote_ident(current_user) FROM owner_shared_arg;
+});
+
+# The same command text can also be read as data. Its initializer must
+# stay untouched if the variable is reassigned or used outside EXECUTE.
+install_probe('owner_cmd_data', q{
+	DO LANGUAGE plpgsql $body$
+	DECLARE
+		cmd text := 'SELECT 1 AS @extowner@';
+	BEGIN
+		CREATE TABLE cmd_data AS SELECT cmd AS val;
+		EXECUTE cmd;
+		EXECUTE cmd;
+	END
+	$body$;
+}, 'Mixed-Owner', q{
+	SELECT val = 'SELECT 1 AS ' || quote_ident(current_user) FROM cmd_data;
+});
+
+install_probe('owner_exception', q{
+	DO LANGUAGE plpgsql $body$
+	BEGIN
+		EXECUTE 'SELECT ''@extowner@';
+	EXCEPTION WHEN syntax_error THEN
+		CREATE TABLE owner_caught(i int);
+		EXECUTE 'ALTER TABLE owner_caught OWNER TO @extowner@';
+	END
+	$body$;
+}, 'ci-runner', q{
+	SELECT pg_get_userbyid(relowner) = current_user FROM pg_class
+	WHERE oid = 'owner_caught'::regclass;
 });
 
 $probe->stop;
