@@ -66,11 +66,11 @@ Not-null constraints:
 -- DROP/SET invisible attribute
 ALTER TABLE htest0 MODIFY b VISIBLE;
 \d+ htest0
-                                             Table "public.htest0"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- b      | text            |           | not null |         |           | extended |              | 
+                                         Table "public.htest0"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ a      | integer |           | not null |         |           | plain    |              | 
+ b      | text    |           | not null |         |           | extended |              | 
 Indexes:
     "htest0_pkey" PRIMARY KEY, btree (a)
 Not-null constraints:
@@ -339,12 +339,12 @@ SELECT * FROM htest3_1;
 (0 rows)
 
 \d+ htest3_1
-                                                        Table "public.htest3_1"
- Column |      Type       | Collation | Nullable |              Default              | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+-----------------------------------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           | not null | nextval('htest3_a_seq'::regclass) | invisible | plain   |              | 
- b      | pg_catalog.int4 |           |          |                                   |           | plain   |              | 
- c      | pg_catalog.int4 |           |          |                                   | invisible | plain   |              | 
+                                                    Table "public.htest3_1"
+ Column |  Type   | Collation | Nullable |              Default              | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+-----------------------------------+-----------+---------+--------------+-------------
+ a      | integer |           | not null | nextval('htest3_a_seq'::regclass) | invisible | plain   |              | 
+ b      | integer |           |          |                                   |           | plain   |              | 
+ c      | integer |           |          |                                   | invisible | plain   |              | 
 Not-null constraints:
     "htest3_a_not_null" NOT NULL "a" (inherited)
 Inherits:
@@ -508,7 +508,7 @@ ALTER TABLE t1
  Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
 --------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
  col1   | pg_catalog.int8 |           |          |         |           | plain   |              | 
- col2   | pg_catalog.int4 |           | not null |         | invisible | plain   |              | 
+ col2   | integer         |           | not null |         | invisible | plain   |              | 
 Indexes:
     "t1_col1_idx" btree (col1)
 Check constraints:

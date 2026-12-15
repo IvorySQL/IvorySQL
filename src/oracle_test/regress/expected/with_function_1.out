@@ -232,7 +232,7 @@ SELECT wf_scope_test(1) FROM dual;
 -- Separate statement: same name should now fail because the WITH-clause
 -- definition went out of scope when the previous statement completed.
 SELECT wf_scope_test(1) FROM dual;
-ERROR:  function wf_scope_test(pg_catalog.int4) does not exist
+ERROR:  function wf_scope_test(integer) does not exist
 LINE 1: SELECT wf_scope_test(1) FROM dual;
                ^
 DETAIL:  There is no function of that name.
