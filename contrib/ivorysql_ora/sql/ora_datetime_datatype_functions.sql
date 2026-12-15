@@ -329,6 +329,86 @@ drop table datetest;
 --from_tz
 SELECT FROM_TZ(TIMESTAMP '2000-03-28 08:00:00', '3:00') FROM DUAL;
   
+-- Infinity and finite boundary inputs bypass NLS parsing via PostgreSQL casts.
+\pset format unaligned
+WITH infinities(ts) AS (
+    SELECT 'infinity'::pg_catalog.timestamp::sys.oratimestamp
+    UNION ALL
+    SELECT '-infinity'::pg_catalog.timestamp::sys.oratimestamp
+)
+SELECT LAST_DAY(ts::sys.oradate) = ts AS last_day_ok,
+       NEXT_DAY(ts::sys.oradate, 'Sunday'::pg_catalog.text) = ts AS next_day_text_ok,
+       NEXT_DAY(ts::sys.oradate, 1::pg_catalog.int4) = ts AS next_day_index_ok,
+       NEW_TIME(ts::sys.oradate, 'BST', 'GMT') = ts AS new_time_ok,
+       FROM_TZ(ts, '+03:00')::pg_catalog.timestamptz =
+           ts::pg_catalog.timestamp::pg_catalog.timestamptz AS from_tz_ok
+FROM infinities
+ORDER BY ts;
+-- Finite results at the upper and lower supported timestamp boundaries.
+SELECT LAST_DAY('294276-12-01 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate) =
+       '294276-12-31 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate AS last_day_upper_ok FROM DUAL;
+SELECT NEXT_DAY('294276-12-24 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'Sunday'::pg_catalog.text) =
+       '294276-12-31 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate AS next_day_text_upper_ok FROM DUAL;
+SELECT NEXT_DAY('294276-12-24 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 1::pg_catalog.int4) =
+       '294276-12-31 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate AS next_day_index_upper_ok FROM DUAL;
+SELECT NEW_TIME('294276-12-31 12:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'BST', 'GMT') =
+       '294276-12-31 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate AS new_time_upper_ok FROM DUAL;
+SELECT NEW_TIME('4714-11-24 11:00:00 BC'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'GMT', 'BST') =
+       '4714-11-24 00:00:00 BC'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate AS new_time_lower_ok FROM DUAL;
+SELECT FROM_TZ('294276-12-31 11:59:59.999999'::pg_catalog.timestamp::sys.oratimestamp, '-12:00')::pg_catalog.timestamptz =
+       '294276-12-31 23:59:59.999999+00'::pg_catalog.timestamptz AS from_tz_upper_ok FROM DUAL;
+SELECT FROM_TZ('4714-11-24 14:00:00 BC'::pg_catalog.timestamp::sys.oratimestamp, '+14:00')::pg_catalog.timestamptz =
+       '4714-11-24 00:00:00+00 BC'::pg_catalog.timestamptz AS from_tz_lower_ok FROM DUAL;
+SELECT FROM_TZ('2000-03-28 08:00:00.123456'::pg_catalog.timestamp::sys.oratimestamp, '+03:00')::pg_catalog.timestamptz =
+       '2000-03-28 05:00:00.123456+00'::pg_catalog.timestamptz AS from_tz_fraction_ok FROM DUAL;
+-- Reject finite results beyond the supported range (SQLSTATE 22008).
+SELECT NEXT_DAY('294276-12-31 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'Sunday'::pg_catalog.text) FROM DUAL;
+\echo :SQLSTATE
+SELECT NEXT_DAY('294276-12-31 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 1::pg_catalog.int4) FROM DUAL;
+\echo :SQLSTATE
+SELECT NEW_TIME('294276-12-31 23:59:59'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'BST', 'GMT') FROM DUAL;
+\echo :SQLSTATE
+SELECT NEW_TIME('4714-11-24 00:00:00 BC'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'GMT', 'BST') FROM DUAL;
+\echo :SQLSTATE
+SELECT FROM_TZ('294276-12-31 23:59:59.999999'::pg_catalog.timestamp::sys.oratimestamp, '-12:00') FROM DUAL;
+\echo :SQLSTATE
+SELECT FROM_TZ('4714-11-24 00:00:00 BC'::pg_catalog.timestamp::sys.oratimestamp, '+14:00') FROM DUAL;
+\echo :SQLSTATE
+-- Validate weekday and timezone arguments before returning either infinity.
+SELECT NEXT_DAY('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'invalid'::pg_catalog.text) FROM DUAL;
+\echo :SQLSTATE
+SELECT NEXT_DAY('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 0::pg_catalog.int4) FROM DUAL;
+\echo :SQLSTATE
+SELECT NEXT_DAY('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 8::pg_catalog.int4) FROM DUAL;
+\echo :SQLSTATE
+SELECT NEW_TIME('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'invalid', 'GMT') FROM DUAL;
+\echo :SQLSTATE
+SELECT NEW_TIME('infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'GMT', 'invalid') FROM DUAL;
+\echo :SQLSTATE
+SELECT FROM_TZ('infinity'::pg_catalog.timestamp::sys.oratimestamp, 'invalid') FROM DUAL;
+\echo :SQLSTATE
+SELECT FROM_TZ('infinity'::pg_catalog.timestamp::sys.oratimestamp, '+15:00') FROM DUAL;
+\echo :SQLSTATE
+SELECT FROM_TZ('infinity'::pg_catalog.timestamp::sys.oratimestamp, '+14:01') FROM DUAL;
+\echo :SQLSTATE
+SELECT NEXT_DAY('-infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'invalid'::pg_catalog.text) FROM DUAL;
+\echo :SQLSTATE
+SELECT NEXT_DAY('-infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 0::pg_catalog.int4) FROM DUAL;
+\echo :SQLSTATE
+SELECT NEXT_DAY('-infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 8::pg_catalog.int4) FROM DUAL;
+\echo :SQLSTATE
+SELECT NEW_TIME('-infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'invalid', 'GMT') FROM DUAL;
+\echo :SQLSTATE
+SELECT NEW_TIME('-infinity'::pg_catalog.timestamp::sys.oratimestamp::sys.oradate, 'GMT', 'invalid') FROM DUAL;
+\echo :SQLSTATE
+SELECT FROM_TZ('-infinity'::pg_catalog.timestamp::sys.oratimestamp, 'invalid') FROM DUAL;
+\echo :SQLSTATE
+SELECT FROM_TZ('-infinity'::pg_catalog.timestamp::sys.oratimestamp, '+15:00') FROM DUAL;
+\echo :SQLSTATE
+SELECT FROM_TZ('-infinity'::pg_catalog.timestamp::sys.oratimestamp, '+14:01') FROM DUAL;
+\echo :SQLSTATE
+\pset format aligned
+
 --sessiontimezone
 set timezone = 'Asia/Hong_Kong';
 select sessiontimezone() from dual; /* BUG:0000427 */
