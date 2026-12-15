@@ -327,6 +327,38 @@ SELECT appendchildxml(XMLType('<ers:OPS xmlns:ers="http://www.test.com/schema/er
  </ers:OPS>
 (1 row)
 
+-- the element to append is the root element of the new document, not its
+-- first child: a comment, a processing instruction or the DTD may precede it
+SELECT appendchildxml(XMLType('<a><b></b></a>'), '/a/b', XMLType('<!-- c --><name>1000</name>')) from dual;
+    appendchildxml     
+-----------------------
+ <a>                  +
+   <b>                +
+     <name>1000</name>+
+   </b>               +
+ </a>
+(1 row)
+
+SELECT appendchildxml(XMLType('<a><b></b></a>'), '/a/b', XMLType('<?pi x?><name>1000</name>')) from dual;
+    appendchildxml     
+-----------------------
+ <a>                  +
+   <b>                +
+     <name>1000</name>+
+   </b>               +
+ </a>
+(1 row)
+
+SELECT appendchildxml(XMLType('<a><b></b></a>'), '/a/b', XMLType('<!DOCTYPE name><name>1000</name>')) from dual;
+    appendchildxml     
+-----------------------
+ <a>                  +
+   <b>                +
+     <name>1000</name>+
+   </b>               +
+ </a>
+(1 row)
+
 --
 -- updatexml
 --
@@ -609,6 +641,98 @@ SELECT insertchildxml(data, 'soapenv:Envelope/soapenv:Body/web:BBB/typ:EEE','typ
  </soapenv:Envelope>
 (1 row)
 
+-- the element to insert is the root element of the new document, not its
+-- first child: a comment, a processing instruction or the DTD may precede it
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c --><c>88</c>')) from dual;
+    insertchildxml     
+-----------------------
+ <a>                  +
+   <b>100<c>88</c></b>+
+ </a>
+(1 row)
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<?pi x?><c>88</c>')) from dual;
+    insertchildxml     
+-----------------------
+ <a>                  +
+   <b>100<c>88</c></b>+
+ </a>
+(1 row)
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!DOCTYPE c><c>88</c>')) from dual;
+    insertchildxml     
+-----------------------
+ <a>                  +
+   <b>100<c>88</c></b>+
+ </a>
+(1 row)
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c --><d>88</d>')) from dual;
+ERROR:  The document being inserted does not conform to specified child name
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c --><c>88</c>'), '') from dual;
+    insertchildxml     
+-----------------------
+ <a>                  +
+   <b>100<c>88</c></b>+
+ </a>
+(1 row)
+
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c --><d>88</d>'), '') from dual;
+ERROR:  The document being inserted does not conform to specified child name
+-- the root name must match exactly, not as a substring of the requested name
+SELECT insertchildxml(XMLType('<a/>'), '/a', 'cd', XMLType('<!-- prefix --><c><cd/></c>'), '') from dual;
+ERROR:  The document being inserted does not conform to specified child name
+-- internal entities are substituted at parse time, so the copy carries their values
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!DOCTYPE c [<!ENTITY e "value">]><c>&e;</c>')) from dual;
+      insertchildxml      
+--------------------------
+ <a>                     +
+   <b>100<c>value</c></b>+
+ </a>
+(1 row)
+
+SELECT appendchildxml(XMLType('<a><b></b></a>'), '/a/b', XMLType('<!DOCTYPE name [<!ENTITY e "value">]><name>&e;</name>')) from dual;
+     appendchildxml     
+------------------------
+ <a>                   +
+   <b>                 +
+     <name>value</name>+
+   </b>                +
+ </a>
+(1 row)
+
+-- an entity in an attribute value is substituted as well
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!DOCTYPE c [<!ENTITY e "value">]><c attr="&e;">x</c>')) from dual;
+          insertchildxml           
+-----------------------------------
+ <a>                              +
+   <b>100<c attr="value">x</c></b>+
+ </a>
+(1 row)
+
+-- xpath '/' is rejected for append (pre-existing guard)
+SELECT appendchildxml(XMLType('<!-- c --><a><b></b></a>'), '/', XMLType('<x/>')) from dual;
+ERROR:  Cannot append node with xpath ='/'
+SELECT insertchildxml(data, 'soapenv:Envelope/soapenv:Body/web:BBB/typ:EEE','typ:IVY', XMLType('<!-- c --><typ:IVY xmlns:typ="http://www.def.com">Ivory</typ:IVY>'), 'xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:typ="http://www.def.com" xmlns:web="http://www.abc.com"') from xmlnstest where id = 1;
+                                                               insertchildxml                                                               
+--------------------------------------------------------------------------------------------------------------------------------------------
+ <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:typ="http://www.def.com" xmlns:web="http://www.abc.com">+
+   <soapenv:Body>                                                                                                                          +
+     <web:BBB>                                                                                                                             +
+       <typ:EEE>41<typ:IVY xmlns:typ="http://www.def.com">Ivory</typ:IVY></typ:EEE>                                                        +
+       <typ:FFF>42</typ:FFF>                                                                                                               +
+     </web:BBB>                                                                                                                            +
+   </soapenv:Body>                                                                                                                         +
+ </soapenv:Envelope>
+(1 row)
+
+-- a document without a root element is rejected by the XML parser
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<?xml version="1.0"?>')) from dual;
+ERROR:  could not parse XML new node
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c -->')) from dual;
+ERROR:  could not parse XML new node
+SELECT insertchildxml(XMLType('<a><b>100</b></a>'), '/a/b', 'c', XMLType('<!-- c -->'), '') from dual;
+ERROR:  could not parse XML new node
 --
 -- insertchildxmlbefore
 --
