@@ -344,14 +344,14 @@ PG_FUNCTION_INFO_V1(ivorysql_dbms_lock_sleep);
 Datum
 ivorysql_dbms_lock_sleep(PG_FUNCTION_ARGS)
 {
-    long total_usec;
-    long remaining;
+    int64 total_usec;
+    int64 remaining;
     float8 seconds = PG_GETARG_FLOAT8(0);
 
     if (dbms_lock_hash_table == NULL)
 	    dbms_lock_init_hash_table();
 
-    if (seconds < 0)
+    if (isnan(seconds) || seconds < 0)
         ereport(ERROR,
                 (errmsg("DBMS_LOCK.SLEEP: seconds must be non-negative")));
 
@@ -359,13 +359,11 @@ ivorysql_dbms_lock_sleep(PG_FUNCTION_ARGS)
         ereport(ERROR,
      		(errmsg("DBMS_LOCK.SLEEP: seconds too large: %s", float8out_internal(seconds))));
 
-
-
-    total_usec = (long)(seconds * 1000000);
+    total_usec = (int64) (seconds * 1000000.0);
     remaining = total_usec;
     while (remaining > 0)
     {
-        long chunk = (remaining > 1000000) ? 1000000 : remaining;
+        long chunk = (long) ((remaining > 1000000) ? 1000000 : remaining);
         pg_usleep(chunk);
         remaining -= chunk;
         CHECK_FOR_INTERRUPTS();
