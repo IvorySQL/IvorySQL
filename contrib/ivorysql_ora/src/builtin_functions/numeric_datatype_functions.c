@@ -31,8 +31,10 @@
 #include <math.h>
 #include "fmgr.h"
 #include "varatt.h"
+#include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/formatting.h"
+#include "utils/lsyscache.h"
 #include "utils/numeric.h"
 
 /* Functions implemented in contrib/ivorysql_ora/src/datatype/binary_float.c and contrib/ivorysql_ora/src/datatype/binary_double.c */
@@ -42,6 +44,7 @@ extern Datum number_binary_float(PG_FUNCTION_ARGS);
 extern Datum number_binary_double(PG_FUNCTION_ARGS);
 
 PG_FUNCTION_INFO_V1(number_bitand);
+PG_FUNCTION_INFO_V1(ora_bin_to_num);
 PG_FUNCTION_INFO_V1(ora_to_number);
 PG_FUNCTION_INFO_V1(number_nanvl);
 PG_FUNCTION_INFO_V1(binary_float_nanvl);
@@ -142,6 +145,109 @@ number_bitand(PG_FUNCTION_ARGS)
 	Numeric		arg2 = PG_GETARG_NUMERIC(1);
 
 	PG_RETURN_NUMERIC(numeric_bitand(arg1, arg2));
+}
+
+/*
+ * ora_bin_to_num
+ * Oracle-compatible BIN_TO_NUM([expr [, expr ]...]) function.
+ *
+ * Converts a bit vector (most significant bit first) into a NUMBER value.
+ * Zero arguments return 0; each argument is truncated to an integer and must
+ * be 0 or 1; any NULL argument yields NULL (after validating non-NULL inputs).
+ */
+Datum
+ora_bin_to_num(PG_FUNCTION_ARGS)
+{
+	ArrayType  *arr;
+	Datum	   *elems;
+	bool	   *nulls;
+	int			nelems;
+	int16		typlen;
+	bool		typbyval;
+	char		typalign;
+	char	   *binstr;
+	bool		has_null = false;
+	Numeric		zero;
+	Numeric		one;
+	Numeric		result;
+	int			i;
+
+	if (PG_NARGS() == 0)
+		PG_RETURN_NUMERIC(int64_to_numeric(0));
+
+	if (PG_ARGISNULL(0))
+		PG_RETURN_NULL();
+
+	arr = PG_GETARG_ARRAYTYPE_P(0);
+	get_typlenbyvalalign(ARR_ELEMTYPE(arr), &typlen, &typbyval, &typalign);
+	deconstruct_array(arr, ARR_ELEMTYPE(arr), typlen, typbyval, typalign,
+					  &elems, &nulls, &nelems);
+
+	if (nelems == 0)
+	{
+		pfree(elems);
+		pfree(nulls);
+		PG_RETURN_NUMERIC(int64_to_numeric(0));
+	}
+
+	binstr = palloc(nelems + 3);
+	binstr[0] = '0';
+	binstr[1] = 'b';
+	zero = int64_to_numeric(0);
+	one = int64_to_numeric(1);
+
+	for (i = 0; i < nelems; i++)
+	{
+		Numeric		val;
+		Numeric		trunc_val;
+
+		if (nulls[i])
+		{
+			has_null = true;
+			continue;
+		}
+
+		val = DatumGetNumeric(elems[i]);
+		if (numeric_is_nan(val) || numeric_is_inf(val))
+			ereport(ERROR,
+					(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+					 errmsg("argument '%s' is out of range",
+							DatumGetCString(DirectFunctionCall1(numeric_out, elems[i])))));
+
+		trunc_val = DatumGetNumeric(DirectFunctionCall2(numeric_trunc,
+														elems[i],
+														Int32GetDatum(0)));
+		if (DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+											  NumericGetDatum(trunc_val),
+											  NumericGetDatum(zero))) == 0)
+			binstr[i + 2] = '0';
+		else if (DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+												   NumericGetDatum(trunc_val),
+												   NumericGetDatum(one))) == 0)
+			binstr[i + 2] = '1';
+		else
+			ereport(ERROR,
+					(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+					 errmsg("argument '%s' is out of range",
+							DatumGetCString(DirectFunctionCall1(numeric_out, elems[i])))));
+	}
+
+	pfree(elems);
+	pfree(nulls);
+
+	if (has_null)
+	{
+		pfree(binstr);
+		PG_RETURN_NULL();
+	}
+
+	binstr[nelems + 2] = '\0';
+	result = DatumGetNumeric(DirectFunctionCall3(numeric_in,
+												 CStringGetDatum(binstr),
+												 ObjectIdGetDatum(InvalidOid),
+												 Int32GetDatum(-1)));
+	pfree(binstr);
+	PG_RETURN_NUMERIC(result);
 }
 
 /*
