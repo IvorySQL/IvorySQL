@@ -730,42 +730,42 @@ create table rangepart2 partition of rangepart for values from (10) to (20);
 create table rangepart_def partition of rangepart default;
 -- Ensure we scan all apart from the default partition
 explain (costs off) select * from rangepart where a in(5,15);
-                       QUERY PLAN                        
----------------------------------------------------------
+                   QUERY PLAN                    
+-------------------------------------------------
  Append
    ->  Seq Scan on rangepart1 rangepart_1
-         Filter: (a = ANY ('{5,15}'::pg_catalog.int4[]))
+         Filter: (a = ANY ('{5,15}'::integer[]))
    ->  Seq Scan on rangepart2 rangepart_2
-         Filter: (a = ANY ('{5,15}'::pg_catalog.int4[]))
+         Filter: (a = ANY ('{5,15}'::integer[]))
 (5 rows)
 
 -- Ensure we scan only the default
 explain (costs off) select * from rangepart where a in(20,21);
-                     QUERY PLAN                     
-----------------------------------------------------
+                 QUERY PLAN                 
+--------------------------------------------
  Seq Scan on rangepart_def rangepart
-   Filter: (a = ANY ('{20,21}'::pg_catalog.int4[]))
+   Filter: (a = ANY ('{20,21}'::integer[]))
 (2 rows)
 
 -- Ensure we scan only the default
 explain (costs off) select * from rangepart where a in(-1,20);
-                     QUERY PLAN                     
-----------------------------------------------------
+                 QUERY PLAN                 
+--------------------------------------------
  Seq Scan on rangepart_def rangepart
-   Filter: (a = ANY ('{-1,20}'::pg_catalog.int4[]))
+   Filter: (a = ANY ('{-1,20}'::integer[]))
 (2 rows)
 
 -- Ensure we scan all partitions
 explain (costs off) select * from rangepart where a is not null and a in(-1,5,15,20);
-                                     QUERY PLAN                                      
--------------------------------------------------------------------------------------
+                                 QUERY PLAN                                  
+-----------------------------------------------------------------------------
  Append
    ->  Seq Scan on rangepart1 rangepart_1
-         Filter: ((a IS NOT NULL) AND (a = ANY ('{-1,5,15,20}'::pg_catalog.int4[])))
+         Filter: ((a IS NOT NULL) AND (a = ANY ('{-1,5,15,20}'::integer[])))
    ->  Seq Scan on rangepart2 rangepart_2
-         Filter: ((a IS NOT NULL) AND (a = ANY ('{-1,5,15,20}'::pg_catalog.int4[])))
+         Filter: ((a IS NOT NULL) AND (a = ANY ('{-1,5,15,20}'::integer[])))
    ->  Seq Scan on rangepart_def rangepart_3
-         Filter: ((a IS NOT NULL) AND (a = ANY ('{-1,5,15,20}'::pg_catalog.int4[])))
+         Filter: ((a IS NOT NULL) AND (a = ANY ('{-1,5,15,20}'::integer[])))
 (7 rows)
 
 drop table rangepart;
@@ -1171,10 +1171,10 @@ create table mc2pdmax_default partition of mc2pdmax default;
 create table mc2pdmax1 partition of mc2pdmax for values from (13, 0) to (19, maxvalue);
 -- Ensure we only scan the default partition in the following two cases
 explain (costs off) select * from mc2pdmax where a = 32 and b >= -7;
-                      QUERY PLAN                       
--------------------------------------------------------
+                  QUERY PLAN                   
+-----------------------------------------------
  Seq Scan on mc2pdmax_default mc2pdmax
-   Filter: ((b >= '-7'::pg_catalog.int4) AND (a = 32))
+   Filter: ((b >= '-7'::integer) AND (a = 32))
 (2 rows)
 
 explain (costs off) select * from mc2pdmax where a >= 25 and b >= 0;
@@ -1244,17 +1244,17 @@ create table mc2pinf2 partition of mc2pinf for values from (minvalue, minvalue) 
 -- Ensure the default partition is still pruned when the first key is
 -- unbounded
 explain (costs off) select * from mc2pinf where a = 32 and b >= -7;
-                      QUERY PLAN                       
--------------------------------------------------------
+                  QUERY PLAN                   
+-----------------------------------------------
  Seq Scan on mc2pinf1 mc2pinf
-   Filter: ((b >= '-7'::pg_catalog.int4) AND (a = 32))
+   Filter: ((b >= '-7'::integer) AND (a = 32))
 (2 rows)
 
 explain (costs off) select * from mc2pinf where a = -32 and b <= 7;
-                      QUERY PLAN                       
--------------------------------------------------------
+                  QUERY PLAN                   
+-----------------------------------------------
  Seq Scan on mc2pinf2 mc2pinf
-   Filter: ((b <= 7) AND (a = '-32'::pg_catalog.int4))
+   Filter: ((b <= 7) AND (a = '-32'::integer))
 (2 rows)
 
 drop table mc2pinf;
@@ -2129,17 +2129,17 @@ select * from
    from int4_tbl touter) ss,
   asptab
 where asptab.id > ss.b::int;
-                                  QUERY PLAN                                  
-------------------------------------------------------------------------------
+                              QUERY PLAN                              
+----------------------------------------------------------------------
  Nested Loop
    ->  Seq Scan on int4_tbl touter
    ->  Append
          ->  Index Only Scan using asptab0_pkey on asptab0 asptab_1
-               Index Cond: (id > (EXISTS(SubPlan exists_2))::pg_catalog.int4)
+               Index Cond: (id > (EXISTS(SubPlan exists_2))::integer)
                SubPlan exists_to_any_2
                  ->  Seq Scan on int4_tbl tinner_2
          ->  Index Only Scan using asptab1_pkey on asptab1 asptab_2
-               Index Cond: (id > (EXISTS(SubPlan exists_2))::pg_catalog.int4)
+               Index Cond: (id > (EXISTS(SubPlan exists_2))::integer)
          SubPlan exists_2
            ->  Seq Scan on int4_tbl tinner_1
                  Filter: (f1 = touter.f1)
@@ -2151,16 +2151,16 @@ where asptab.id > ss.b::int;
 -- pruning, which has no parent PlanState to evaluate the SubPlan with
 explain (costs off)
 select * from asptab where id = (null::int in (select f1 from int4_tbl))::int;
-                                QUERY PLAN                                 
----------------------------------------------------------------------------
+                            QUERY PLAN                             
+-------------------------------------------------------------------
  Append
    ->  Index Only Scan using asptab0_pkey on asptab0 asptab_1
-         Index Cond: (id = ((ANY NULL::pg_catalog.bool))::pg_catalog.int4)
+         Index Cond: (id = ((ANY NULL::pg_catalog.bool))::integer)
          SubPlan any_1
            ->  Materialize
                  ->  Seq Scan on int4_tbl
    ->  Index Only Scan using asptab1_pkey on asptab1 asptab_2
-         Index Cond: (id = ((ANY NULL::pg_catalog.bool))::pg_catalog.int4)
+         Index Cond: (id = ((ANY NULL::pg_catalog.bool))::integer)
 (8 rows)
 
 drop table asptab;
@@ -2755,7 +2755,7 @@ select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on 
          ->  Partial Aggregate (actual rows=N loops=N)
                ->  Nested Loop (actual rows=N loops=N)
                      ->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
-                           Filter: (a = ANY ('{0,0,1}'::pg_catalog.int4[]))
+                           Filter: (a = ANY ('{0,0,1}'::integer[]))
                      ->  Append (actual rows=N loops=N)
                            ->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
                                  Index Cond: (a = a.a)
@@ -2789,7 +2789,7 @@ select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on 
          ->  Partial Aggregate (actual rows=N loops=N)
                ->  Nested Loop (actual rows=N loops=N)
                      ->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
-                           Filter: (a = ANY ('{0,0,1}'::pg_catalog.int4[]))
+                           Filter: (a = ANY ('{0,0,1}'::integer[]))
                      ->  Append (actual rows=N loops=N)
                            ->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
                                  Index Cond: (a = (a.a + 0))
@@ -2822,7 +2822,7 @@ select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on 
          ->  Partial Aggregate (actual rows=N loops=N)
                ->  Nested Loop (actual rows=N loops=N)
                      ->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
-                           Filter: (a = ANY ('{1,0,3}'::pg_catalog.int4[]))
+                           Filter: (a = ANY ('{1,0,3}'::integer[]))
                      ->  Append (actual rows=N loops=N)
                            ->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
                                  Index Cond: (a = a.a)
@@ -2854,7 +2854,7 @@ select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on 
          ->  Partial Aggregate (actual rows=N loops=N)
                ->  Nested Loop (actual rows=N loops=N)
                      ->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
-                           Filter: (a = ANY ('{1,0,0}'::pg_catalog.int4[]))
+                           Filter: (a = ANY ('{1,0,0}'::integer[]))
                            Rows Removed by Filter: N
                      ->  Append (actual rows=N loops=N)
                            ->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (actual rows=N loops=N)
@@ -2888,7 +2888,7 @@ select explain_parallel_append('select avg(ab.a) from ab inner join lprt_a a on 
          ->  Partial Aggregate (actual rows=N loops=N)
                ->  Nested Loop (actual rows=N loops=N)
                      ->  Parallel Seq Scan on lprt_a a (actual rows=N loops=N)
-                           Filter: (a = ANY ('{1,0,0}'::pg_catalog.int4[]))
+                           Filter: (a = ANY ('{1,0,0}'::integer[]))
                            Rows Removed by Filter: N
                      ->  Append (actual rows=N loops=N)
                            ->  Index Scan using ab_a1_b1_a_idx on ab_a1_b1 ab_1 (never executed)
@@ -3918,10 +3918,10 @@ create table pp_arrpart (a int[]) partition by list (a);
 create table pp_arrpart1 partition of pp_arrpart for values in ('{1}');
 create table pp_arrpart2 partition of pp_arrpart for values in ('{2, 3}', '{4, 5}');
 explain (costs off) select * from pp_arrpart where a = '{1}';
-                QUERY PLAN                
-------------------------------------------
+             QUERY PLAN             
+------------------------------------
  Seq Scan on pp_arrpart1 pp_arrpart
-   Filter: (a = '{1}'::pg_catalog.int4[])
+   Filter: (a = '{1}'::integer[])
 (2 rows)
 
 explain (costs off) select * from pp_arrpart where a = '{1, 2}';
@@ -3933,31 +3933,31 @@ explain (costs off) select * from pp_arrpart where a = '{1, 2}';
 (3 rows)
 
 explain (costs off) select * from pp_arrpart where a in ('{4, 5}', '{1}');
-                                      QUERY PLAN                                      
---------------------------------------------------------------------------------------
+                              QUERY PLAN                              
+----------------------------------------------------------------------
  Append
    ->  Seq Scan on pp_arrpart1 pp_arrpart_1
-         Filter: ((a = '{4,5}'::pg_catalog.int4[]) OR (a = '{1}'::pg_catalog.int4[]))
+         Filter: ((a = '{4,5}'::integer[]) OR (a = '{1}'::integer[]))
    ->  Seq Scan on pp_arrpart2 pp_arrpart_2
-         Filter: ((a = '{4,5}'::pg_catalog.int4[]) OR (a = '{1}'::pg_catalog.int4[]))
+         Filter: ((a = '{4,5}'::integer[]) OR (a = '{1}'::integer[]))
 (5 rows)
 
 explain (costs off) update pp_arrpart set a = a where a = '{1}';
-                   QUERY PLAN                   
-------------------------------------------------
+                 QUERY PLAN                 
+--------------------------------------------
  Update on pp_arrpart
    Update on pp_arrpart1 pp_arrpart_1
    ->  Seq Scan on pp_arrpart1 pp_arrpart_1
-         Filter: (a = '{1}'::pg_catalog.int4[])
+         Filter: (a = '{1}'::integer[])
 (4 rows)
 
 explain (costs off) delete from pp_arrpart where a = '{1}';
-                   QUERY PLAN                   
-------------------------------------------------
+                 QUERY PLAN                 
+--------------------------------------------
  Delete on pp_arrpart
    Delete on pp_arrpart1 pp_arrpart_1
    ->  Seq Scan on pp_arrpart1 pp_arrpart_1
-         Filter: (a = '{1}'::pg_catalog.int4[])
+         Filter: (a = '{1}'::integer[])
 (4 rows)
 
 drop table pp_arrpart;
@@ -3975,27 +3975,27 @@ select tableoid::regclass, * from pph_arrpart order by 1;
 (3 rows)
 
 explain (costs off) select * from pph_arrpart where a = '{1}';
-                QUERY PLAN                
-------------------------------------------
+              QUERY PLAN              
+--------------------------------------
  Seq Scan on pph_arrpart2 pph_arrpart
-   Filter: (a = '{1}'::pg_catalog.int4[])
+   Filter: (a = '{1}'::integer[])
 (2 rows)
 
 explain (costs off) select * from pph_arrpart where a = '{1, 2}';
-                 QUERY PLAN                 
---------------------------------------------
+              QUERY PLAN              
+--------------------------------------
  Seq Scan on pph_arrpart1 pph_arrpart
-   Filter: (a = '{1,2}'::pg_catalog.int4[])
+   Filter: (a = '{1,2}'::integer[])
 (2 rows)
 
 explain (costs off) select * from pph_arrpart where a in ('{4, 5}', '{1}');
-                                      QUERY PLAN                                      
---------------------------------------------------------------------------------------
+                              QUERY PLAN                              
+----------------------------------------------------------------------
  Append
    ->  Seq Scan on pph_arrpart1 pph_arrpart_1
-         Filter: ((a = '{4,5}'::pg_catalog.int4[]) OR (a = '{1}'::pg_catalog.int4[]))
+         Filter: ((a = '{4,5}'::integer[]) OR (a = '{1}'::integer[]))
    ->  Seq Scan on pph_arrpart2 pph_arrpart_2
-         Filter: ((a = '{4,5}'::pg_catalog.int4[]) OR (a = '{1}'::pg_catalog.int4[]))
+         Filter: ((a = '{4,5}'::integer[]) OR (a = '{1}'::integer[]))
 (5 rows)
 
 drop table pph_arrpart;
@@ -4952,13 +4952,13 @@ explain (costs off)
 select * from (select a::oid as x, b from phv_part) t
   where x::int = 1
   group by grouping sets (x, b);
-                    QUERY PLAN                     
----------------------------------------------------
+                QUERY PLAN                 
+-------------------------------------------
  HashAggregate
    Hash Key: (phv_part.a)::oid
    Hash Key: phv_part.b
    ->  Seq Scan on phv_part_1 phv_part
-         Filter: (((a)::oid)::pg_catalog.int4 = 1)
+         Filter: (((a)::oid)::integer = 1)
 (5 rows)
 
 select * from (select a::oid as x, b from phv_part) t
@@ -4975,13 +4975,13 @@ explain (costs off)
 select * from (select a, b from phv_part) t
   where a in (1, null)
   group by grouping sets (a, b);
-                        QUERY PLAN                         
------------------------------------------------------------
+                    QUERY PLAN                     
+---------------------------------------------------
  HashAggregate
    Hash Key: phv_part.a
    Hash Key: phv_part.b
    ->  Seq Scan on phv_part_1 phv_part
-         Filter: (a = ANY ('{1,NULL}'::pg_catalog.int4[]))
+         Filter: (a = ANY ('{1,NULL}'::integer[]))
 (5 rows)
 
 select * from (select a, b from phv_part) t

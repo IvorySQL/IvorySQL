@@ -1551,10 +1551,10 @@ INSERT INTO rta_tab VALUES (ROW(convert_from('\x4649584d45', 'UTF8')), 1);
 PREPARE rta_stmt(text, integer) AS
   SELECT 1 FROM rta_tab WHERE k = $1::rta_type AND gate = $2::rta_dom;
 EXPLAIN (COSTS OFF) EXECUTE rta_stmt('(\\x4649584d45)', 1);
-                                                QUERY PLAN                                                 
------------------------------------------------------------------------------------------------------------
+                                            QUERY PLAN                                             
+---------------------------------------------------------------------------------------------------
  Index Only Scan using rta_tab_k_gate_idx on rta_tab
-   Index Cond: ((k = ('(\\x4649584d45)'::cstring)::rta_type) AND (gate = ((1)::rta_dom)::pg_catalog.int4))
+   Index Cond: ((k = ('(\\x4649584d45)'::cstring)::rta_type) AND (gate = ((1)::rta_dom)::integer))
 (2 rows)
 
 EXECUTE rta_stmt('(\\x4649584d45)', 1);

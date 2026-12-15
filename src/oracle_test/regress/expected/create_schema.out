@@ -93,10 +93,10 @@ RESET ROLE;
 CREATE SCHEMA AUTHORIZATION regress_create_schema_role
   CREATE TABLE regress_create_schema_role.tab (id int);
 \d regress_create_schema_role.tab
-          Table "regress_create_schema_role.tab"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- id     | pg_catalog.int4 |           |          | 
+      Table "regress_create_schema_role.tab"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ id     | integer |           |          | 
 
 DROP SCHEMA regress_create_schema_role CASCADE;
 NOTICE:  drop cascades to table regress_create_schema_role.tab
@@ -105,10 +105,10 @@ SET ROLE regress_create_schema_role;
 CREATE SCHEMA AUTHORIZATION CURRENT_ROLE
   CREATE TABLE regress_create_schema_role.tab (id int);
 \d regress_create_schema_role.tab
-          Table "regress_create_schema_role.tab"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- id     | pg_catalog.int4 |           |          | 
+      Table "regress_create_schema_role.tab"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ id     | integer |           |          | 
 
 DROP SCHEMA regress_create_schema_role CASCADE;
 NOTICE:  drop cascades to table tab
@@ -116,10 +116,10 @@ NOTICE:  drop cascades to table tab
 CREATE SCHEMA regress_schema_1 AUTHORIZATION CURRENT_ROLE
   CREATE TABLE regress_schema_1.tab (id int);
 \d regress_schema_1.tab
-               Table "regress_schema_1.tab"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- id     | pg_catalog.int4 |           |          | 
+           Table "regress_schema_1.tab"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ id     | integer |           |          | 
 
 DROP SCHEMA regress_schema_1 CASCADE;
 NOTICE:  drop cascades to table regress_schema_1.tab
@@ -141,22 +141,22 @@ CREATE SCHEMA regress_schema_fk
     CREATE TABLE t5 (a int, b int, PRIMARY KEY (a))
     CREATE TABLE t6 (a int, b int, PRIMARY KEY (a));
 \d regress_schema_fk.t2
-               Table "regress_schema_fk.t2"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- b      | pg_catalog.int4 |           |          | 
- a      | pg_catalog.int4 |           |          | 
+           Table "regress_schema_fk.t2"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ b      | integer |           |          | 
+ a      | integer |           |          | 
 Foreign-key constraints:
     "fk" FOREIGN KEY (a) REFERENCES regress_schema_fk.t1(a)
     "t2_a_fkey" FOREIGN KEY (a) REFERENCES regress_schema_fk.t1(a) DEFERRABLE INITIALLY DEFERRED NOT ENFORCED
     "t2_a_fkey1" FOREIGN KEY (a) REFERENCES regress_schema_fk.t3(a) DEFERRABLE INITIALLY DEFERRED
 
 \d regress_schema_fk.t4
-               Table "regress_schema_fk.t4"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- b      | pg_catalog.int4 |           |          | 
- a      | pg_catalog.int4 |           |          | 
+           Table "regress_schema_fk.t4"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ b      | integer |           |          | 
+ a      | integer |           |          | 
 Foreign-key constraints:
     "fk" FOREIGN KEY (a) REFERENCES regress_schema_fk.t6(a) DEFERRABLE INITIALLY DEFERRED
     "t4_a_fkey" FOREIGN KEY (a) REFERENCES regress_schema_fk.t5(a)

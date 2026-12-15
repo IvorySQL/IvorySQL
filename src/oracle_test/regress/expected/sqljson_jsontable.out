@@ -296,7 +296,7 @@ CREATE OR REPLACE VIEW public.jsonb_table_view2 AS
                 1 + 2 AS a,
                 '"foo"'::json AS "b c"
             COLUMNS (
-                "int" pg_catalog.int4 PATH '$',
+                "int" integer PATH '$',
                 text text PATH '$',
                 "char(4)" char(4) PATH '$',
                 bool pg_catalog.bool PATH '$',
@@ -338,8 +338,8 @@ CREATE OR REPLACE VIEW public.jsonb_table_view4 AS
             COLUMNS (
                 jsb jsonb PATH '$' WITHOUT WRAPPER KEEP QUOTES,
                 jsbq jsonb PATH '$' WITHOUT WRAPPER OMIT QUOTES,
-                aaa pg_catalog.int4 PATH '$."aaa"',
-                aaa1 pg_catalog.int4 PATH '$."aaa"'
+                aaa integer PATH '$."aaa"',
+                aaa1 integer PATH '$."aaa"'
             )
         )
 \sv jsonb_table_view5
@@ -354,7 +354,7 @@ CREATE OR REPLACE VIEW public.jsonb_table_view5 AS
                 '"foo"'::json AS "b c"
             COLUMNS (
                 exists1 pg_catalog.bool EXISTS PATH '$."aaa"',
-                exists2 pg_catalog.int4 EXISTS PATH '$."aaa"' TRUE ON ERROR,
+                exists2 integer EXISTS PATH '$."aaa"' TRUE ON ERROR,
                 exists3 text EXISTS PATH 'strict $."aaa"' UNKNOWN ON ERROR
             )
         )
@@ -375,17 +375,17 @@ CREATE OR REPLACE VIEW public.jsonb_table_view6 AS
                 js2 json PATH '$' WITHOUT WRAPPER KEEP QUOTES,
                 jsb2w jsonb PATH '$' WITH UNCONDITIONAL WRAPPER KEEP QUOTES,
                 jsb2q jsonb PATH '$' WITHOUT WRAPPER OMIT QUOTES,
-                ia pg_catalog.int4[] PATH '$' WITHOUT WRAPPER KEEP QUOTES,
+                ia integer[] PATH '$' WITHOUT WRAPPER KEEP QUOTES,
                 ta text[] PATH '$' WITHOUT WRAPPER KEEP QUOTES,
                 jba jsonb[] PATH '$' WITHOUT WRAPPER KEEP QUOTES
             )
         )
 EXPLAIN (COSTS OFF, VERBOSE) SELECT * FROM jsonb_table_view2;
-                                                                                                                                                       QUERY PLAN                                                                                                                                                        
--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                                                                                   QUERY PLAN                                                                                                                                                    
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Table Function Scan on "json_table"
    Output: "json_table"."int", "json_table".text, "json_table"."char(4)", "json_table".bool, "json_table"."numeric", "json_table".domain
-   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS ("int" pg_catalog.int4 PATH '$', text text PATH '$', "char(4)" char(4) PATH '$', bool pg_catalog.bool PATH '$', "numeric" pg_catalog.numeric PATH '$', domain jsonb_test_domain PATH '$'))
+   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS ("int" integer PATH '$', text text PATH '$', "char(4)" char(4) PATH '$', bool pg_catalog.bool PATH '$', "numeric" pg_catalog.numeric PATH '$', domain jsonb_test_domain PATH '$'))
 (3 rows)
 
 EXPLAIN (COSTS OFF, VERBOSE) SELECT * FROM jsonb_table_view3;
@@ -397,27 +397,27 @@ EXPLAIN (COSTS OFF, VERBOSE) SELECT * FROM jsonb_table_view3;
 (3 rows)
 
 EXPLAIN (COSTS OFF, VERBOSE) SELECT * FROM jsonb_table_view4;
-                                                                                                                                                QUERY PLAN                                                                                                                                                
-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                                                                        QUERY PLAN                                                                                                                                        
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Table Function Scan on "json_table"
    Output: "json_table".jsb, "json_table".jsbq, "json_table".aaa, "json_table".aaa1
-   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS (jsb jsonb PATH '$' WITHOUT WRAPPER KEEP QUOTES, jsbq jsonb PATH '$' WITHOUT WRAPPER OMIT QUOTES, aaa pg_catalog.int4 PATH '$."aaa"', aaa1 pg_catalog.int4 PATH '$."aaa"'))
+   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS (jsb jsonb PATH '$' WITHOUT WRAPPER KEEP QUOTES, jsbq jsonb PATH '$' WITHOUT WRAPPER OMIT QUOTES, aaa integer PATH '$."aaa"', aaa1 integer PATH '$."aaa"'))
 (3 rows)
 
 EXPLAIN (COSTS OFF, VERBOSE) SELECT * FROM jsonb_table_view5;
-                                                                                                                                               QUERY PLAN                                                                                                                                               
---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                                                                           QUERY PLAN                                                                                                                                           
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Table Function Scan on "json_table"
    Output: "json_table".exists1, "json_table".exists2, "json_table".exists3
-   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS (exists1 pg_catalog.bool EXISTS PATH '$."aaa"', exists2 pg_catalog.int4 EXISTS PATH '$."aaa"' TRUE ON ERROR, exists3 text EXISTS PATH 'strict $."aaa"' UNKNOWN ON ERROR))
+   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS (exists1 pg_catalog.bool EXISTS PATH '$."aaa"', exists2 integer EXISTS PATH '$."aaa"' TRUE ON ERROR, exists3 text EXISTS PATH 'strict $."aaa"' UNKNOWN ON ERROR))
 (3 rows)
 
 EXPLAIN (COSTS OFF, VERBOSE) SELECT * FROM jsonb_table_view6;
-                                                                                                                                                                                                                        QUERY PLAN                                                                                                                                                                                                                         
------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                                                                                                                                                    QUERY PLAN                                                                                                                                                                                                                     
+---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Table Function Scan on "json_table"
    Output: "json_table".js2, "json_table".jsb2w, "json_table".jsb2q, "json_table".ia, "json_table".ta, "json_table".jba
-   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS (js2 json PATH '$' WITHOUT WRAPPER KEEP QUOTES, jsb2w jsonb PATH '$' WITH UNCONDITIONAL WRAPPER KEEP QUOTES, jsb2q jsonb PATH '$' WITHOUT WRAPPER OMIT QUOTES, ia pg_catalog.int4[] PATH '$' WITHOUT WRAPPER KEEP QUOTES, ta text[] PATH '$' WITHOUT WRAPPER KEEP QUOTES, jba jsonb[] PATH '$' WITHOUT WRAPPER KEEP QUOTES))
+   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS (js2 json PATH '$' WITHOUT WRAPPER KEEP QUOTES, jsb2w jsonb PATH '$' WITH UNCONDITIONAL WRAPPER KEEP QUOTES, jsb2q jsonb PATH '$' WITHOUT WRAPPER OMIT QUOTES, ia integer[] PATH '$' WITHOUT WRAPPER KEEP QUOTES, ta text[] PATH '$' WITHOUT WRAPPER KEEP QUOTES, jba jsonb[] PATH '$' WITHOUT WRAPPER KEEP QUOTES))
 (3 rows)
 
 -- JSON_TABLE() with alias
@@ -430,11 +430,11 @@ SELECT * FROM
 			"int" int PATH '$',
 			"text" text PATH '$'
 	)) json_table_func;
-                                                                                              QUERY PLAN                                                                                               
--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+                                                                                          QUERY PLAN                                                                                           
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Table Function Scan on "json_table" json_table_func
    Output: id, "int", text
-   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS (id FOR ORDINALITY, "int" pg_catalog.int4 PATH '$', text text PATH '$'))
+   Table Function Call: JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '"foo"'::jsonb AS "b c" COLUMNS (id FOR ORDINALITY, "int" integer PATH '$', text text PATH '$'))
 (3 rows)
 
 EXPLAIN (COSTS OFF, FORMAT JSON, VERBOSE)
@@ -446,21 +446,21 @@ SELECT * FROM
 			"int" int PATH '$',
 			"text" text PATH '$'
 	)) json_table_func;
-                                                                                                     QUERY PLAN                                                                                                      
----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- [                                                                                                                                                                                                                  +
-   {                                                                                                                                                                                                                +
-     "Plan": {                                                                                                                                                                                                      +
-       "Node Type": "Table Function Scan",                                                                                                                                                                          +
-       "Parallel Aware": false,                                                                                                                                                                                     +
-       "Async Capable": false,                                                                                                                                                                                      +
-       "Table Function Name": "json_table",                                                                                                                                                                         +
-       "Alias": "json_table_func",                                                                                                                                                                                  +
-       "Disabled": false,                                                                                                                                                                                           +
-       "Output": ["id", "\"int\"", "text"],                                                                                                                                                                         +
-       "Table Function Call": "JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '\"foo\"'::jsonb AS \"b c\" COLUMNS (id FOR ORDINALITY, \"int\" pg_catalog.int4 PATH '$', text text PATH '$'))"+
-     }                                                                                                                                                                                                              +
-   }                                                                                                                                                                                                                +
+                                                                                                 QUERY PLAN                                                                                                  
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ [                                                                                                                                                                                                          +
+   {                                                                                                                                                                                                        +
+     "Plan": {                                                                                                                                                                                              +
+       "Node Type": "Table Function Scan",                                                                                                                                                                  +
+       "Parallel Aware": false,                                                                                                                                                                             +
+       "Async Capable": false,                                                                                                                                                                              +
+       "Table Function Name": "json_table",                                                                                                                                                                 +
+       "Alias": "json_table_func",                                                                                                                                                                          +
+       "Disabled": false,                                                                                                                                                                                   +
+       "Output": ["id", "\"int\"", "text"],                                                                                                                                                                 +
+       "Table Function Call": "JSON_TABLE('null'::jsonb, '$[*]' AS json_table_path_0 PASSING 3 AS a, '\"foo\"'::jsonb AS \"b c\" COLUMNS (id FOR ORDINALITY, \"int\" integer PATH '$', text text PATH '$'))"+
+     }                                                                                                                                                                                                      +
+   }                                                                                                                                                                                                        +
  ]
 (1 row)
 
@@ -765,7 +765,7 @@ CREATE OR REPLACE VIEW public.jsonb_table_view_passing_sublink AS
             PASSING
                 ( SELECT 3) AS x
             COLUMNS (
-                a pg_catalog.int4 PATH '$',
+                a integer PATH '$',
                 b pg_catalog.bool EXISTS PATH '$?(@ == $"x" - 1)'
             )
         ) jt
@@ -967,7 +967,7 @@ CREATE OR REPLACE VIEW public.jsonb_table_view_nested AS
                 id FOR ORDINALITY,
                 NESTED PATH '$[1]' AS p1
                 COLUMNS (
-                    a1 pg_catalog.int4 PATH '$."a1"',
+                    a1 integer PATH '$."a1"',
                     b1 text PATH '$."b1"',
                     NESTED PATH '$[*]' AS "p1 1"
                     COLUMNS (
@@ -1150,12 +1150,12 @@ CREATE OR REPLACE VIEW public.jsonb_table_view7 AS
                 x.x AS x,
                 y.y AS y
             COLUMNS (
-                xx1 pg_catalog.int4 PATH '$."c"',
+                xx1 integer PATH '$."c"',
                 NESTED PATH '$."a"."za"[2]' AS json_table_path_0
                 COLUMNS (
                     NESTED PATH '$."z22"[*]' AS z22
                     COLUMNS (
-                        c pg_catalog.int4 PATH '$' WITHOUT WRAPPER OMIT QUOTES
+                        c integer PATH '$' WITHOUT WRAPPER OMIT QUOTES
                     )
                 ),
                 NESTED PATH '$."a"."za"[1]' AS json_table_path_1
@@ -1166,14 +1166,14 @@ CREATE OR REPLACE VIEW public.jsonb_table_view7 AS
                 COLUMNS (
                     NESTED PATH '$."z1"[*]?(@ >= $"x" - 2)' AS z1
                     COLUMNS (
-                        a pg_catalog.int4 PATH '$' WITHOUT WRAPPER KEEP QUOTES
+                        a integer PATH '$' WITHOUT WRAPPER KEEP QUOTES
                     )
                 ),
                 NESTED PATH '$."a"."za"[1]' AS json_table_path_3
                 COLUMNS (
                     NESTED PATH '$."z21"[*]?(@ >= $"y" + 121)' AS z21
                     COLUMNS (
-                        b pg_catalog.int4 PATH '$?(@ > $"x" + 111)' DEFAULT 0 ON EMPTY
+                        b integer PATH '$?(@ > $"x" + 111)' DEFAULT 0 ON EMPTY
                     )
                 )
             )
