@@ -279,3 +279,30 @@ SELECT 2d * 3d;
 SELECT 7d / 2d;
 SELECT (0d - 1e308d) * 10;
 
+-- Oracle coerces negative zero to positive zero on text input.
+-- Check the bits because displaying zero does not distinguish its sign.
+SELECT pg_catalog.encode(sys.binary_double_send(CAST('-0' AS BINARY_DOUBLE)), 'hex') = '0000000000000000'
+   AND pg_catalog.encode(sys.binary_double_send(CAST('-0.0' AS BINARY_DOUBLE)), 'hex') = '0000000000000000'
+   AND pg_catalog.encode(sys.binary_double_send(CAST('-0e10' AS BINARY_DOUBLE)), 'hex') = '0000000000000000'
+   AND pg_catalog.encode(sys.binary_double_send(CAST('  -0  ' AS BINARY_DOUBLE)), 'hex') = '0000000000000000'
+   AND pg_catalog.encode(sys.binary_double_send(CAST('0' AS BINARY_DOUBLE)), 'hex') = '0000000000000000'
+       AS "positive_zero";
+
+-- The sign of an input zero must not change the sign of its reciprocal.
+SELECT CAST(1 AS BINARY_DOUBLE) / CAST('-0' AS BINARY_DOUBLE)
+       = CAST('Inf' AS BINARY_DOUBLE) AS "positive_infinity";
+SELECT CAST(1 AS BINARY_DOUBLE) / to_binary_double('-0')
+       = CAST('Inf' AS BINARY_DOUBLE) AS "positive_infinity";
+
+-- Preserve nonzero values and NULLs.
+SELECT CAST(1 AS BINARY_DOUBLE) / CAST('-2' AS BINARY_DOUBLE)
+       = CAST('-0.5' AS BINARY_DOUBLE) AS "negative_value";
+SELECT CAST(NULL AS BINARY_DOUBLE) IS NULL
+   AND to_binary_double(NULL::text) IS NULL AS "null_input";
+
+-- Normalization must not accept trailing junk.
+SELECT to_binary_double('-0junk');
+
+-- PostgreSQL floating-point types retain IEEE negative zero.
+SELECT pg_catalog.encode(pg_catalog.float8send(pg_catalog.float8in('-0')), 'hex')
+       = '8000000000000000' AS "pg_negative_zero";

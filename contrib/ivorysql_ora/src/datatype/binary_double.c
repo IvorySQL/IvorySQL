@@ -1,12 +1,12 @@
 /*-------------------------------------------------------------------------
  * Copyright 2025 IvorySQL Global Development Team
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *     http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -57,10 +57,11 @@ PG_FUNCTION_INFO_V1(binary_double_send);
 PG_FUNCTION_INFO_V1(binary_double_recv);
 
 
-static double binary_double_in_internal_opt_error(char *num, char **endptr_p, const char *type_name, 
-												const char *orig_string, bool *have_error);
+static double binary_double_in_internal_opt_error(char *num, char **endptr_p, const char *type_name,
+												  const char *orig_string, bool *have_error);
 static double binary_double_in_internal(char *num, char **endptr_p, const char *type_name, const char *orig_string);
-static char * binary_double_out_internal(double num);
+static char *binary_double_out_internal(double num);
+static inline float8 ora_binary_double_result(float8 result);
 
 
 
@@ -73,8 +74,9 @@ Datum
 binary_double_in(PG_FUNCTION_ARGS)
 {
 	char	   *num = PG_GETARG_CSTRING(0);
+	float8		result = binary_double_in_internal(num, NULL, "binary_double", num);
 
-	PG_RETURN_FLOAT8(binary_double_in_internal(num, NULL, "binary_double", num));
+	PG_RETURN_FLOAT8(ora_binary_double_result(result));
 }
 
 /* Convenience macro: set *have_error flag (if provided) or throw error */
@@ -361,7 +363,8 @@ binary_double_send(PG_FUNCTION_ARGS)
  *
  * The mixed-precision variants promote to binary64 before operating, matching
  * Oracle's numeric conversion precedence: BINARY_DOUBLE outranks BINARY_FLOAT.
- * ------------------------------------------------------------------------- */
+ * -------------------------------------------------------------------------
+ */
 
 /*
  * Zero-sign normalisation, as in binary_float.c: Oracle keeps a single zero,
@@ -375,6 +378,8 @@ ora_binary_double_result(float8 result)
 	return result;
 }
 
+PG_FUNCTION_INFO_V1(ora_binary_double_up);
+PG_FUNCTION_INFO_V1(ora_binary_double_um);
 PG_FUNCTION_INFO_V1(ora_binary_double_pl);
 PG_FUNCTION_INFO_V1(ora_binary_double_mi);
 PG_FUNCTION_INFO_V1(ora_binary_double_mul);
@@ -387,6 +392,18 @@ PG_FUNCTION_INFO_V1(ora_binary_double_float_pl);
 PG_FUNCTION_INFO_V1(ora_binary_double_float_mi);
 PG_FUNCTION_INFO_V1(ora_binary_double_float_mul);
 PG_FUNCTION_INFO_V1(ora_binary_double_float_div);
+
+Datum
+ora_binary_double_up(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0)));
+}
+
+Datum
+ora_binary_double_um(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(-PG_GETARG_FLOAT8(0)));
+}
 
 Datum
 ora_binary_double_pl(PG_FUNCTION_ARGS)
