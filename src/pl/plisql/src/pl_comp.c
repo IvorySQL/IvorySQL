@@ -503,24 +503,43 @@ do_compile(FunctionCallInfo fcinfo,
 					if (argdtype == NULL)
 					{
 						/*
-						 * Check if parameter type refers to %TYPE or %ROWTYPE
+						 * If the package that provides this argument type was
+						 * dropped, plisql_parse_package_type() cannot resolve
+						 * the stored schema.package.type name any more.  Keep
+						 * the type OID already stored for this argument in
+						 * pg_proc.proargtypes (proallargtypes for OUT
+						 * arguments): handing that name to
+						 * LookupOraTypeName() would read it as a
+						 * database.schema.type reference and raise
+						 * "cross-database references are not implemented".
 						 */
-						Type		typtup;
+						if (IsDroppedPkgTypeName(tname))
+							argdtype = plisql_build_datatype(argtypeid,
+															 -1,
+															 function->fn_input_collation,
+															 NULL);
+						else
+						{
+							/*
+							 * Check if parameter type refers to %TYPE or %ROWTYPE
+							 */
+							Type		typtup;
 
-						typtup = LookupOraTypeName(NULL, tname, NULL, true);
-						if (typtup == NULL)
-							ereport(ERROR,
-									(errcode(ERRCODE_UNDEFINED_OBJECT),
-									 errmsg("type \"%s\" does not exist",
-											TypeNameToString(tname)),
-									 parser_errposition(NULL, tname->location)));
+							typtup = LookupOraTypeName(NULL, tname, NULL, true);
+							if (typtup == NULL)
+								ereport(ERROR,
+										(errcode(ERRCODE_UNDEFINED_OBJECT),
+										 errmsg("type \"%s\" does not exist",
+												TypeNameToString(tname)),
+										 parser_errposition(NULL, tname->location)));
 
-						argtypeid = typeTypeId(typtup);
-						argdtype = plisql_build_datatype(argtypeid,
-														 -1,
-														 function->fn_input_collation,
-														 NULL);
-						ReleaseSysCache(typtup);
+							argtypeid = typeTypeId(typtup);
+							argdtype = plisql_build_datatype(argtypeid,
+															 -1,
+															 function->fn_input_collation,
+															 NULL);
+							ReleaseSysCache(typtup);
+						}
 					}
 					pfree(tname);
 				}
@@ -617,24 +636,37 @@ do_compile(FunctionCallInfo fcinfo,
 				if (rettype == NULL)
 				{
 					/*
-					 * Check if return type refers to %TYPE or %ROWTYPE
+					 * If the package that provides this return type was
+					 * dropped, keep the OID already stored in
+					 * pg_proc.prorettype instead of passing the stored
+					 * schema.package.type name to LookupOraTypeName(), which
+					 * would read it as a database.schema.type reference and
+					 * raise "cross-database references are not implemented".
 					 */
-					Type		typtup;
+					if (IsDroppedPkgTypeName(tname))
+						rettypeid = procStruct->prorettype;
+					else
+					{
+						/*
+						 * Check if return type refers to %TYPE or %ROWTYPE
+						 */
+						Type		typtup;
 
-					typtup = LookupOraTypeName(NULL, tname, NULL, true);
-					if (typtup == NULL)
-						ereport(ERROR,
-								(errcode(ERRCODE_UNDEFINED_OBJECT),
-								 errmsg("type \"%s\" does not exist",
-										TypeNameToString(tname)),
-								 parser_errposition(NULL, tname->location)));
+						typtup = LookupOraTypeName(NULL, tname, NULL, true);
+						if (typtup == NULL)
+							ereport(ERROR,
+									(errcode(ERRCODE_UNDEFINED_OBJECT),
+									 errmsg("type \"%s\" does not exist",
+											TypeNameToString(tname)),
+									 parser_errposition(NULL, tname->location)));
 
-					rettypeid = typeTypeId(typtup);
-					rettype = plisql_build_datatype(rettypeid,
-													-1,
-													function->fn_input_collation,
-													NULL);
-					ReleaseSysCache(typtup);
+						rettypeid = typeTypeId(typtup);
+						rettype = plisql_build_datatype(rettypeid,
+														-1,
+														function->fn_input_collation,
+														NULL);
+						ReleaseSysCache(typtup);
+					}
 				}
 				else
 				{
@@ -1041,10 +1073,18 @@ do_compile(FunctionCallInfo fcinfo,
 	}
 	PG_END_TRY();
 
+	/*
+	 * A non-VOID function with OUT parameters needs an explicit RETURN in its
+	 * body.  An empty body (for example, BEGIN NULL; END) also lacks a RETURN,
+	 * so it must set fn_no_return too; add_dummy_return() below still adds the
+	 * OUT-parameter return path, but executing that path raises the expected
+	 * "Function returned without value" error.
+	 */
 	if (num_out_args > 0 &&
 		is_plisql_function &&
 		procStruct->prorettype != VOIDOID &&
-		((PLiSQL_stmt *) llast(function->action->body))->cmd_type != PLISQL_STMT_RETURN)
+		(function->action->body == NIL ||
+		 ((PLiSQL_stmt *) llast(function->action->body))->cmd_type != PLISQL_STMT_RETURN))
 	{
 		function->fn_no_return = true;
 	}
@@ -3698,7 +3738,12 @@ compute_function_hashkey(FunctionCallInfo fcinfo,
 					tname = (TypeName *) stringToNode(argtypenames[i]);
 
 					pkgtype = LookupPkgTypeByTypename(tname->names, false);
-					if (pkgtype == NULL)
+					if (pkgtype != NULL)
+					{
+						hashkey->argtypes[i] = pkgtype->basetypid;
+						pfree(pkgtype);
+					}
+					else if (!IsDroppedPkgTypeName(tname))
 					{
 						Type		typtup;
 
@@ -3713,11 +3758,6 @@ compute_function_hashkey(FunctionCallInfo fcinfo,
 							hashkey->argtypes[i] = typeTypeId(typtup);
 							ReleaseSysCache(typtup);
 						}
-					}
-					else
-					{
-						hashkey->argtypes[i] = pkgtype->basetypid;
-						pfree(pkgtype);
 					}
 
 					pfree(tname);

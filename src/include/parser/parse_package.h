@@ -70,6 +70,7 @@ typedef struct PkgEntry
 
 /* some useful functions */
 extern PkgType *LookupPkgTypeByTypename(const List *names, bool missing_ok);
+extern bool IsDroppedPkgTypeName(const TypeName *typeName);
 extern PkgVar *LookupPkgVarByvarnames(const List *names, bool missing_ok);
 extern PkgEntry *LookupPkgEntryByTypename(const List *names, bool missing_ok);
 extern FuncDetailCode LookupPkgFunc(ParseState *pstate, List *funcname,

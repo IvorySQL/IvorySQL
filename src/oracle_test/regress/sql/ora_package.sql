@@ -6319,9 +6319,127 @@ END victim_pkg;
 /
 
 RESET ROLE;
+
+--
+-- Functions of the same name whose arguments use package types
+--
+SELECT current_setting('search_path') AS saved_search_path \gset
+CREATE SCHEMA pkgarg_a;
+CREATE OR REPLACE PACKAGE pkgarg_a.p AS TYPE t IS RECORD (a int); END p;
+/
+CREATE OR REPLACE FUNCTION pkgarg_a.g(x pkgarg_a.p.t) RETURN int IS BEGIN RETURN x.a; END;
+/
+CREATE SCHEMA pkgarg_b;
+CREATE OR REPLACE PACKAGE pkgarg_b.p AS TYPE t IS RECORD (a int); END p;
+/
+CREATE OR REPLACE FUNCTION pkgarg_b.g(x pkgarg_b.p.t) RETURN int IS BEGIN RETURN x.a; END;
+/
+CREATE SCHEMA pkgarg_c;
+SET search_path = pkgarg_c, pkgarg_a, pkgarg_b, sys, pg_catalog, public;
+CREATE OR REPLACE PACKAGE pkgarg_c.p AS
+  TYPE t IS RECORD (a int);
+  FUNCTION mk(v int) RETURN t;
+END p;
+/
+CREATE OR REPLACE PACKAGE BODY pkgarg_c.p AS
+  FUNCTION mk(v int) RETURN t IS r t; BEGIN r.a := v; RETURN r; END;
+END p;
+/
+-- a third one, which takes its schema's position on the search_path
+CREATE OR REPLACE FUNCTION pkgarg_c.g(x pkgarg_c.p.t, y int DEFAULT 0) RETURN int IS
+BEGIN
+  RETURN x.a + y;
+END;
+/
+SELECT g(p.mk(5)) AS positional, g(y => 2, x => p.mk(7)) AS named;
+-- dropping a package leaves the functions using its type invalid, and they
+-- do not get in the way of looking up the others
+DROP PACKAGE pkgarg_a.p CASCADE;
+SET search_path = pkgarg_c, pkgarg_a, sys, pg_catalog, public;
+SELECT oid::regprocedure, prostatus,
+       pg_get_function_arguments(oid) AS arguments,
+       pg_get_function_result(oid) AS result
+FROM pg_proc
+  WHERE proname = 'g' AND pronamespace::regnamespace::text LIKE 'pkgarg%'
+  ORDER BY oid::regprocedure::text;
+SELECT g(p.mk(8)) AS after_drop;
+DROP SCHEMA pkgarg_a CASCADE;
+DROP PACKAGE pkgarg_b.p CASCADE;
+DROP PACKAGE pkgarg_c.p CASCADE;
+DROP SCHEMA pkgarg_b, pkgarg_c CASCADE;
+SELECT set_config('search_path', :'saved_search_path', false) = :'saved_search_path' AS restored;
+
+--
+-- A package schema may have the same name as the current database.  After
+-- DROP PACKAGE ... CASCADE, the stored database.package.type name must still
+-- be recognized as a package reference and keep its OID instead of being
+-- looked up as a database.schema.type SQL type name.  Derive the schema name
+-- from current_database() so the test also exercises a --dbname override.
+-- Quote the substitution at every identifier site so database names that
+-- require quoting remain valid; use identifier_case_switch = NORMAL while
+-- these quoted lowercase names are parsed, because INTERCHANGE would fold
+-- them, then restore INTERCHANGE for the rest of the file.
+--
+SET ivorysql.identifier_case_switch = NORMAL;
+SELECT current_database() AS dbname \gset
+CREATE SCHEMA :"dbname";
+CREATE OR REPLACE PACKAGE :"dbname".p AS TYPE t IS RECORD (a int); END p;
+/
+CREATE OR REPLACE FUNCTION :"dbname".f(x :"dbname".p.t) RETURN int IS
+BEGIN
+  RETURN 1;
+END;
+/
+CREATE OR REPLACE FUNCTION :"dbname".f_ret() RETURN :"dbname".p.t IS
+BEGIN
+  RETURN NULL;
+END;
+/
+DROP PACKAGE :"dbname".p CASCADE;
+ALTER FUNCTION :"dbname".f COMPILE;
+ALTER FUNCTION :"dbname".f_ret COMPILE;
+SELECT proname, prostatus
+FROM pg_proc
+WHERE proname IN ('f', 'f_ret')
+  AND pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = current_database())
+ORDER BY proname;
+
+-- A real database-qualified SQL type name must still resolve in a body
+-- declaration (database.schema.type).
+CREATE SCHEMA sqltype_schema;
+CREATE DOMAIN sqltype_schema.t AS int;
+CREATE OR REPLACE FUNCTION :"dbname".f2() RETURN int IS
+  v :"dbname".sqltype_schema.t;
+BEGIN
+  v := 42;
+  RETURN v;
+END;
+/
+SELECT :"dbname".f2() AS db_qualified_sql_type;
+
+-- The pg_temp schema alias is also a valid schema component of a
+-- database-qualified SQL type name.  It must be expanded the same way the
+-- SQL type lookup does, rather than being mistaken for a dropped package
+-- whose name happens to match the database name.
+CREATE TEMP TABLE tmp_sql_type (a int);
+CREATE OR REPLACE FUNCTION :"dbname".f3() RETURN int IS
+  v :"dbname".pg_temp.tmp_sql_type;
+BEGIN
+  v.a := 42;
+  RETURN v.a;
+END;
+/
+SELECT :"dbname".f3() AS db_qualified_temp_type;
+DROP TABLE tmp_sql_type;
+
+SET client_min_messages = warning;
+DROP SCHEMA :"dbname" CASCADE;
+RESET client_min_messages;
+DROP SCHEMA sqltype_schema CASCADE;
+SET ivorysql.identifier_case_switch = INTERCHANGE;
+
 --clean data
 RESET ivorysql.allow_out_parameter_const;
-DROP FUNCTION test_event_trigger;
 DROP TABLE mds;
 DROP TABLE mdss;
 DROP SCHEMA shared_ns cascade;
