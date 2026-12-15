@@ -1168,7 +1168,7 @@ SELECT '' AS to_char_24, to_char('100'::number, 'FM999.9');
 SELECT '' AS to_char_25, to_char('100'::number, 'FM999.');
  to_char_25 | to_char 
 ------------+---------
-            | 100
+            | 100.
 (1 row)
 
 SELECT '' AS to_char_26, to_char('100'::number, 'FM999');

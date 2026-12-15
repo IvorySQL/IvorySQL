@@ -1550,4 +1550,62 @@ SELECT pg_lsn(18446744073709551615::numeric);
 SELECT pg_lsn(-1::numeric);
 SELECT pg_lsn(18446744073709551616::numeric);
 SELECT pg_lsn('NaN'::numeric);
+
+--
+-- Oracle-mode TO_CHAR() with trailing decimal separator (no fractional digits)
+--
+SELECT '[' || TO_CHAR(12, '99.') || ']' AS a,
+       '[' || TO_CHAR(-12, '99.') || ']' AS b,
+       '[' || TO_CHAR(0, '99.') || ']' AS c,
+       '[' || TO_CHAR(12, 'FM99.') || ']' AS d,
+       '[' || TO_CHAR(0, '0.') || ']' AS e,
+       '[' || TO_CHAR(100, '99.') || ']' AS f;
+
+SELECT '[' || TO_CHAR(12, '99.MI') || ']' AS mi_pos,
+       '[' || TO_CHAR(-12, '99.MI') || ']' AS mi_neg,
+       '[' || TO_CHAR(0, '99.MI') || ']' AS mi_zero,
+       '[' || TO_CHAR(12, 'FM99.MI') || ']' AS fm_mi_pos,
+       '[' || TO_CHAR(-12, 'FM99.MI') || ']' AS fm_mi_neg,
+       '[' || TO_CHAR(100, '99.MI') || ']' AS mi_ovf;
+
+SELECT '[' || TO_CHAR(12, '99.PR') || ']' AS pr_pos,
+       '[' || TO_CHAR(-12, '99.PR') || ']' AS pr_neg,
+       '[' || TO_CHAR(0, '99.PR') || ']' AS pr_zero,
+       '[' || TO_CHAR(12, 'FM99.PR') || ']' AS fm_pr_pos,
+       '[' || TO_CHAR(-12, 'FM99.PR') || ']' AS fm_pr_neg,
+       '[' || TO_CHAR(100, '99.PR') || ']' AS pr_ovf;
+
+SELECT '[' || TO_CHAR(12, '99.S') || ']' AS s_post_pos,
+       '[' || TO_CHAR(-12, '99.S') || ']' AS s_post_neg,
+       '[' || TO_CHAR(0, '99.S') || ']' AS s_post_zero,
+       '[' || TO_CHAR(12, 'S99.') || ']' AS s_pre_pos,
+       '[' || TO_CHAR(-12, 'S99.') || ']' AS s_pre_neg,
+       '[' || TO_CHAR(1234, '9,999.MI') || ']' AS grp_mi;
+
+SELECT '[' || TO_CHAR(12, '99D') || ']' AS d_pos,
+       '[' || TO_CHAR(-12, '99DMI') || ']' AS d_mi,
+       '[' || TO_CHAR(-12, '99DPR') || ']' AS d_pr,
+       '[' || TO_CHAR(-12, '99DS') || ']' AS d_s,
+       '[' || TO_CHAR(12, 'S99D') || ']' AS s_d;
+
+SELECT '[' || TO_CHAR(12::int4, '99.') || ']' AS i4_dot,
+       '[' || TO_CHAR(-12::int4, '99.MI') || ']' AS i4_mi,
+       '[' || TO_CHAR(-12::int8, '99.PR') || ']' AS i8_pr,
+       '[' || TO_CHAR(-12::float4, '99.S') || ']' AS f4_s,
+       '[' || TO_CHAR(-12::float8, '99.MI') || ']' AS f8_mi,
+       '[' || TO_CHAR(CAST(-12 AS binary_float), '99.MI') || ']' AS bf_mi,
+       '[' || TO_CHAR(CAST(-12 AS binary_double), '99.PR') || ']' AS bd_pr;
+
+-- Precision-clamped float4/float8 models that do declare fractional digits
+-- must not be treated as trailing-decimal models.
+SELECT '[' || TO_CHAR(1234567::float4, '9999999.99') || ']' AS f4_clamped_99,
+       '[' || TO_CHAR(1234567::float4, '9999999.') || ']' AS f4_trailing_dot,
+       '[' || TO_CHAR(-1234567::float4, '9999999.MI') || ']' AS f4_trailing_mi;
+
+-- PostgreSQL mode keeps its existing output
+SET ivorysql.compatible_mode = pg;
+SELECT '[' || TO_CHAR('100'::numeric, 'FM999.') || ']' AS pg_fm999dot,
+       '[' || TO_CHAR(12, '99.') || ']' AS pg_99dot;
+RESET ivorysql.compatible_mode;
+
 reset ivorysql.enable_emptystring_to_null;

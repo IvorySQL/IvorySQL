@@ -1119,7 +1119,7 @@ static int	roman_to_int(NUMProc *Np, size_t input_len);
 static void NUM_prepare_locale(NUMProc *Np);
 static const char *get_last_relevant_decnum(const char *num);
 static void NUM_numpart_from_char(NUMProc *Np, int id, size_t input_len);
-static void NUM_numpart_to_char(NUMProc *Np, int id);
+static void NUM_numpart_to_char(NUMProc *Np, int id, bool is_trailing_dec);
 static void NUM_add_locale_symbol(NUMProc *Np, const char *pattern);
 static char *NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 						   char *number, size_t input_len, int to_char_out_pre_spaces,
@@ -6653,10 +6653,31 @@ NUM_numpart_from_char(NUMProc *Np, int id, size_t input_len)
 				 (_n)->Num->post != 0)
 
 /*
+ * Return true if a decimal separator node (NUM_DEC / NUM_D) is not followed
+ * by any fractional digit position (NUM_9 / NUM_0) in the format model.
+ */
+static bool
+ora_is_trailing_decimal(const FormatNode *n)
+{
+	const FormatNode *p;
+
+	if (n->key->id != NUM_DEC && n->key->id != NUM_D)
+		return false;
+
+	for (p = n + 1; p->type != NODE_TYPE_END; p++)
+	{
+		if (p->type == NODE_TYPE_ACTION &&
+			(p->key->id == NUM_9 || p->key->id == NUM_0))
+			return false;
+	}
+	return true;
+}
+
+/*
  * Add digit or sign to number-string
  */
 static void
-NUM_numpart_to_char(NUMProc *Np, int id)
+NUM_numpart_to_char(NUMProc *Np, int id, bool is_trailing_dec)
 {
 	int			end;
 
@@ -6755,7 +6776,10 @@ NUM_numpart_to_char(NUMProc *Np, int id)
 			/*
 			 * Write Decimal point
 			 */
-			if (*Np->number_p == '.')
+			if (*Np->number_p == '.' ||
+				(ORA_PARSER == compatible_db &&
+				 is_trailing_dec &&
+				 *Np->number_p == '\0'))
 			{
 				if (!Np->last_relevant || *Np->last_relevant != '.')
 				{
@@ -7228,7 +7252,8 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 				case NUM_D:
 					if (Np->is_to_char)
 					{
-						NUM_numpart_to_char(Np, n->key->id);
+						NUM_numpart_to_char(Np, n->key->id,
+											ora_is_trailing_decimal(n));
 						continue;		/* for() */
 					}
 					else
@@ -7834,7 +7859,8 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 				case NUM_D:
 					if (Np->is_to_char)
 					{
-						NUM_numpart_to_char(Np, n->key->id);
+						NUM_numpart_to_char(Np, n->key->id,
+											ora_is_trailing_decimal(n));
 						continue;	/* for() */
 					}
 					else
