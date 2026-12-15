@@ -7672,7 +7672,17 @@ plan_cluster_use_sort(Oid tableOid, Oid indexOid)
  * index.
  */
 int
-plan_create_index_workers(Oid tableOid, Oid indexOid, int override_workers)
+plan_create_index_workers(Oid tableOid, Oid indexOid)
+{
+	return plan_create_index_workers_with_override(tableOid, indexOid, 0);
+}
+
+/*
+ * Use the given worker count when positive, or estimate it when zero.
+ */
+int
+plan_create_index_workers_with_override(Oid tableOid, Oid indexOid,
+										int override_workers)
 {
 	PlannerInfo *root;
 	Query	   *query;
