@@ -25,6 +25,7 @@
 #include "nodes/makefuncs.h"
 #include "nodes/nodeFuncs.h"
 #include "parser/parse_coerce.h"
+#include "parser/parse_func.h"
 #include "parser/parse_relation.h"
 #include "parser/parse_type.h"
 #include "utils/builtins.h"
@@ -57,6 +58,11 @@ static Node *coerce_record_to_complex(ParseState *pstate, Node *node,
 									  CoercionContext ccontext,
 									  CoercionForm cformat,
 									  int location);
+static Node *coerce_oracle_raw_cast(ParseState *pstate, Node *node,
+									Oid inputTypeId, Oid targetTypeId,
+									int32 targetTypeMod,
+									CoercionContext ccontext,
+									CoercionForm cformat, int location);
 static bool is_complex_array(Oid typid);
 static bool typeIsOfTypedTable(Oid reltypeId, Oid reloftypeId);
 
@@ -140,6 +146,126 @@ coerce_to_target_type(ParseState *pstate, Node *expr, Oid exprtype,
 
 
 /*
+ * coerce_oracle_raw_cast()
+ *
+ * PostgreSQL's generic I/O coercion treats character data as the textual
+ * representation of bytea.  Oracle instead treats a character value cast to
+ * RAW as hexadecimal text.  Use the extension helpers when they are installed;
+ * otherwise retain the generic behavior.
+ */
+static Node *
+coerce_oracle_raw_cast(ParseState *pstate, Node *node,
+					   Oid inputTypeId, Oid targetTypeId,
+					   int32 targetTypeMod,
+					   CoercionContext ccontext,
+					   CoercionForm cformat, int location)
+{
+	Oid			inputBaseType = getBaseType(inputTypeId);
+	Oid			targetBaseType = getBaseType(targetTypeId);
+	bool		toRaw;
+	bool		toRawTypmod;
+
+	toRaw = ((targetTypeId == RAWOID || targetTypeId == LONG_RAWOID) &&
+			 ccontext >= COERCION_EXPLICIT &&
+			 inputBaseType != BYTEAOID &&
+			 (inputTypeId == UNKNOWNOID ||
+			  TypeCategory(inputTypeId) == TYPCATEGORY_STRING));
+	toRawTypmod = ((targetTypeId == RAWOID || targetTypeId == LONG_RAWOID) &&
+				   ccontext >= COERCION_EXPLICIT &&
+				   inputBaseType == BYTEAOID);
+
+	if (toRawTypmod)
+	{
+		Oid			argtypes[2] = {BYTEAOID, INT4OID};
+		Oid			funcid;
+		Node	   *rawExpr;
+		FuncExpr   *fexpr;
+
+		funcid = LookupFuncName(list_make2(makeString("sys"),
+										  makeString("ora_raw_with_typmod")),
+								lengthof(argtypes), argtypes, true);
+		if (!OidIsValid(funcid))
+			return NULL;
+
+		rawExpr = coerce_type(pstate, node, inputTypeId, BYTEAOID, -1,
+							  ccontext, cformat, location);
+		if (rawExpr == NULL)
+			return NULL;
+
+		fexpr = makeFuncExpr(funcid, BYTEAOID,
+							 list_make2(rawExpr,
+										makeConst(INT4OID, -1, InvalidOid,
+												  sizeof(int32),
+												  Int32GetDatum(targetTypeMod),
+												  false, true)),
+							 InvalidOid, InvalidOid, cformat);
+		fexpr->location = location;
+
+		if (targetTypeId != targetBaseType)
+			return coerce_to_domain((Node *) fexpr,
+									targetBaseType, targetTypeMod,
+									targetTypeId, ccontext, cformat,
+									location, true);
+
+		return (Node *) fexpr;
+	}
+	else if (toRaw)
+	{
+		Oid			sourceType = (inputTypeId == UNKNOWNOID) ?
+			TEXTOID : inputBaseType;
+		Oid			argtypes[2] = {sourceType, INT4OID};
+		Oid			funcid;
+		Node	   *sourceExpr;
+		FuncExpr   *fexpr;
+
+		funcid = LookupFuncName(list_make2(makeString("sys"),
+										  makeString("ora_text_to_raw")),
+								lengthof(argtypes), argtypes, true);
+
+		/*
+		 * VARCHAR2 and the other variable-length string types are binary
+		 * compatible with text.  Fixed-length Oracle CHAR needs its own
+		 * overload so that blank padding is not trimmed before validation.
+		 */
+		if (!OidIsValid(funcid) && sourceType != TEXTOID)
+		{
+			sourceType = TEXTOID;
+			argtypes[0] = TEXTOID;
+			funcid = LookupFuncName(list_make2(makeString("sys"),
+											  makeString("ora_text_to_raw")),
+									lengthof(argtypes), argtypes, true);
+		}
+		if (!OidIsValid(funcid))
+			return NULL;
+
+		sourceExpr = coerce_type(pstate, node, inputTypeId, sourceType, -1,
+								 ccontext, cformat, location);
+		if (sourceExpr == NULL)
+			return NULL;
+
+		fexpr = makeFuncExpr(funcid, BYTEAOID,
+							 list_make2(sourceExpr,
+										makeConst(INT4OID, -1, InvalidOid,
+												  sizeof(int32),
+												  Int32GetDatum(targetTypeMod),
+												  false, true)),
+							 InvalidOid, InvalidOid, cformat);
+		fexpr->location = location;
+
+		if (targetTypeId != targetBaseType)
+			return coerce_to_domain((Node *) fexpr,
+									targetBaseType, targetTypeMod,
+									targetTypeId, ccontext, cformat,
+									location, true);
+
+		return (Node *) fexpr;
+	}
+
+	return NULL;
+}
+
+
+/*
  * coerce_type()
  *		Convert an expression to a different type.
  *
@@ -169,6 +295,15 @@ coerce_type(ParseState *pstate, Node *node,
 	Node	   *result;
 	CoercionPathType pathtype;
 	Oid			funcId;
+
+	if (ORA_PARSER == compatible_db && node != NULL)
+	{
+		result = coerce_oracle_raw_cast(pstate, node, inputTypeId,
+										targetTypeId, targetTypeMod,
+										ccontext, cformat, location);
+		if (result != NULL)
+			return result;
+	}
 
 	if (targetTypeId == inputTypeId ||
 		node == NULL)

@@ -94,6 +94,9 @@ static Node *transformWholeRowRef(ParseState *pstate,
 								  int sublevels_up, int location);
 static Node *transformIndirection(ParseState *pstate, A_Indirection *ind);
 static Node *transformTypeCast(ParseState *pstate, TypeCast *tc);
+static Node *transformOracleRawToTextCast(ParseState *pstate, Node *expr,
+										Oid inputType, Oid targetType,
+										int32 targetTypmod, int location);
 static Node *transformCollateClause(ParseState *pstate, CollateClause *c);
 static Node *transformJsonObjectConstructor(ParseState *pstate,
 											JsonObjectConstructor *ctor);
@@ -3775,6 +3778,71 @@ transformWholeRowRef(ParseState *pstate, ParseNamespaceItem *nsitem,
 }
 
 /*
+ * Handle an explicit Oracle-mode cast from RAW/bytea to character data.
+ * This belongs here rather than in the generic coercion path because
+ * PostgreSQL uses internal bytea-to-text coercions for result formatting;
+ * those must keep PostgreSQL's "\x" representation.
+ */
+static Node *
+transformOracleRawToTextCast(ParseState *pstate, Node *expr,
+							 Oid inputType, Oid targetType,
+							 int32 targetTypmod, int location)
+{
+	Oid			argtypes[2] = {BYTEAOID, INT4OID};
+	Oid			funcid;
+	Node	   *rawExpr;
+	FuncExpr   *fexpr;
+
+	if (getBaseType(inputType) != BYTEAOID ||
+		TypeCategory(targetType) != TYPCATEGORY_STRING)
+		return NULL;
+
+	/*
+	 * bytea is also PostgreSQL's internal binary type.  Only Oracle RAW
+	 * values and HEXTORAW() results get Oracle's hexadecimal text semantics;
+	 * an ordinary explicit bytea-to-text cast must keep PostgreSQL behavior.
+	 */
+	if (inputType != RAWOID && inputType != LONG_RAWOID)
+	{
+		Oid			hextorawArg[1] = {TEXTOID};
+		Oid			hextorawId;
+
+		hextorawId = LookupFuncName(list_make2(makeString("sys"),
+											  makeString("hextoraw")),
+									lengthof(hextorawArg), hextorawArg, true);
+		if (!OidIsValid(hextorawId) || !IsA(expr, FuncExpr) ||
+			((FuncExpr *) expr)->funcid != hextorawId)
+			return NULL;
+	}
+
+	funcid = LookupFuncName(list_make2(makeString("sys"),
+									  makeString("ora_raw_to_text")),
+							lengthof(argtypes), argtypes, true);
+	if (!OidIsValid(funcid))
+		return NULL;
+
+	rawExpr = coerce_to_target_type(pstate, expr, inputType, BYTEAOID, -1,
+									COERCION_EXPLICIT,
+									COERCE_EXPLICIT_CAST, location);
+	if (rawExpr == NULL)
+		return NULL;
+
+	fexpr = makeFuncExpr(funcid, TEXTOID,
+						 list_make2(rawExpr,
+									makeConst(INT4OID, -1, InvalidOid,
+											  sizeof(int32),
+											  Int32GetDatum(targetTypmod),
+											  false, true)),
+						 InvalidOid, InvalidOid, COERCE_EXPLICIT_CAST);
+	fexpr->location = location;
+
+	return coerce_to_target_type(pstate, (Node *) fexpr, TEXTOID,
+								 targetType, targetTypmod,
+								 COERCION_EXPLICIT, COERCE_EXPLICIT_CAST,
+								 location);
+}
+
+/*
  * Handle an explicit CAST construct.
  *
  * Transform the argument, look up the type name, and apply any necessary
@@ -3842,6 +3910,15 @@ transformTypeCast(ParseState *pstate, TypeCast *tc)
 	location = tc->location;
 	if (location < 0)
 		location = tc->typeName->location;
+
+	if (ORA_PARSER == compatible_db)
+	{
+		result = transformOracleRawToTextCast(pstate, expr, inputType,
+											 targetType, targetTypmod,
+											 location);
+		if (result != NULL)
+			return result;
+	}
 
 	result = coerce_to_target_type(pstate, expr, inputType,
 								   targetType, targetTypmod,

@@ -142,7 +142,7 @@ HINT:  You might need to add explicit type casts.
 select '123'::raw = '123'::bytea;
  ?column? 
 ----------
- t
+ f
 (1 row)
 
 select '123'::raw(2) = '123'::bytea;
@@ -151,7 +151,7 @@ select '123'::raw(2) = '123'::bytea;
  f
 (1 row)
 
-select '\xff'::bytea = '\xff'::raw(2);
+select '\xff'::bytea = sys.hextoraw('FF')::raw(2);
  ?column? 
 ----------
  t
@@ -204,7 +204,7 @@ SELECT sys.rawtohex('\xDEADBEEF'::bytea);
  DEADBEEF
 (1 row)
 
-SELECT sys.rawtohex('\xFF'::raw);
+SELECT sys.rawtohex(sys.hextoraw('FF'));
  rawtohex 
 ----------
  FF
@@ -244,5 +244,95 @@ SELECT sys.rawtohex('\x'::bytea) IS NULL;
  ?column? 
 ----------
  t
+(1 row)
+
+-- Oracle casts between character data and RAW use hexadecimal text.
+SELECT sys.rawtohex(CAST('414243' AS RAW(10))) AS basic_from_text;
+ basic_from_text 
+-----------------
+ 414243
+(1 row)
+
+SELECT sys.rawtohex(CAST('4' AS RAW(10))) AS odd_from_text;
+ odd_from_text 
+---------------
+ 04
+(1 row)
+
+SELECT sys.rawtohex(CAST('abc' AS RAW(10))) AS lowercase_from_text;
+ lowercase_from_text 
+---------------------
+ 0ABC
+(1 row)
+
+SELECT CAST('' AS RAW(10)) IS NULL AS empty_text_is_null;
+ empty_text_is_null 
+--------------------
+ t
+(1 row)
+
+SELECT CAST(NULL AS RAW(10)) IS NULL AS null_text_is_null;
+ null_text_is_null 
+-------------------
+ t
+(1 row)
+
+SELECT CAST('ZZ' AS RAW(10)) AS invalid_hex;
+ERROR:  invalid hex number
+SELECT CAST(' 414243' AS RAW(10)) AS leading_space;
+ERROR:  invalid hex number
+SELECT CAST('41 4243' AS RAW(10)) AS embedded_space;
+ERROR:  invalid hex number
+SELECT CAST('414243' AS RAW(2)) AS raw_too_short;
+ERROR:  Data value out of range
+SELECT CAST(CAST('414243' AS RAW(10)) AS RAW(2)) AS nested_raw_too_short;
+ERROR:  Data value out of range
+WITH t(s) AS (SELECT CAST('414243' AS VARCHAR2(10)) FROM dual)
+SELECT sys.rawtohex(CAST(s AS RAW(10))) AS varchar2_to_raw FROM t;
+ varchar2_to_raw 
+-----------------
+ 414243
+(1 row)
+
+WITH t(s) AS (SELECT CAST('414243' AS CHAR(10)) FROM dual)
+SELECT sys.rawtohex(CAST(s AS RAW(10))) AS padded_char_to_raw FROM t;
+ERROR:  invalid hex number
+SELECT CAST(HEXTORAW('414243') AS VARCHAR2(10)) AS raw_to_varchar2;
+ raw_to_varchar2 
+-----------------
+ 414243
+(1 row)
+
+SELECT CAST(CAST('414243' AS RAW(10)) AS VARCHAR2(10)) AS raw_domain_to_text;
+ raw_domain_to_text 
+--------------------
+ 414243
+(1 row)
+
+SELECT CAST(HEXTORAW('414243') AS VARCHAR2(6)) AS exact_text_length;
+ exact_text_length 
+-------------------
+ 414243
+(1 row)
+
+SELECT CAST(HEXTORAW('414243') AS VARCHAR2(2)) AS text_too_short;
+ERROR:  Data value out of range
+SELECT CAST(HEXTORAW('00FF80') AS VARCHAR2(10)) AS binary_to_text;
+ binary_to_text 
+----------------
+ 00FF80
+(1 row)
+
+SELECT CAST(HEXTORAW('') AS VARCHAR2(10)) IS NULL AS empty_raw_is_null;
+ empty_raw_is_null 
+-------------------
+ t
+(1 row)
+
+SELECT CASE WHEN HEXTORAW('414243') = CAST('414243' AS RAW(10))
+            THEN 'same' ELSE 'diff' END AS raw_equality;
+ raw_equality 
+--------------
+ same
 (1 row)
 

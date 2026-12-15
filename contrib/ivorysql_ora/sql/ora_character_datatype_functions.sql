@@ -1253,14 +1253,10 @@ from (values ('abc'), (''), (' '), ('今天'),
              (repeat('e'||chr(769), 5000))
       ) t(s);
 
--- (10) binary input.  Oracle accepts RAW here: it goes through the same
--- implicit conversion as (8) and counts the hex text, so
--- LENGTHC(HEXTORAW('616263')) is 6.  IvorySQL accepts it too, via the
--- implicit bytea -> sys.oravarcharchar cast that every sys function with an
--- oravarcharchar overload inherits (compare sys.ltrim('abc'::bytea), which
--- likewise yields \x616263).  We agree on the mechanism but not on the
--- number: PG's bytea output carries the "\x" prefix, so each answer below is
--- Oracle's plus two.  That is the cast's semantics, not lengthc's.
+-- (10) binary input.  CAST('ab' AS RAW(2)) is the single byte AB, so
+-- LENGTH and LENGTHB are 1.  LENGTHC's RAW path explicitly converts to
+-- VARCHAR2 and counts the hexadecimal text AB (2).  An ordinary bytea value
+-- still uses PostgreSQL's "\x" text, so LENGTHC('abc'::bytea) is 8.
 -- length()/lengthb() sit this out because they have exact bytea matches.
 --
 -- BLOB is a different matter: it is a LOB, so Oracle rejects it and so do

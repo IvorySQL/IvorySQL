@@ -49,6 +49,9 @@ PG_FUNCTION_INFO_V1(orarawtypmodin);
 PG_FUNCTION_INFO_V1(orarawtypmodout);
 PG_FUNCTION_INFO_V1(orabytea_to_raw_with_typmod);
 PG_FUNCTION_INFO_V1(orachar_to_long_with_typmod);
+PG_FUNCTION_INFO_V1(ora_text_to_raw);
+PG_FUNCTION_INFO_V1(ora_raw_to_text);
+PG_FUNCTION_INFO_V1(ora_raw_with_typmod);
 
 static int32 longraw_typmodin(ArrayType *ta, const char *typename);
 static char* longraw_typmodout(int32 typmod);
@@ -137,6 +140,142 @@ longraw_typmodout(int32 typmod)
 	else
 		*res = '\0';
 	return res;
+}
+
+static int
+raw_hex_nibble(unsigned char c)
+{
+	if (c >= '0' && c <= '9')
+		return c - '0';
+	if (c >= 'A' && c <= 'F')
+		return c - 'A' + 10;
+	if (c >= 'a' && c <= 'f')
+		return c - 'a' + 10;
+	return -1;
+}
+
+/*
+ * Oracle interprets character data cast to RAW as hexadecimal text.  Odd
+ * lengths are left-padded with a zero nibble, and every character must be a
+ * hexadecimal digit.  The typmod is the RAW(n) limit, encoded in the usual
+ * VARHDRSZ + n form.
+ */
+Datum
+ora_text_to_raw(PG_FUNCTION_ARGS)
+{
+	text	   *source = PG_GETARG_TEXT_PP(0);
+	int32		typmod = PG_GETARG_INT32(1);
+	const unsigned char *src = (const unsigned char *) VARDATA_ANY(source);
+	size_t		len = (size_t) VARSIZE_ANY_EXHDR(source);
+	size_t		res_len = (len + 1) / 2;
+	bytea	   *result;
+	unsigned char *dst;
+	size_t		i = 0;
+
+	/* Oracle's empty string is SQL NULL. */
+	if (len == 0)
+		PG_RETURN_NULL();
+
+	if (typmod >= (int32) VARHDRSZ &&
+		res_len > (size_t) (typmod - VARHDRSZ))
+		ereport(ERROR,
+				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+				 errmsg("Data value out of range")));
+
+	result = (bytea *) palloc(VARHDRSZ + res_len);
+	SET_VARSIZE(result, VARHDRSZ + res_len);
+	dst = (unsigned char *) VARDATA(result);
+
+	if (len % 2 == 1)
+	{
+		int			lo = raw_hex_nibble(src[0]);
+
+		if (lo < 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("invalid hex number")));
+		*dst++ = (unsigned char) lo;
+		i = 1;
+	}
+
+	while (i < len)
+	{
+		int			hi = raw_hex_nibble(src[i]);
+		int			lo = raw_hex_nibble(src[i + 1]);
+
+		if (hi < 0 || lo < 0)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("invalid hex number")));
+		*dst++ = (unsigned char) ((hi << 4) | lo);
+		i += 2;
+	}
+
+	PG_RETURN_BYTEA_P(result);
+}
+
+/*
+ * A RAW-to-RAW cast may only relabel the value when the target is large
+ * enough.  The generic bytea typmod coercion truncates explicit casts, which
+ * is not Oracle's behavior.
+ */
+Datum
+ora_raw_with_typmod(PG_FUNCTION_ARGS)
+{
+	bytea	   *source = PG_GETARG_BYTEA_PP(0);
+	int32		typmod = PG_GETARG_INT32(1);
+	size_t		len = (size_t) VARSIZE_ANY_EXHDR(source);
+
+	if (typmod >= (int32) VARHDRSZ &&
+		len > (size_t) (typmod - VARHDRSZ))
+		ereport(ERROR,
+				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+				 errmsg("Data value out of range")));
+
+	PG_RETURN_BYTEA_P(source);
+}
+
+/*
+ * RAW cast to character data is its uppercase hexadecimal representation,
+ * without PostgreSQL bytea's "\x" prefix.  A character typmod limits the
+ * number of hexadecimal digits; Oracle reports ORA-25137 instead of
+ * silently truncating an explicit cast.
+ */
+Datum
+ora_raw_to_text(PG_FUNCTION_ARGS)
+{
+	bytea	   *source = PG_GETARG_BYTEA_PP(0);
+	int32		typmod = PG_GETARG_INT32(1);
+	const unsigned char *src = (const unsigned char *) VARDATA_ANY(source);
+	size_t		len = (size_t) VARSIZE_ANY_EXHDR(source);
+	size_t		text_len;
+	text	   *result;
+	char	   *dst;
+	size_t		i;
+
+	if (len == 0)
+		PG_RETURN_NULL();
+
+	if (typmod >= (int32) VARHDRSZ &&
+		len > (size_t) (typmod - VARHDRSZ) / 2)
+		ereport(ERROR,
+				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+				 errmsg("Data value out of range")));
+
+	text_len = len * 2;
+	result = (text *) palloc(VARHDRSZ + text_len);
+	SET_VARSIZE(result, VARHDRSZ + text_len);
+	dst = VARDATA(result);
+
+	for (i = 0; i < len; i++)
+	{
+		static const char hex_digits[] = "0123456789ABCDEF";
+
+		dst[i * 2] = hex_digits[src[i] >> 4];
+		dst[i * 2 + 1] = hex_digits[src[i] & 0x0F];
+	}
+
+	PG_RETURN_TEXT_P(result);
 }
 
 Datum
