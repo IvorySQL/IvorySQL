@@ -324,10 +324,13 @@ bind_vartype:
 			}
 		| K_CHAR '(' ICONST ')'
 			{
-				if (pg_strcasecmp(get_guc_settings("nls_length_semantics"), "byte") == 0)
+				char	   *nls = get_guc_settings("nls_length_semantics");
+
+				if (nls == NULL || pg_strcasecmp(nls, "byte") == 0)
 					$$ = make_bindvartype(ORACHARBYTEOID, $3, $1);
 				else
 					$$ = make_bindvartype(ORACHARCHAROID, $3, $1);
+				pg_free(nls);
 			}
 		| K_CHAR '(' ICONST K_CHAR ')'
 			{
@@ -351,10 +354,13 @@ bind_vartype:
 			}
 		| K_VARCHAR2 '(' ICONST ')'
 			{
-				if (pg_strcasecmp(get_guc_settings("nls_length_semantics"), "byte") == 0)
+				char	   *nls = get_guc_settings("nls_length_semantics");
+
+				if (nls == NULL || pg_strcasecmp(nls, "byte") == 0)
 					$$ = make_bindvartype(ORAVARCHARBYTEOID, $3, $1);
 				else
 					$$ = make_bindvartype(ORAVARCHARCHAROID, $3, $1);
+				pg_free(nls);
 			}
 		| K_VARCHAR2 '(' ICONST K_CHAR ')'
 			{
