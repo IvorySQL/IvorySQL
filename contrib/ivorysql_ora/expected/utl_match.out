@@ -14,7 +14,7 @@
 --   * half-transpositions are truncated (integer t/2)
 --   * Winkler prefix boost is unconditional (no 0.7 threshold), capped at 4
 --   * Jaro match window is floor(max(len)/2) - 1
---   * similarities are rounded half-up
+--   * EDIT_DISTANCE_SIMILARITY rounds up (ceiling / 100 - floor(ed*100/max))
 --
 SET ivorysql.compatible_mode = oracle;
 -- Use real empty strings (Oracle's '' is NULL, but we need empty-string
@@ -207,14 +207,60 @@ SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('shackleford','shackelford');
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('kitten','sitting');
  edit_distance_similarity 
 --------------------------
-                       57
+                       58
 (1 row)
 
--- rounding boundary: (1 - 3/8) * 100 = 62.5 -> 63 (half-up, as in Oracle)
+-- ceiling rounding: (1 - 3/8) * 100 = 62.5 -> 63 (as in Oracle)
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('saturday','sunday');
  edit_distance_similarity 
 --------------------------
                        63
+(1 row)
+
+-- ceiling rounding on non-half fractional percentages (verified on Oracle)
+-- 1/3 -> 33.33% -> 34; 5/7 -> 71.43% -> 72; 1/7 -> 14.29% -> 15
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('abc','xxc');
+ edit_distance_similarity 
+--------------------------
+                       34
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('aaaaaaa','aaaaabb');
+ edit_distance_similarity 
+--------------------------
+                       72
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('aaaaaaa','abbbbbb');
+ edit_distance_similarity 
+--------------------------
+                       15
+(1 row)
+
+-- boundary fractions: 100/101 (99.01%) -> 100; 99/100 (99.00%) -> 99;
+-- 1/1000 (0.10%) -> 1; exact half 23/40 (57.50%) -> 58
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a',101), repeat('a',100) || 'b');
+ edit_distance_similarity 
+--------------------------
+                      100
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a',100), repeat('a',99) || 'b');
+ edit_distance_similarity 
+--------------------------
+                       99
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a',1000), 'a' || repeat('b',999));
+ edit_distance_similarity 
+--------------------------
+                        1
+(1 row)
+
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('a',40), repeat('a',23) || repeat('b',17));
+ edit_distance_similarity 
+--------------------------
+                       58
 (1 row)
 
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('abc','abc');
@@ -257,7 +303,7 @@ SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('abc','abcd');
 SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY('aaaaab','aaaaac');
  edit_distance_similarity 
 --------------------------
-                       83
+                       84
 (1 row)
 
 -- NULL inputs: Oracle returns 0 if one input is NULL and 100 if both are
@@ -635,7 +681,7 @@ SELECT sys.ora_utl_match_edit_distance('kitten','sitting');
 SELECT sys.ora_utl_match_edit_distance_similarity('kitten','sitting');
  ora_utl_match_edit_distance_similarity 
 ----------------------------------------
-                                     57
+                                     58
 (1 row)
 
 SELECT ROUND(sys.ora_utl_match_jaro_winkler('MARTHA','MARHTA')::numeric, 4);
