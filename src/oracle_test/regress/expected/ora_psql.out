@@ -1389,3 +1389,216 @@ print x
 -- host variable not exist
 exec :nohostvar := '123'
 Bind variable "nohostvar" not declared.
+--
+-- SQL*Plus SET FEED[BACK] and SHOW FEED[BACK]
+--
+\pset format unaligned
+-- Keep psql's default behavior, including the zero-row footer, until SET.
+SHOW FEEDBACK
+feedback ON
+SELECT 0 AS n WHERE false;
+n
+(0 rows)
+sEt FeEdB = 2;
+SHOW FEED
+feedback ON for 2 or more rows
+SELECT 1 AS n;
+n
+1
+SELECT generate_series(1, 2) AS n;
+n
+1
+2
+(2 rows)
+SELECT generate_series(1, 3) AS n;
+n
+1
+2
+3
+(3 rows)
+-- All abbreviations are unreserved, including the new value ONLY.
+SET FEEDBA OFF
+SELECT 4 AS n;
+n
+4
+SET FEEDBAC ON;
+SELECT 5 AS n;
+n
+5
+(1 row)
+SELECT 0 AS n WHERE false;
+n
+SET FEED 0
+SHOW FEEDBACK;
+feedback OFF
+SELECT 6 AS n;
+n
+6
+SET FEEDBACK ONLY
+SELECT 'hidden' AS payload;
+(1 row)
+SELECT 0 AS n WHERE false;
+(0 rows)
+SELECT generate_series(1, 4) AS n;
+(4 rows)
+SHOW FEEDBACK
+feedback ONLY
+-- Crossing a threshold must not change subsequent formatting options.
+SET FEEDBACK 3
+SELECT 7 AS n;
+n
+7
+\pset footer off
+SELECT generate_series(1, 3) AS n;
+n
+1
+2
+3
+SET FEEDBACK ON
+SELECT 8 AS n;
+n
+8
+\pset footer on
+SELECT 9 AS n;
+n
+9
+(1 row)
+\pset tuples_only on
+SELECT 10 AS n;
+10
+\pset tuples_only off
+SELECT 11 AS n \g (footer=off)
+n
+11
+SELECT 12 AS n;
+n
+12
+(1 row)
+-- Invalid client input should leave the previous setting in effect.
+SET FEEDBACK 2
+SET FEEDBACK
+Usage: SET FEEDBACK [=] {ON | OFF | ONLY | n}
+SET FEEDBACK -1
+Usage: SET FEEDBACK [=] {ON | OFF | ONLY | n}
+SET FEEDBACK 1.5
+Usage: SET FEEDBACK [=] {ON | OFF | ONLY | n}
+SET FEEDBACK 2147483648
+Usage: SET FEEDBACK [=] {ON | OFF | ONLY | n}
+SET FEEDBACK = 'ON'
+Usage: SET FEEDBACK [=] {ON | OFF | ONLY | n}
+SET FEEDBACK ONLY extra
+Usage: SET FEEDBACK [=] {ON | OFF | ONLY | n}
+SHOW FEEDBACK OFF
+Usage: SHOW FEEDBACK
+SHOW FEEDBACK
+feedback ON for 2 or more rows
+SELECT 13 AS n;
+n
+13
+SET FEEDBACK 2147483647
+SHOW FEEDBACK
+feedback ON for 2147483647 or more rows
+-- Only active branches may change or display feedback, or report errors.
+\if false
+SET FEEDBACK ONLY
+SHOW FEED
+SET FEED invalid
+\else
+SET FEED OFF
+\endif
+SHOW FEEDBACK
+feedback OFF
+\if true
+SET FEEDBACK 1
+\endif
+SHOW FEEDBACK
+feedback ON
+-- Client settings must not swallow qualified or quoted server settings.
+SET feedback.test = 'server';
+SHOW feedback.test;
+feedback.test
+server
+(1 row)
+SET feed /* comment */ .trace = 'short';
+SHOW feed.trace;
+feed.trace
+short
+(1 row)
+SET "feedback.test" = 'quoted';
+SHOW "feedback.test";
+feedback.test
+quoted
+(1 row)
+-- A completed block comment does not begin a pending SQL statement.
+/* before the setting */
+  SET /* option */ feedback = OFF; -- suppress the row count
+SHOW FEED -- explicit inquiries still work
+feedback OFF
+SELECT 14 AS n;
+n
+14
+/* open comment
+SET FEEDBACK ONLY
+*/
+SELECT 15 AS n;
+n
+15
+SELECT q'[first
+SET FEEDBACK ONLY
+last]' AS text_value;
+text_value
+first
+SET FEEDBACK ONLY
+last
+SHOW FEEDBACK
+feedback OFF
+-- SET is part of UPDATE even if a backslash command reset stmt_lineno.
+CREATE TEMP TABLE feedback_test (feedback int);
+INSERT INTO feedback_test VALUES (16);
+UPDATE feedback_test
+SET feedback = 17;
+UPDATE feedback_test
+\p
+UPDATE feedback_test
+SET feedback = 18;
+SELECT feedback FROM feedback_test;
+feedback
+18
+DROP TABLE feedback_test;
+-- Exercise the separate result path for Oracle bind variables.
+VARIABLE feedback NUMBER = 19
+VARIABLE only NUMBER = 20
+VARIABLE show NUMBER = 21
+SELECT :feedback AS n FROM dual;
+n
+19
+SET FEEDBACK ONLY
+SELECT :only AS n FROM dual;
+(1 row)
+SET FEEDBACK ON
+SELECT :show AS n FROM dual;
+n
+21
+(1 row)
+SET FEEDBACK 2
+SELECT :feedback AS n FROM dual;
+n
+19
+SELECT :feedback AS n FROM dual UNION ALL SELECT :only FROM dual ORDER BY 1;
+n
+19
+20
+(2 rows)
+SET FEEDBACK OFF
+EXEC :feedback := 22
+PRINT feedback
+FEEDBACK
+22
+SET FEEDBACK ON
+PRINT only
+ONLY
+20
+PRINT show
+SHOW
+21
+\pset format aligned

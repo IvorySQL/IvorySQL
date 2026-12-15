@@ -621,3 +621,129 @@ print x
 
 -- host variable not exist
 exec :nohostvar := '123'
+
+--
+-- SQL*Plus SET FEED[BACK] and SHOW FEED[BACK]
+--
+\pset format unaligned
+
+-- Keep psql's default behavior, including the zero-row footer, until SET.
+SHOW FEEDBACK
+SELECT 0 AS n WHERE false;
+sEt FeEdB = 2;
+SHOW FEED
+SELECT 1 AS n;
+SELECT generate_series(1, 2) AS n;
+SELECT generate_series(1, 3) AS n;
+
+-- All abbreviations are unreserved, including the new value ONLY.
+SET FEEDBA OFF
+SELECT 4 AS n;
+SET FEEDBAC ON;
+SELECT 5 AS n;
+SELECT 0 AS n WHERE false;
+SET FEED 0
+SHOW FEEDBACK;
+SELECT 6 AS n;
+SET FEEDBACK ONLY
+SELECT 'hidden' AS payload;
+SELECT 0 AS n WHERE false;
+SELECT generate_series(1, 4) AS n;
+SHOW FEEDBACK
+
+-- Crossing a threshold must not change subsequent formatting options.
+SET FEEDBACK 3
+SELECT 7 AS n;
+\pset footer off
+SELECT generate_series(1, 3) AS n;
+SET FEEDBACK ON
+SELECT 8 AS n;
+\pset footer on
+SELECT 9 AS n;
+\pset tuples_only on
+SELECT 10 AS n;
+\pset tuples_only off
+SELECT 11 AS n \g (footer=off)
+SELECT 12 AS n;
+
+-- Invalid client input should leave the previous setting in effect.
+SET FEEDBACK 2
+SET FEEDBACK
+SET FEEDBACK -1
+SET FEEDBACK 1.5
+SET FEEDBACK 2147483648
+SET FEEDBACK = 'ON'
+SET FEEDBACK ONLY extra
+SHOW FEEDBACK OFF
+SHOW FEEDBACK
+SELECT 13 AS n;
+SET FEEDBACK 2147483647
+SHOW FEEDBACK
+
+-- Only active branches may change or display feedback, or report errors.
+\if false
+SET FEEDBACK ONLY
+SHOW FEED
+SET FEED invalid
+\else
+SET FEED OFF
+\endif
+SHOW FEEDBACK
+\if true
+SET FEEDBACK 1
+\endif
+SHOW FEEDBACK
+
+-- Client settings must not swallow qualified or quoted server settings.
+SET feedback.test = 'server';
+SHOW feedback.test;
+SET feed /* comment */ .trace = 'short';
+SHOW feed.trace;
+SET "feedback.test" = 'quoted';
+SHOW "feedback.test";
+
+-- A completed block comment does not begin a pending SQL statement.
+/* before the setting */
+  SET /* option */ feedback = OFF; -- suppress the row count
+SHOW FEED -- explicit inquiries still work
+SELECT 14 AS n;
+/* open comment
+SET FEEDBACK ONLY
+*/
+SELECT 15 AS n;
+SELECT q'[first
+SET FEEDBACK ONLY
+last]' AS text_value;
+SHOW FEEDBACK
+
+-- SET is part of UPDATE even if a backslash command reset stmt_lineno.
+CREATE TEMP TABLE feedback_test (feedback int);
+INSERT INTO feedback_test VALUES (16);
+UPDATE feedback_test
+SET feedback = 17;
+UPDATE feedback_test
+\p
+SET feedback = 18;
+SELECT feedback FROM feedback_test;
+DROP TABLE feedback_test;
+
+-- Exercise the separate result path for Oracle bind variables.
+VARIABLE feedback NUMBER = 19
+VARIABLE only NUMBER = 20
+VARIABLE show NUMBER = 21
+SELECT :feedback AS n FROM dual;
+SET FEEDBACK ONLY
+SELECT :only AS n FROM dual;
+SET FEEDBACK ON
+SELECT :show AS n FROM dual;
+SET FEEDBACK 2
+SELECT :feedback AS n FROM dual;
+SELECT :feedback AS n FROM dual UNION ALL SELECT :only FROM dual ORDER BY 1;
+SET FEEDBACK OFF
+EXEC :feedback := 22
+PRINT feedback
+SET FEEDBACK ON
+PRINT only
+PRINT show
+
+\pset format aligned
