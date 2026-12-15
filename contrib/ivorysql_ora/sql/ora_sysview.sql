@@ -321,6 +321,73 @@ SELECT COLLATION_NAME FROM SYS.ALL_TAB_COLUMNS WHERE TABLE_NAME = 'TEST_ALL_TAB_
 \set ON_ERROR_STOP on
 
 DROP TABLE IF EXISTS TEST_ALL_TAB_COLUMNS;
+-- DATA_TYPE_OWNER identifies the type's schema, not its creating role.
+CREATE SCHEMA type_owner_schema;
+CREATE SCHEMA "MixedTypeSchema";
+CREATE TYPE type_owner_schema.owner_probe AS OBJECT (n INTEGER);
+CREATE TYPE "MixedTypeSchema"."MixedType" AS OBJECT (n INTEGER);
+CREATE TABLE type_owner_probe (
+    plain_type type_owner_schema.owner_probe,
+    quoted_type "MixedTypeSchema"."MixedType",
+    pg_builtin INTEGER,
+    ora_builtin NUMBER
+);
+SELECT column_name, data_type, data_type_owner
+FROM sys.all_tab_columns
+WHERE table_name = 'TYPE_OWNER_PROBE'
+ORDER BY column_name;
+SELECT pg_catalog.to_regtype(data_type_owner::text || '.' || data_type::text) =
+       'type_owner_schema.owner_probe'::pg_catalog.regtype AS resolves_type
+FROM sys.all_tab_columns
+WHERE table_name = 'TYPE_OWNER_PROBE' AND column_name = 'PLAIN_TYPE';
+SELECT pg_catalog.to_regtype(pg_catalog.format('%I.%I', data_type_owner, data_type)) =
+       '"MixedTypeSchema"."MixedType"'::pg_catalog.regtype AS resolves_quoted_type
+FROM sys.all_tab_columns
+WHERE table_name = 'TYPE_OWNER_PROBE' AND column_name = 'QUOTED_TYPE';
+DROP TABLE type_owner_probe;
+DROP TYPE type_owner_schema.owner_probe;
+DROP TYPE "MixedTypeSchema"."MixedType";
+-- A schema can contain both an object and the built-in alias it would map to.
+CREATE TYPE type_owner_schema.int4 AS OBJECT (n INTEGER);
+CREATE TYPE type_owner_schema.number AS OBJECT (v INTEGER);
+CREATE TYPE type_owner_schema.float8 AS OBJECT (n INTEGER);
+CREATE TYPE type_owner_schema.text AS OBJECT (n INTEGER);
+CREATE TYPE type_owner_schema.clob AS OBJECT (v INTEGER);
+CREATE TYPE type_owner_schema.oravarcharbyte AS OBJECT (n INTEGER);
+CREATE TABLE type_name_probe (
+    i type_owner_schema.int4,
+    f type_owner_schema.float8,
+    t type_owner_schema.text,
+    v type_owner_schema.oravarcharbyte,
+    real_i pg_catalog.int4,
+    real_t pg_catalog.text,
+    real_v VARCHAR2(5 BYTE)
+);
+\pset format unaligned
+SELECT column_name, data_type, data_type_owner, data_length, data_precision,
+       data_scale, character_set_name, char_col_decl_length, char_length, char_used
+FROM sys.all_tab_columns
+WHERE table_name = 'TYPE_NAME_PROBE'
+ORDER BY column_id;
+-- Compare with the actual column type, even when the wrong alias also exists.
+SELECT c.column_name,
+       pg_catalog.to_regtype(c.data_type_owner::text || '.' || c.data_type::text)::oid
+           = a.atttypid AS matches_column
+FROM sys.all_tab_columns c
+JOIN pg_catalog.pg_attribute a ON a.attrelid = 'type_name_probe'::regclass
+    AND a.attnum = c.column_id
+WHERE c.table_name = 'TYPE_NAME_PROBE' AND c.data_type_owner IS NOT NULL
+ORDER BY c.column_id;
+\pset format aligned
+DROP TABLE type_name_probe;
+DROP TYPE type_owner_schema.int4;
+DROP TYPE type_owner_schema.number;
+DROP TYPE type_owner_schema.float8;
+DROP TYPE type_owner_schema.text;
+DROP TYPE type_owner_schema.clob;
+DROP TYPE type_owner_schema.oravarcharbyte;
+DROP SCHEMA type_owner_schema;
+DROP SCHEMA "MixedTypeSchema";
 -- ALL_SEQUENCES must follow the current user's schema and sequence privileges.
 \pset format unaligned
 CREATE USER regress_ora_seq_1;

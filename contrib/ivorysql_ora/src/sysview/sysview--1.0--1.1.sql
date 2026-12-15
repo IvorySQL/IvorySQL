@@ -73,6 +73,94 @@ RETURN source_name COLLATE pg_catalog.U&"C" = requested_name COLLATE pg_catalog.
 	    AND source_name COLLATE pg_catalog.U&"C" = pg_catalog.lower(source_name COLLATE pg_catalog.U&"C")
 	    AND requested_name COLLATE pg_catalog.U&"C" = pg_catalog.upper(source_name COLLATE pg_catalog.U&"C"));
 
+/* Preserve unrelated ALL_TAB_COLUMNS changes when updating type metadata. */
+DO $$
+DECLARE
+	view_oid oid := pg_catalog.to_regclass('sys.all_tab_columns');
+	owner_type oid;
+	definition text;
+	options text;
+	projection text;
+	old_expr constant text := $expr$pg_get_userbyid(pg_type.typowner)$expr$;
+	new_expr constant text := $expr$type_namespace.nspname$expr$;
+	type_join constant text := 'JOIN pg_type ON pg_type.oid = pg_attribute.atttypid';
+	typed_join constant text := $join$JOIN (
+  SELECT t.oid, t.typnamespace, t.typname AS declared_name,
+         CASE WHEN t.typnamespace IN ('pg_catalog'::regnamespace, 'sys'::regnamespace)
+              THEN t.typname END AS typname
+  FROM pg_type t
+) pg_type ON pg_type.oid = pg_attribute.atttypid$join$;
+	old_name constant text := 'ELSE sys.ora_case_trans(pg_type.typname::';
+	new_name constant text := 'ELSE sys.ora_case_trans(pg_type.declared_name::';
+	schema_join constant text := 'JOIN pg_namespace type_namespace ON type_namespace.oid = pg_type.typnamespace';
+	old_mode text := pg_catalog.current_setting('ivorysql.compatible_mode');
+	old_path text := pg_catalog.current_setting('search_path');
+	old_quotes text := pg_catalog.current_setting('quote_all_identifiers');
+	old_semantics text := pg_catalog.current_setting('nls_length_semantics');
+BEGIN
+	/* Early 1.0 installations predate ALL_TAB_COLUMNS. */
+	IF view_oid IS NULL THEN
+		RETURN;
+	END IF;
+
+	/* Deparse and reparse with the installed view's VARCHAR2 semantics. */
+	PERFORM pg_catalog.set_config('ivorysql.compatible_mode', 'pg', true);
+	PERFORM pg_catalog.set_config('search_path', 'pg_catalog', true);
+	PERFORM pg_catalog.set_config('quote_all_identifiers', 'off', true);
+	SELECT atttypid INTO STRICT owner_type FROM pg_catalog.pg_attribute
+	WHERE attrelid = view_oid AND attname = 'owner' AND NOT attisdropped;
+	IF owner_type = 'sys.oravarcharbyte'::pg_catalog.regtype THEN
+		PERFORM pg_catalog.set_config('nls_length_semantics', 'byte', true);
+	ELSIF owner_type = 'sys.oravarcharchar'::pg_catalog.regtype THEN
+		PERFORM pg_catalog.set_config('nls_length_semantics', 'char', true);
+	ELSE
+		RAISE EXCEPTION 'cannot update sys.all_tab_columns: unexpected owner type';
+	END IF;
+
+	definition := pg_catalog.pg_get_viewdef(view_oid, true);
+	projection := pg_catalog.split_part(pg_catalog.split_part(definition,
+		' AS data_type_mod,', 2), ' AS data_type_owner,', 1);
+	IF pg_catalog.strpos(projection, old_expr) > 0 THEN
+		IF pg_catalog.strpos(definition, type_join) = 0
+		   OR pg_catalog.strpos(definition, 'type_namespace.') > 0 THEN
+			RAISE EXCEPTION 'cannot update sys.all_tab_columns: unexpected type join';
+		END IF;
+		definition := pg_catalog.replace(definition, type_join, type_join || ' ' || schema_join);
+		definition := pg_catalog.overlay(definition, pg_catalog.replace(projection, old_expr, new_expr),
+			pg_catalog.strpos(definition, projection), pg_catalog.length(projection));
+	ELSIF pg_catalog.strpos(projection, new_expr) = 0
+	   OR pg_catalog.strpos(definition, schema_join) = 0 THEN
+		RAISE EXCEPTION 'cannot update sys.all_tab_columns: unexpected DATA_TYPE_OWNER definition';
+	END IF;
+
+	/* The schema fix may already be installed without the name guard. */
+	IF pg_catalog.strpos(definition, type_join) > 0
+	   AND pg_catalog.strpos(definition, old_name) > 0 THEN
+		/* Masking typname must never change an installed row filter. */
+		IF pg_catalog.split_part(definition, type_join, 2) ~ 'pg_type[.]typname\M' THEN
+			RAISE EXCEPTION 'cannot update sys.all_tab_columns: unexpected type name filter';
+		END IF;
+		definition := pg_catalog.replace(definition, type_join, typed_join);
+		definition := pg_catalog.replace(definition, old_name, new_name);
+		SELECT pg_catalog.string_agg(pg_catalog.format('%I = %L', o.option_name, o.option_value), ', ')
+		INTO options
+		FROM pg_catalog.pg_class c
+		CROSS JOIN LATERAL pg_catalog.pg_options_to_table(c.reloptions) o
+		WHERE c.oid = view_oid;
+		EXECUTE pg_catalog.format('CREATE OR REPLACE VIEW sys.all_tab_columns%s AS %s',
+			CASE WHEN options IS NULL THEN '' ELSE pg_catalog.format(' WITH (%s)', options) END,
+			definition);
+	ELSIF pg_catalog.strpos(definition, new_name) = 0
+	   OR pg_catalog.strpos(definition, 't.typname AS declared_name') = 0 THEN
+		RAISE EXCEPTION 'cannot update sys.all_tab_columns: unexpected DATA_TYPE definition';
+	END IF;
+	PERFORM pg_catalog.set_config('nls_length_semantics', old_semantics, true);
+	PERFORM pg_catalog.set_config('quote_all_identifiers', old_quotes, true);
+	PERFORM pg_catalog.set_config('ivorysql.compatible_mode', old_mode, true);
+	PERFORM pg_catalog.set_config('search_path', old_path, true);
+END
+$$ LANGUAGE plpgsql;
+
 DO $$
 DECLARE
 	varchar2_type text;
