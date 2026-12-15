@@ -145,6 +145,8 @@ test: fast_default
 
 # run tablespace test at the end because it drops the tablespace created during
 # setup that other tests may use.
+test: attach_exchange_partition
+
 test: tablespace
 
 # Test that Oracle keywords (ROWNUM, ROWID, etc.) have no special meaning in PostgreSQL mode
