@@ -5749,6 +5749,14 @@ SeqOptElem: AS SimpleTypename
 				{
 					$$ = makeDefElem("minvalue", NULL, @1);
 				}
+			| NO MAXVALUE
+				{
+					$$ = makeDefElem("maxvalue", NULL, @1);
+				}
+			| NO MINVALUE
+				{
+					$$ = makeDefElem("minvalue", NULL, @1);
+				}
 			| OWNED BY any_name
 				{
 					$$ = makeDefElem("owned_by", (Node *) $3, @1);
