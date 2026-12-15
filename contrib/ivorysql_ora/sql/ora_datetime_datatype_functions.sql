@@ -839,3 +839,22 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- Verify datetime TO_CHAR overloads are STABLE (NLS formats, lc_time, TimeZone).
+SELECT count(*) = 12 AS to_char_datetime_stable_ok
+FROM pg_catalog.pg_proc
+WHERE oid IN ('sys.to_char(sys.oradate)'::regprocedure,
+              'sys.to_char(sys.oradate, text)'::regprocedure,
+              'sys.to_char(sys.oradate, text, text)'::regprocedure,
+              'sys.to_char(sys.oratimestamp)'::regprocedure,
+              'sys.to_char(sys.oratimestamp, text)'::regprocedure,
+              'sys.to_char(sys.oratimestamp, text, text)'::regprocedure,
+              'sys.to_char(sys.oratimestamptz)'::regprocedure,
+              'sys.to_char(sys.oratimestamptz, text)'::regprocedure,
+              'sys.to_char(sys.oratimestamptz, text, text)'::regprocedure,
+              'sys.to_char(sys.oratimestampltz)'::regprocedure,
+              'sys.to_char(sys.oratimestampltz, text)'::regprocedure,
+              'sys.to_char(sys.oratimestampltz, text, text)'::regprocedure)
+  AND provolatile = 's'
+  AND proisstrict = true
+  AND proparallel = 's';

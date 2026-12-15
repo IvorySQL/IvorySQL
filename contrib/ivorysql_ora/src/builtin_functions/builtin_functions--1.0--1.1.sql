@@ -92,3 +92,22 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+/*
+ * Datetime TO_CHAR depends on the NLS format parameters, lc_time month/day
+ * names, and (for the time-zone types) the session TimeZone, so it is
+ * STABLE like the core timestamp/timestamptz to_char functions it calls,
+ * not IMMUTABLE.
+ */
+ALTER FUNCTION sys.to_char(sys.oradate) STABLE;
+ALTER FUNCTION sys.to_char(sys.oradate, text) STABLE;
+ALTER FUNCTION sys.to_char(sys.oradate, text, text) STABLE;
+ALTER FUNCTION sys.to_char(sys.oratimestamp) STABLE;
+ALTER FUNCTION sys.to_char(sys.oratimestamp, text) STABLE;
+ALTER FUNCTION sys.to_char(sys.oratimestamp, text, text) STABLE;
+ALTER FUNCTION sys.to_char(sys.oratimestamptz) STABLE;
+ALTER FUNCTION sys.to_char(sys.oratimestamptz, text) STABLE;
+ALTER FUNCTION sys.to_char(sys.oratimestamptz, text, text) STABLE;
+ALTER FUNCTION sys.to_char(sys.oratimestampltz) STABLE;
+ALTER FUNCTION sys.to_char(sys.oratimestampltz, text) STABLE;
+ALTER FUNCTION sys.to_char(sys.oratimestampltz, text, text) STABLE;
