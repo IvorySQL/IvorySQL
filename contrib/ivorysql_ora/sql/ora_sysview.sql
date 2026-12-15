@@ -267,6 +267,26 @@ ORDER BY constraint_name, table_name, column_name;
 
 DROP TABLE t_dba_cons_cols;
 
+-- All sequence dictionaries report pending values without advancing the sequence.
+CREATE SEQUENCE pending_sequence START WITH 100 NOCACHE;
+CREATE TEMP VIEW pending_values AS
+SELECT 'ALL' AS view_name, last_number, pg_typeof(last_number) AS value_type
+FROM sys.all_sequences WHERE sequence_name = 'pending_sequence'
+UNION ALL
+SELECT 'DBA', last_number, pg_typeof(last_number)
+FROM sys.dba_sequences WHERE sequence_name = 'pending_sequence'
+UNION ALL
+SELECT 'USER', last_number, pg_typeof(last_number)
+FROM sys.user_sequences WHERE sequence_name = 'pending_sequence';
+SELECT * FROM pending_values ORDER BY view_name;
+SELECT pg_catalog.nextval('pending_sequence');
+SELECT pg_catalog.setval('pending_sequence', 700, false);
+SELECT * FROM pending_values ORDER BY view_name;
+SELECT pg_catalog.nextval('pending_sequence');
+SELECT * FROM pending_values ORDER BY view_name;
+DROP VIEW pending_values;
+DROP SEQUENCE pending_sequence;
+
 -- ALL_TAB_COLUMNS
 DROP TABLE IF EXISTS TEST_ALL_TAB_COLUMNS;
 
@@ -357,7 +377,24 @@ SELECT sequence_owner, sequence_name, last_number FROM all_sequences
 WHERE sequence_name IN ('visible_seq_1', 'visible_seq_2') ORDER BY sequence_name;
 RESET SESSION AUTHORIZATION;
 
+-- A pending value requires SELECT. USAGE alone permits reading a called value.
+SELECT pg_catalog.setval('regress_ora_seq_1.visible_seq_1', 301, false);
+SET SESSION AUTHORIZATION regress_ora_seq_2;
+SELECT last_number FROM all_sequences WHERE sequence_name = 'visible_seq_1';
+RESET SESSION AUTHORIZATION;
 REVOKE SELECT ON SEQUENCE regress_ora_seq_1.visible_seq_1 FROM regress_ora_seq_2;
+GRANT USAGE ON SEQUENCE regress_ora_seq_1.visible_seq_1 TO regress_ora_seq_2;
+SET SESSION AUTHORIZATION regress_ora_seq_2;
+SELECT last_number FROM all_sequences WHERE sequence_name = 'visible_seq_1';
+SELECT nextval('regress_ora_seq_1.visible_seq_1');
+SELECT last_number FROM all_sequences WHERE sequence_name = 'visible_seq_1';
+RESET SESSION AUTHORIZATION;
+REVOKE USAGE ON SEQUENCE regress_ora_seq_1.visible_seq_1 FROM regress_ora_seq_2;
+GRANT UPDATE ON SEQUENCE regress_ora_seq_1.visible_seq_1 TO regress_ora_seq_2;
+SET SESSION AUTHORIZATION regress_ora_seq_2;
+SELECT last_number FROM all_sequences WHERE sequence_name = 'visible_seq_1';
+RESET SESSION AUTHORIZATION;
+REVOKE UPDATE ON SEQUENCE regress_ora_seq_1.visible_seq_1 FROM regress_ora_seq_2;
 SET SESSION AUTHORIZATION regress_ora_seq_2;
 SELECT sequence_name FROM all_sequences
 WHERE sequence_name IN ('visible_seq_1', 'visible_seq_2') ORDER BY sequence_name;
