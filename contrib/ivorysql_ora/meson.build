@@ -73,6 +73,7 @@ endforeach
 
 ivorysql_ora = shared_module('ivorysql_ora',
   ivorysql_ora_sources,
+  include_directories: include_directories('../../src/pl/plisql/src'),
   kwargs: contrib_mod_args,
 )
 contrib_targets += ivorysql_ora
