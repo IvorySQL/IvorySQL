@@ -94,6 +94,14 @@ round_to_int(double v)
  * Levenshtein edit distance (minimum number of single-byte insertions,
  * deletions or substitutions), two-row DP.  Memory usage stays O(min(n1,n2))
  * by making the shorter string the column dimension of the DP matrix.
+ *
+ * Any common prefix and any common suffix are trimmed before running the
+ * DP: they can always be matched byte for byte in an optimal alignment, so
+ * they never contribute to the distance.  This turns the common fuzzy-match
+ * case of long, nearly identical inputs from O(n1*n2) DP cells into a linear
+ * scan plus a DP over just the differing middle (e.g. two 8000-byte strings
+ * differing in one byte drop from 64M cells to 1), while inputs with no
+ * common affix pay only two failed byte comparisons.
  */
 static int
 edit_distance(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
@@ -105,6 +113,8 @@ edit_distance(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 				j;
 	long		progress = 0;
 	int			res;
+	const unsigned char *orig_s1 = s1;
+	int			orig_n1 = n1;
 
 	if (n1 == 0)
 		return n2;
@@ -115,6 +125,28 @@ edit_distance(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 		CHECK_FOR_INTERRUPTS();
 		return 0;
 	}
+
+	/* Trim the common prefix, then the common suffix of what remains. */
+	while (n1 > 0 && n2 > 0 && *s1 == *s2)
+	{
+		s1++;
+		s2++;
+		n1--;
+		n2--;
+	}
+	while (n1 > 0 && n2 > 0 && s1[n1 - 1] == s2[n2 - 1])
+	{
+		n1--;
+		n2--;
+	}
+	if (s1 != orig_s1 || n1 != orig_n1)
+		CHECK_FOR_INTERRUPTS();
+
+	/* One string was an affix of the other: only insertions remain. */
+	if (n1 == 0)
+		return n2;
+	if (n2 == 0)
+		return n1;
 
 	/* Levenshtein distance is symmetric, so swap to save memory. */
 	if (n1 < n2)
