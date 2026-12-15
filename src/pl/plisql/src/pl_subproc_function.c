@@ -129,6 +129,9 @@ static Node *plisql_get_subprocfunc_argdefaults(ParseState *pstate,
 static void plisql_init_subprocfunc_compile(PLiSQL_subproc_function * subprocfunc);
 static bool plisql_object_method_has_self(ObjectTypeMethodKind method_kind);
 
+static bool subproc_parent_datum_is_null(PLiSQL_execstate *estate,
+										 PLiSQL_execstate *parestate,
+										 int dno);
 static void plsql_init_glovalvar_from_stack(PLiSQL_execstate * estate, int dno,
 											int *start_level);
 static void plsql_assign_out_glovalvar_from_stack(PLiSQL_execstate * estate,
@@ -1365,7 +1368,13 @@ plisql_init_subprocfunc_globalvar(PLiSQL_execstate * estate, FunctionCallInfo fc
 			OidIsValid(estate->datums[i]->pkgoid))
 			continue;
 
-		if (is_const_datum(estate, estate->datums[i]))
+		/*
+		 * Skip exception identifier datums, which carry no runtime value.
+		 * Unlike copy-out, we must NOT skip is_const_datum() here: enclosing
+		 * CONSTANT variables/records and EXCEPTION-block SQLSTATE/SQLERRM must
+		 * be copied into the nested subprogram so it can read their values.
+		 */
+		if (estate->datums[i]->dtype == PLISQL_DTYPE_EXCEPTION)
 			continue;
 
 		/* Skip internal row-typed datums */
@@ -1397,7 +1406,8 @@ plisql_init_subprocfunc_globalvar(PLiSQL_execstate * estate, FunctionCallInfo fc
 		if (i < parestate->ndatums)
 		{
 			/* Use the value from the immediate parent frame */
-			plisql_assign_in_global_var(estate, parestate, i);
+			if (!subproc_parent_datum_is_null(estate, parestate, i))
+				plisql_assign_in_global_var(estate, parestate, i);
 		}
 		else
 		{
@@ -3158,6 +3168,52 @@ plisql_dynamic_compile_subproc(FunctionCallInfo fcinfo,
 
 
 /*
+ * Return true if the parent datum is NULL (or an uninitialized/empty record)
+ * and the freshly copied child datum is already in the matching NULL state.
+ * Skipping exec_assign_value() in this case avoids spurious NOT NULL or domain
+ * constraint errors when a CONSTANT or NOT NULL variable belongs to an
+ * unentered sibling block whose dno precedes subprocfunc->lastassignvardno.
+ * PLISQL_DTYPE_PROMISE datums are never skipped so the child's promise is
+ * always disarmed.
+ */
+static bool
+subproc_parent_datum_is_null(PLiSQL_execstate *estate,
+							 PLiSQL_execstate *parestate,
+							 int dno)
+{
+	PLiSQL_datum *pdatum = parestate->datums[dno];
+
+	Assert(pdatum->dtype == estate->datums[dno]->dtype);
+
+	switch (pdatum->dtype)
+	{
+		case PLISQL_DTYPE_VAR:
+			if (((PLiSQL_var *) pdatum)->isnull)
+			{
+				Assert(((PLiSQL_var *) estate->datums[dno])->isnull);
+				return true;
+			}
+			return false;
+
+		case PLISQL_DTYPE_REC:
+			{
+				PLiSQL_rec *prec = (PLiSQL_rec *) pdatum;
+
+				if (prec->erh == NULL || ExpandedRecordIsEmpty(prec->erh))
+				{
+					Assert(((PLiSQL_rec *) estate->datums[dno])->erh == NULL);
+					return true;
+				}
+				return false;
+			}
+
+		default:
+			return false;
+	}
+}
+
+
+/*
  * When a variable is defined after a subproc function definition, use the
  * parent stack frame to initialize the global variable. For example:
  *
@@ -3202,7 +3258,8 @@ plsql_init_glovalvar_from_stack(PLiSQL_execstate * estate, int dno, int *start_l
 		/* DNO does not match */
 		if (dno >= parestate->ndatums)
 			continue;
-		plisql_assign_in_global_var(estate, parestate, dno);
+		if (!subproc_parent_datum_is_null(estate, parestate, dno))
+			plisql_assign_in_global_var(estate, parestate, dno);
 		*start_level = connected;
 
 		return;
