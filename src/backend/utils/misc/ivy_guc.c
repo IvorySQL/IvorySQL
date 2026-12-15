@@ -267,7 +267,7 @@ nls_length_check(char **newval, void **extra, GucSource source)
 			GUC_check_errmsg("parameter value longer than 255 characters");
 			return false;
 		}
-		else if (isdigit(**newval))
+		else if (isdigit((unsigned char) **newval))
 		{
 			GUC_check_errcode(ERRCODE_INVALID_PARAMETER_VALUE);
 			GUC_check_errmsg("Cannot access NLS data files "
