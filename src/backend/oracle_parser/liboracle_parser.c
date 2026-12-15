@@ -78,31 +78,104 @@ typedef struct OwnerOccurrence
 #define OWNER_PLACEHOLDER "@extowner@"
 #define OWNER_MARKER "\"" OWNER_PLACEHOLDER
 
+static bool check_uescapechar(unsigned char escape);
+static char *str_udeescape(const char *str, char escape,
+						   int position, ora_core_yyscan_t yyscanner);
+
+/*
+ * The temporary markers aren't part of the user's Unicode string.  A
+ * custom UESCAPE (notably '@') must not interpret their spelling as an
+ * escape sequence.  Only double escapes inside markers in the scan copy.
+ */
+static char *
+decode_owner_string(const char *str, char escape, int loc,
+					ora_core_yyscan_t scanner)
+{
+	const char *marker;
+	StringInfoData buf;
+	char	   *decoded;
+
+	if (!strchr(OWNER_MARKER, escape) || !strstr(str, OWNER_MARKER))
+		return str_udeescape(str, escape, loc, scanner);
+
+	initStringInfo(&buf);
+	while ((marker = strstr(str, OWNER_MARKER)) != NULL)
+	{
+		appendBinaryStringInfo(&buf, str, marker - str);
+		for (const char *p = OWNER_MARKER; *p; p++)
+		{
+			if (*p == escape)
+				appendStringInfoChar(&buf, escape);
+			appendStringInfoChar(&buf, *p);
+		}
+		str = marker + strlen(OWNER_MARKER);
+	}
+	appendStringInfoString(&buf, str);
+	decoded = str_udeescape(buf.data, escape, loc, scanner);
+	pfree(buf.data);
+	return decoded;
+}
+
+/* Only SQL and the two PL dialects have bodies we can scan as SQL. */
+static bool
+owner_sql_language(int token, const ora_core_YYSTYPE *value)
+{
+	if (token == SQL_P)
+		return true;
+	if (token != IDENT && token != SCONST)
+		return false;
+	return strcmp(value->str, "sql") == 0 ||
+		strcmp(value->str, "plpgsql") == 0 ||
+		strcmp(value->str, "plisql") == 0;
+}
+
 static void
 scan_owner_identifiers(const char *sql, OwnerOccurrence *owners, int count)
 {
 	ora_core_yyscan_t scanner;
 	ora_core_yy_extra_type extra;
-	ora_core_YYSTYPE value;
-	YYLTYPE		loc;
-	int			token;
+	ora_core_YYSTYPE lookahead = {0};
+	YYLTYPE		nextloc;
+	int			next;
 	int			prev = 0;
 	int			before_prev = 0;
-	int			last_owner = -1;
 	bool		in_do = false;
 	bool		in_routine = false;
+	bool		sql_language = true;
+	const char *body = NULL;
+	StringInfo	query = NULL;
 
 	check_stack_depth();
 	scanner = ora_scanner_init(sql, &extra, &OraScanKeywords,
 							   OraScanKeywordTokens);
 	extra.escape_string_warning = false;
 
-	while ((token = ora_core_yylex(&value, &loc, scanner)) != 0)
+	next = ora_core_yylex(&lookahead, &nextloc, scanner);
+	while (next != 0)
 	{
-		/* U&"name" uescape would start a Unicode escape clause. */
-		if (last_owner >= 0 && token == UESCAPE)
-			owners[last_owner].alias = true;
-		last_owner = -1;
+		int			token = next;
+		YYLTYPE		loc = nextloc;
+		ora_core_YYSTYPE value = lookahead;
+
+		next = ora_core_yylex(&lookahead, &nextloc, scanner);
+
+		/* Match the parser's U&'...' [UESCAPE '...'] decoding. */
+		if (token == USCONST)
+		{
+			char		escape = '\\';
+
+			if (next == UESCAPE)
+			{
+				next = ora_core_yylex(&lookahead, &nextloc, scanner);
+				if (next != SCONST || strlen(lookahead.str) != 1 ||
+					!check_uescapechar(lookahead.str[0]))
+					break;		/* leave malformed clauses to the parser */
+				escape = lookahead.str[0];
+				next = ora_core_yylex(&lookahead, &nextloc, scanner);
+			}
+			value.str = decode_owner_string(value.str, escape, loc, scanner);
+			token = SCONST;
+		}
 
 		if (token == IDENT &&
 			strncmp(sql + loc, OWNER_MARKER, strlen(OWNER_MARKER)) == 0)
@@ -114,30 +187,57 @@ scan_owner_identifiers(const char *sql, OwnerOccurrence *owners, int count)
 			if (end != digits && *end == '"' && index >= 0 && index < count)
 			{
 				owners[index].identifier = true;
-				last_owner = index;
+				/* U&"name" uescape would start a Unicode escape clause. */
+				owners[index].alias = (next == UESCAPE);
 			}
-		}
-		else if (token == SCONST)
-		{
-			/*
-			 * Only descend into executable text.  In ordinary data (including
-			 * casts to regrole) the U& prefix would become part of the name.
-			 */
-			if ((in_do || (in_routine && (prev == AS || prev == IS)) ||
-				 prev == EXECUTE || (prev == IMMEDIATE && before_prev == EXECUTE)) &&
-				strstr(value.str, OWNER_MARKER))
-				scan_owner_identifiers(value.str, owners, count);
-			in_do = false;
 		}
 		else if (token == DO && prev == 0)
 			in_do = true;
-		/* COMMENT ON FUNCTION ... IS introduces data, not a body. */
 		else if ((token == FUNCTION || token == PROCEDURE) &&
 				 (prev == CREATE || prev == REPLACE))
 			in_routine = true;
-		else if (token == ';')
-			in_do = in_routine = false;
+		else if ((in_do || in_routine) && prev == LANGUAGE)
+			sql_language = owner_sql_language(token, &value);
+		else if (token == SCONST)
+		{
+			if (in_do || (in_routine && (prev == AS || prev == IS)))
+				body = value.str;
+			else if (prev == EXECUTE || (prev == IMMEDIATE && before_prev == EXECUTE) ||
+					 query != NULL)
+			{
+				/*
+				 * Only scan complete commands.  A literal may end inside a
+				 * comment or quote.  Join constant fragments and leave
+				 * expressions needing runtime values to the executor.
+				 */
+				if (!query)
+					query = makeStringInfo();
+				appendStringInfoString(query, value.str);
+				if (next != Op || strcmp(lookahead.str, "||") != 0)
+				{
+					if ((next == ';' || next == 0 || next == INTO || next == USING) &&
+						strstr(query->data, OWNER_MARKER))
+						scan_owner_identifiers(query->data, owners, count);
+					destroyStringInfo(query);
+					query = NULL;
+				}
+			}
+		}
+		else if (query && (token != Op || (next != SCONST && next != USCONST)))
+		{
+			destroyStringInfo(query);
+			query = NULL;
+		}
 
+		/* LANGUAGE may precede or follow the body, and may itself be quoted. */
+		if (token == ';' || next == 0)
+		{
+			if (sql_language && body && strstr(body, OWNER_MARKER))
+				scan_owner_identifiers(body, owners, count);
+			body = NULL;
+			in_do = in_routine = false;
+			sql_language = true;
+		}
 		before_prev = prev;
 		prev = token == ';' ? 0 : token;
 	}
@@ -261,11 +361,6 @@ oracle_comp_location(const void *a, const void *b)
 	else
 		return 0;
 }
-
-static bool check_uescapechar(unsigned char escape);
-static char *str_udeescape(const char *str, char escape,
-						   int position, ora_core_yyscan_t yyscanner);
-
 
 /*
  * oracle_raw_parser

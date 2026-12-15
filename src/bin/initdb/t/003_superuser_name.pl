@@ -166,6 +166,62 @@ install_probe('owner_alias', q{
 	CREATE VIEW owner_view AS SELECT @extowner@ uescape FROM alias_probe;
 }, 'ci-runner', 'SELECT uescape = 42 FROM owner_view;');
 
+install_probe('owner_unicode', q{
+	CREATE TABLE unicode_probe(i int);
+	DO U&'BEGIN \0045XECUTE ''ALTER TABLE unicode_probe OWNER TO @extowner@''; END';
+}, 'ci-runner', 'SELECT true;');
+
+install_probe('owner_escape', q{
+	CREATE TABLE escape_probe(i int);
+	DO U&'BEGIN !0045XECUTE ''ALTER TABLE escape_probe OWNER TO @extowner@''; END'
+		UESCAPE '!';
+	CREATE TABLE owner_data AS SELECT U&'@extowner@' UESCAPE '@' AS name;
+}, 'ci-runner', 'SELECT name = quote_ident(current_user) FROM owner_data;');
+
+install_probe('owner_marker_escape', q{
+	CREATE TABLE marker_probe(i int);
+	DO U&'BEGIN @0045XECUTE ''ALTER TABLE marker_probe OWNER TO @extowner@''; END'
+		UESCAPE '@';
+}, 'ci-runner', 'SELECT true;');
+
+# A language without a validator lets us test opaque bodies without PL/Python.
+install_probe('owner_opaque', q{
+	CREATE LANGUAGE probe_lang HANDLER plpgsql_call_handler;
+	CREATE FUNCTION opaque_before() RETURNS text LANGUAGE probe_lang AS $py$
+		return "" or '@extowner@'
+	$py$;
+	CREATE FUNCTION opaque_after() RETURNS text AS $py$
+		return "" or '@extowner@'
+	$py$ LANGUAGE probe_lang;
+}, 'Mixed-Owner', q{
+	SELECT count(*) = 2 FROM pg_proc
+	WHERE proname IN ('opaque_before', 'opaque_after')
+		AND prosrc LIKE '%''"Mixed-Owner"''%';
+});
+
+install_probe('owner_concat', q{
+	DO LANGUAGE plpgsql $body$
+	DECLARE
+		suffix text := 'ok */';
+	BEGIN
+		EXECUTE 'CREATE TABLE part_probe AS SELECT 1 AS @extowner@ /*' || 'ok */';
+		EXECUTE 'CREATE TABLE var_probe AS SELECT 2 AS @extowner@ /*' || suffix;
+	END
+	$body$;
+}, 'Mixed-Owner', q{
+	SELECT a."Mixed-Owner" + b."Mixed-Owner" = 3
+	FROM part_probe a, var_probe b;
+});
+
+install_probe('owner_quoted_language', q{
+	CREATE TABLE lang_probe(i int);
+	DO LANGUAGE 'plisql' $body$
+	BEGIN
+		EXECUTE 'ALTER TABLE lang_probe OWNER TO @extowner@';
+	END
+	$body$;
+}, 'ci-runner', 'SELECT true;');
+
 $probe->stop;
 
 done_testing();
