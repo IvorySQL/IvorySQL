@@ -6,6 +6,38 @@
 
 \set EXECUTE_RUN_PREPARE off
 
+-- SET TIMING and \timing share one client setting. Toggle to inspect it
+-- without including elapsed times in the expected output.
+\set QUIET off
+SET TIMING ON
+\if false
+SET TIMING OFF
+\endif
+\timing
+\timing on
+set timi = off;
+\timing
+SET TIMING OFF
+\set QUIET on
+SET timing.sample TO 'server';
+SELECT current_setting('timing.sample') AS sample \gset
+\echo :sample
+SET TIMING invalid
+
+-- A timing command inside pending SQL must never make \g reuse the
+-- previous query. Sending this buffer should report a syntax error.
+SELECT 'previous' AS marker \gset
+SELECT (42
+\timing off
+SET TIMING OFF
+\p
+\g
+-- Lines resembling timing commands inside an Oracle quoted string are data.
+SELECT q'[begin
+SET TIMING ON
+end]' AS quoted \gset
+\echo :quoted
+
 --
 -- VAR[IABLE] command
 --
