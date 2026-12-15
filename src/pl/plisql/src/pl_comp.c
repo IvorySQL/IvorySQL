@@ -1110,7 +1110,7 @@ do_compile(FunctionCallInfo fcinfo,
 		{
 			int			j = 0;
 
-			for (j = 0; j < procStruct->pronargs; j++)
+			for (j = 0; j < numargs; j++)
 			{
 				if (strcmp(argtypenames[j], "") != 0)
 				{
