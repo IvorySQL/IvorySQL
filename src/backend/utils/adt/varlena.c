@@ -3868,14 +3868,28 @@ ora_replace_text_regexp(text *src_text, regex_t *regexp,
 	int			 search_start;
 	int			 data_pos;
 	char		*start_ptr;
-	int			 escape_status;
+	int			 escape_status = 0;
 	int			 replace_occur_posn = 1;
-
-	initStringInfo(&buf);
 
 	/* Convert data string to wide characters. */
 	data = (pg_wchar *) palloc((src_text_len + 1) * sizeof(pg_wchar));
 	data_len = pg_mb2wchar_with_len(VARDATA_ANY(src_text), data, src_text_len);
+
+	search_start = 0;
+	if (start_posn > 1)
+		search_start = start_posn - 1;
+
+	/*
+	 * Oracle does not search when position is past the last character of
+	 * source_char; return the source string unchanged.
+	 */
+	if (start_posn > 1 && search_start >= data_len)
+	{
+		pfree(data);
+		return cstring_to_text_with_len(VARDATA_ANY(src_text), src_text_len);
+	}
+
+	initStringInfo(&buf);
 
 	/* Check whether replace_text has escape char. */
 	if (replace_text)
@@ -3884,10 +3898,6 @@ ora_replace_text_regexp(text *src_text, regex_t *regexp,
 	/* start_ptr points to the data_pos'th character of src_text */
 	start_ptr = (char *) VARDATA_ANY(src_text);
 	data_pos = 0;
-
-	search_start = 0;
-	if(start_posn > 1)
-		search_start = start_posn - 1;
 
 	while (search_start <= data_len)
 	{
@@ -3918,22 +3928,13 @@ ora_replace_text_regexp(text *src_text, regex_t *regexp,
 					 errmsg("regular expression failed: %s", errMsg)));
 		}
 
-		if (occur_posn >= 1)
+		if (occur_posn >= 1 && replace_occur_posn != occur_posn)
 		{
-			if(replace_occur_posn != occur_posn)
-			{
-				replace_occur_posn += 1;
-				//search_start = pmatch[0].rm_eo;
-				if (pmatch[0].rm_eo == search_start)
-					search_start++;
-				else
-					search_start = pmatch[0].rm_eo;
-				continue;
-			}
-			else
-			{
-				replace_occur_posn += 1;
-			}
+			replace_occur_posn += 1;
+			search_start = pmatch[0].rm_eo;
+			if (pmatch[0].rm_so == pmatch[0].rm_eo)
+				search_start++;
+			continue;
 		}
 
 		/*
@@ -3960,7 +3961,7 @@ ora_replace_text_regexp(text *src_text, regex_t *regexp,
 		 * Copy the replace_text. Process back references when the
 		 * replace_text has escape characters.
 		 */
-		if(replace_text != NULL)
+		if (replace_text != NULL)
 		{
 			if (escape_status > 0)
 				appendStringInfoRegexpSubstr(&buf, replace_text, pmatch,
@@ -3973,6 +3974,10 @@ ora_replace_text_regexp(text *src_text, regex_t *regexp,
 		start_ptr += charlen_to_bytelen(start_ptr,
 										pmatch[0].rm_eo - data_pos);
 		data_pos = pmatch[0].rm_eo;
+
+		/* If we only want to replace one occurrence, we're done. */
+		if (occur_posn >= 1)
+			break;
 
 		/*
 		 * Advance search position.  Normally we start the next search at the
