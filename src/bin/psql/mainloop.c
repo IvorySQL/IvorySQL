@@ -34,26 +34,32 @@ const Ora_psqlScanCallbacks Ora_psqlscan_callbacks = {
 };
 
 /*
- * A completed block comment can occupy the query buffer by itself.  Allow
- * a following SET or SHOW line in that case, but never consume an UPDATE's
- * SET clause or a line in the middle of a quoted string or comment.
+ * SET [LOCAL] can change the server mode while the SQL scanner still
+ * matches the original connection.  Check the active scanner for pending
+ * input, then let the separate SQL*Plus parser validate the spelling.
+ * A completed block comment can occupy the query buffer by itself.
  */
 static bool
-starts_client_setting(PsqlScanState scan_state, PQExpBuffer query_buf,
-					  char *line)
+starts_feedback_command(PsqlScanState scan_state, PsqlScanState ora_scan_state,
+						PQExpBuffer query_buf, char *line)
 {
 	char	   *start;
 
-	if (ora_psql_scan_in_quote(scan_state))
+	if (db_mode == DB_PG ? psql_scan_in_quote(scan_state) :
+		ora_psql_scan_in_quote(ora_scan_state))
 		return false;
 
 	/* Check the candidate line before walking a potentially long buffer. */
 	start = psqlplus_skip_space(line);
-	if (pg_strncasecmp(start, "set", 3) != 0 &&
-		pg_strncasecmp(start, "show", 4) != 0)
+	if (pg_strncasecmp(start, "set", 3) == 0)
+		start += 3;
+	else if (pg_strncasecmp(start, "show", 4) == 0)
+		start += 4;
+	else
 		return false;
 
-	return *psqlplus_skip_space(query_buf->data) == '\0';
+	return pg_strncasecmp(psqlplus_skip_space(start), "feed", 4) == 0 &&
+		*psqlplus_skip_space(query_buf->data) == '\0' && session_is_oracle();
 }
 
 static void
@@ -96,6 +102,7 @@ MainLoop(FILE *source)
 	char	   *line;			/* current line of input */
 	int			added_nl_pos;
 	bool		success;
+	bool		feedback_candidate;
 	bool		line_saved_in_history;
 	volatile int successResult = EXIT_SUCCESS;
 	volatile backslashResult slashCmdStatus = PSQL_CMD_UNKNOWN;
@@ -486,9 +493,10 @@ MainLoop(FILE *source)
 		 * Since we haven't implemented this continuation character yet, we
 		 * temporarily assume that these client commands are all single-line.
 		 */
-		if (db_mode == DB_ORACLE &&
-			(pset.stmt_lineno == 1 ||
-			 starts_client_setting(ora_scan_state, query_buf, line)) &&
+		feedback_candidate = starts_feedback_command(scan_state, ora_scan_state,
+													 query_buf, line);
+		if (((db_mode == DB_ORACLE && pset.stmt_lineno == 1) ||
+			 feedback_candidate) &&
 			prompt_status != (promptStatus_t) ORAPROMPT_DOLLARQUOTE &&
 			prompt_status != (promptStatus_t) ORAPROMPT_SINGLEQUOTE &&
 			prompt_status != (promptStatus_t) ORAPROMPT_DOUBLEQUOTE)
@@ -512,14 +520,12 @@ MainLoop(FILE *source)
 
 			/*
 			 * A backslash command resets stmt_lineno even if it leaves SQL
-			 * in the buffer.  Also check the live mode after SET [LOCAL]
-			 * ivorysql.compatible_mode, before handling even invalid input.
+			 * in the buffer.  In particular, SET feedback = ... may be
+			 * the second line of an UPDATE.
 			 */
 			if (pstate->psqlpluscmd &&
 				pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_FEEDBACK &&
-				(!session_is_oracle() ||
-				 (query_buf->len > 0 &&
-				  !starts_client_setting(ora_scan_state, query_buf, line))))
+				!feedback_candidate)
 			{
 				pg_free(pstate->psqlpluscmd);
 				pstate->psqlpluscmd = NULL;

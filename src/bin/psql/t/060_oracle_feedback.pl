@@ -256,6 +256,43 @@ like($err, qr/unrecognized configuration parameter "feedback"/,
 	'PostgreSQL passes SET to the server');
 is($out, "true 42704\n91", 'PostgreSQL reports the native SQLSTATE');
 
+# The PG listener starts with the PostgreSQL scanner.  A server-side mode
+# change must admit client settings without taking over pending SQL.
+($ret, $out, $err) = $node->psql(
+	'postgres',
+	<<'SQL');
+SET ivorysql.compatible_mode = oracle;
+SET FEEDBACK ONLY
+SHOW FEED
+SELECT generate_series(1, 3) AS n;
+SET feedback.test = 'server';
+SET FEED OFF
+SHOW feedback.test;
+CREATE TEMP TABLE fb (feedback int);
+INSERT INTO fb VALUES (1);
+UPDATE fb
+SET feedback = 2;
+SELECT feedback FROM fb;
+SQL
+is($ret, 0, 'Oracle feedback is available after switching on the PG port');
+is($err, '', 'switching to Oracle mode gives no diagnostics');
+is($out, "feedback ONLY\n(3 rows)\nserver\n2",
+	'feedback is local and qualified settings and UPDATE reach the server');
+
+($ret, $out, $err) = $node->psql(
+	'postgres',
+	<<'SQL');
+BEGIN;
+SET LOCAL ivorysql.compatible_mode = oracle;
+SET FEED ONLY
+SELECT 41;
+ROLLBACK;
+SELECT 42;
+SQL
+is($ret, 0, 'SET LOCAL enables feedback on the PG port');
+is($err, '', 'the mode transition succeeds without changing parsers by hand');
+is($out, "(1 row)\n42", 'rollback restores PostgreSQL output on the PG port');
+
 # Even on the Oracle port the client must not intercept commands while
 # compatibility mode is temporarily set to pg.
 ($ret, $out, $err) = run_script(
