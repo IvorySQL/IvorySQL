@@ -160,6 +160,7 @@ static Node *makeColumnRef(char *colname, List *indirection,
 						   int location, ora_core_yyscan_t yyscanner);
 static Node *makeTypeCast(Node *arg, TypeName *typename, int location);
 static Node *makeStringConstCast(char *str, int location, TypeName *typename);
+static void normalizeSessionTimeZone(VariableSetStmt *stmt, ora_core_yyscan_t yyscanner);
 static Node *makeIntConst(int val, int location);
 static Node *makeFloatConst(char *str, int location);
 static Node *makeBoolAConst(bool state, int location);
@@ -1895,6 +1896,8 @@ VariableSetStmt:
 			| ALTER SESSION SET set_rest
 				{
 					VariableSetStmt *n = $4;
+
+					normalizeSessionTimeZone(n, yyscanner);
 					n->is_local = false;
 					$$ = (Node *) n;
 				}
@@ -24407,6 +24410,54 @@ static void determineLanguage(List *options)
 	{
 		options = lappend(options,  makeDefElem("language", (Node *)makeString("plisql"), -1));
 	}
+}
+
+/* Translate Oracle's session time zone setting to the TimeZone GUC. */
+static void
+normalizeSessionTimeZone(VariableSetStmt *stmt, ora_core_yyscan_t yyscanner)
+{
+	A_Const    *arg;
+	char	   *zone;
+	const char *sep;
+	size_t		hour_digits;
+	size_t		minute_digits;
+	int			offset;
+
+	if (stmt->kind != VAR_SET_VALUE || strcmp(stmt->name, "time_zone") != 0 ||
+		list_length(stmt->args) != 1)
+		return;
+
+	arg = castNode(A_Const, linitial(stmt->args));
+	if (!IsA(&arg->val, String))
+		return;
+
+	stmt->name = "timezone";
+	zone = strVal(&arg->val);
+	if (isdigit((unsigned char) zone[0]))
+		zone = psprintf("+%s", zone);
+	else if (zone[0] != '+' && zone[0] != '-')
+		return;
+
+	/* Oracle accepts one or two digits in each field, e.g. '-5:0'. */
+	hour_digits = strspn(zone + 1, "0123456789");
+	sep = zone + 1 + hour_digits;
+	minute_digits = (*sep == ':') ? strspn(sep + 1, "0123456789") : 0;
+	if (hour_digits < 1 || hour_digits > 2 ||
+		minute_digits < 1 || minute_digits > 2 ||
+		sep[1 + minute_digits] != '\0' ||
+		DecodeTimezone(zone, &offset) != 0 ||
+		offset > 12 * SECS_PER_HOUR || offset < -14 * SECS_PER_HOUR)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid time zone offset: \"%s\"", strVal(&arg->val)),
+				 parser_errposition(arg->location)));
+
+	/* Use the SQL sign and pad both fields for the interval parser. */
+	offset = abs(offset) / SECS_PER_MINUTE;
+	zone = psprintf("%c%02d:%02d", zone[0], offset / MINS_PER_HOUR,
+					offset % MINS_PER_HOUR);
+	stmt->args = list_make1(makeStringConstCast(zone, arg->location,
+											  SystemTypeName("interval")));
 }
 
 /* ora_parser_init()

@@ -330,6 +330,48 @@ drop table datetest;
 SELECT FROM_TZ(TIMESTAMP '2000-03-28 08:00:00', '3:00') FROM DUAL;
   
 --sessiontimezone
+ALTER SESSION SET TIME_ZONE = '-05:00';
+SELECT SESSIONTIMEZONE AS session_tz FROM dual \gset
+\echo :session_tz
+SELECT PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds \gset
+\echo :offset_seconds
+ALTER SESSION SET TIME_ZONE = '-5:0';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+ALTER SESSION SET TIME_ZONE = '12:3';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+ALTER SESSION SET TIME_ZONE = '+05:30';
+SELECT sessiontimezone() AS session_tz FROM dual \gset
+\echo :session_tz
+SELECT PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds \gset
+\echo :offset_seconds
+ALTER SESSION SET TIME_ZONE = '09:45';
+SELECT sessiontimezone() AS session_tz FROM dual \gset
+\echo :session_tz
+ALTER SESSION SET TIME_ZONE = '-12:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+ALTER SESSION SET TIME_ZONE = '+14:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+ALTER SESSION SET TIME_ZONE = '-00:30';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+ALTER SESSION SET TIME_ZONE = '+00:00';
+SELECT SESSIONTIMEZONE AS session_tz, PGEXTRACT(TIMEZONE FROM now()) AS offset_seconds FROM dual \gset
+\echo :session_tz :offset_seconds
+\set VERBOSITY terse
+ALTER SESSION SET TIME_ZONE = '+14:01';
+ALTER SESSION SET TIME_ZONE = '-12:01';
+ALTER SESSION SET TIME_ZONE = '+1:';
+ALTER SESSION SET TIME_ZONE = '-1:2x';
+ALTER SESSION SET TIME_ZONE = '+1:003';
+ALTER SESSION SET TIME_ZONE = '+01:60';
+\set VERBOSITY default
+ALTER SESSION SET TIME_ZONE = 'Asia/Shanghai';
+SELECT sessiontimezone() AS session_tz FROM dual \gset
+\echo :session_tz
 set timezone = 'Asia/Hong_Kong';
 select sessiontimezone() from dual; /* BUG:0000427 */
 
