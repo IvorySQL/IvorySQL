@@ -644,4 +644,135 @@ DROP SEQUENCE seq;
 DROP SEQUENCE seq_scale2;
 create sequence seq_restart3 increment by 1 start with 32 minvalue 10 maxvalue 50;
 alter sequence seq_restart3 start with 20;
+
+--
+-- SESSION sequence privileges, int64 overflow/CYCLE, RESTART, GLOBAL, and SCALE
+--
+
+-- Privilege checks must be enforced for SESSION sequences (nextval & currval).
+CREATE ROLE regress_sess_seq_user;
+CREATE SEQUENCE sess_acl_seq SESSION START WITH 10;
+REVOKE ALL ON SEQUENCE sess_acl_seq FROM PUBLIC;
+REVOKE ALL ON SEQUENCE sess_acl_seq FROM regress_sess_seq_user;
+
+SET ROLE regress_sess_seq_user;
+SELECT nextval('sess_acl_seq');
+SELECT sess_acl_seq.nextval FROM dual;
+SELECT currval('sess_acl_seq');
+RESET ROLE;
+
+GRANT SELECT ON SEQUENCE sess_acl_seq TO regress_sess_seq_user;
+SET ROLE regress_sess_seq_user;
+SELECT nextval('sess_acl_seq');
+SELECT currval('sess_acl_seq');
+RESET ROLE;
+
+REVOKE ALL ON SEQUENCE sess_acl_seq FROM regress_sess_seq_user;
+GRANT UPDATE ON SEQUENCE sess_acl_seq TO regress_sess_seq_user;
+SET ROLE regress_sess_seq_user;
+SELECT nextval('sess_acl_seq');
+SELECT currval('sess_acl_seq');
+RESET ROLE;
+
+GRANT USAGE ON SEQUENCE sess_acl_seq TO regress_sess_seq_user;
+SET ROLE regress_sess_seq_user;
+SELECT nextval('sess_acl_seq');
+SELECT currval('sess_acl_seq');
+RESET ROLE;
+
+DROP SEQUENCE sess_acl_seq;
+DROP ROLE regress_sess_seq_user;
+
+-- Ascending and descending int64 boundary overflow / CYCLE / NOCYCLE on SESSION sequences.
+CREATE SEQUENCE sess_asc_cyc SESSION START WITH 9223372036854775807 CYCLE;
+SELECT nextval('sess_asc_cyc');
+SELECT nextval('sess_asc_cyc');
+SELECT nextval('sess_asc_cyc');
+DROP SEQUENCE sess_asc_cyc;
+
+CREATE SEQUENCE sess_asc_step_cyc SESSION START WITH 9223372036854775800 INCREMENT BY 100 CYCLE;
+SELECT nextval('sess_asc_step_cyc');
+SELECT nextval('sess_asc_step_cyc');
+DROP SEQUENCE sess_asc_step_cyc;
+
+CREATE SEQUENCE sess_asc_nocyc SESSION START WITH 9223372036854775807 NOCYCLE;
+SELECT nextval('sess_asc_nocyc');
+SELECT nextval('sess_asc_nocyc');
+DROP SEQUENCE sess_asc_nocyc;
+
+CREATE SEQUENCE sess_desc_cyc SESSION INCREMENT BY -1 START WITH -9223372036854775808 CYCLE;
+SELECT nextval('sess_desc_cyc');
+SELECT nextval('sess_desc_cyc');
+SELECT nextval('sess_desc_cyc');
+DROP SEQUENCE sess_desc_cyc;
+
+CREATE SEQUENCE sess_desc_nocyc SESSION INCREMENT BY -1 START WITH -9223372036854775808 NOCYCLE;
+SELECT nextval('sess_desc_nocyc');
+SELECT nextval('sess_desc_nocyc');
+DROP SEQUENCE sess_desc_nocyc;
+
+-- Verify SQLSTATE for SESSION sequence limit errors is 2200H.
+CREATE SEQUENCE sess_sqlstate_seq SESSION START WITH 5 MAXVALUE 5 NOCYCLE;
+SELECT nextval('sess_sqlstate_seq');
+DO $$
+BEGIN
+    PERFORM nextval('sess_sqlstate_seq');
+EXCEPTION WHEN sequence_generator_limit_exceeded THEN
+    RAISE NOTICE 'caught sequence_generator_limit_exceeded (%)', SQLSTATE;
+END;
+$$;
+DROP SEQUENCE sess_sqlstate_seq;
+
+-- ALTER SEQUENCE ... RESTART, rollback, chained ALTER, and setval(..., false) on SESSION sequences.
+CREATE SEQUENCE sess_restart_seq SESSION START WITH 1 MINVALUE 1 MAXVALUE 100;
+SELECT nextval('sess_restart_seq');
+SELECT nextval('sess_restart_seq');
+ALTER SEQUENCE sess_restart_seq RESTART START WITH 50;
+SELECT currval('sess_restart_seq');
+SELECT nextval('sess_restart_seq');
+SELECT nextval('sess_restart_seq');
+ALTER SEQUENCE sess_restart_seq RESTART;
+SELECT nextval('sess_restart_seq');
+SELECT nextval('sess_restart_seq');
+BEGIN;
+ALTER SEQUENCE sess_restart_seq RESTART START WITH 80;
+ROLLBACK;
+SELECT nextval('sess_restart_seq');
+ALTER SEQUENCE sess_restart_seq RESTART START WITH 60;
+ALTER SEQUENCE sess_restart_seq INCREMENT BY 5;
+SELECT nextval('sess_restart_seq');
+SELECT nextval('sess_restart_seq');
+SELECT setval('sess_restart_seq', 77, false);
+SELECT nextval('sess_restart_seq');
+SELECT nextval('sess_restart_seq');
+DROP SEQUENCE sess_restart_seq;
+
+-- ALTER SEQUENCE ... GLOBAL must persist is_called = false when converting from SESSION.
+CREATE SEQUENCE sess_to_global_seq START WITH 10 NOCACHE;
+SELECT nextval('sess_to_global_seq');
+ALTER SEQUENCE sess_to_global_seq SESSION;
+SELECT nextval('sess_to_global_seq');
+ALTER SEQUENCE sess_to_global_seq GLOBAL;
+SELECT last_value, is_called FROM sess_to_global_seq;
+SELECT nextval('sess_to_global_seq');
+DROP SEQUENCE sess_to_global_seq;
+
+-- ALTER SEQUENCE ... SESSION on an uncalled SCALE sequence must not set
+-- last_used_seq (which would trip Assert(last_used_seq->last_valid) in lastval()),
+-- and repeated ALTER SEQUENCE ... SESSION must not double-scale elm->last.
+DISCARD SEQUENCES;
+CREATE SEQUENCE sess_scale_uncalled SCALE;
+ALTER SEQUENCE sess_scale_uncalled SESSION;
+SELECT lastval();
+SELECT nextval('sess_scale_uncalled');
+DROP SEQUENCE sess_scale_uncalled;
+
+CREATE SEQUENCE sess_scale_repeat START WITH 100 SCALE EXTEND MAXVALUE 9999;
+SELECT nextval('sess_scale_repeat');
+ALTER SEQUENCE sess_scale_repeat SESSION;
+SELECT currval('sess_scale_repeat');
+ALTER SEQUENCE sess_scale_repeat SESSION;
+SELECT currval('sess_scale_repeat');
+DROP SEQUENCE sess_scale_repeat;
+
 SET ivorysql.enable_seq_scale_fixed = FALSE;
