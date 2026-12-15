@@ -3365,6 +3365,39 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	/* cache localized days and months */
 	cache_locale_time();
 
+	/*
+	 * In Oracle mode, hour format elements (HH, HH12, HH24) may only appear
+	 * once in a datetime parsing format model (ORA-01813 / ORA-01810).
+	 * Validate the parsed format nodes upfront so quoted literals (e.g.
+	 * "HH24") are ignored and short or matching duplicate inputs still fail.
+	 */
+	if (ORA_PARSER == compatible_db)
+	{
+		int			hour_count = 0;
+
+		for (n = node; n->type != NODE_TYPE_END; n++)
+		{
+			if (n->type != NODE_TYPE_ACTION)
+				continue;
+
+			switch (n->key->id)
+			{
+				case DCH_HH:
+				case DCH_HH12:
+				case DCH_HH24:
+					hour_count++;
+					break;
+				default:
+					break;
+			}
+		}
+
+		if (hour_count > 1)
+			ereturn(escontext,,
+					(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+					 errmsg("hour may only be specified once")));
+	}
+
 	for (n = node, s = in; n->type != NODE_TYPE_END && *s != '\0'; n++)
 	{
 
