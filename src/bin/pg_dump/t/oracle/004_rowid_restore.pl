@@ -124,5 +124,88 @@ $node->safe_psql('rowid_triggers', 'INSERT INTO owner_plain VALUES (99)');
 is($node->safe_psql('rowid_triggers', 'SELECT count(*) FROM owner_plain'),
 	'2', 're-enabled trigger still suppresses ordinary inserts');
 
+# A table rename leaves the original ROWID sequence name in the source.
+# Restoring CREATE TABLE generates a sequence from the new table name.
+$node->safe_psql('rowid_source', q{
+	CREATE TABLE before_rename (id integer) WITH ROWID;
+	INSERT INTO before_rename VALUES (1);
+	SELECT setval('before_rename_rowid_seq', 42, false);
+	ALTER TABLE before_rename RENAME TO after_rename;
+}, connect_to_oraport => 1);
+$node->command_ok(
+	['pg_dump', '-t', 'public.after_rename', '-f', $plain, 'rowid_source'],
+	'dump a renamed ROWID table');
+$node->command_ok(
+	['psql', '-X', '-v', 'ON_ERROR_STOP=1', '-p', $node->oraport,
+	 '-d', 'rowid_plain', '-f', $plain],
+	'restore without the original ROWID sequence name');
+
+# In a data-only restore, the old name may even belong to an unrelated
+# sequence.  Both sequences can be owned by the same table column, so
+# the restore must distinguish them by the ROWID sequence marker.
+$node->safe_psql('rowid_data', q{
+	CREATE TABLE after_rename (id integer) WITH ROWID;
+	CREATE SEQUENCE before_rename_rowid_seq START WITH 900
+	  OWNED BY after_rename.id;
+	ALTER SEQUENCE after_rename_rowid_seq OWNED BY after_rename.id;
+}, connect_to_oraport => 1);
+$node->command_ok(
+	['pg_dump', '-Fc', '--data-only', '-t', 'public.after_rename',
+	 '-f', $dump, 'rowid_source'],
+	'dump the data of a renamed ROWID table');
+$node->command_ok(
+	['pg_restore', '--exit-on-error', '-p', $node->oraport,
+	 '-d', 'rowid_data', $dump],
+	'restore with an unrelated sequence under the original name');
+is($node->safe_psql('rowid_data', q{
+	SELECT nextval('before_rename_rowid_seq')
+}), '900', 'unrelated sequence is unchanged');
+foreach my $db (qw(rowid_plain rowid_data))
+{
+	is($node->safe_psql($db, q{
+		INSERT INTO after_rename VALUES (2);
+		SELECT id, (rowid).rowno FROM after_rename ORDER BY id
+	}, connect_to_oraport => 1), "1|1\n2|42",
+		"$db preserves existing ROWIDs and the next sequence value");
+}
+
+# A different table's ROWID sequence may be owned by this table's column.
+# Prefer the table's own whole-table dependency without changing the other.
+$node->safe_psql('rowid_source', q{
+	CREATE TABLE review_target (id integer) WITH ROWID;
+	INSERT INTO review_target VALUES (1);
+	SELECT setval('review_target_rowid_seq', 42, false);
+}, connect_to_oraport => 1);
+$node->safe_psql('rowid_data', q{
+	CREATE TABLE review_target (id integer) WITH ROWID;
+	CREATE TABLE review_other (id integer) WITH ROWID;
+	SELECT setval('review_other_rowid_seq', 900, false);
+	ALTER SEQUENCE review_other_rowid_seq OWNED BY review_target.id;
+}, connect_to_oraport => 1);
+$node->command_ok(
+	['pg_dump', '-Fc', '--data-only', '-t', 'public.review_target',
+	 '-f', $dump, 'rowid_source'],
+	'dump a ROWID table for a target with an extra owned ROWID sequence');
+$node->command_ok(
+	['pg_restore', '--exit-on-error', '-p', $node->oraport,
+	 '-d', 'rowid_data', $dump],
+	'restore chooses the table-owned ROWID sequence');
+is($node->safe_psql('rowid_data', q{
+	SELECT nextval('review_target_rowid_seq'), nextval('review_other_rowid_seq')
+}), '42|900', 'restore leaves the other ROWID sequence unchanged');
+$node->safe_psql('rowid_data', q{
+	TRUNCATE review_target;
+	ALTER SEQUENCE review_target_rowid_seq OWNED BY review_target.id;
+	SELECT setval('review_target_rowid_seq', 77, false);
+	SELECT setval('review_other_rowid_seq', 888, false);
+});
+$node->command_fails(
+	['pg_restore', '--exit-on-error', '-p', $node->oraport,
+	 '-d', 'rowid_data', $dump],
+	'restore rejects ambiguous column-owned ROWID sequences');
+is($node->safe_psql('rowid_data', q{
+	SELECT nextval('review_target_rowid_seq'), nextval('review_other_rowid_seq')
+}), '77|888', 'ambiguous restore does not change either sequence');
+
 $node->stop('fast');
 done_testing();
