@@ -1590,7 +1590,7 @@ addRangeTableEntry(ParseState *pstate,
 
 		viewoid = RelationGetRelid(rel);
 		nspname = get_namespace_name(RelationGetNamespace(rel));
-		viewname = RelationGetRelationName(rel);
+		viewname = pstrdup(RelationGetRelationName(rel));
 		table_close(rel, lockmode);
 
 		compile_res = compile_force_view(viewoid);
