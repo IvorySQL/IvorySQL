@@ -3369,9 +3369,11 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	 * In Oracle mode, HH24 cannot be combined with a meridian indicator
 	 * (AM/PM/A.M./P.M.) in datetime parsing format models (ORA-01818).
 	 * Validate the parsed format nodes upfront so quoted literals (e.g. "AM")
-	 * are ignored and short inputs still report the format conflict.
+	 * are ignored and short inputs still report the format conflict.  An
+	 * input that is empty is not checked: Oracle treats it as NULL and
+	 * returns NULL for it.
 	 */
-	if (ORA_PARSER == compatible_db)
+	if (ORA_PARSER == compatible_db && *in != '\0')
 	{
 		bool		has_hh24 = false;
 		bool		has_meridiem = false;
