@@ -35,11 +35,11 @@ n
 
 step s1_commit: COMMIT;
 step s2_get_changes: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-data                                                    
---------------------------------------------------------
-BEGIN                                                   
-table public.harvest: INSERT: apples[pg_catalog.int4]:43
-COMMIT                                                  
+data                                            
+------------------------------------------------
+BEGIN                                           
+table public.harvest: INSERT: apples[integer]:43
+COMMIT                                          
 (3 rows)
 
 ?column?
