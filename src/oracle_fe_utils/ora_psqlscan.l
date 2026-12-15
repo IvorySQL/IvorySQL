@@ -573,61 +573,67 @@ other			.
 				}
 <xdq>{dosymend} {
 					/*
-					 * determine whether the character after q' is symmetrical
-					 * to the character before '.
+					 * Determine whether the character immediately before '\''
+					 * closes the opening delimiter that followed q'.  Walk by
+					 * complete multibyte characters using the client encoding
+					 * so we stay in sync with the backend lexer.
 					 */
-					char 	*cur_str = cur_state->output_buf->data;
-					bool	 flag = false;
-					int		 i = 0,tmp = 0;
-					int		 fir_len = cur_state->postion_len;
-					int		 last_len = cur_state->output_buf->len - 1;
-					int		 qstr_len = last_len - fir_len;
+					const char *symstr = cur_state->output_buf->data + cur_state->postion_len;
+					int			symlen = cur_state->output_buf->len - cur_state->postion_len;
+					bool		flag = false;
 
-					/* determine whether the symmetric char is single byte */
-					if (cur_str[fir_len] & 0x80)
+					if (symlen >= 2)
 					{
-						if (qstr_len > 2)
-						{
-							for (i = 0; i < qstr_len && i < 8 ; i++)
-							{
-								if (cur_str[fir_len] == cur_str[last_len - i])
-								{
-									tmp = i;
-									break;
-								}
-							}
+						int			first_symlen;
+						int			pos;
+						int			last_pos = 0;
+						int			last_symlen = 0;
 
-							for (i = 0;i <= tmp; i++)
-							{
-								if (cur_str[fir_len + i] == cur_str[last_len - tmp + i])
-									flag = true;
-								else
-									break;
-							}
+						first_symlen = PQmblenBounded(symstr, cur_state->encoding);
+						if (first_symlen <= 0)
+							first_symlen = 1;
+						if (first_symlen > symlen)
+							first_symlen = symlen;
+
+						pos = first_symlen;
+						while (pos < symlen)
+						{
+							int			clen = PQmblenBounded(symstr + pos,
+															  cur_state->encoding);
+
+							if (clen <= 0)
+								clen = 1;
+							if (pos + clen > symlen)
+								clen = symlen - pos;
+
+							last_pos = pos;
+							last_symlen = clen;
+							pos += clen;
 						}
-					}
-					else
-					{
-						if (qstr_len >= 1)
+
+						if (last_symlen > 0)
 						{
-							if (cur_str[fir_len] == '(' || cur_str[fir_len] == '[' ||
-								cur_str[fir_len] == '{' || cur_str[fir_len] == '<')
+							if (first_symlen == 1 && last_symlen == 1)
 							{
-								if (cur_str[fir_len] == '(' && cur_str[last_len] == ')')
-									flag = true;
-								if (cur_str[fir_len] == '{' && cur_str[last_len] == '}')
-									flag =true;
-								if (cur_str[fir_len] == '[' && cur_str[last_len] == ']')
-									flag =true;
-								if (cur_str[fir_len] == '<' && cur_str[last_len ] == '>')
-									flag =true;
+								char		open_ch = symstr[0];
+								char		close_ch = symstr[last_pos];
+
+								if (open_ch == '(')
+									flag = (close_ch == ')');
+								else if (open_ch == '[')
+									flag = (close_ch == ']');
+								else if (open_ch == '{')
+									flag = (close_ch == '}');
+								else if (open_ch == '<')
+									flag = (close_ch == '>');
+								else
+									flag = (open_ch == close_ch);
 							}
-							else if (cur_str[fir_len] == cur_str[last_len])
+							else if (first_symlen == last_symlen)
 							{
-								flag = true;
+								flag = (memcmp(symstr, symstr + last_pos,
+											   first_symlen) == 0);
 							}
-							else
-								flag = false;
 						}
 					}
 
@@ -636,13 +642,6 @@ other			.
 						cur_state->postion_len = 0;
 						BEGIN(INITIAL);
 					}
-					ECHO;
-				}
-<xdq>{dosymstart} {
-					yyless(1);
-					ECHO;
-				}
-<xdq>{dosymfailed} {
 					ECHO;
 				}
 <xdq>{newline} {
