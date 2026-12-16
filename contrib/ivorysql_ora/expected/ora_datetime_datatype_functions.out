@@ -2140,3 +2140,70 @@ count
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+-- Reject duplicate month format specifiers in Oracle mode (ORA-01816 / ORA-01810)
+SELECT TO_DATE('01-JAN-2025', 'MM-MON-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('01-JANUARY-2025', 'MM-MONTH-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('01-I-2025', 'MM-RM-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('JAN-I-2025', 'MON-RM-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('JANUARY-I-2025', 'MONTH-RM-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('JAN-JANUARY-2025', 'MON-MONTH-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('01-01-2025', 'MM-MM-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('JAN-JAN-2025', 'MON-MON-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('JANUARY-JANUARY-2025', 'MONTH-MONTH-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('I-I-2025', 'RM-RM-YYYY') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_DATE('2025-01', 'YYYY-MM-MON') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_TIMESTAMP('2025-01-JAN-15 10:20:30', 'YYYY-MM-MON-DD HH24:MI:SS') FROM dual;
+ERROR:  month may only be specified once
+SELECT TO_TIMESTAMP_TZ('2025-01-JAN-15 10:20:30 +00:00', 'YYYY-MM-MON-DD HH24:MI:SS TZH:TZM') FROM dual;
+ERROR:  month may only be specified once
+-- Single month specifiers and TO_CHAR output remain valid
+SELECT TO_CHAR(TO_DATE('2025-03-15', 'YYYY-MM-DD'), 'YYYY-MM-DD') FROM dual;
+  to_char   
+------------
+ 2025-03-15
+(1 row)
+
+SELECT TO_CHAR(TO_DATE('2025-MAR-15', 'YYYY-MON-DD'), 'YYYY-MM-DD') FROM dual;
+  to_char   
+------------
+ 2025-03-15
+(1 row)
+
+SELECT TO_CHAR(TO_DATE('2025-MARCH-15', 'YYYY-MONTH-DD'), 'YYYY-MM-DD') FROM dual;
+  to_char   
+------------
+ 2025-03-15
+(1 row)
+
+SELECT TO_CHAR(TO_DATE('2025-III-15', 'YYYY-RM-DD'), 'YYYY-MM-DD') FROM dual;
+  to_char   
+------------
+ 2025-03-15
+(1 row)
+
+SELECT TO_CHAR(DATE '2025-03-15', 'MM-MON-RM') FROM dual;
+   to_char   
+-------------
+ 03-MAR-III 
+(1 row)
+
+-- PostgreSQL mode behavior is unchanged
+SET ivorysql.compatible_mode = pg;
+SELECT to_date('01-JAN-2025', 'MM-MON-YYYY');
+  to_date   
+------------
+ 01-01-2025
+(1 row)
+
+RESET ivorysql.compatible_mode;

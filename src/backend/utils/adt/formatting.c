@@ -3365,6 +3365,46 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	/* cache localized days and months */
 	cache_locale_time();
 
+	/*
+	 * Oracle rejects format models that specify a month more than once
+	 * (ORA-01810 / ORA-01816), regardless of whether the specifiers match or
+	 * the input string is shorter than the format model.
+	 */
+	if (ORA_PARSER == compatible_db)
+	{
+		bool		seen_month = false;
+
+		for (n = node; n->type != NODE_TYPE_END; n++)
+		{
+			if (n->type != NODE_TYPE_ACTION)
+				continue;
+
+			switch (n->key->id)
+			{
+				case DCH_MONTH:
+				case DCH_Month:
+				case DCH_month:
+				case DCH_MON:
+				case DCH_Mon:
+				case DCH_mon:
+				case DCH_MM:
+				case DCH_RM:
+				case DCH_rm:
+					if (seen_month)
+					{
+						errsave(escontext,
+								(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+								 errmsg("month may only be specified once")));
+						return;
+					}
+					seen_month = true;
+					break;
+				default:
+					break;
+			}
+		}
+	}
+
 	for (n = node, s = in; n->type != NODE_TYPE_END && *s != '\0'; n++)
 	{
 
