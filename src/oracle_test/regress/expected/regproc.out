@@ -11,9 +11,9 @@ SELECT regoper('||/');
 (1 row)
 
 SELECT regoperator('+(int4,int4)');
-            regoperator             
-------------------------------------
- +(pg_catalog.int4,pg_catalog.int4)
+    regoperator     
+--------------------
+ +(integer,integer)
 (1 row)
 
 SELECT regproc('now');
@@ -35,9 +35,9 @@ SELECT regclass('pg_class');
 (1 row)
 
 SELECT regtype('int4');
-     regtype     
------------------
- pg_catalog.int4
+ regtype 
+---------
+ integer
 (1 row)
 
 SELECT regcollation('"POSIX"');
@@ -53,9 +53,9 @@ SELECT to_regoper('||/');
 (1 row)
 
 SELECT to_regoperator('+(int4,int4)');
-           to_regoperator           
-------------------------------------
- +(pg_catalog.int4,pg_catalog.int4)
+   to_regoperator   
+--------------------
+ +(integer,integer)
 (1 row)
 
 SELECT to_regproc('now');
@@ -77,9 +77,9 @@ SELECT to_regclass('pg_class');
 (1 row)
 
 SELECT to_regtype('int4');
-   to_regtype    
------------------
- pg_catalog.int4
+ to_regtype 
+------------
+ integer
 (1 row)
 
 SELECT to_regcollation('"POSIX"');
@@ -96,9 +96,9 @@ SELECT regoper('pg_catalog.||/');
 (1 row)
 
 SELECT regoperator('pg_catalog.+(int4,int4)');
-            regoperator             
-------------------------------------
- +(pg_catalog.int4,pg_catalog.int4)
+    regoperator     
+--------------------
+ +(integer,integer)
 (1 row)
 
 SELECT regproc('pg_catalog.now');
@@ -120,9 +120,9 @@ SELECT regclass('pg_catalog.pg_class');
 (1 row)
 
 SELECT regtype('pg_catalog.int4');
-     regtype     
------------------
- pg_catalog.int4
+ regtype 
+---------
+ integer
 (1 row)
 
 SELECT regcollation('pg_catalog."POSIX"');
@@ -156,9 +156,9 @@ SELECT to_regclass('pg_catalog.pg_class');
 (1 row)
 
 SELECT to_regtype('pg_catalog.int4');
-   to_regtype    
------------------
- pg_catalog.int4
+ to_regtype 
+------------
+ integer
 (1 row)
 
 SELECT to_regcollation('pg_catalog."POSIX"');
@@ -482,6 +482,14 @@ SELECT format_type(to_regtype('"bit"'), to_regtypemod('"bit"'));
  format_type 
 -------------
  "bit"
+(1 row)
+
+-- Use the SQL spelling for the built-in integer type and its array.
+SELECT format_type('pg_catalog.int4'::regtype, NULL) = 'integer' AS integer_name,
+       format_type('pg_catalog.int4[]'::regtype, NULL) = 'integer[]' AS array_name;
+ integer_name | array_name 
+--------------+------------
+ t            | t
 (1 row)
 
 -- Test soft-error API
