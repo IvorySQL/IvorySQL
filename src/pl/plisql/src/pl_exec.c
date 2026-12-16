@@ -732,7 +732,28 @@ plisql_exec_function(PLiSQL_function * func, FunctionCallInfo fcinfo,
 	 * Now call the toplevel block of statements
 	 */
 	estate.err_text = NULL;
-	rc = exec_toplevel_block(&estate, func->action);
+	if (function_from == FUNC_FROM_SUBPROCFUNC && func->item == NULL)
+	{
+		/*
+		 * A nested subprogram left by an error must still hand its changes
+		 * to the enclosing blocks' variables back to its caller.
+		 */
+		int			spi_level = SPI_get_connected();
+		MemoryContext cxt = CurrentMemoryContext;
+
+		PG_TRY();
+		{
+			rc = exec_toplevel_block(&estate, func->action);
+		}
+		PG_CATCH();
+		{
+			plisql_assign_out_subprocfunc_globalvar_on_error(&estate, fcinfo,
+															 spi_level, cxt);
+		}
+		PG_END_TRY();
+	}
+	else
+		rc = exec_toplevel_block(&estate, func->action);
 	if (rc != PLISQL_RC_RETURN)
 	{
 		estate.err_text = NULL;
