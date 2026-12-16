@@ -96,12 +96,25 @@ CteScanNext(CteScanState *node)
 	if (eof_tuplestore && !node->leader->eof_cte)
 	{
 		TupleTableSlot *cteslot;
+		int64		save_rownum = estate->es_rownum;
+
+		/*
+		 * For Oracle ROWNUM compatibility: the CTE query numbers its own rows,
+		 * like a subquery in FROM (see SubqueryNext).  Run it with its own
+		 * ROWNUM counter, kept in the leader because all CteScans of the same
+		 * CTE share one CTE query, so that its scans neither advance the
+		 * counter of the query reading the CTE nor see that counter.
+		 */
+		estate->es_rownum = node->leader->cte_rownum;
 
 		/*
 		 * We can only get here with forward==true, so no need to worry about
 		 * which direction the subplan will go.
 		 */
 		cteslot = ExecProcNode(node->cteplanstate);
+
+		node->leader->cte_rownum = estate->es_rownum;
+		estate->es_rownum = save_rownum;
 		if (TupIsNull(cteslot))
 		{
 			node->leader->eof_cte = true;
@@ -326,6 +339,7 @@ ExecReScanCteScan(CteScanState *node)
 	{
 		tuplestore_clear(tuplestorestate);
 		node->leader->eof_cte = false;
+		node->leader->cte_rownum = 0;
 	}
 	else
 	{
