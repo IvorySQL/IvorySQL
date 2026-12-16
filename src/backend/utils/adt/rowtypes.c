@@ -2413,6 +2413,8 @@ get_parameter_description(PG_FUNCTION_ARGS)
 		funcctx = SRF_FIRSTCALL_INIT();
 		oldcxt = MemoryContextSwitchTo(funcctx->multi_call_memory_ctx);
 
+		PG_TRY(2);
+		{
 		push_oraparam_stack();
 		get_oraparam_level(&oraparam_top_level, &oraparam_cur_level);
 		forward_oraparam_stack();
@@ -2568,6 +2570,15 @@ get_parameter_description(PG_FUNCTION_ARGS)
 
 		MemoryContextSwitchTo(oldcxt);
 		funcctx->user_fctx  = (void *) user_fctx;
+		}
+		PG_CATCH(2);
+		{
+			fcinfo->flinfo->fn_extra = NULL;
+			MemoryContextDelete(funcctx->multi_call_memory_ctx);
+			pfree(funcctx);
+			PG_RE_THROW();
+		}
+		PG_END_TRY(2);
 	}
 
 	funcctx = SRF_PERCALL_SETUP();
