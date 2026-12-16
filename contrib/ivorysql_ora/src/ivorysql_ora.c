@@ -121,7 +121,7 @@ _PG_init(void)
 	ProcessUtility_hook = ivorysql_ora_ProcessUtility;
 
 	DefineCustomStringVariable("utl_file.umask",
-								"Specify umask used by utl_file.fopen.",
+								"Specify umask used by UTL_FILE file creation.",
 								NULL,
 								&utl_file_umask_str,
 								"0077",
