@@ -258,6 +258,7 @@
 #include "catalog/pg_inherits.h"
 #include "catalog/pg_subscription.h"
 #include "catalog/pg_subscription_rel.h"
+#include "catalog/pg_type.h"
 #include "commands/subscriptioncmds.h"
 #include "commands/tablecmds.h"
 #include "commands/trigger.h"
@@ -268,6 +269,7 @@
 #include "optimizer/optimizer.h"
 #include "parser/parse_relation.h"
 #include "pgstat.h"
+#include "pgtime.h"
 #include "port/pg_bitutils.h"
 #include "postmaster/bgworker.h"
 #include "postmaster/interrupt.h"
@@ -289,6 +291,7 @@
 #include "storage/procarray.h"
 #include "tcop/tcopprot.h"
 #include "utils/acl.h"
+#include "utils/builtins.h"
 #include "utils/guc.h"
 #include "utils/inval.h"
 #include "utils/lsyscache.h"
@@ -1016,6 +1019,70 @@ slot_fill_defaults(LogicalRepRelMapEntry *rel, EState *estate,
 }
 
 /*
+ * Is typid TIMESTAMP WITH LOCAL TIME ZONE or a domain over it?
+ */
+bool
+logicalrep_is_ltz_type(Oid typid)
+{
+	return getBaseType(typid) == ORATIMESTAMPLTZOID;
+}
+
+/*
+ * Read the text form of a TIMESTAMP WITH LOCAL TIME ZONE value (or of a
+ * domain over that type) received from the publisher.
+ *
+ * The text form of this type has no time zone offset: it is printed and read
+ * in the session time zone.  libpqrcv_connect() makes the publisher send data
+ * with TimeZone = UTC, so the value is read in UTC here too.  Otherwise every
+ * value would move by the difference between the publisher's and the
+ * subscriber's time zones, and a value in the hour that is repeated when
+ * daylight saving time ends would be ambiguous even with the same time zone
+ * on both sides.
+ *
+ * Only the base type's input function runs with UTC.  Domain constraints are
+ * checked afterwards with the subscriber's own settings, like triggers and
+ * defaults.
+ */
+Datum
+logicalrep_read_ltz_text(Oid typid, int32 typmod, char *str)
+{
+	static pg_tz *utc_tz = NULL;
+	pg_tz	   *save_tz = session_timezone;
+	Oid			basetype;
+	int32		basetypmod = typmod;
+	Oid			typinput;
+	Oid			typioparam;
+	Datum		result;
+
+	if (utc_tz == NULL)
+	{
+		utc_tz = pg_tzset("UTC");
+		if (utc_tz == NULL)
+			elog(ERROR, "could not load time zone \"UTC\"");
+	}
+
+	basetype = getBaseTypeAndTypmod(typid, &basetypmod);
+	Assert(basetype == ORATIMESTAMPLTZOID);
+	getTypeInputInfo(basetype, &typinput, &typioparam);
+
+	session_timezone = utc_tz;
+	PG_TRY();
+	{
+		result = OidInputFunctionCall(typinput, str, typioparam, basetypmod);
+	}
+	PG_FINALLY();
+	{
+		session_timezone = save_tz;
+	}
+	PG_END_TRY();
+
+	if (basetype != typid)
+		domain_check(result, false, typid, NULL, NULL);
+
+	return result;
+}
+
+/*
  * Store tuple data into slot.
  *
  * Incoming data can be either text or binary format.
@@ -1053,13 +1120,20 @@ slot_store_data(TupleTableSlot *slot, LogicalRepRelMapEntry *rel,
 
 			if (tupleData->colstatus[remoteattnum] == LOGICALREP_COLUMN_TEXT)
 			{
-				Oid			typinput;
-				Oid			typioparam;
+				if (logicalrep_is_ltz_type(att->atttypid))
+					slot->tts_values[i] =
+						logicalrep_read_ltz_text(att->atttypid, att->atttypmod,
+												 colvalue->data);
+				else
+				{
+					Oid			typinput;
+					Oid			typioparam;
 
-				getTypeInputInfo(att->atttypid, &typinput, &typioparam);
-				slot->tts_values[i] =
-					OidInputFunctionCall(typinput, colvalue->data,
-										 typioparam, att->atttypmod);
+					getTypeInputInfo(att->atttypid, &typinput, &typioparam);
+					slot->tts_values[i] =
+						OidInputFunctionCall(typinput, colvalue->data,
+											 typioparam, att->atttypmod);
+				}
 				slot->tts_isnull[i] = false;
 			}
 			else if (tupleData->colstatus[remoteattnum] == LOGICALREP_COLUMN_BINARY)
@@ -1172,13 +1246,20 @@ slot_modify_data(TupleTableSlot *slot, TupleTableSlot *srcslot,
 
 			if (tupleData->colstatus[remoteattnum] == LOGICALREP_COLUMN_TEXT)
 			{
-				Oid			typinput;
-				Oid			typioparam;
+				if (logicalrep_is_ltz_type(att->atttypid))
+					slot->tts_values[i] =
+						logicalrep_read_ltz_text(att->atttypid, att->atttypmod,
+												 colvalue->data);
+				else
+				{
+					Oid			typinput;
+					Oid			typioparam;
 
-				getTypeInputInfo(att->atttypid, &typinput, &typioparam);
-				slot->tts_values[i] =
-					OidInputFunctionCall(typinput, colvalue->data,
-										 typioparam, att->atttypmod);
+					getTypeInputInfo(att->atttypid, &typinput, &typioparam);
+					slot->tts_values[i] =
+						OidInputFunctionCall(typinput, colvalue->data,
+											 typioparam, att->atttypmod);
+				}
 				slot->tts_isnull[i] = false;
 			}
 			else if (tupleData->colstatus[remoteattnum] == LOGICALREP_COLUMN_BINARY)

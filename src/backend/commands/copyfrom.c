@@ -43,6 +43,7 @@
 #include "nodes/miscnodes.h"
 #include "optimizer/optimizer.h"
 #include "pgstat.h"
+#include "replication/logicalworker.h"
 #include "rewrite/rewriteHandler.h"
 #include "storage/fd.h"
 #include "tcop/tcopprot.h"
@@ -1929,6 +1930,38 @@ BeginCopyFrom(ParseState *pstate,
 	MemoryContextSwitchTo(oldcontext);
 
 	return cstate;
+}
+
+/*
+ * Read TIMESTAMP WITH LOCAL TIME ZONE columns in text format the way logical
+ * replication sends them, that is in UTC (see logicalrep_read_ltz_text()).
+ * Used by the initial table synchronization of logical replication.
+ */
+void
+CopyFromReadLtzInUtc(CopyFromState cstate)
+{
+	TupleDesc	tupDesc = RelationGetDescr(cstate->rel);
+	bool	   *ltz = NULL;
+	ListCell   *cur;
+
+	if (cstate->opts.format == COPY_FORMAT_BINARY)
+		return;
+
+	foreach(cur, cstate->attnumlist)
+	{
+		int			attnum = lfirst_int(cur);
+		Form_pg_attribute att = TupleDescAttr(tupDesc, attnum - 1);
+
+		if (logicalrep_is_ltz_type(att->atttypid))
+		{
+			if (ltz == NULL)
+				ltz = (bool *) MemoryContextAllocZero(cstate->copycontext,
+													  tupDesc->natts * sizeof(bool));
+			ltz[attnum - 1] = true;
+		}
+	}
+
+	cstate->ltz_utc_input = ltz;
 }
 
 /*
