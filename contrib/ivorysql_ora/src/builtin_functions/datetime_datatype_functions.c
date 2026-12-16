@@ -827,6 +827,11 @@ to_oradate1(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 
+	/* Oracle treats zero-length date or format strings as NULL. */
+	if (VARSIZE_ANY_EXHDR(date_txt) == 0 ||
+		nls_date_format == NULL || nls_date_format[0] == '\0')
+		PG_RETURN_NULL();
+
 	ora_do_to_timestamp(date_txt, cstring_to_text(nls_date_format), collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no timezone and no fractional second */
@@ -849,6 +854,9 @@ to_oradate2(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 
+	if (VARSIZE_ANY_EXHDR(date_txt) == 0 || VARSIZE_ANY_EXHDR(fmt) == 0)
+		PG_RETURN_NULL();
+
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no timezone and no fractional second */
@@ -870,6 +878,9 @@ to_oradate3(PG_FUNCTION_ARGS)
 	Timestamp	result;
 	struct pg_tm tm;
 	fsec_t		fsec;
+
+	if (VARSIZE_ANY_EXHDR(date_txt) == 0 || VARSIZE_ANY_EXHDR(fmt) == 0)
+		PG_RETURN_NULL();
 
 	/* nlsparam is not interpreted yet, but must not affect parsing. */
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
@@ -898,6 +909,10 @@ to_oratimestamp1(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 
+	if (VARSIZE_ANY_EXHDR(date_txt) == 0 ||
+		nls_timestamp_format == NULL || nls_timestamp_format[0] == '\0')
+		PG_RETURN_NULL();
+
 	ora_do_to_timestamp(date_txt, cstring_to_text(nls_timestamp_format), collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no time zone */
@@ -919,6 +934,9 @@ to_oratimestamp2(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 
+	if (VARSIZE_ANY_EXHDR(date_txt) == 0 || VARSIZE_ANY_EXHDR(fmt) == 0)
+		PG_RETURN_NULL();
+
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no time zone */
@@ -939,6 +957,9 @@ to_oratimestamp3(PG_FUNCTION_ARGS)
 	Timestamp	result;
 	struct pg_tm tm;
 	fsec_t		fsec;
+
+	if (VARSIZE_ANY_EXHDR(date_txt) == 0 || VARSIZE_ANY_EXHDR(fmt) == 0)
+		PG_RETURN_NULL();
 
 	/* nlsparam is not interpreted yet, but must not affect parsing. */
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
@@ -967,6 +988,10 @@ to_oratimestamptz1(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 	DateTimeErrorExtra extra;
+
+	if (VARSIZE_ANY_EXHDR(date_txt) == 0 ||
+		nls_timestamp_tz_format == NULL || nls_timestamp_tz_format[0] == '\0')
+		PG_RETURN_NULL();
 
 	ora_do_to_timestamp(date_txt, cstring_to_text(nls_timestamp_tz_format), collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
@@ -1000,6 +1025,9 @@ to_oratimestamptz2(PG_FUNCTION_ARGS)
 	fsec_t		fsec;
 	DateTimeErrorExtra extra;
 
+	if (VARSIZE_ANY_EXHDR(date_txt) == 0 || VARSIZE_ANY_EXHDR(fmt) == 0)
+		PG_RETURN_NULL();
+
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	if (tm.tm_zone)
@@ -1032,6 +1060,9 @@ to_oratimestamptz3(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 	DateTimeErrorExtra extra;
+
+	if (VARSIZE_ANY_EXHDR(date_txt) == 0 || VARSIZE_ANY_EXHDR(fmt) == 0)
+		PG_RETURN_NULL();
 
 	/* nlsparam is not interpreted yet, but must not affect parsing. */
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);

@@ -841,3 +841,45 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- Empty input or format strings return NULL in TO_DATE / TO_TIMESTAMP / TO_TIMESTAMP_TZ.
+SELECT
+	to_date(repeat('x', 0)) IS NULL AS td1_empty_in,
+	to_date(repeat('x', 0), 'YYYY-MM-DD') IS NULL AS td2_empty_in,
+	to_date('2024-06-15', repeat('x', 0)) IS NULL AS td2_empty_fmt,
+	to_date('not-a-date', repeat('x', 0)) IS NULL AS td2_bad_empty_fmt,
+	to_date(repeat('x', 0), 'YYYY-MM-DD', 'NLS_DATE_LANGUAGE = American') IS NULL AS td3_empty_in,
+	to_date('2024-06-15', repeat('x', 0), 'NLS_DATE_LANGUAGE = American') IS NULL AS td3_empty_fmt,
+	to_date(20240615, repeat('x', 0)) IS NULL AS td_bigint_empty_fmt
+FROM DUAL;
+
+SELECT
+	to_timestamp(repeat('x', 0)) IS NULL AS ts1_empty_in,
+	to_timestamp(repeat('x', 0), 'YYYY-MM-DD') IS NULL AS ts2_empty_in,
+	to_timestamp('2024-06-15', repeat('x', 0)) IS NULL AS ts2_empty_fmt,
+	to_timestamp(repeat('x', 0), 'YYYY-MM-DD', 'NLS_DATE_LANGUAGE = American') IS NULL AS ts3_empty_in,
+	to_timestamp('2024-06-15', repeat('x', 0), 'NLS_DATE_LANGUAGE = American') IS NULL AS ts3_empty_fmt
+FROM DUAL;
+
+SELECT
+	to_timestamp_tz(repeat('x', 0)) IS NULL AS tstz1_empty_in,
+	to_timestamp_tz(repeat('x', 0), 'YYYY-MM-DD') IS NULL AS tstz2_empty_in,
+	to_timestamp_tz('2024-06-15', repeat('x', 0)) IS NULL AS tstz2_empty_fmt,
+	to_timestamp_tz(repeat('x', 0), 'YYYY-MM-DD', 'NLS_DATE_LANGUAGE = American') IS NULL AS tstz3_empty_in,
+	to_timestamp_tz('2024-06-15', repeat('x', 0), 'NLS_DATE_LANGUAGE = American') IS NULL AS tstz3_empty_fmt
+FROM DUAL;
+
+BEGIN;
+SET LOCAL NLS_DATE_FORMAT = '';
+SET LOCAL NLS_TIMESTAMP_FORMAT = '';
+SET LOCAL NLS_TIMESTAMP_TZ_FORMAT = '';
+SELECT
+	to_date('2024-06-15') IS NULL AS td1_empty_nls,
+	to_timestamp('2024-06-15') IS NULL AS ts1_empty_nls,
+	to_timestamp_tz('2024-06-15') IS NULL AS tstz1_empty_nls
+FROM DUAL;
+COMMIT;
+
+-- Non-empty whitespace-only strings are not empty and must still fail to parse.
+SELECT to_date('   ', 'YYYY-MM-DD') FROM DUAL;
+SELECT to_date('2024-06-15', '   ') FROM DUAL;
