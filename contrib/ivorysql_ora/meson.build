@@ -50,22 +50,24 @@ if host_system == 'windows'
     '--FILEDESC', 'ivorysql_ora - Oracle Compatible extension on Postgres Database',])
 endif
 
-foreach version : ['1.0', '1.0--1.1', '1.1--1.2']
-  inputs = []
-  if version == '1.1--1.2'
-    inputs = files(
-      'src/builtin_functions/builtin_functions--1.1--1.2.sql',
-      'src/sysview/sysview--1.1--1.2.sql',
-    )
-  endif
+ivorysql_ora_sql_dependencies = {
+  '1.0': [],
+  '1.0--1.1': files(
+    'src/builtin_functions/builtin_functions--1.0--1.1.sql',
+    'src/sysview/sysview--1.0--1.1.sql',
+    'src/sysview/dual--1.0--1.1.sql',
+  ),
+  '1.1--1.2': files(
+    'src/builtin_functions/builtin_functions--1.1--1.2.sql',
+    'src/sysview/sysview--1.1--1.2.sql',
+  ),
+}
+
+foreach version, dependencies : ivorysql_ora_sql_dependencies
   custom_target('ivorysql_ora--' + version + '.sql',
     output: 'ivorysql_ora--' + version + '.sql',
     command: [perl, '../contrib/ivorysql_ora/gensql.pl', 'meson', version],
-    depend_files: version == '1.0--1.1' ? files(
-      'src/builtin_functions/builtin_functions--1.0--1.1.sql',
-      'src/sysview/sysview--1.0--1.1.sql',
-      'src/sysview/dual--1.0--1.1.sql',
-    ) : inputs,
+    depend_files: dependencies,
     capture: true,
     install: true,
     install_dir: contrib_data_args['install_dir'],

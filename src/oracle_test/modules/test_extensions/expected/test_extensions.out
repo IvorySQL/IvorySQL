@@ -519,7 +519,7 @@ ALTER EXTENSION test_ext_set_schema SET SCHEMA s2;
                   Object description                   
 -------------------------------------------------------
  cast from s2.ess_range_type to s2.ess_multirange_type
- function s2.ess_func(pg_catalog.int4)
+ function s2.ess_func(integer)
  function s2.ess_multirange_type()
  function s2.ess_multirange_type(s2.ess_range_type)
  function s2.ess_multirange_type(s2.ess_range_type[])
@@ -537,7 +537,7 @@ ALTER EXTENSION test_ext_set_schema SET SCHEMA s2;
 (16 rows)
 
 \sf s2.ess_func(int)
-CREATE OR REPLACE FUNCTION s2.ess_func(pg_catalog.int4)
+CREATE OR REPLACE FUNCTION s2.ess_func(integer)
  RETURNS text
  LANGUAGE sql
 BEGIN ATOMIC
