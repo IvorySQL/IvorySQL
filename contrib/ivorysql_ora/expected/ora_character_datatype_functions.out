@@ -2212,6 +2212,36 @@ from dual;
             0 |      0 |      0 |      1
 (1 row)
 
+-- A search cannot begin past the last character of source_char.
+select regexp_count('abc', '$', 1) as pos1_end,
+       regexp_count('abc', '$', 3) as pos3_end,
+       regexp_count('abc', '$', 4) as pos4_past_end,
+       regexp_count('abc', '$', 5) as pos5_past_end,
+       regexp_count('abc', 'a*', 4) as pos4_astar,
+       regexp_count('abc', '.*', 4) as pos4_dotstar,
+       regexp_count('abc', '^|$', 4) as pos4_alt,
+       regexp_count('abc', '$', 3.9) as frac_3_9,
+       regexp_count('abc', '$', 4.1) as frac_4_1,
+       regexp_count('abc', '$', 2147483647) as pos_max
+from dual;
+ pos1_end | pos3_end | pos4_past_end | pos5_past_end | pos4_astar | pos4_dotstar | pos4_alt | frac_3_9 | frac_4_1 | pos_max 
+----------+----------+---------------+---------------+------------+--------------+----------+----------+----------+---------
+        1 |        1 |             0 |             0 |          0 |            0 |        0 |        1 |        0 |       0
+(1 row)
+
+select regexp_count(unistr('\4E2D\6587'), '$', 2) as mb_pos2,
+       regexp_count(unistr('\4E2D\6587'), '$', 3) as mb_pos3_past_end,
+       regexp_count('a' || chr(10), '^$', 3, 'm') as multiline_past_end,
+       regexp_count(pg_catalog.substr('a', 1, 0), '$', 1) as empty_text_dollar
+from dual;
+ mb_pos2 | mb_pos3_past_end | multiline_past_end | empty_text_dollar 
+---------+------------------+--------------------+-------------------
+       1 |                0 |                  0 |                 0
+(1 row)
+
+-- Invalid patterns are still rejected when position is past the end.
+select regexp_count('abc', '[', 4) from dual;
+ERROR:  invalid regular expression: brackets [] not balanced
 -- REGEXP_COUNT, SUBSTR, INSTR, and REPLACE share these semantics.
 select length(regexp_substr('X' || chr(10), 'X.', 1, 1))
        as default_mode,
