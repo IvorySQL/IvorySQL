@@ -587,10 +587,28 @@ ivy_xpathobjnode_nr(xmlXPathObjectPtr xpathobj)
 {
 	int			result = 0;
 
-	if (xpathobj->type == XPATH_NODESET)
+	if (xpathobj == NULL)
+		return 0;
+
+	switch (xpathobj->type)
 	{
-		if (xpathobj->nodesetval != NULL)
-			result = xpathobj->nodesetval->nodeNr;
+		case XPATH_NODESET:
+			if (xpathobj->nodesetval != NULL)
+				result = xpathobj->nodesetval->nodeNr;
+			break;
+		case XPATH_BOOLEAN:
+			result = xpathobj->boolval ? 1 : 0;
+			break;
+		case XPATH_NUMBER:
+		case XPATH_STRING:
+			/*
+			 * Oracle EXISTSNODE returns 1 for any scalar number or string
+			 * XPath result (including 0, NaN, and empty string).
+			 */
+			result = 1;
+			break;
+		default:
+			break;
 	}
 
 	return result;
