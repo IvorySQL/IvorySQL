@@ -476,3 +476,67 @@ DETAIL:  drop cascades to function bug_schema.schema_error()
 drop cascades to function bug_schema.schema_caller()
 RESET ivorysql.identifier_case_switch;
 RESET ivorysql.enable_case_switch;
+-- Test 20: Exception handler throwing an error must restore
+-- exception_handling_estate on exceptional unwind (both back to NULL at
+-- top level and back to an enclosing active PL/iSQL handler).
+CREATE OR REPLACE FUNCTION test_handler_throws RETURN NUMBER AS
+BEGIN
+  BEGIN
+    RAISE EXCEPTION 'original inner error';
+  EXCEPTION
+    WHEN OTHERS THEN
+      RAISE EXCEPTION 'error from handler';
+  END;
+  RETURN 0;
+END;
+/
+CREATE OR REPLACE FUNCTION test_catch_handler_throw() RETURNS INT AS $$
+BEGIN
+  PERFORM test_handler_throws();
+  RETURN 0;
+EXCEPTION
+  WHEN OTHERS THEN
+    RETURN 1;
+END;
+$$ LANGUAGE plpgsql;
+/
+CREATE OR REPLACE PROCEDURE test_check_cleared_bt AS
+  v_caught INT;
+  v_bt VARCHAR2(4000);
+BEGIN
+  v_caught := test_catch_handler_throw();
+  v_bt := DBMS_UTILITY.FORMAT_ERROR_BACKTRACE;
+  IF v_caught = 1 AND v_bt IS NULL THEN
+    RAISE INFO 'Top-level handler-error backtrace cleared: OK';
+  ELSE
+    RAISE INFO 'Top-level handler-error backtrace cleared: FAILED (caught=%, bt=%)', v_caught, v_bt;
+  END IF;
+END;
+/
+CALL test_check_cleared_bt();
+INFO:  Top-level handler-error backtrace cleared: OK
+CREATE OR REPLACE PROCEDURE test_outer_bt_on_handler_throw AS
+  v_bt_before VARCHAR2(4000);
+  v_bt_after VARCHAR2(4000);
+  v_caught INT;
+BEGIN
+  RAISE EXCEPTION 'Outer error';
+EXCEPTION
+  WHEN OTHERS THEN
+    v_bt_before := DBMS_UTILITY.FORMAT_ERROR_BACKTRACE;
+    v_caught := test_catch_handler_throw();
+    v_bt_after := DBMS_UTILITY.FORMAT_ERROR_BACKTRACE;
+    IF v_caught = 1 AND v_bt_before = v_bt_after
+       AND v_bt_before LIKE '%ORA-06512:%' THEN
+      RAISE INFO 'Outer handler backtrace preserved: OK';
+    ELSE
+      RAISE INFO 'Outer handler backtrace preserved: FAILED (before=%, after=%)', v_bt_before, v_bt_after;
+    END IF;
+END;
+/
+CALL test_outer_bt_on_handler_throw();
+INFO:  Outer handler backtrace preserved: OK
+DROP PROCEDURE test_outer_bt_on_handler_throw;
+DROP PROCEDURE test_check_cleared_bt;
+DROP FUNCTION test_catch_handler_throw;
+DROP FUNCTION test_handler_throws;
