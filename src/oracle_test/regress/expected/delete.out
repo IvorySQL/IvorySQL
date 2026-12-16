@@ -30,3 +30,42 @@ SELECT id, a, char_length(b) FROM delete_test;
 (1 row)
 
 DROP TABLE delete_test;
+-- Oracle: the FROM keyword of DELETE is optional
+CREATE TABLE delete_nofrom (a int, b varchar2(10));
+INSERT INTO delete_nofrom VALUES (1, 'one'), (2, 'two'), (3, 'three'), (4, 'four');
+DELETE delete_nofrom WHERE a = 1;
+DELETE delete_nofrom t WHERE t.a = 2;
+DELETE delete_nofrom WHERE a = 3 RETURNING b;
+   b   
+-------
+ three
+(1 row)
+
+SELECT * FROM delete_nofrom;
+ a |  b   
+---+------
+ 4 | four
+(1 row)
+
+DELETE delete_nofrom;
+SELECT count(*) FROM delete_nofrom;
+ count 
+-------
+     0
+(1 row)
+
+DROP TABLE delete_nofrom;
+-- FROM can be omitted with FOR PORTION OF too
+CREATE TABLE delete_portion (id int, valid_at int4range, v varchar2(10));
+INSERT INTO delete_portion VALUES (1, '[1,10)', 'a'), (2, '[1,10)', 'b');
+DELETE delete_portion FOR PORTION OF valid_at FROM 3 TO 6 WHERE id = 1;
+DELETE delete_portion FOR PORTION OF valid_at (int4range(8, 20)) dp WHERE dp.id = 2;
+SELECT * FROM delete_portion ORDER BY id, valid_at;
+ id | valid_at | v 
+----+----------+---
+  1 | [1,3)    | a
+  1 | [6,10)   | a
+  2 | [1,8)    | b
+(3 rows)
+
+DROP TABLE delete_portion;
