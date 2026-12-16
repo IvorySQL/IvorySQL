@@ -162,6 +162,127 @@ SELECT existsnode(data, 'soapenv:Envelope/soapenv:Body/web:BBB/typ:EEE', 'xmlns:
           1
 (1 row)
 
+-- existsnode with non-nodeset XPath results (boolean, number, string)
+SELECT existsnode(XMLType('<a>1</a>'), '/a = 1') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), '/a = 2') from dual;
+ existsnode 
+------------
+          0
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'boolean(/a)') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'boolean(/b)') from dual;
+ existsnode 
+------------
+          0
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'not(/b)') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'not(/a)') from dual;
+ existsnode 
+------------
+          0
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'true()') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'false()') from dual;
+ existsnode 
+------------
+          0
+(1 row)
+
+SELECT existsnode(XMLType('<a>hello</a>'), 'contains(/a, "ell")') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>hello</a>'), 'contains(/a, "xyz")') from dual;
+ existsnode 
+------------
+          0
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'count(/a)') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'count(/b)') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), '0') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'number("abc")') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'string(/a)') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), 'string(/b)') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a>1</a>'), '""') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a xmlns="urn:x">1</a>'), '/p:a = 1', 'xmlns:p="urn:x"') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
+SELECT existsnode(XMLType('<a xmlns="urn:x">1</a>'), '/p:a = 2', 'xmlns:p="urn:x"') from dual;
+ existsnode 
+------------
+          0
+(1 row)
+
+SELECT existsnode(XMLType('<a xmlns="urn:x">1</a>'), 'count(/p:b)', 'xmlns:p="urn:x"') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
 --
 -- deletexml
 --
