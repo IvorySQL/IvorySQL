@@ -57,6 +57,10 @@ static bool utl_url_is_unreserved(unsigned char c);
 static bool utl_url_is_reserved(unsigned char c);
 static int	utl_url_hexval(unsigned char c);
 static int	utl_url_charset_to_encoding(text *charset);
+static void utl_url_append_pending(char **pending, int *pending_len,
+								   int *pending_alloc, char byte);
+static bool utl_url_pending_incomplete(int encoding, const char *pending,
+									   int pending_len, int *char_start);
 
 /*
  * utl_url_is_unreserved - is c an RFC 2396 unreserved character?
@@ -129,6 +133,46 @@ utl_url_charset_to_encoding(text *charset)
 	pfree(name);
 
 	return encoding;
+}
+
+/*
+ * utl_url_append_pending - append one url_charset byte to the pending buffer.
+ */
+static void
+utl_url_append_pending(char **pending, int *pending_len, int *pending_alloc,
+					   char byte)
+{
+	if (*pending_len >= *pending_alloc)
+	{
+		*pending_alloc *= 2;
+		*pending = repalloc(*pending, *pending_alloc + 1);
+	}
+	(*pending)[(*pending_len)++] = byte;
+}
+
+/*
+ * utl_url_pending_incomplete - does pending[] end inside an incomplete
+ * multibyte character in `encoding`?
+ *
+ * Advances *char_start past any complete characters so repeated checks
+ * across the pending buffer take amortized O(1) time.
+ */
+static bool
+utl_url_pending_incomplete(int encoding, const char *pending,
+						   int pending_len, int *char_start)
+{
+	while (*char_start < pending_len)
+	{
+		int			rem = pending_len - *char_start;
+		int			clen = pg_encoding_mblen_or_incomplete(encoding,
+														   pending + *char_start,
+														   rem);
+
+		if (clen > rem)
+			return true;
+		*char_start += clen;
+	}
+	return false;
 }
 
 /*
@@ -238,6 +282,7 @@ ivorysql_utl_url_unescape(PG_FUNCTION_ARGS)
 	char	   *pending;	/* accumulated %XX bytes, in url_charset */
 	int			pending_len;
 	int			pending_alloc;
+	int			pending_char_start;
 	int			i;
 
 	if (PG_ARGISNULL(0))
@@ -266,6 +311,7 @@ ivorysql_utl_url_unescape(PG_FUNCTION_ARGS)
 	pending_alloc = 64;
 	pending = palloc(pending_alloc + 1);
 	pending_len = 0;
+	pending_char_start = 0;
 	i = 0;
 
 	while (i < src_len)
@@ -297,13 +343,25 @@ ivorysql_utl_url_unescape(PG_FUNCTION_ARGS)
 						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 						 errmsg("UTL_URL.UNESCAPE: escaped NUL character (%%00) is not supported")));
 
-			if (pending_len >= pending_alloc)
-			{
-				pending_alloc *= 2;
-				pending = repalloc(pending, pending_alloc + 1);
-			}
-			pending[pending_len++] = (char) ((hi << 4) | lo);
+			utl_url_append_pending(&pending, &pending_len, &pending_alloc,
+								   (char) ((hi << 4) | lo));
 			i += 3;
+		}
+		else if (pending_len > 0 &&
+				 !IS_HIGHBIT_SET(src[i]) &&
+				 utl_url_pending_incomplete(source_encoding, pending,
+											pending_len, &pending_char_start))
+		{
+			/*
+			 * Multibyte encodings such as SJIS, GBK, BIG5, UHC and GB18030
+			 * permit ASCII-range trailing bytes (0x30-0x7E).  Keep an
+			 * unescaped ASCII literal byte in `pending` while a preceding
+			 * %XX sequence has started an incomplete character so the whole
+			 * multibyte sequence is converted as a unit.
+			 */
+			utl_url_append_pending(&pending, &pending_len, &pending_alloc,
+								   src[i]);
+			i++;
 		}
 		else
 		{
@@ -335,6 +393,7 @@ ivorysql_utl_url_unescape(PG_FUNCTION_ARGS)
 				converted_len = strlen(converted);
 				appendBinaryStringInfo(&out, converted, converted_len);
 				pending_len = 0;
+				pending_char_start = 0;
 			}
 			appendStringInfoChar(&out, src[i]);
 			i++;
