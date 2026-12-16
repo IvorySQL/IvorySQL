@@ -30,9 +30,12 @@
 #include <time.h>
 
 #include "postgres.h"
+#include "catalog/pg_type_d.h"
 #include "datatype/timestamp.h"
 #include "mb/pg_wchar.h"
+#include "nodes/miscnodes.h"
 #include "pgtime.h"
+#include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/datetime.h"
 #include "utils/formatting.h"
@@ -84,8 +87,10 @@ PG_FUNCTION_INFO_V1(oratimestampltz_to_char3);
 PG_FUNCTION_INFO_V1(oradsinterval_to_char1);
 PG_FUNCTION_INFO_V1(orayminterval_to_char1);
 PG_FUNCTION_INFO_V1(to_yminterval);
+PG_FUNCTION_INFO_V1(ora_validate_yminterval_input);
 PG_FUNCTION_INFO_V1(numtoyminterval);
 PG_FUNCTION_INFO_V1(to_dsinterval);
+PG_FUNCTION_INFO_V1(ora_validate_dsinterval_input);
 PG_FUNCTION_INFO_V1(numtodsinterval);
 
 
@@ -1340,26 +1345,73 @@ orayminterval_to_char1(PG_FUNCTION_ARGS)
 	PG_RETURN_VARCHAR_P(vres);
 }
 
+#define ORA_YM_TYPMOD \
+	INTERVAL_TYPMOD(ORACLE_MAX_INTERVAL_PRECISION, \
+					INTERVAL_MASK(YEAR) | INTERVAL_MASK(MONTH))
+#define ORA_DS_TYPMOD \
+	INTERVAL_DS_TYPMOD(ORACLE_MAX_INTERVAL_PRECISION, \
+					   ORACLE_MAX_INTERVAL_PRECISION, \
+					   INTERVAL_MASK(DAY) | INTERVAL_MASK(HOUR) | \
+					   INTERVAL_MASK(MINUTE) | INTERVAL_MASK(SECOND))
+
 /*
- * Compatible oracle 'TO_YMINTERVAL' function.
+ * Return the original input in a singleton array after validating it.
+ * A NULL input gives a NULL element.  A NULL array signals conversion failure.
  */
+static Datum
+validate_interval_input(FunctionCallInfo fcinfo, PGFunction input_function,
+						int32 typmod)
+{
+	Datum		value = (Datum) 0;
+	bool		isnull = PG_ARGISNULL(0);
+	int			dimensions = 1;
+	int			lower_bound = 1;
+
+	if (!isnull)
+	{
+		ErrorSaveContext escontext = {T_ErrorSaveContext};
+		text	   *argument = PG_GETARG_TEXT_PP(0);
+		char	   *input = text_to_cstring(argument);
+		Datum		interval;
+		bool		converted;
+
+		converted = DirectInputFunctionCallSafe(input_function, input,
+												InvalidOid, typmod,
+												(Node *) &escontext, &interval);
+		pfree(input);
+		if (!converted)
+			PG_RETURN_NULL();
+		pfree(DatumGetPointer(interval));
+		value = PointerGetDatum(argument);
+	}
+
+	PG_RETURN_ARRAYTYPE_P(construct_md_array(&value, &isnull, 1,
+											&dimensions, &lower_bound, TEXTOID,
+											-1, false, TYPALIGN_INT));
+}
+
+/* Convert character data to an Oracle year-to-month interval. */
 Datum
 to_yminterval(PG_FUNCTION_ARGS)
 {
 	text	   *interval_txt = PG_GETARG_TEXT_P(0);
 	char	   *interval_str;
-	int32		typmod;
 	Interval   *result;
 
-	typmod = INTERVAL_TYPMOD(ORACLE_MAX_INTERVAL_PRECISION, INTERVAL_MASK(YEAR) | INTERVAL_MASK(MONTH));
 	interval_str = text_to_cstring(interval_txt);
 
 	result = DatumGetIntervalP(DirectFunctionCall3(yminterval_in,
 												   CStringGetDatum(interval_str),
 												   ObjectIdGetDatum(InvalidOid),
-												   Int32GetDatum(typmod)));
+												   Int32GetDatum(ORA_YM_TYPMOD)));
 
 	PG_RETURN_INTERVAL_P(result);
+}
+
+Datum
+ora_validate_yminterval_input(PG_FUNCTION_ARGS)
+{
+	return validate_interval_input(fcinfo, yminterval_in, ORA_YM_TYPMOD);
 }
 
 /*
@@ -1456,24 +1508,23 @@ to_dsinterval(PG_FUNCTION_ARGS)
 {
 	text	   *interval_txt = PG_GETARG_TEXT_P(0);
 	char	   *interval_str;
-	int32		typmod;
 	Interval   *result;
 
-	typmod = INTERVAL_DS_TYPMOD(ORACLE_MAX_INTERVAL_PRECISION,
-								ORACLE_MAX_INTERVAL_PRECISION,
-								(INTERVAL_MASK(DAY) |
-								 INTERVAL_MASK(HOUR) |
-								 INTERVAL_MASK(MINUTE) |
-								 INTERVAL_MASK(SECOND)));
 
 	interval_str = text_to_cstring(interval_txt);
 
 	result = DatumGetIntervalP(DirectFunctionCall3(dsinterval_in,
 												   CStringGetDatum(interval_str),
 												   ObjectIdGetDatum(InvalidOid),
-												   Int32GetDatum(typmod)));
+												   Int32GetDatum(ORA_DS_TYPMOD)));
 
 	PG_RETURN_INTERVAL_P(result);
+}
+
+Datum
+ora_validate_dsinterval_input(PG_FUNCTION_ARGS)
+{
+	return validate_interval_input(fcinfo, dsinterval_in, ORA_DS_TYPMOD);
 }
 
 /*
