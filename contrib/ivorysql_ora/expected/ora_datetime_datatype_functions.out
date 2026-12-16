@@ -2138,7 +2138,6 @@ count
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
-
 -- Verify datetime TO_CHAR overloads are STABLE (NLS formats, lc_time, TimeZone).
 SELECT count(*) = 12 AS to_char_datetime_stable_ok
 FROM pg_catalog.pg_proc
