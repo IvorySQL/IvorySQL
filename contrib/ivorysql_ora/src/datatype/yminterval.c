@@ -871,8 +871,8 @@ DecodeYminterval(char **field, int *ftype, int nf, int range,
 /*
  *	Adjust interval year to month for specified precision
  */
-static void
-AdjustYmintervalForTypmod(Interval *interval, int32 typmod)
+static bool
+AdjustYmintervalForTypmod(Interval *interval, int32 typmod, Node *escontext)
 {
 	if (typmod > 0)
 	{
@@ -889,71 +889,72 @@ AdjustYmintervalForTypmod(Interval *interval, int32 typmod)
 			{
 				case 0:
 					if (interval_year != 0)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 1:
 					if (interval_year >= 10)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 2:
 					if (interval_year >= 100)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 3:
 					if (interval_year >= 1000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 4:
 					if (interval_year >= 10000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 5:
 					if (interval_year >= 100000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 6:
 					if (interval_year >= 1000000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 7:
 					if (interval_year >= 10000000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 8:
 					if (interval_year >= 100000000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 9:
 					if (interval_year >= 1000000000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				default:
-					ereport(ERROR,
+					ereturn(escontext, false,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("precision of interval is too large")));
 			}
 		}
 	}
+	return true;
 }
 
 /* copy&pasted from .../src/backend/utils/adt/datetime.c */
@@ -1293,6 +1294,7 @@ yminterval_in(PG_FUNCTION_ARGS)
 	Oid			typelem = PG_GETARG_OID(1);
 #endif
 	int32		typmod = PG_GETARG_INT32(2);
+	Node	   *escontext = fcinfo->context;
 	Interval   *result;
 	fsec_t		fsec;
 	struct tm	tt,
@@ -1372,7 +1374,8 @@ yminterval_in(PG_FUNCTION_ARGS)
 	{
 		if (dterr == DTERR_FIELD_OVERFLOW)
 			dterr = DTERR_INTERVAL_OVERFLOW;
-		DateTimeParseError(dterr, &extra, str, "interval year to month", NULL);
+		DateTimeParseError(dterr, &extra, str, "interval year to month", escontext);
+		PG_RETURN_NULL();
 	}
 
 	/*
@@ -1396,7 +1399,7 @@ yminterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_sec) != INT_MAX ||
 					abs(tm->tm_hour) != INT_MAX ||
 					abs(tm->tm_mday) != INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 				break;
@@ -1408,7 +1411,7 @@ yminterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_sec) != INT_MAX ||
 					abs(tm->tm_hour) != INT_MAX ||
 					abs(tm->tm_mday) != INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 				break;
@@ -1421,18 +1424,18 @@ yminterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_sec) != INT_MAX ||
 					abs(tm->tm_hour) != INT_MAX ||
 					abs(tm->tm_mday) != INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 
 				if (abs(tm->tm_mon) < 0 || abs(tm->tm_mon) > 11)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("month must be between 0 and 11")));
 				break;
 
 			default:
-				ereport(ERROR,
+				ereturn(escontext, (Datum) 0,
 						(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 						 errmsg("missing or invalid datetime field")));
 		}
@@ -1472,7 +1475,7 @@ yminterval_in(PG_FUNCTION_ARGS)
 	{
 		case DTK_DELTA:
 			if (tm2interval(tm, fsec, result) != 0)
-				ereport(ERROR,
+				ereturn(escontext, (Datum) 0,
 						(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 						 errmsg("interval year to month out of range")));
 			break;
@@ -1482,7 +1485,8 @@ yminterval_in(PG_FUNCTION_ARGS)
 				 dtype, str);
 	}
 
-	AdjustYmintervalForTypmod(result, typmod);
+	if (!AdjustYmintervalForTypmod(result, typmod, escontext))
+		PG_RETURN_NULL();
 
 	PG_RETURN_INTERVAL_P(result);
 }
@@ -1677,7 +1681,7 @@ yminterval_recv(PG_FUNCTION_ARGS)
 	interval->day = pq_getmsgint(buf, sizeof(interval->day));
 	interval->month = pq_getmsgint(buf, sizeof(interval->month));
 
-	AdjustYmintervalForTypmod(interval, typmod);
+	AdjustYmintervalForTypmod(interval, typmod, NULL);
 
 	PG_RETURN_INTERVAL_P(interval);
 }
@@ -1717,7 +1721,7 @@ yminterval(PG_FUNCTION_ARGS)
 	result = palloc(sizeof(Interval));
 	*result = *interval;
 
-	AdjustYmintervalForTypmod(result, typmod);
+	AdjustYmintervalForTypmod(result, typmod, NULL);
 
 	PG_RETURN_INTERVAL_P(result);
 }

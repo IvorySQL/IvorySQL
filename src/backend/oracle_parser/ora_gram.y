@@ -188,6 +188,9 @@ static Node *makeAndExpr(Node *lexpr, Node *rexpr, int location);
 static Node *makeOrExpr(Node *lexpr, Node *rexpr, int location);
 static Node *makeNotExpr(Node *expr, int location);
 static Node *makeAArrayExpr(List *elements, int location, int location_end);
+static Node *makeIntervalConversionDefault(List *name, Node *value,
+										  Node *fallback, int location,
+										  ora_core_yyscan_t yyscanner);
 static Node *makeSQLValueFunction(SQLValueFunctionOp op, int32 typmod,
 								  int location);
 static Node *makeXmlExpr(XmlExprOp op, char *name, List *named_args,
@@ -19514,7 +19517,11 @@ func_expr_windowless:
  * Special expressions that are considered to be functions.
  */
 func_expr_common_subexpr:
-			COLLATION FOR '(' a_expr ')'
+			func_name '(' a_expr DEFAULT a_expr ON CONVERSION_P ERROR_P ')'
+				{
+					$$ = makeIntervalConversionDefault($1, $3, $5, @4, yyscanner);
+				}
+			| COLLATION FOR '(' a_expr ')'
 				{
 					$$ = (Node *) makeFuncCall(SystemFuncName("pg_collation_for"),
 											   list_make1($4),
@@ -23835,6 +23842,56 @@ makeAArrayExpr(List *elements, int location, int location_end)
 	n->list_start = location;
 	n->list_end = location_end;
 	return (Node *) n;
+}
+
+/*
+ * Use COALESCE to evaluate the fallback only after a conversion error.
+ * The first arm wraps the validated input (including SQL NULL) in an array.
+ * Convert the selected string afterwards so the planner cannot convert an
+ * unused constant fallback while simplifying the expression.
+ */
+static Node *
+makeIntervalConversionDefault(List *name, Node *value, Node *fallback,
+							  int location, ora_core_yyscan_t yyscanner)
+{
+	char	   *function = strVal(llast(name));
+	char	   *validator = NULL;
+	FuncCall   *converted;
+	Node	   *defaultvalue;
+	CoalesceExpr *result;
+	A_Indices  *index;
+	A_Indirection *indirection;
+
+	if (list_length(name) == 1 ||
+		(list_length(name) == 2 && strcmp(strVal(linitial(name)), "sys") == 0))
+	{
+		if (strcmp(function, "to_yminterval") == 0)
+			validator = "ora_validate_yminterval_input";
+		else if (strcmp(function, "to_dsinterval") == 0)
+			validator = "ora_validate_dsinterval_input";
+	}
+	if (validator == NULL)
+		ereport(ERROR,
+				(errcode(ERRCODE_SYNTAX_ERROR),
+				 errmsg("DEFAULT ON CONVERSION ERROR is only supported for TO_YMINTERVAL and TO_DSINTERVAL"),
+				 parser_errposition(location)));
+
+	converted = makeFuncCall(OracleSystemFuncName(validator), list_make1(value),
+							 COERCE_EXPLICIT_CALL, location);
+	defaultvalue = makeTypeCast(fallback, SystemTypeName("text"), location);
+	result = makeNode(CoalesceExpr);
+	result->args = list_make2(converted,
+							 makeAArrayExpr(list_make1(defaultvalue), location, location));
+	result->location = location;
+
+	index = makeNode(A_Indices);
+	index->uidx = makeIntConst(1, location);
+	indirection = makeNode(A_Indirection);
+	indirection->arg = (Node *) result;
+	indirection->indirection = list_make1(index);
+	return (Node *) makeFuncCall(OracleSystemFuncName(function),
+								 list_make1(indirection), COERCE_EXPLICIT_CALL,
+								 location);
 }
 
 static Node *
