@@ -1,0 +1,75 @@
+-- Test SYS.V$SYSSTAT dynamic performance view (#2724)
+SET IVORYSQL.COMPATIBLE_MODE TO ORACLE;
+SET IVORYSQL.IDENTIFIER_CASE_SWITCH = INTERCHANGE;
+\pset format unaligned
+-- Verify expected columns and order on SYS.V$SYSSTAT
+SELECT attname
+FROM pg_catalog.pg_attribute
+WHERE attrelid = 'sys.v$sysstat'::pg_catalog.regclass
+  AND attnum > 0
+  AND NOT attisdropped
+ORDER BY attnum;
+attname
+statistic#
+name
+class
+value
+stat_id
+con_id
+(6 rows)
+-- Verify static metadata rows (statistic#, name, class, stat_id, con_id)
+SELECT "statistic#", name, class, stat_id, con_id
+FROM v$sysstat
+ORDER BY "statistic#";
+statistic#|name|class|stat_id|con_id
+1|logons current|1|1001|0
+2|user commits|1|1002|0
+3|user rollbacks|1|1003|0
+4|session logical reads|1|1004|0
+5|consistent gets|8|1005|0
+6|physical reads|8|1006|0
+7|physical writes|8|1007|0
+8|table scan rows gotten|64|1008|0
+9|table fetch by rowid|64|1009|0
+10|rows inserted|64|1010|0
+11|rows updated|64|1011|0
+12|rows deleted|64|1012|0
+13|sorts (disk)|64|1013|0
+14|temp space allocated (bytes)|64|1014|0
+15|enqueue deadlocks|4|1015|0
+16|recovery conflicts|32|1016|0
+17|redo entries|2|1017|0
+18|redo size|2|1018|0
+19|redo buffer allocation retries|2|1019|0
+20|background checkpoints started|8|1020|0
+21|background checkpoints completed|8|1021|0
+(21 rows)
+-- Verify all values are non-null and non-negative
+SELECT count(*) = 21 AS total_ok,
+       bool_and(value IS NOT NULL AND value >= 0) AS values_ok
+FROM sys.v$sysstat;
+total_ok|values_ok
+t|t
+(1 row)
+-- Verify key Oracle statistics are present and queryable by name
+SELECT name
+FROM v$sysstat
+WHERE name IN ('user commits', 'user rollbacks', 'logons current', 'session logical reads', 'physical reads', 'redo size')
+ORDER BY name;
+name
+logons current
+physical reads
+redo size
+session logical reads
+user commits
+user rollbacks
+(6 rows)
+-- Verify ordinary non-superuser role can query V$SYSSTAT (GRANT SELECT TO PUBLIC)
+CREATE USER regress_v_sysstat_user;
+SET SESSION AUTHORIZATION regress_v_sysstat_user;
+SELECT count(*) = 21 AS public_read_ok FROM v$sysstat;
+public_read_ok
+t
+(1 row)
+RESET SESSION AUTHORIZATION;
+DROP USER regress_v_sysstat_user;
