@@ -805,8 +805,14 @@ IvytransformMergeStmt(ParseState *pstate, MergeStmt *stmt)
 					   pstate->p_target_nsitem->p_names->aliasname),
 				errdetail("The name is used both as MERGE target table and data source."));
 
-	qry->targetList = expandNSItemAttrs(pstate, nsitem, 0, false,
-										exprLocation(stmt->sourceRelation));
+	/*
+	 * The MERGE Query's own targetlist only carries resjunk columns, added
+	 * later; leave it empty here, as transformMergeStmt() does.  Filling it
+	 * with the source relation's columns makes rewriteTargetView() treat
+	 * them as view columns, which fails for an auto-updatable view whose
+	 * column count differs from the source's.
+	 */
+	qry->targetList = NIL;
 
 	qry->rtable = pstate->p_rtable;
 	qry->rteperminfos = pstate->p_rteperminfos;
