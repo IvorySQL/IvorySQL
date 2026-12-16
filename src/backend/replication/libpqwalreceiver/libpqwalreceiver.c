@@ -33,6 +33,7 @@
 #include "replication/walreceiver.h"
 #include "storage/latch.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "utils/memutils.h"
 #include "utils/pg_lsn.h"
 #include "utils/tuplestore.h"
@@ -263,6 +264,36 @@ libpqrcv_connect(const char *conninfo, bool replication, bool logical,
 		{
 			PQclear(res);
 			*err = psprintf(_("could not clear search path: %s"),
+							pchomp(PQerrorMessage(conn->streamConn)));
+			goto bad_connection;
+		}
+		PQclear(res);
+	}
+
+	/*
+	 * IvorySQL: the options above do not cover the Oracle-compatible DATE
+	 * and TIMESTAMP types, which are printed according to the nls_* formats.
+	 * Ask the publisher for lossless formats too; the subscriber reads the
+	 * values back with the same formats.  Going through pg_settings makes
+	 * this a no-op on publishers that do not have these settings.
+	 */
+	if (logical)
+	{
+		PGresult   *res;
+
+		res = libpqsrv_exec(conn->streamConn,
+							"SELECT pg_catalog.set_config(name, CASE name"
+							" WHEN 'nls_date_format' THEN '" IVY_LOSSLESS_NLS_DATE_FORMAT "'"
+							" WHEN 'nls_timestamp_format' THEN '" IVY_LOSSLESS_NLS_TIMESTAMP_FORMAT "'"
+							" ELSE '" IVY_LOSSLESS_NLS_TIMESTAMP_TZ_FORMAT "' END, false)"
+							" FROM pg_catalog.pg_settings WHERE name IN"
+							" ('nls_date_format', 'nls_timestamp_format',"
+							" 'nls_timestamp_tz_format')",
+							WAIT_EVENT_LIBPQWALRECEIVER_RECEIVE);
+		if (PQresultStatus(res) != PGRES_TUPLES_OK)
+		{
+			PQclear(res);
+			*err = psprintf(_("could not set datetime output formats: %s"),
 							pchomp(PQerrorMessage(conn->streamConn)));
 			goto bad_connection;
 		}

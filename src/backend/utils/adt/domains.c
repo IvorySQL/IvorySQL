@@ -73,7 +73,8 @@ typedef struct DomainIOData
  * the old struct for the duration of the query.
  */
 static DomainIOData *
-domain_state_setup(Oid domainType, bool binary, MemoryContext mcxt)
+domain_state_setup_ext(Oid domainType, bool binary, bool lookup_io,
+					   MemoryContext mcxt)
 {
 	DomainIOData *my_extra;
 	TypeCacheEntry *typentry;
@@ -100,7 +101,14 @@ domain_state_setup(Oid domainType, bool binary, MemoryContext mcxt)
 	my_extra->typtypmod = typentry->domainBaseTypmod;
 
 	/* Look up underlying I/O function */
-	if (binary)
+	if (!lookup_io)
+	{
+		/* IvorySQL: domain_check_constraints() never calls it */
+		my_extra->typiofunc = InvalidOid;
+		my_extra->typioparam = InvalidOid;
+		MemSet(&my_extra->proc, 0, sizeof(FmgrInfo));
+	}
+	else if (binary)
 		getTypeBinaryInputInfo(baseType,
 							   &my_extra->typiofunc,
 							   &my_extra->typioparam);
@@ -108,7 +116,8 @@ domain_state_setup(Oid domainType, bool binary, MemoryContext mcxt)
 		getTypeInputInfo(baseType,
 						 &my_extra->typiofunc,
 						 &my_extra->typioparam);
-	fmgr_info_cxt(my_extra->typiofunc, &my_extra->proc, mcxt);
+	if (lookup_io)
+		fmgr_info_cxt(my_extra->typiofunc, &my_extra->proc, mcxt);
 
 	/* Look up constraints for domain */
 	InitDomainConstraintRef(domainType, &my_extra->constraint_ref, mcxt, true);
@@ -121,6 +130,12 @@ domain_state_setup(Oid domainType, bool binary, MemoryContext mcxt)
 	my_extra->domain_type = domainType;
 
 	return my_extra;
+}
+
+static DomainIOData *
+domain_state_setup(Oid domainType, bool binary, MemoryContext mcxt)
+{
+	return domain_state_setup_ext(domainType, binary, true, mcxt);
 }
 
 /*
@@ -397,6 +412,35 @@ domain_check_internal(Datum value, bool isnull, Oid domainType,
 	domain_check_input(value, isnull, my_extra, escontext);
 
 	return !SOFT_ERROR_OCCURRED(escontext);
+}
+
+/*
+ * IvorySQL: domain_check_constraints - check a domain value's constraints.
+ *
+ * Like domain_check(), but does not look up the base type's input or receive
+ * function, which it does not need.  domain_check() looks up the receive
+ * function and so fails for a domain over a type without one (aclitem, for
+ * example), although the constraints themselves could be checked.
+ */
+void
+domain_check_constraints(Datum value, bool isnull, Oid domainType,
+						 void **extra, MemoryContext mcxt)
+{
+	DomainIOData *my_extra = NULL;
+
+	if (mcxt == NULL)
+		mcxt = CurrentMemoryContext;
+
+	if (extra)
+		my_extra = (DomainIOData *) *extra;
+	if (my_extra == NULL || my_extra->domain_type != domainType)
+	{
+		my_extra = domain_state_setup_ext(domainType, false, false, mcxt);
+		if (extra)
+			*extra = my_extra;
+	}
+
+	domain_check_input(value, isnull, my_extra, NULL);
 }
 
 /*
