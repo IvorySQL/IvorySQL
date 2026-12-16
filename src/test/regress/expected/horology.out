@@ -3951,3 +3951,24 @@ SELECT to_timestamp('2024-01-01 PM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS');
  Mon Jan 01 12:15:00 2024 PST
 (1 row)
 
+--
+-- Check mixed-case format keywords preserve the longest match in index_seq_search()
+--
+SELECT to_char(date '2024-05-15', 'Yyyy-Mm-Dd') AS yyyy_mixed,
+       to_char(date '2024-05-15', 'Ddd') AS ddd_mixed,
+       to_char(timestamp '2024-05-15 14:30:45', 'Hh24:Mi:Ss') AS hh24_mixed,
+       to_char(timestamp '2024-05-15 14:30:45', 'Hh12:Mi:Ss PM') AS hh12_mixed,
+       to_char(timestamp '2024-05-15 01:02:03', 'Sssss') AS sssss_mixed,
+       to_char(date '2024-05-15', 'MoNTh') AS month_title,
+       to_char(date '2024-05-15', 'MOntH') AS month_upper;
+ yyyy_mixed | ddd_mixed | hh24_mixed | hh12_mixed  | sssss_mixed | month_title | month_upper 
+------------+-----------+------------+-------------+-------------+-------------+-------------
+ 2024-05-15 | 136       | 14:30:45   | 02:30:45 PM | 3723        | May         | MAY      
+(1 row)
+
+SELECT to_timestamp('2024-05-15 14:30:45', 'Yyyy-Mm-Dd Hh24:Mi:Ss');
+         to_timestamp         
+------------------------------
+ Wed May 15 14:30:45 2024 PDT
+(1 row)
+

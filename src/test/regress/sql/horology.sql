@@ -714,3 +714,15 @@ SELECT to_timestamp('2024-01-01 12:30:00 A.M.', 'YYYY-MM-DD HH12:MI:SS A.M.');
 SELECT to_timestamp('2024-01-01 12:30:00 P.M.', 'YYYY-MM-DD HH12:MI:SS P.M.');
 SELECT to_timestamp('2024-01-01 AM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS');
 SELECT to_timestamp('2024-01-01 PM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS');
+
+--
+-- Check mixed-case format keywords preserve the longest match in index_seq_search()
+--
+SELECT to_char(date '2024-05-15', 'Yyyy-Mm-Dd') AS yyyy_mixed,
+       to_char(date '2024-05-15', 'Ddd') AS ddd_mixed,
+       to_char(timestamp '2024-05-15 14:30:45', 'Hh24:Mi:Ss') AS hh24_mixed,
+       to_char(timestamp '2024-05-15 14:30:45', 'Hh12:Mi:Ss PM') AS hh12_mixed,
+       to_char(timestamp '2024-05-15 01:02:03', 'Sssss') AS sssss_mixed,
+       to_char(date '2024-05-15', 'MoNTh') AS month_title,
+       to_char(date '2024-05-15', 'MOntH') AS month_upper;
+SELECT to_timestamp('2024-05-15 14:30:45', 'Yyyy-Mm-Dd Hh24:Mi:Ss');

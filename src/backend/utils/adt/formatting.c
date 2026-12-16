@@ -1167,13 +1167,15 @@ index_seq_search(const char *str, const KeyWord *kw, const int *index)
 			}
 
 			/*
-			 *	Record the match success option when case-insensitive,
-			 *	preferably matching the second letter with the source data
+			 * Record the match success option when case-insensitive,
+			 * preferring a same-length entry whose second letter matches the
+			 * lowercase source character without discarding a longer match.
 			 */
 			if (pg_strncasecmp(str, k->name, k->len) == 0)
 			{
-				if(temk == NULL || temk->len < k->len || *(str + 1) >= 'a')
-					temk = (KeyWord *)k;
+				if (temk == NULL || temk->len < k->len ||
+					(temk->len == k->len && *(str + 1) >= 'a' && *(str + 1) <= 'z'))
+					temk = (KeyWord *) k;
 			}
 
 			k++;
