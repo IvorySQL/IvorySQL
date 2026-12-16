@@ -2625,20 +2625,59 @@ is_interval_to_char(FuncExpr *funcexpr, Node *arg)
 }
 
 /*
+ * Context for rewrite_interval_text_mutator().  If srf points to a
+ * set-returning function or operator in the original tree and rewriting
+ * copies that node, new_srf receives the replacement so the parser can
+ * update p_last_srf.
+ */
+typedef struct
+{
+	Node	   *srf;
+	Node	   *new_srf;
+} rewrite_interval_text_context;
+
+static Node *rewrite_interval_text_mutator(Node *node, void *context);
+static Node *rewrite_interval_text_children(Node *node, void *context);
+static bool has_interval_text_rewrite(Node *node, void *context);
+
+/*
+ * Recurse into a node with expression_tree_mutator() and record the new
+ * pointer if this node is the tracked set-returning expression.
+ */
+static Node *
+rewrite_interval_text_children(Node *node, void *context)
+{
+	rewrite_interval_text_context *ctx = (rewrite_interval_text_context *) context;
+	Node	   *newnode;
+
+	newnode = expression_tree_mutator(node, rewrite_interval_text_mutator,
+									  context);
+	if (node == ctx->srf)
+		ctx->new_srf = newnode;
+	return newnode;
+}
+
+/*
  * Replace the conversions of an interval with a known typmod to text by
  * conversions that print the typmod.  Only the conversions that print the
  * value without the precision are replaced: I/O casts, TO_CHAR() without a
  * format model, and the "any" operand of ||.
  *
  * Callers may keep the tree that was passed for rewriting, for example as
- * the definition of an index, so this must not change it: a node is copied
- * only when one of its children was replaced.
+ * the definition of an index, so this must not change it in place: a node
+ * is copied only when one of its children was replaced.
  */
 static Node *
 rewrite_interval_text_mutator(Node *node, void *context)
 {
+	rewrite_interval_text_context *ctx = (rewrite_interval_text_context *) context;
+
 	if (node == NULL)
 		return NULL;
+
+	/* Leave untouched subtrees (and their node identities) alone. */
+	if (!has_interval_text_rewrite(node, NULL))
+		return node;
 
 	if (IsA(node, Query))
 		return (Node *) query_tree_mutator((Query *) node,
@@ -2668,7 +2707,11 @@ rewrite_interval_text_mutator(Node *node, void *context)
 													iocoerce->coerceformat,
 													iocoerce->location);
 			if (newnode)
+			{
+				if (node == ctx->srf)
+					ctx->new_srf = newnode;
 				return newnode;
+			}
 		}
 
 		if (arg == (Node *) iocoerce->arg)
@@ -2676,6 +2719,8 @@ rewrite_interval_text_mutator(Node *node, void *context)
 
 		iocoerce = copyObject(iocoerce);
 		iocoerce->arg = (Expr *) arg;
+		if (node == ctx->srf)
+			ctx->new_srf = (Node *) iocoerce;
 		return (Node *) iocoerce;
 	}
 
@@ -2694,8 +2739,7 @@ rewrite_interval_text_mutator(Node *node, void *context)
 		if (!OidIsValid(opfuncid))
 			opfuncid = get_opcode(op->opno);
 		if (opfuncid != F_ANYTEXTCAT && opfuncid != F_TEXTANYCAT)
-			return expression_tree_mutator(node, rewrite_interval_text_mutator,
-										   context);
+			return rewrite_interval_text_children(node, context);
 
 		foreach(lc, op->args)
 		{
@@ -2724,6 +2768,8 @@ rewrite_interval_text_mutator(Node *node, void *context)
 
 		op = copyObject(op);
 		op->args = newargs;
+		if (node == ctx->srf)
+			ctx->new_srf = (Node *) op;
 		return (Node *) op;
 	}
 
@@ -2736,8 +2782,7 @@ rewrite_interval_text_mutator(Node *node, void *context)
 
 		/* Only TO_CHAR(interval) without a format model prints the value */
 		if (list_length(funcexpr->args) != 1)
-			return expression_tree_mutator(node, rewrite_interval_text_mutator,
-										   context);
+			return rewrite_interval_text_children(node, context);
 
 		arg = rewrite_interval_text_mutator(linitial(funcexpr->args), context);
 		typmod = interval_text_typmod(arg);
@@ -2750,7 +2795,11 @@ rewrite_interval_text_mutator(Node *node, void *context)
 													COERCE_IMPLICIT_CAST,
 													funcexpr->location);
 			if (newnode)
+			{
+				if (node == ctx->srf)
+					ctx->new_srf = newnode;
 				return newnode;
+			}
 		}
 
 		if (arg == linitial(funcexpr->args))
@@ -2758,11 +2807,12 @@ rewrite_interval_text_mutator(Node *node, void *context)
 
 		funcexpr = copyObject(funcexpr);
 		funcexpr->args = list_make1(arg);
+		if (node == ctx->srf)
+			ctx->new_srf = (Node *) funcexpr;
 		return (Node *) funcexpr;
 	}
 
-	return expression_tree_mutator(node, rewrite_interval_text_mutator,
-								   context);
+	return rewrite_interval_text_children(node, context);
 }
 
 /*
@@ -2770,7 +2820,8 @@ rewrite_interval_text_mutator(Node *node, void *context)
  * rewrite_interval_text_mutator() would replace.  This lets
  * rewrite_interval_text() return the original node unchanged otherwise,
  * preserving node identities relied on by parser checks such as
- * set-returning-function placement.
+ * set-returning-function placement, and prevents unrelated subtrees from
+ * being copied.
  */
 static bool
 has_interval_text_rewrite(Node *node, void *context)
@@ -2817,8 +2868,38 @@ has_interval_text_rewrite(Node *node, void *context)
 			is_interval_to_char(funcexpr, (Node *) linitial(funcexpr->args)))
 			return true;
 	}
+	else if (IsA(node, CaseWhen))
+	{
+		CaseWhen   *casewhen = (CaseWhen *) node;
+
+		if (has_interval_text_rewrite((Node *) casewhen->expr, context) ||
+			has_interval_text_rewrite((Node *) casewhen->orig_expr, context) ||
+			has_interval_text_rewrite((Node *) casewhen->result, context))
+			return true;
+		return false;
+	}
 
 	return expression_tree_walker(node, has_interval_text_rewrite, context);
+}
+
+static Node *
+rewrite_interval_text_internal(Node *node, Node *srf, Node **new_srf)
+{
+	rewrite_interval_text_context context;
+
+	if (new_srf)
+		*new_srf = NULL;
+	if (node == NULL || ORA_PARSER != compatible_db)
+		return node;
+	if (!has_interval_text_rewrite(node, NULL))
+		return node;
+
+	context.srf = srf;
+	context.new_srf = NULL;
+	node = rewrite_interval_text_mutator(node, &context);
+	if (new_srf)
+		*new_srf = context.new_srf;
+	return node;
 }
 
 /*
@@ -2830,11 +2911,83 @@ has_interval_text_rewrite(Node *node, void *context)
 Node *
 rewrite_interval_text(Node *node)
 {
-	if (node == NULL || ORA_PARSER != compatible_db)
+	return rewrite_interval_text_internal(node, NULL, NULL);
+}
+
+/*
+ * Same as rewrite_interval_text(), but if the tree contains the
+ * set-returning expression srf and rewriting copies it, return the
+ * replacement through new_srf so callers can update p_last_srf.
+ */
+Node *
+rewrite_interval_text_remap_srf(Node *node, Node *srf, Node **new_srf)
+{
+	return rewrite_interval_text_internal(node, srf, new_srf);
+}
+
+/*
+ * Rewrite only a conversion introduced by a new coercion on top of
+ * oldnode, leaving the existing subtree (oldnode) unchanged.  ALTER TABLE
+ * uses this so stored defaults and generation expressions keep the
+ * compatibility-mode semantics they were created with.
+ */
+Node *
+rewrite_interval_text_new_coercion(Node *node, Node *oldnode)
+{
+	if (node == NULL || node == oldnode || ORA_PARSER != compatible_db)
 		return node;
-	if (!has_interval_text_rewrite(node, NULL))
+
+	if (IsA(node, CoerceViaIO))
+	{
+		CoerceViaIO *iocoerce = (CoerceViaIO *) node;
+		int32		typmod = interval_text_typmod((Node *) iocoerce->arg);
+
+		if (typmod >= 0 &&
+			iocoerce->resulttype != exprType((Node *) iocoerce->arg))
+		{
+			Node	   *newnode;
+
+			newnode = make_interval_text_conversion((Node *) iocoerce->arg,
+													typmod,
+													iocoerce->resulttype,
+													iocoerce->resultcollid,
+													iocoerce->coerceformat,
+													iocoerce->location);
+			if (newnode)
+				return newnode;
+		}
 		return node;
-	return rewrite_interval_text_mutator(node, NULL);
+	}
+
+	if (IsA(node, CoerceToDomain))
+	{
+		CoerceToDomain *cdomain = (CoerceToDomain *) node;
+		Node	   *arg;
+
+		arg = rewrite_interval_text_new_coercion((Node *) cdomain->arg,
+												 oldnode);
+		if (arg == (Node *) cdomain->arg)
+			return node;
+		cdomain = copyObject(cdomain);
+		cdomain->arg = (Expr *) arg;
+		return (Node *) cdomain;
+	}
+
+	if (IsA(node, RelabelType))
+	{
+		RelabelType *relabel = (RelabelType *) node;
+		Node	   *arg;
+
+		arg = rewrite_interval_text_new_coercion((Node *) relabel->arg,
+												 oldnode);
+		if (arg == (Node *) relabel->arg)
+			return node;
+		relabel = copyObject(relabel);
+		relabel->arg = (Expr *) arg;
+		return (Node *) relabel;
+	}
+
+	return node;
 }
 
 /*--------------------

@@ -15890,9 +15890,12 @@ ATExecAlterColumnType(AlteredTableInfo *tab, Relation rel,
 	 */
 	if (attTup->atthasdef)
 	{
+		Node	   *orig_defaultexpr;
+
 		defaultexpr = build_column_default(rel, attnum);
 		Assert(defaultexpr);
 		defaultexpr = strip_implicit_coercions(defaultexpr);
+		orig_defaultexpr = defaultexpr;
 		defaultexpr = coerce_to_target_type(NULL,	/* no UNKNOWN params */
 											defaultexpr, exprType(defaultexpr),
 											targettype, targettypmod,
@@ -15913,7 +15916,8 @@ ATExecAlterColumnType(AlteredTableInfo *tab, Relation rel,
 								colName, format_type_be(targettype))));
 		}
 
-		defaultexpr = rewrite_interval_text(defaultexpr);
+		defaultexpr = rewrite_interval_text_new_coercion(defaultexpr,
+														 orig_defaultexpr);
 	}
 	else
 		defaultexpr = NULL;

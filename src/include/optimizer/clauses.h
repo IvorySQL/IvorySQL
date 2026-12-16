@@ -57,5 +57,8 @@ extern Query *inline_function_in_from(PlannerInfo *root,
 extern Bitmapset *pull_paramids(Expr *expr);
 
 extern Node *rewrite_interval_text(Node *node);
+extern Node *rewrite_interval_text_remap_srf(Node *node, Node *srf,
+												  Node **new_srf);
+extern Node *rewrite_interval_text_new_coercion(Node *node, Node *oldnode);
 
 #endif							/* CLAUSES_H */

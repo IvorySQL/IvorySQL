@@ -256,8 +256,22 @@ SET enable_seqscan = off;
 SELECT a FROM test_interval_mode WHERE sys.to_char(a) = '+000000005 01:02:03.450000000';
 SET ivorysql.compatible_mode = oracle;
 SELECT a FROM test_interval_mode WHERE TO_CHAR(a) = '+005 01:02:03.45';
+SELECT s FROM test_interval_mode, LATERAL pg_catalog.unnest(ARRAY[sys.to_char(test_interval_mode.a)]) u(s);
+SELECT s, t FROM test_interval_mode, LATERAL unnest(ARRAY[sys.to_char(test_interval_mode.a)], ARRAY['x']) u(s, t);
 RESET enable_seqscan;
 DROP TABLE test_interval_mode;
+
+-- A stored generation expression keeps the semantics of the mode that created it
+CREATE TABLE test_interval_gen(a interval day(3) to second(2));
+INSERT INTO test_interval_gen(a) VALUES ('5 01:02:03.45');
+SET ivorysql.compatible_mode = pg;
+ALTER TABLE test_interval_gen ADD COLUMN g text GENERATED ALWAYS AS (sys.to_char(a)) STORED;
+INSERT INTO test_interval_gen(a) VALUES ('7 01:02:03.45');
+SET ivorysql.compatible_mode = oracle;
+ALTER TABLE test_interval_gen ALTER COLUMN g TYPE text;
+INSERT INTO test_interval_gen(a) VALUES ('6 01:02:03.45');
+SELECT a, g FROM test_interval_gen ORDER BY a;
+DROP TABLE test_interval_gen;
 
 -- View
 CREATE VIEW test_interval_text_view AS SELECT a, TO_CHAR(a) AS a_text, a || '' AS a_cat FROM TEST_INTERVAL_TEXT;

@@ -236,7 +236,17 @@ transformExpr(ParseState *pstate, Node *expr, ParseExprKind exprKind)
 	pstate->p_expr_kind = exprKind;
 
 	result = transformExprRecurse(pstate, expr);
-	result = rewrite_interval_text(result);
+	if (pstate->p_last_srf != NULL)
+	{
+		Node	   *new_srf = NULL;
+
+		result = rewrite_interval_text_remap_srf(result, pstate->p_last_srf,
+												 &new_srf);
+		if (new_srf != NULL)
+			pstate->p_last_srf = new_srf;
+	}
+	else
+		result = rewrite_interval_text(result);
 
 	pstate->p_expr_kind = sv_expr_kind;
 
