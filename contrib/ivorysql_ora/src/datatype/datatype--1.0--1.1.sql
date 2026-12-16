@@ -88,3 +88,19 @@ CREATE FUNCTION sys.length(pg_catalog.int8)
 RETURNS pg_catalog.int4
 AS 'SELECT sys.length($1::pg_catalog.text)'
 LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
+
+/*
+ * Oracle allows EXTRACT on TIMESTAMP WITH LOCAL TIME ZONE.  The grammar maps
+ * EXTRACT to pg_catalog.extract(), which needs an implicit cast to a
+ * PostgreSQL datetime type, like the ones that DATE, TIMESTAMP and
+ * TIMESTAMP WITH TIME ZONE already have.  The value is stored in UTC, the
+ * same as timestamptz, so the value is passed through unchanged.
+ */
+CREATE OR REPLACE FUNCTION sys.oratimestampltz_timestamptz(sys.oratimestampltz)
+RETURNS pg_catalog.timestamptz
+AS 'SELECT $1::sys.oratimestamptz::pg_catalog.timestamptz'
+LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
+
+CREATE CAST (sys.oratimestampltz AS pg_catalog.timestamptz)
+WITH FUNCTION sys.oratimestampltz_timestamptz(sys.oratimestampltz)
+AS IMPLICIT;
