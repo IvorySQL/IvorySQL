@@ -621,3 +621,40 @@ print x
 
 -- host variable not exist
 exec :nohostvar := '123'
+
+--
+-- VAR[IABLE] and EXEC[UTE] abbreviations
+--
+vari x varchar2(20) = 'vari_ok'
+vari x
+print x
+varia x = 'varia_ok'
+print x
+variab x = 'variab_ok'
+print x
+VARIABL x = 'variabl_ok'
+print x
+
+-- error handling for abbreviated VAR[IABLE]
+vari _abc number
+vari x ?
+
+-- EXEC[UTE] abbreviations (with/without space, case-insensitive, usage)
+execu :x := 'execu_ok';
+print x
+execut :x := 'execut_ok'
+print x
+EXECU:x := 'execu_nospace';
+print x
+EXECUT:x := 'execut_nospace'
+print x
+execu
+execut
+/* Comments and whitespace are ignored */ execu
+/* Comments and whitespace are ignored */ execut
+
+-- abbreviations remain usable as bind variable names
+var vari varchar2(10) = 'as_name1'
+print vari
+var execu varchar2(10) = 'as_name2'
+print execu

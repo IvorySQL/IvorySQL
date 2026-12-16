@@ -1389,3 +1389,86 @@ print x
 -- host variable not exist
 exec :nohostvar := '123'
 Bind variable "nohostvar" not declared.
+--
+-- VAR[IABLE] and EXEC[UTE] abbreviations
+--
+vari x varchar2(20) = 'vari_ok'
+vari x
+variable	x
+datatype	VARCHAR2(20)
+print x
+    X    
+---------
+ vari_ok
+
+varia x = 'varia_ok'
+print x
+    X     
+----------
+ varia_ok
+
+variab x = 'variab_ok'
+print x
+     X     
+-----------
+ variab_ok
+
+VARIABL x = 'variabl_ok'
+print x
+     X      
+------------
+ variabl_ok
+
+-- error handling for abbreviated VAR[IABLE]
+vari _abc number
+Illegal variable name "_abc"
+vari x ?
+Usage: VAR[IABLE] [ <variable> [ NUMBER | CHAR | CHAR (n [CHAR|BYTE]) |
+			 VARCHAR2 (n [CHAR|BYTE]) | NCHAR | NCHAR (n) |
+			 NVARCHAR2 (n) | BINARY_FLOAT | BINARY_DOUBLE ] ]
+-- EXEC[UTE] abbreviations (with/without space, case-insensitive, usage)
+execu :x := 'execu_ok';
+print x
+    X     
+----------
+ execu_ok
+
+execut :x := 'execut_ok'
+print x
+     X     
+-----------
+ execut_ok
+
+EXECU:x := 'execu_nospace';
+print x
+       X       
+---------------
+ execu_nospace
+
+EXECUT:x := 'execut_nospace'
+print x
+       X        
+----------------
+ execut_nospace
+
+execu
+Usage: EXEC[UTE] statement
+execut
+Usage: EXEC[UTE] statement
+/* Comments and whitespace are ignored */ execu
+Usage: EXEC[UTE] statement
+/* Comments and whitespace are ignored */ execut
+Usage: EXEC[UTE] statement
+-- abbreviations remain usable as bind variable names
+var vari varchar2(10) = 'as_name1'
+print vari
+   VARI   
+----------
+ as_name1
+
+var execu varchar2(10) = 'as_name2'
+print execu
+  EXECU   
+----------
+ as_name2
+

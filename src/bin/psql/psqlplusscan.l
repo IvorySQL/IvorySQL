@@ -43,6 +43,8 @@ static const PsqlScanKeyword psqlplus_keywords[] = {
 	PSQL_KEYWORD("colinvisibl", K_COLINVISIBLE, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("colinvisible", K_COLINVISIBLE, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("exec", K_EXEC, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("execu", K_EXECUTE, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("execut", K_EXECUTE, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("execute", K_EXECUTE, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("nchar", K_NCHAR, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("number", K_NUMBER, UNRESERVED_PSQL_KEYWORD)
@@ -53,6 +55,10 @@ static const PsqlScanKeyword psqlplus_keywords[] = {
 	PSQL_KEYWORD("set", K_SET, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("var", K_VAR, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("varchar2", K_VARCHAR2, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("vari", K_VARIABLE, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("varia", K_VARIABLE, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("variab", K_VARIABLE, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("variabl", K_VARIABLE, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("variable", K_VARIABLE, UNRESERVED_PSQL_KEYWORD)
 };
 
@@ -355,11 +361,11 @@ xlinside		[^ ]+
 						 * after returning, this command should not be sent to gram.y.
 						 */
 						if (cur_state->token_count == 0 &&
-							(strcmp(keyword->name, "variable") == 0 ||
-							 strcmp(keyword->name, "var") == 0 ||
-							 strcmp(keyword->name, "print") == 0 ||
-							 strcmp(keyword->name, "execute") == 0 ||
-							 strcmp(keyword->name, "exec") == 0))
+							(keyword->value == K_VARIABLE ||
+							 keyword->value == K_VAR ||
+							 keyword->value == K_PRINT ||
+							 keyword->value == K_EXECUTE ||
+							 keyword->value == K_EXEC))
 							cur_state->is_sqlplus_cmd = true;
 
 						yylval->keyword = keyword->name;
