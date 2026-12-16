@@ -88,3 +88,44 @@ CREATE FUNCTION sys.length(pg_catalog.int8)
 RETURNS pg_catalog.int4
 AS 'SELECT sys.length($1::pg_catalog.text)'
 LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
+
+/* Oracle RAW casts use hexadecimal text rather than PostgreSQL bytea I/O. */
+CREATE FUNCTION sys.ora_text_to_raw(text, integer)
+RETURNS bytea
+AS 'MODULE_PATHNAME','ora_text_to_raw'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.ora_text_to_raw(sys.oracharbyte, integer)
+RETURNS bytea
+AS 'MODULE_PATHNAME','ora_text_to_raw'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.ora_text_to_raw(sys.oracharchar, integer)
+RETURNS bytea
+AS 'MODULE_PATHNAME','ora_text_to_raw'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.ora_raw_to_text(bytea, integer)
+RETURNS text
+AS 'MODULE_PATHNAME','ora_raw_to_text'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.ora_raw_with_typmod(bytea, integer)
+RETURNS bytea
+AS 'MODULE_PATHNAME','ora_raw_with_typmod'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
