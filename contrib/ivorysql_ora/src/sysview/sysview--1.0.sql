@@ -1290,9 +1290,9 @@ SELECT
     sys.ora_case_trans(n.nspname::varchar2)::varchar2(128) AS owner,
     sys.ora_case_trans(c.relname::varchar2)::varchar2(128) AS table_name,
     sys.ora_case_trans(a.attname::varchar2)::varchar2(128) AS column_name,
-    CASE a.attidentity
-        WHEN 'a' THEN 'ALWAYS'
-        WHEN 'd' THEN 'BY DEFAULT'
+    CASE
+        WHEN a.attidentity IN ('a', 'i') THEN 'ALWAYS'
+        WHEN a.attidentity IN ('d', 'o', 'n') THEN 'BY DEFAULT'
     END::varchar2(10) AS generation_type,
     sys.ora_case_trans(sc.relname::varchar2)::varchar2(128) AS sequence_name,
     (
@@ -1320,8 +1320,9 @@ LEFT JOIN pg_catalog.pg_sequence s
     ON s.seqrelid = sc.oid
 WHERE a.attnum > 0
   AND NOT a.attisdropped
-  AND a.attidentity IN ('a', 'd')
+  AND a.attidentity IN ('a', 'd', 'i', 'o', 'n')
   AND c.relkind IN ('r', 'p')
+  AND NOT c.relispartition
   AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
   AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace);
 
@@ -1332,9 +1333,9 @@ SELECT
     sys.ora_case_trans(n.nspname::varchar2)::varchar2(128) AS owner,
     sys.ora_case_trans(c.relname::varchar2)::varchar2(128) AS table_name,
     sys.ora_case_trans(a.attname::varchar2)::varchar2(128) AS column_name,
-    CASE a.attidentity
-        WHEN 'a' THEN 'ALWAYS'
-        WHEN 'd' THEN 'BY DEFAULT'
+    CASE
+        WHEN a.attidentity IN ('a', 'i') THEN 'ALWAYS'
+        WHEN a.attidentity IN ('d', 'o', 'n') THEN 'BY DEFAULT'
     END::varchar2(10) AS generation_type,
     sys.ora_case_trans(sc.relname::varchar2)::varchar2(128) AS sequence_name,
     (
@@ -1362,8 +1363,9 @@ LEFT JOIN pg_catalog.pg_sequence s
     ON s.seqrelid = sc.oid
 WHERE a.attnum > 0
   AND NOT a.attisdropped
-  AND a.attidentity IN ('a', 'd')
+  AND a.attidentity IN ('a', 'd', 'i', 'o', 'n')
   AND c.relkind IN ('r', 'p')
+  AND NOT c.relispartition
   AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
   AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace)
   AND pg_catalog.has_schema_privilege(c.relnamespace, 'USAGE')
@@ -1381,9 +1383,9 @@ CREATE OR REPLACE VIEW SYS.USER_TAB_IDENTITY_COLS AS
 SELECT
     sys.ora_case_trans(c.relname::varchar2)::varchar2(128) AS table_name,
     sys.ora_case_trans(a.attname::varchar2)::varchar2(128) AS column_name,
-    CASE a.attidentity
-        WHEN 'a' THEN 'ALWAYS'
-        WHEN 'd' THEN 'BY DEFAULT'
+    CASE
+        WHEN a.attidentity IN ('a', 'i') THEN 'ALWAYS'
+        WHEN a.attidentity IN ('d', 'o', 'n') THEN 'BY DEFAULT'
     END::varchar2(10) AS generation_type,
     sys.ora_case_trans(sc.relname::varchar2)::varchar2(128) AS sequence_name,
     (
@@ -1411,8 +1413,9 @@ LEFT JOIN pg_catalog.pg_sequence s
     ON s.seqrelid = sc.oid
 WHERE a.attnum > 0
   AND NOT a.attisdropped
-  AND a.attidentity IN ('a', 'd')
+  AND a.attidentity IN ('a', 'd', 'i', 'o', 'n')
   AND c.relkind IN ('r', 'p')
+  AND NOT c.relispartition
   AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
   AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace)
   AND c.relowner = current_user::pg_catalog.regrole;
