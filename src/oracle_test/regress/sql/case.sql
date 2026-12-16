@@ -273,3 +273,12 @@ ROLLBACK;
 
 DROP TABLE CASE_TBL;
 DROP TABLE CASE2_TBL;
+-- The MySQL compatibility switch must not intercept Oracle calls.
+BEGIN;
+CREATE SCHEMA mysql_test;
+CREATE FUNCTION mysql_test.ifnull(int, int) RETURNS int
+    LANGUAGE SQL AS 'SELECT -1';
+SET LOCAL search_path = mysql_test, pg_catalog;
+SET LOCAL ivorysql.mysql_compatible = on;
+COPY (SELECT ifnull(1, 2)) TO STDOUT;
+ROLLBACK;

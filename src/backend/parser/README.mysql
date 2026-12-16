@@ -1,0 +1,27 @@
+MySQL compatibility expressions
+================================
+
+This is an opt-in layer for expressions already accepted by the PostgreSQL
+grammar. It does not add a cluster mode, wire protocol, lexer or catalog.
+The default is off. The Oracle parser ignores this switch.
+
+    BEGIN;
+    SET LOCAL ivorysql.mysql_compatible = on;
+    SELECT IFNULL(NULL::integer, 7);
+    ROLLBACK;
+
+In PostgreSQL parser mode an unqualified two-positional-argument ifnull()
+takes precedence over a same-named function while enabled. Qualify the
+function to request normal lookup. The parser folds unquoted names, so
+quoted lowercase "ifnull" is indistinguishable from ifnull here. Named,
+variadic, aggregate and window forms continue through ordinary lookup.
+
+The expression becomes COALESCE during analysis, with PostgreSQL common
+type rules and short-circuit evaluation. This does not implement MySQL
+coercions. SET affects subsequent analysis, not already analyzed expressions
+in views or prepared statements. Use SET LOCAL to scope changes.
+
+Future expression adapters should check the same session flag and PG_PARSER
+at analysis time, preserve source locations and reuse native nodes.
+Keep mutable state out of gram.y. Cover both parser modes and the disabled
+path before adding another spelling.
