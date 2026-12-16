@@ -1950,6 +1950,10 @@ oracle_instr_3 (PG_FUNCTION_ARGS)
 	text *arg2 = PG_GETARG_TEXT_PP(1);
 	int arg3 = PG_GETARG_INT32(2);
 
+	/* Oracle returns 0 when the position is 0 */
+	if (arg3 == 0)
+		PG_RETURN_INT32(0);
+
 	PG_RETURN_INT32(text_instring(arg1, arg2, arg3, 1, false));
 }
 
@@ -1960,6 +1964,10 @@ oracle_instr_4 (PG_FUNCTION_ARGS)
 	text *arg2 = PG_GETARG_TEXT_PP(1);
 	int arg3 = PG_GETARG_INT32(2);
 	int arg4 = PG_GETARG_INT32(3);
+
+	/* Oracle returns 0 when the position is 0 */
+	if (arg3 == 0)
+		PG_RETURN_INT32(0);
 
 	PG_RETURN_INT32(text_instring(arg1, arg2, arg3, arg4, false));
 }

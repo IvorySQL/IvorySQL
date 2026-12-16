@@ -1500,6 +1500,12 @@ SELECT INSTR('Information for the information age requires information.', 'infor
 SELECT INSTR('Information for the information age requires information.', 'information', 2);
 SELECT INSTR('Information for the information age requires information.', 'information', 1, 4);
 
+-- Oracle returns 0 when the position is 0, in both the 3- and 4-argument form
+SELECT INSTR('abc', 'b', 0) FROM DUAL;
+SELECT INSTR('abc', 'b', 0, 1) FROM DUAL;
+SELECT INSTR('abcabc', 'abc', 0, 2) FROM DUAL;
+SELECT INSTR('abc', 'b', 1, 1), INSTR('abc', 'b', -1, 1) FROM DUAL;
+
 /*
  * asciistr
  */
