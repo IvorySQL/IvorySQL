@@ -59,23 +59,23 @@ SELECT pg_current_xact_id() = '0';
 -- don't show yet, haven't committed
 INSERT INTO nobarf(data) VALUES('2');
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                               data                                
--------------------------------------------------------------------
+                           data                            
+-----------------------------------------------------------
  BEGIN
- table public.nobarf: INSERT: id[pg_catalog.int4]:1 data[text]:'1'
+ table public.nobarf: INSERT: id[integer]:1 data[text]:'1'
  COMMIT
 (3 rows)
 
 COMMIT;
 INSERT INTO nobarf(data) VALUES('3');
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                               data                                
--------------------------------------------------------------------
+                           data                            
+-----------------------------------------------------------
  BEGIN
- table public.nobarf: INSERT: id[pg_catalog.int4]:2 data[text]:'2'
+ table public.nobarf: INSERT: id[integer]:2 data[text]:'2'
  COMMIT
  BEGIN
- table public.nobarf: INSERT: id[pg_catalog.int4]:3 data[text]:'3'
+ table public.nobarf: INSERT: id[integer]:3 data[text]:'3'
  COMMIT
 (6 rows)
 
@@ -96,11 +96,11 @@ BEGIN;
 
 COMMIT;
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                                 data                                 
-----------------------------------------------------------------------
+                             data                             
+--------------------------------------------------------------
  BEGIN
  table public.tbl_created_outside_xact: TRUNCATE: (no-flags)
- table public.tbl_created_outside_xact: INSERT: id[pg_catalog.int4]:1
+ table public.tbl_created_outside_xact: INSERT: id[integer]:1
  COMMIT
 (4 rows)
 
@@ -120,10 +120,10 @@ BEGIN;
 COMMIT;
 RESET debug_logical_replication_streaming;
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                              data                               
------------------------------------------------------------------
+                          data                           
+---------------------------------------------------------
  BEGIN
- table public.tbl_created_in_xact: INSERT: id[pg_catalog.int4]:1
+ table public.tbl_created_in_xact: INSERT: id[integer]:1
  COMMIT
 (3 rows)
 
