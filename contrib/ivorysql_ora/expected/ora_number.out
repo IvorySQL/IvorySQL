@@ -1772,7 +1772,7 @@ SELECT '[' || to_char(-123, '$999') || ']' AS negative;
 SELECT '[' || to_char(1234, '$999') || ']' AS overflow;
  overflow 
 ----------
- [ ####]
+ [#####]
 (1 row)
 
 SELECT '[' || to_char(0, '$999') || ']' AS zero;
@@ -1893,6 +1893,34 @@ SELECT to_char(1, '$$999') AS two_dollars;
 ERROR:  invalid number format model
 SELECT to_char(1, '$RN') AS dollar_rn;
 ERROR:  invalid number format model
+-- Dollar-only formats reserve the sign and the currency marker.
+SELECT '[' || to_char(1, '$') || ']' AS dollar_only,
+       '[' || to_char(1, 'FM$') || ']' AS fm_dollar_only;
+ dollar_only | fm_dollar_only 
+-------------+----------------
+ [##]        | [##]
+(1 row)
+
+SELECT '[' || to_char(0, '$') || ']' AS zero_dollar,
+       '[' || to_char(0, 'FM$') || ']' AS zero_fm;
+ zero_dollar | zero_fm 
+-------------+---------
+ [ $]        | [$]
+(1 row)
+
+SELECT '[' || to_char(-0.49, 'FM$') || ']' AS rounded_zero,
+       '[' || to_char(0.5, '$') || ']' AS rounded_nonzero;
+ rounded_zero | rounded_nonzero 
+--------------+-----------------
+ [-$]         | [##]
+(1 row)
+
+SELECT '[' || to_char(CAST(-0.49 AS BINARY_FLOAT), '$') || ']' AS binary_nonzero;
+ binary_nonzero 
+----------------
+ [##]
+(1 row)
+
 SELECT to_number('$123', '$999') AS dollar_value;
  dollar_value 
 --------------
@@ -1926,7 +1954,7 @@ SELECT to_number(' $1,234.56', '$9,999.99') AS grouping_value;
 SELECT to_number('$1,234.50', '$999,999.99') AS wider_model;
  wider_model 
 -------------
- 1234.50
+ 1234.5
 (1 row)
 
 SELECT to_number('123', '$999') AS no_dollar_in_value;
@@ -1936,7 +1964,7 @@ ERROR:  invalid number
 SELECT to_number(to_char(-1234.5, '$9,999.99'), '$9,999.99') AS round_trip;
  round_trip 
 ------------
- -1234.50
+ -1234.5
 (1 row)
 
 SELECT to_number('$-123', '$999') AS sign_after_dollar;
@@ -1947,6 +1975,9 @@ SELECT to_number('$1', '$$9') AS two_dollars_in_model;
 ERROR:  invalid number format model
 SELECT to_number('$1', '""$') AS only_dollar_in_model;
 ERROR:  invalid number format model
+-- Removing the currency marker must not turn F$M into the FM keyword.
+SELECT to_number('$1', 'F$M9') AS split_fill_mode;
+ERROR:  date format not recognized
 -- a $ in double quotes stays literal text
 SELECT '[' || to_char(12, '"$"999') || ']' AS quoted_dollar;
  quoted_dollar 
