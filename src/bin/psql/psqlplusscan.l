@@ -377,6 +377,7 @@ xlinside		[^ ]+
 {xlstart}		{
 					BEGIN(xl);
 					startlit(yyscanner);
+					addlit(yytext, yyleng, yyscanner);
 				}
 
 <xl>{xlinside}	{
