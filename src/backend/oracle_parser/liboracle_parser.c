@@ -927,6 +927,7 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 			{
 				/* Yup, so get third token, which had better be SCONST */
 				const char *escstr;
+				int			orig_loc = *llocp;
 
 				/* Un-truncate current token so errors point to third token */
 				*(yyextra->lookahead_end) = yyextra->lookahead_hold_char;
@@ -948,8 +949,18 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 				lvalp->core_yystype.str =
 					str_udeescape(lvalp->core_yystype.str,
 								  escstr[0],
-								  *llocp,
+								  orig_loc,
 								  yyscanner);
+
+				/*
+				 * Restore the identifier/literal's original location and drop
+				 * the consumed UESCAPE keyword from the identifier-case record
+				 * so column-reference lookups still see consecutive fields.
+				 */
+				*llocp = orig_loc;
+				if (yyextra->core_yy_extra.nident_cases > 0 &&
+					yyextra->core_yy_extra.ident_cases[yyextra->core_yy_extra.nident_cases - 1].location > orig_loc)
+					yyextra->core_yy_extra.nident_cases--;
 
 				/*
 				 * We don't need to revert the un-truncation of UESCAPE.  What
