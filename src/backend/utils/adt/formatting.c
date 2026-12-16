@@ -7493,10 +7493,12 @@ ora_remove_dollar(text *value, FormatNode **format, bool *shouldFree)
 {
 	const FormatNode *dollar = NULL;
 	const FormatNode *node;
+	const FormatNode *leading;
 	FormatNode *filtered;
 	const char *v = VARDATA(value);
 	int			vlen = VARSIZE(value) - VARHDRSZ;
 	int			i;
+	bool		leading_plus;
 
 	for (node = *format; node->type != NODE_TYPE_END; node++)
 	{
@@ -7517,12 +7519,24 @@ ora_remove_dollar(text *value, FormatNode **format, bool *shouldFree)
 				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 				 errmsg("invalid number format model")));
 
+	/* Check whether the model consumes an explicit leading plus sign. */
+	leading = *format;
+	while (leading == dollar ||
+		   (leading->type == NODE_TYPE_ACTION && leading->key->id == NUM_FM))
+		leading++;
+	leading_plus = leading->type == NODE_TYPE_ACTION &&
+		(leading->key->id == NUM_S || leading->key->id == NUM_PL ||
+		 leading->key->id == NUM_SG);
+
 	for (i = 0; i < vlen && v[i] == ' '; i++)
 		;
-	if (i < vlen && (v[i] == '-' || v[i] == '+' || v[i] == '<'))
+	if (i < vlen && (v[i] == '-' || v[i] == '<' ||
+					 (v[i] == '+' && leading_plus)))
 		i++;
 	if (i + 1 >= vlen || v[i] != '$' ||
-		v[i + 1] == '-' || v[i + 1] == '+' || v[i + 1] == '<')
+		v[i + 1] == '-' || v[i + 1] == '+' || v[i + 1] == '<' ||
+		isspace((unsigned char) v[i + 1]) ||
+		memchr(v + i + 1, '$', vlen - i - 1) != NULL)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
 				 errmsg("invalid number")));
