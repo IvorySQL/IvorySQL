@@ -27,8 +27,8 @@
 
 #include <ctype.h>
 
-#include "catalog/namespace.h"
 #include "catalog/pg_collation.h"
+#include "catalog/pg_conversion.h"
 #include "catalog/pg_namespace.h"
 #include "common/unicode_case.h"
 #include "fmgr.h"
@@ -253,13 +253,13 @@ parse_nlssort_param(const char *param)
  * LC_CTYPE is C/POSIX, while keeping accented and unaccented characters
  * distinct.
  *
- * In non-UTF-8 databases with default conversions to and from UTF-8, fold
- * each character through Unicode and convert folded codepoints back to the
- * server encoding (retaining original server bytes for caseless characters
- * and for folded codepoints unrepresentable in the server encoding, such as
- * LATIN1 0xB5 -> U+03BC).  This preserves server-encoding BINARY byte order
- * for caseless characters while folding case pairs representable in the
- * database encoding.
+ * In non-UTF-8 databases with built-in pg_catalog default conversions to and
+ * from UTF-8, fold each character through Unicode and convert folded
+ * codepoints back to the server encoding (retaining original server bytes for
+ * caseless characters and for folded codepoints unrepresentable in the server
+ * encoding, such as LATIN1 0xB5 -> U+03BC).  This preserves server-encoding
+ * BINARY byte order for caseless characters while folding case pairs
+ * representable in the database encoding.
  */
 static bytea *
 nlssort_binary_ci(const char *src, size_t len)
@@ -298,8 +298,10 @@ nlssort_binary_ci(const char *src, size_t len)
 		pfree(dst);
 	}
 	else if (enc != PG_SQL_ASCII &&
-			 OidIsValid(to_utf8 = FindDefaultConversionProc(enc, PG_UTF8)) &&
-			 OidIsValid(from_utf8 = FindDefaultConversionProc(PG_UTF8, enc)))
+			 OidIsValid(to_utf8 = FindDefaultConversion(PG_CATALOG_NAMESPACE,
+														enc, PG_UTF8)) &&
+			 OidIsValid(from_utf8 = FindDefaultConversion(PG_CATALOG_NAMESPACE,
+														  PG_UTF8, enc)))
 	{
 		StringInfoData buf;
 		FmgrInfo	to_utf8_flinfo;
