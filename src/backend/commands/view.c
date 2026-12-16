@@ -1110,17 +1110,30 @@ make_view_invalid(Oid viewid)
 	Datum		viewdef;
 	Oid			ruleoid = InvalidOid;
 	bool		isnull;
+	int			save_nestlevel;
 
 	if (rel_is_force_view(viewid))
 		return true;
 
 	/*
-	 * TODO:
-	 * This interface cannot be used directly, because the definition
-	 * of this view must be with a schema, otherwise other sessions
-	 * cannot compile the view, except the session that created the view.
+	 * Temporarily restrict search_path to pg_catalog so that pg_get_viewdef()
+	 * schema-qualifies all referenced user objects.  Otherwise recompiling
+	 * the force view under a different search_path can silently bind to
+	 * same-named objects in another schema or fail to resolve them.
 	 */
-	viewdef = DirectFunctionCall1(pg_get_viewdef, ObjectIdGetDatum(viewid));
+	save_nestlevel = NewGUCNestLevel();
+	(void) set_config_option("search_path", "pg_catalog",
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_LOCAL, true, 0, false);
+	PG_TRY();
+	{
+		viewdef = DirectFunctionCall1(pg_get_viewdef, ObjectIdGetDatum(viewid));
+	}
+	PG_FINALLY();
+	{
+		AtEOXact_GUC(true, save_nestlevel);
+	}
+	PG_END_TRY();
 	viewrel = relation_open(viewid, AccessExclusiveLock);
 	CheckTableNotInUse(viewrel, "INVALID VIEW");
 
