@@ -65,7 +65,8 @@ append_to_file("$dir/extension/owner_probe--1.0.sql", q{
 $dir =~ s!\\!/!g if $windows_os;
 
 my $probe = PostgreSQL::Test::Cluster->new('owner_probe');
-$probe->init(extra => [ '-m', 'oracle', '-C', 'interchange' ]);
+# The Unicode probes below need a server encoding that supports U+3A800.
+$probe->init(extra => [ '-m', 'oracle', '-C', 'interchange', '--encoding=UTF8' ]);
 $probe->start;
 # Cluster supplies PGHOST and PGPORT in the environment. A plain dbname
 # avoids reparsing socket paths and overriding the Oracle port with the PG port.
@@ -445,6 +446,41 @@ install_probe('owner_bare', q{
 	SELECT count(*) = 3 AND bool_and(pg_get_userbyid(relowner) = current_user)
 		AND (SELECT val = quote_ident(current_user) FROM after_body)
 	FROM pg_class WHERE relname IN ('bare_as','bare_is','bare_fn');
+});
+
+# Check the actual owner: both case variants exist, so the wrong ALTER
+# would also succeed.  Text after each block must remain literal data.
+for my $block (
+	[ 'begin', 'BEGIN' ],
+	[ 'declare', 'DECLARE v integer := 1; BEGIN' ],
+	[ 'label', '<<owner_label>> BEGIN' ])
+{
+	my ($kind, $header) = @$block;
+	my $table = "anon_$kind";
+	install_probe("owner_anon_$kind", qq{
+		CREATE TABLE $table(i int);
+		$header
+			NULL;
+			IF true THEN
+				EXECUTE 'ALTER TABLE $table OWNER TO \@extowner\@';
+			END IF;
+		END;
+		CREATE TABLE ${table}_data AS SELECT '\@extowner\@'::text AS val;
+	}, 'ci-runner', qq{
+		SELECT pg_get_userbyid(relowner) = current_user
+			AND (SELECT val = quote_ident(current_user) FROM ${table}_data)
+		FROM pg_class WHERE oid = '$table'::regclass;
+	});
+}
+
+install_probe('owner_percent_escape', q{
+	DO U&'BEGIN
+		EXECUTE pg_catalog.format(''CREATE TABLE pct AS SELECT 1 AS %%s'', ''@extowner@'');
+		EXECUTE format(''CREATE TABLE pct_pos AS SELECT ''''%%%%'''' AS val, 2 AS %%1$20s'', ''@extowner@'');
+	END' UESCAPE '%';
+}, 'ci-runner', q{
+	SELECT pct.U&"ci-runner" = 1 AND pct_pos.U&"ci-runner" = 2 AND val = '%'
+	FROM pct, pct_pos;
 });
 
 install_probe('owner_numbers', q{

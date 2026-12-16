@@ -956,8 +956,32 @@ scan_owner_identifiers(const char *sql, OwnerScan *scan,
 		ora_core_YYSTYPE value = lookahead;
 
 		CHECK_FOR_INTERRUPTS();
-		if (open < 0 && token != SCONST && token != USCONST && token != ';' &&
-			owner_routine_header(tokens, start, n))
+
+		/*
+		 * Let the normal lexer distinguish anonymous blocks from BEGIN
+		 * TRANSACTION and DECLARE CURSOR.  Include the introducer in the
+		 * body, but never recapture it during the procedural scan.
+		 */
+		if (!procedural && n == start && open < 0 &&
+			(token == BEGIN_P || token == DECLARE || token == LESS_LESS))
+		{
+			YYSTYPE		body;
+
+			if (token == BEGIN_P)
+				set_oracle_plsql_body(scanner, OraBody_MAYBE_ANONYMOUS_BLOCK_BEGIN);
+			else if (token == DECLARE)
+				set_oracle_plsql_body(scanner, OraBody_MAYBE_ANONYMOUS_BLOCK_DECLARE);
+			else
+				set_oracle_plsql_body(scanner, OraBody_ANONYMOUS_BLOCK);
+			set_oracle_plsql_bodystart(scanner, loc, token == BEGIN_P ? 1 : 0);
+			next = ora_base_yylex(&body, &nextloc, scanner);
+			lookahead = body.core_yystype;
+			/* The grammar represents a captured block as a DO statement. */
+			if (next == SCONST)
+				token = DO;
+		}
+		else if (open < 0 && token != SCONST && token != USCONST && token != ';' &&
+				 owner_routine_header(tokens, start, n))
 		{
 			YYSTYPE		body;
 
@@ -977,6 +1001,14 @@ scan_owner_identifiers(const char *sql, OwnerScan *scan,
 			}
 			else
 				next = 0;
+		}
+		else if (extra.num_pushbacks)
+		{
+			/* Consume the block separator or DECLARE's cursor lookahead. */
+			YYSTYPE		buffered;
+
+			next = ora_base_yylex(&buffered, &nextloc, scanner);
+			lookahead = buffered.core_yystype;
 		}
 		else
 			next = ora_core_yylex(&lookahead, &nextloc, scanner);
@@ -1247,10 +1279,32 @@ oracle_protect_owner_identifiers(Datum script, const char *quoted, bool guard_ca
 		if (owner->format_len && !(guard_case && owner->identifier))
 			continue;
 		match = owner->location;
+		/*
+		 * The site points at the last '%' of the encoded conversion.
+		 * append_owner re-encodes that character once per UESCAPE '%'
+		 * layer. Consume exactly those copies, leaving any earlier
+		 * literal percent signs intact.
+		 */
+		if (owner->format_len)
+		{
+			ListCell   *lc;
+			ptrdiff_t	width = 1;
+
+			foreach(lc, owner->escapes)
+			{
+				if (lfirst_int(lc) == '%' && width <= (match - start + 1) / 2)
+					width *= 2;
+			}
+			while (width > 1 && match[-1] == '%')
+			{
+				match--;
+				width--;
+			}
+		}
 		appendBinaryStringInfo(&buf, start, match - start);
 		append_owner(&buf, owner, quoted, guard_case);
-		start = match + (owner->format_len ? owner->format_len :
-						 strlen(OWNER_PLACEHOLDER));
+		start = owner->location + (owner->format_len ? owner->format_len :
+								  strlen(OWNER_PLACEHOLDER));
 	}
 	appendStringInfoString(&buf, start);
 	MemoryContextDelete(scanctx);
