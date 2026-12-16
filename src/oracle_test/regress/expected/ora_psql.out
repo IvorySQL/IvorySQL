@@ -1389,3 +1389,46 @@ print x
 -- host variable not exist
 exec :nohostvar := '123'
 Bind variable "nohostvar" not declared.
+-- SQL*Plus VAR[IABLE] and EXEC[UTE] prefix abbreviations
+vari abbr_a number
+varia abbr_b number
+variab abbr_c number
+variabl abbr_d number
+execu :abbr_a := 10;
+execut :abbr_b := 20;
+ExEcU :abbr_c := 30;
+ExEcUt :abbr_d := 40;
+print abbr_a abbr_b abbr_c abbr_d
+ ABBR_A 
+--------
+ 10
+
+ ABBR_B 
+--------
+ 20
+
+ ABBR_C 
+--------
+ 30
+
+ ABBR_D 
+--------
+ 40
+
+VaRi abbr_a = 15
+print abbr_a
+ ABBR_A 
+--------
+ 15
+
+-- Usage and error reporting for abbreviated commands
+execu
+Usage: EXEC[UTE] statement
+execut
+Usage: EXEC[UTE] statement
+vari 1bad
+Illegal variable name "1bad"
+vari abbr_a badtype
+Usage: VAR[IABLE] [ <variable> [ NUMBER | CHAR | CHAR (n [CHAR|BYTE]) |
+			 VARCHAR2 (n [CHAR|BYTE]) | NCHAR | NCHAR (n) |
+			 NVARCHAR2 (n) | BINARY_FLOAT | BINARY_DOUBLE ] ]
