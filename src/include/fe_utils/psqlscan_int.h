@@ -46,6 +46,7 @@
 #define PSQLSCAN_INT_H
 
 #include "fe_utils/psqlscan.h"
+#include "mb/pg_wchar.h"
 #include "oracle_fe_utils/ora_psqlscan.h"
 
 /*
@@ -286,6 +287,64 @@ typedef struct PsqlScanStateData
 	bool			is_sqlplus_cmd;	/* T if is a psqlplus command */
 	psqlplus_cmd	*psqlpluscmd;
 } PsqlScanStateData;
+
+/*
+ * GB18030 is a server encoding in IvorySQL, but a two-byte character can
+ * end with an ASCII backslash and a four-byte one contains ASCII digits.
+ * Both SQL scanners and their slash-command lexers need the masked buffer.
+ */
+static inline bool
+psqlscan_encoding_is_safe(int encoding)
+{
+	return encoding != PG_GB18030 && pg_valid_server_encoding_id(encoding);
+}
+
+/*
+ * Preserve offsets into the original string for token extraction.  Mask
+ * only verified characters, so a malformed or truncated sequence cannot
+ * hide syntax immediately following it.
+ */
+static inline void
+psqlscan_copy_input(PsqlScanState state, char *dest, const char *src, int len)
+{
+	int			i = 0;
+
+	if (state->safe_encoding)
+	{
+		memcpy(dest, src, len);
+		return;
+	}
+
+	while (i < len)
+	{
+		int			width = 1;
+
+		if (IS_HIGHBIT_SET(src[i]))
+			width = pg_encoding_verifymbchar(state->encoding, src + i, len - i);
+
+		dest[i] = src[i];
+		i++;
+		while (--width > 0)
+			dest[i++] = (char) 0xFF;
+	}
+}
+
+/* The original token has the same length but need not be NUL-terminated. */
+static inline const char *
+psqlscan_token_source(PsqlScanState state, const char *token)
+{
+	if (state->safe_encoding)
+		return token;
+	return state->refline + (token - state->curline);
+}
+
+/* Different tags can have identical first bytes and masked trailing bytes. */
+static inline bool
+psqlscan_matches_dolq(PsqlScanState state, const char *token, int len)
+{
+	return strlen(state->dolqstart) == len &&
+		memcmp(psqlscan_token_source(state, token), state->dolqstart, len) == 0;
+}
 
 
 /*

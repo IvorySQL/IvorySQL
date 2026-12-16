@@ -654,7 +654,8 @@ other			.
 				}
 
 {dolqdelim}		{
-					cur_state->dolqstart = pg_strdup(yytext);
+					cur_state->dolqstart =
+						ora_psqlscan_extract_substring(cur_state, yytext, yyleng);
 					BEGIN(xdolq);
 					ECHO;
 				}
@@ -664,7 +665,7 @@ other			.
 					ECHO;
 				}
 <xdolq>{dolqdelim} {
-					if (strcmp(yytext, cur_state->dolqstart) == 0)
+					if (psqlscan_matches_dolq(cur_state, yytext, yyleng))
 					{
 						free(cur_state->dolqstart);
 						cur_state->dolqstart = NULL;
@@ -1340,7 +1341,7 @@ ora_psql_scan_setup(PsqlScanState state,
 
 	/* Do we need to hack the character set encoding? */
 	state->encoding = encoding;
-	state->safe_encoding = pg_valid_server_encoding_id(encoding);
+	state->safe_encoding = psqlscan_encoding_is_safe(encoding);
 
 	/* Save standard-strings flag as well */
 	state->std_strings = std_strings;
@@ -1701,24 +1702,7 @@ ora_psqlscan_prepare_buffer(PsqlScanState state, const char *txt, int len,
 	*txtcopy = newtxt;
 	newtxt[len] = newtxt[len + 1] = YY_END_OF_BUFFER_CHAR;
 
-	if (state->safe_encoding)
-		memcpy(newtxt, txt, len);
-	else
-	{
-		/* Gotta do it the hard way */
-		int			i = 0;
-
-		while (i < len)
-		{
-			int			thislen = PQmblen(txt + i, state->encoding);
-
-			/* first byte should always be okay... */
-			newtxt[i] = txt[i];
-			i++;
-			while (--thislen > 0 && i < len)
-				newtxt[i++] = (char) 0xFF;
-		}
-	}
+	psqlscan_copy_input(state, newtxt, txt, len);
 
 	return yy_scan_buffer(newtxt, len + 2, state->scanner);
 }
@@ -1924,12 +1908,12 @@ ora_psqlscan_test_variable(PsqlScanState state, const char *txt, int len)
 
 	if (value != NULL)
 	{
-		ora_psqlscan_emit(state, "TRUE", 4);
+		appendPQExpBufferStr(state->output_buf, "TRUE");
 		free(value);
 	}
 	else
 	{
-		ora_psqlscan_emit(state, "FALSE", 5);
+		appendPQExpBufferStr(state->output_buf, "FALSE");
 	}
 }
 
