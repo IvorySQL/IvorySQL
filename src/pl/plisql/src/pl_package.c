@@ -1107,6 +1107,12 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 
 			free_object_addresses(addrs);
 		}
+
+		add_dummy_return(&psource->source);
+
+		plisql_finish_datums(function);
+		plisql_finish_subproc_func(function);
+		plisql_check_subproc_define(function, scanner);
 	}
 	PG_CATCH();
 	{
@@ -1122,13 +1128,7 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 	}
 	PG_END_TRY();
 
-	add_dummy_return(&psource->source);
-
 	item->cachestatus = PACKAGE_SET_BODY_FLAG(item->cachestatus);
-
-	plisql_finish_datums(function);
-	plisql_finish_subproc_func(function);
-	plisql_check_subproc_define(function,scanner);
 
 	plisql_scanner_finish(scanner);
 	pfree(body_source);
