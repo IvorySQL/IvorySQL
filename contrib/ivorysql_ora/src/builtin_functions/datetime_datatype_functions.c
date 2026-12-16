@@ -1798,10 +1798,7 @@ ora_date_round(Timestamp day, int f)
 			break;
 			CASE_fmt_DAY
 				z = J2DAY(day);
-			if (y > 0)
-				result = day - z + (z < 4 ? 0 : 7);
-			else
-				result = day + (5 - (z > 0 ? (z > 1 ? z : z + 7) : 7));
+			result = day - z + (z < 4 ? 0 : 7);
 			break;
 			CASE_fmt_Q
 				result = DATE2J(y, ((m - 1) / 3) * 3 + (day < (DATE2J(y, ((m - 1) / 3) * 3 + 2, 16)) ? 1 : 4), 1);
