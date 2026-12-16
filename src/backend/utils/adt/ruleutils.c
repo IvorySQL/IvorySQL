@@ -10302,6 +10302,48 @@ quote_xml_name(const char *name)
 }
 
 /* ----------
+ * xml_argname_is_inferred	- Is an XML attribute name one that was taken from
+ *							a column reference and cannot be written as an alias?
+ *
+ * The name of an attribute that is not written, as in XMLFOREST(t.cd), is
+ * taken from the column reference, and parse analysis escapes such a name
+ * more thoroughly than a written one: XMLFOREST(t.xmlfoo) stores _x0078_mlfoo,
+ * while the alias AS "xmlfoo" would store xmlfoo.  Printing the alias would
+ * change the name when the text is parsed again.  Such an attribute is printed
+ * without an alias, which takes the name from the column again, provided the
+ * name printed for the column gives the stored name.
+ *
+ * Returns false for every name an alias reproduces, so that deparsed text
+ * changes only where it did not survive being parsed again.
+ * ----------
+ */
+static bool
+xml_argname_is_inferred(const char *colname, const char *argname)
+{
+	char	   *name;
+	bool		inferred;
+
+	if (colname == NULL)
+		return false;
+
+	/* Can an alias reproduce the name? */
+	name = map_sql_identifier_to_xml_name(map_xml_name_to_sql_identifier(argname),
+										  false, false);
+	inferred = strcmp(name, argname) != 0;
+	pfree(name);
+
+	if (inferred)
+	{
+		/* Does the name printed for the column give it? */
+		name = map_sql_identifier_to_xml_name(colname, true, false);
+		inferred = strcmp(name, argname) == 0;
+		pfree(name);
+	}
+
+	return inferred;
+}
+
+/* ----------
  * get_rule_expr			- Parse back an expression
  *
  * Note: showimplicit determines whether we display any implicit cast that
@@ -11215,12 +11257,17 @@ get_rule_expr(Node *node, deparse_context *context,
 					{
 						Node	   *e = (Node *) lfirst(arg);
 						char	   *argname = strVal(lfirst(narg));
+						char	   *colname = NULL;
 
 						if (needcomma)
 							appendStringInfoString(buf, ", ");
-						get_rule_expr(e, context, true);
-						appendStringInfo(buf, " AS %s",
-										 quote_xml_name(map_xml_name_to_sql_identifier(argname)));
+						if (IsA(e, Var))
+							colname = get_variable((Var *) e, 0, false, context);
+						else
+							get_rule_expr(e, context, true);
+						if (!xml_argname_is_inferred(colname, argname))
+							appendStringInfo(buf, " AS %s",
+											 quote_xml_name(map_xml_name_to_sql_identifier(argname)));
 						needcomma = true;
 					}
 					if (xexpr->op != IS_XMLFOREST)

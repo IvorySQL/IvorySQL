@@ -23963,6 +23963,9 @@ xml_name_as_written(int location, char *name, ora_core_yyscan_t yyscanner)
  * and the other names follow it separated by dots, so they are that many
  * consecutive entries of the record.  Leave the name alone when they are not:
  * parse analysis then takes it from the reference as it does elsewhere.
+ *
+ * A name written U&"..." is recorded as spelled, before its escapes are
+ * decoded, so its text is not compared.
  */
 static char *
 xml_colname_as_written(Node *expr, ora_core_yyscan_t yyscanner)
@@ -23993,7 +23996,8 @@ xml_colname_as_written(Node *expr, ora_core_yyscan_t yyscanner)
 		 lc = lnext(colref->fields, lc), i++)
 	{
 		if (!IsA(lfirst(lc), String) ||
-			strcmp(yyextra->ident_cases[i].text, strVal(lfirst(lc))) != 0)
+			(yyextra->ident_cases[i].state != ORA_IDENT_UNICODE &&
+			 strcmp(yyextra->ident_cases[i].text, strVal(lfirst(lc))) != 0))
 			return NULL;
 		ident_case = &yyextra->ident_cases[i];
 	}

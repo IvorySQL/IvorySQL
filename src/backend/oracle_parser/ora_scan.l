@@ -978,7 +978,7 @@ other			.
 					/* can't truncate till after we de-escape the ident */
 					yylval->str = litbufdup(yyscanner);
 					/* Not subject to the case switch (ora_gram.y). */
-					record_ident_case(yyextra, *(yylloc), ORA_IDENT_QUOTED,
+					record_ident_case(yyextra, *(yylloc), ORA_IDENT_UNICODE,
 									  yylval->str);
 					return UIDENT;
 				}

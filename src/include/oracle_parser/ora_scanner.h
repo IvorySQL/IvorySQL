@@ -74,6 +74,9 @@ typedef struct OraIdentCase
 #define ORA_IDENT_UNQUOTED		'u' /* unquoted identifier or keyword */
 #define ORA_IDENT_UNQUOTED_ORA	'U' /* ditto, with the case switch on */
 #define ORA_IDENT_QUOTED		'q' /* quoted identifier, case as written */
+#define ORA_IDENT_UNICODE		'e' /* U&"..." identifier: not subject to the
+									 * case switch, and recorded as spelled,
+									 * before its escapes are decoded */
 #define ORA_IDENT_QUOTED_SWAP	's' /* quoted identifier, case swapped */
 #define ORA_IDENT_QUOTED_FOLD	'f' /* quoted identifier, folded to lower case */
 

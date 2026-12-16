@@ -436,8 +436,12 @@ select XMLAGG(XMLELEMENT("item", 1)) from dual;
 select XMLPI(NAME "aB", 'x'), XMLPI(NAME ab, 'x') from dual;
 select XMLELEMENT(U&"root", 1), XMLFOREST(1 AS U&"aB") from dual;
 -- An expression in a PL/iSQL function is parsed the same way.
-create function xml_name_case_f() returns text
-  language plisql as $$ begin return XMLELEMENT("root", 1)::text || ' ' || XMLELEMENT(root, 1)::text || ' ' || XMLFOREST(1 AS "CD")::text; end $$;
+create or replace function xml_name_case_f() returns text as $$
+begin
+  return XMLELEMENT("root", 1)::text || ' ' || XMLELEMENT(root, 1)::text || ' ' || XMLFOREST(1 AS "CD")::text;
+end;
+$$ language plisql;
+/
 select xml_name_case_f();
 drop function xml_name_case_f();
 -- An attribute without a name takes it from the column reference.
@@ -446,6 +450,10 @@ insert into xml_name_case_t values (1, 2, 3, 4);
 select XMLELEMENT("r", XMLATTRIBUTES(s."cD", s."CD", s.val, s."Ab")),
        XMLFOREST(s."cD", s."CD", s.val, s."Ab")
   from xml_name_case_t s;
+-- A name of the reference written with Unicode escapes does not stop the last
+-- name from being restored.
+select XMLELEMENT("r", XMLATTRIBUTES(U&"\0073".val)), XMLFOREST(U&"\0073".val)
+  from xml_name_case_t U&"\0073";
 -- A quoted name longer than 63 bytes is truncated like any identifier; the
 -- part that is kept has the case it was written with.
 SET client_min_messages = warning;
@@ -483,6 +491,23 @@ select (select a::text from xml_name_case_v) = (select a::text from xml_name_cas
        pg_get_viewdef('xml_name_case_v2'::regclass) = pg_get_viewdef('xml_name_case_v'::regclass) as same_definition;
 drop view xml_name_case_v2;
 drop view xml_name_case_v;
+-- A name taken from a column cannot always be written as an alias: a leading
+-- xml is escaped in a name taken from a column and kept in a written one.  Such
+-- an attribute is deparsed without an alias, so that the name is taken from
+-- the column again.
+create table xml_name_case_x ("xmlFoo" int);
+insert into xml_name_case_x values (1);
+create view xml_name_case_v as
+  select XMLELEMENT("r", XMLATTRIBUTES(s."xmlFoo")) as a, XMLFOREST(s."xmlFoo") as b
+  from xml_name_case_x s;
+select pg_get_viewdef('xml_name_case_v'::regclass);
+select format('create view xml_name_case_v2 as %s', pg_get_viewdef('xml_name_case_v'::regclass)) \gexec
+select (select a::text from xml_name_case_v) = (select a::text from xml_name_case_v2) as a_round_trips,
+       (select b::text from xml_name_case_v) = (select b::text from xml_name_case_v2) as b_round_trips,
+       pg_get_viewdef('xml_name_case_v2'::regclass) = pg_get_viewdef('xml_name_case_v'::regclass) as same_definition;
+drop view xml_name_case_v2;
+drop view xml_name_case_v;
+drop table xml_name_case_x;
 -- With lowercase identifier case a quoted upper-case name is folded to lower
 -- case, and its written case is restored the same way.
 SET ivorysql.identifier_case_switch = lowercase;
