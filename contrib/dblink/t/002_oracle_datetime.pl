@@ -150,6 +150,41 @@ is(query(qq{
 }), "BEGIN\nSET\nSET\nSET\n$row1\nROLLBACK\n$row1\n$expected_settings",
 	'SET LOCAL and rollback update all formats on a persistent connection');
 
+# A simple query can change the output format between two result sets.
+# The first SELECT uses the connection defaults, the second uses the
+# caller's formats, and both should denote the same event.
+my $switch = q{
+	SET nls_date_format = 'DD/MM/YYYY HH24:MI:SS';
+	SET nls_timestamp_format = 'DD/MM/YYYY HH24:MI:SS.FF6';
+	SET nls_timestamp_tz_format = 'DD/MM/YYYY HH24:MI:SS.FF6 TZH:TZM';
+};
+is(query(qq{
+	$connect
+	$project dblink('src', \$q\$$switch $first\$q\$) $types;
+	$show_settings
+}), "$row1\n$expected_settings",
+	'a SET in the same query string takes effect before the first row');
+
+is(query(qq{
+	$connect
+	$project dblink('src', \$q\$$first; $switch $first\$q\$) $types;
+	$show_settings
+}), "$row1\n$expected_settings",
+	'streamed results refresh remote settings between two SELECTs');
+
+is(query(qq{
+	$connect
+	SELECT dblink_send_query('src', \$q\$$first; $switch $first\$q\$);
+	$project dblink_get_result('src') $types;
+	SELECT * FROM dblink_get_result('src') AS r(status text);
+	SELECT * FROM dblink_get_result('src') AS r(status text);
+	SELECT * FROM dblink_get_result('src') AS r(status text);
+	$project dblink_get_result('src') $types;
+	SELECT count(*) FROM dblink_get_result('src') $types;
+	$show_settings
+}), "1\n$row1\nSET\nSET\nSET\n$row1\n0\n$expected_settings",
+	'each asynchronous result uses the formats in effect for that statement');
+
 # dblink_fetch and asynchronous results use a separate, buffered path.
 is(query(qq{
 	$connect

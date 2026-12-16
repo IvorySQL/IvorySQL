@@ -1127,7 +1127,7 @@ storeQueryResult(storeInfo *sinfo, PGconn *conn, const char *sql)
 			 * We shouldn't do this until we have a row in hand, to ensure
 			 * libpq has seen any earlier ParameterStatus protocol messages.
 			 */
-			if (first && nestlevel < 0)
+			if (first)
 				nestlevel = applyRemoteGucs(conn);
 
 			storeRow(sinfo, sinfo->cur_res, first);
@@ -1138,6 +1138,10 @@ storeQueryResult(storeInfo *sinfo, PGconn *conn, const char *sql)
 		}
 		else
 		{
+			/* The next result can have different ParameterStatus values. */
+			restoreLocalGucs(nestlevel);
+			nestlevel = -1;
+
 			/* if empty resultset, fill tuplestore header */
 			if (first && PQresultStatus(sinfo->cur_res) == PGRES_TUPLES_OK)
 				storeRow(sinfo, sinfo->cur_res, first);

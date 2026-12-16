@@ -2398,7 +2398,7 @@
 
 { name => 'nls_date_format', type => 'string', context => 'PGC_USERSET', group => 'COMPAT_ORACLE_OPTIONS',
   short_desc => 'Compatible Oracle NLS parameter for date type.',
-  flags => 'GUC_NOT_IN_SAMPLE | GUC_REPORT',
+  flags => 'GUC_NOT_IN_SAMPLE | GUC_REPORT | GUC_REPORT_PER_STMT',
   variable => 'nls_date_format',
   boot_val => '"YYYY-MM-DD"',
 },
@@ -2431,14 +2431,14 @@
 
 { name => 'nls_timestamp_format', type => 'string', context => 'PGC_USERSET', group => 'COMPAT_ORACLE_OPTIONS',
   short_desc => 'Compatible Oracle NLS parameter for timestamp type.',
-  flags => 'GUC_NOT_IN_SAMPLE | GUC_REPORT',
+  flags => 'GUC_NOT_IN_SAMPLE | GUC_REPORT | GUC_REPORT_PER_STMT',
   variable => 'nls_timestamp_format',
   boot_val => '"YYYY-MM-DD HH24:MI:SS.FF6"',
 },
 
 { name => 'nls_timestamp_tz_format', type => 'string', context => 'PGC_USERSET', group => 'COMPAT_ORACLE_OPTIONS',
   short_desc => 'Compatible Oracle NLS parameter for timestamp with time zone type.',
-  flags => 'GUC_NOT_IN_SAMPLE | GUC_REPORT',
+  flags => 'GUC_NOT_IN_SAMPLE | GUC_REPORT | GUC_REPORT_PER_STMT',
   variable => 'nls_timestamp_tz_format',
   boot_val => '"YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM"',
 },
