@@ -6536,8 +6536,7 @@ getObjectIdentityParts(const ObjectAddress *object,
 				get_package_nameinfo(object->objectId, &pkg_name, &schema_name);
 				appendStringInfo(&buffer, "%s.%s", schema_name, pkg_name);
 				if (objname)
-					*objname = lappend(list_make1(pstrdup(schema_name)),
-							list_make1(pstrdup(pkg_name)));
+					*objname = list_make2(pstrdup(schema_name), pstrdup(pkg_name));
 				pfree(schema_name);
 				pfree(pkg_name);
 			}
@@ -6552,8 +6551,7 @@ getObjectIdentityParts(const ObjectAddress *object,
 							&schema_name);
 				appendStringInfo(&buffer, "%s.%s", schema_name, pkg_name);
 				if (objname)
-					*objname = lappend(list_make1(pstrdup(schema_name)),
-						list_make1(pstrdup(pkg_name)));
+					*objname = list_make2(pstrdup(schema_name), pstrdup(pkg_name));
 				pfree(schema_name);
 				pfree(pkg_name);
 			}
