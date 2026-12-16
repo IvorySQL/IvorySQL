@@ -51,6 +51,7 @@
 #include "catalog/pg_am.h"
 #include "catalog/pg_trigger.h"
 #include "commands/defrem.h"
+#include "commands/extension.h"
 #include "commands/trigger.h"
 #include "ora_gramparse.h"
 #include "nodes/makefuncs.h"
@@ -21824,6 +21825,16 @@ RoleSpec:	NonReservedWord
 					 * be treated specially here.
 					 */
 					RoleSpec   *n;
+
+					/* Preserve the catalog spelling of a substituted role. */
+					if (creating_extension)
+					{
+						const char *owner = extension_script_role(
+							pg_yyget_extra(yyscanner)->core_yy_extra.scanbuf, @1);
+
+						if (owner)
+							$1 = pstrdup(owner);
+					}
 
 					if (strcmp($1, "public") == 0)
 					{

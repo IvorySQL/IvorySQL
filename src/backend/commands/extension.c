@@ -57,7 +57,6 @@
 #include "miscadmin.h"
 #include "nodes/pg_list.h"
 #include "nodes/queryjumble.h"
-#include "oracle_parser/ora_parser_hook.h"
 #include "storage/fd.h"
 #include "tcop/utility.h"
 #include "utils/acl.h"
@@ -79,11 +78,11 @@
 /* GUC */
 char	   *Extension_control_path;
 
-protect_owner_identifiers_hook_type protect_owner_identifiers_hook = NULL;
-
 /* Globally visible state variables */
 bool		creating_extension = false;
 Oid			CurrentExtensionObject = InvalidOid;
+static const char *scriptOwner = NULL;
+static const char *ownerTemplate = NULL;
 
 /*
  * IvorySQL: true while an extension script for a PG-dialect extension (see the
@@ -1278,98 +1277,49 @@ extension_is_trusted(ExtensionControlFile *control)
 }
 
 /*
- * We filter each substitution through quote_identifier().  When the
- * arg contains one of the following characters, no one collection of
- * quoting can work inside $$dollar-quoted string literals$$,
- * 'single-quoted string literals', and outside of any literal.  To
- * avoid a security snare for extension authors, error on substitution
- * for arguments containing these.
+ * A quoted @extowner@ already has catalog spelling.  Only the Oracle
+ * grammar needs this, and only when it is parsing a role name.
  */
-static const char *quoting_relevant_chars = "\"$'\\";
-
-/* Share the exact substitution order and validation with the Oracle scan. */
-typedef struct ExtensionScriptContext
+const char *
+extension_script_role(const char *sql, int location)
 {
-	ExtensionControlFile *control;
-	List	   *requiredSchemas;
-	const char *schemaName;
-} ExtensionScriptContext;
+	const char *token;
+	Size		len;
 
-static Datum
-expand_extension_script(Datum t_sql, const void *arg)
-{
-	const ExtensionScriptContext *context = arg;
-	ExtensionControlFile *control = context->control;
-	List	   *requiredSchemas = context->requiredSchemas;
-	const char *schemaName = context->schemaName;
-	ListCell   *lc;
-	ListCell   *lc2;
+	if (!scriptOwner || location < 0)
+		return NULL;
+	token = sql + location;
+	len = strlen(scriptOwner);
+	if (*token != '"' || strncmp(token + 1, scriptOwner, len) != 0 ||
+		token[len + 1] != '"' || token[len + 2] == '"')
+		return NULL;
 
 	/*
-	 * If it's not relocatable, substitute the target schema name for
-	 * occurrences of @extschema@.
-	 *
-	 * For a relocatable extension, we needn't do this.  There cannot be
-	 * any need for @extschema@, else it wouldn't be relocatable.
+	 * If the script also names this role explicitly, don't reinterpret
+	 * that reference. Match the expansion site in the original template,
+	 * accounting for the length change at each previous substitution.
 	 */
-	if (!control->relocatable)
+	if (ownerTemplate)
 	{
-		Datum		old = t_sql;
-		const char *qSchemaName = quote_identifier(schemaName);
+		const char *src = ownerTemplate;
+		const char *dst = sql;
+		const char *site;
 
-		t_sql = DirectFunctionCall3Coll(replace_text,
-										C_COLLATION_OID,
-										t_sql,
-										CStringGetTextDatum("@extschema@"),
-										CStringGetTextDatum(qSchemaName));
-		if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
-					 errmsg("invalid character in extension \"%s\" schema: must not contain any of \"%s\"",
-							control->name, quoting_relevant_chars)));
+		while ((site = strstr(src, "@extowner@")) != NULL)
+		{
+			if (site - src > token - dst || memcmp(src, dst, site - src))
+				break;
+			dst += site - src;
+			if (dst == token)
+				return scriptOwner;
+			if (token - dst < len + 2)
+				break;
+			dst += len + 2;
+			src = site + strlen("@extowner@");
+		}
+		return NULL;
 	}
-
-	/*
-	 * Likewise, substitute required extensions' schema names for
-	 * occurrences of @extschema:extension_name@.
-	 */
-	Assert(list_length(control->requires) == list_length(requiredSchemas));
-	forboth(lc, control->requires, lc2, requiredSchemas)
-	{
-		Datum		old = t_sql;
-		char	   *reqextname = (char *) lfirst(lc);
-		Oid			reqschema = lfirst_oid(lc2);
-		char	   *schemaName = get_namespace_name(reqschema);
-		const char *qSchemaName = quote_identifier(schemaName);
-		char	   *repltoken;
-
-		repltoken = psprintf("@extschema:%s@", reqextname);
-		t_sql = DirectFunctionCall3Coll(replace_text,
-										C_COLLATION_OID,
-										t_sql,
-										CStringGetTextDatum(repltoken),
-										CStringGetTextDatum(qSchemaName));
-		if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
-					 errmsg("invalid character in extension \"%s\" schema: must not contain any of \"%s\"",
-							reqextname, quoting_relevant_chars)));
-	}
-
-	/*
-	 * If module_pathname was set in the control file, substitute its
-	 * value for occurrences of MODULE_PATHNAME.
-	 */
-	if (control->module_pathname)
-	{
-		t_sql = DirectFunctionCall3Coll(replace_text,
-										C_COLLATION_OID,
-										t_sql,
-										CStringGetTextDatum("MODULE_PATHNAME"),
-										CStringGetTextDatum(control->module_pathname));
-	}
-
-	return t_sql;
+	return scriptOwner;
 }
 
 /*
@@ -1393,6 +1343,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 	int			save_nestlevel;
 	StringInfoData pathbuf;
 	ListCell   *lc;
+	ListCell   *lc2;
 
 	/*
 	 * Enforce superuser-ness if appropriate.  We postpone these checks until
@@ -1533,7 +1484,16 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 	{
 		char	   *c_sql = read_extension_script_file(control, filename);
 		Datum		t_sql;
-		ExtensionScriptContext context = {control, requiredSchemas, schemaName};
+
+		/*
+		 * We filter each substitution through quote_identifier().  When the
+		 * arg contains one of the following characters, no one collection of
+		 * quoting can work inside $$dollar-quoted string literals$$,
+		 * 'single-quoted string literals', and outside of any literal.  To
+		 * avoid a security snare for extension authors, error on substitution
+		 * for arguments containing these.
+		 */
+		const char *quoting_relevant_chars = "\"$'\\";
 
 		/* We use various functions that want to operate on text datums */
 		t_sql = CStringGetTextDatum(c_sql);
@@ -1558,28 +1518,89 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			Oid			uid = switch_to_superuser ? save_userid : GetUserId();
 			const char *userName = GetUserNameFromId(uid, false);
 			const char *qUserName = quote_identifier(userName);
-			bool		guard_case = qUserName != userName && enable_case_switch &&
-				identifier_case_switch != NORMAL && !identifier_case_from_pg_dump;
 
-			/* A custom UESCAPE can also occur in the username itself. */
-			if (compatible_db == ORA_PARSER && protect_owner_identifiers_hook &&
-				(guard_case || strstr(c_sql, "U&") || strstr(c_sql, "u&")))
-				t_sql = protect_owner_identifiers_hook(t_sql, qUserName, guard_case,
-													 expand_extension_script, &context);
-			else
-				t_sql = DirectFunctionCall3Coll(replace_text,
-												C_COLLATION_OID,
-												t_sql,
-												CStringGetTextDatum("@extowner@"),
-												CStringGetTextDatum(qUserName));
+			if (qUserName[0] == '"' && strstr(c_sql, qUserName))
+				ownerTemplate = TextDatumGetCString(t_sql);
+
+			t_sql = DirectFunctionCall3Coll(replace_text,
+											C_COLLATION_OID,
+											t_sql,
+											CStringGetTextDatum("@extowner@"),
+											CStringGetTextDatum(qUserName));
 			if (strpbrk(userName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
 						 errmsg("invalid character in extension owner: must not contain any of \"%s\"",
 								quoting_relevant_chars)));
+
+			/* Keep the caller's spelling even for a trusted extension. */
+			if (qUserName[0] == '"')
+				scriptOwner = userName;
 		}
 
-		t_sql = expand_extension_script(t_sql, &context);
+		/*
+		 * If it's not relocatable, substitute the target schema name for
+		 * occurrences of @extschema@.
+		 *
+		 * For a relocatable extension, we needn't do this.  There cannot be
+		 * any need for @extschema@, else it wouldn't be relocatable.
+		 */
+		if (!control->relocatable)
+		{
+			Datum		old = t_sql;
+			const char *qSchemaName = quote_identifier(schemaName);
+
+			t_sql = DirectFunctionCall3Coll(replace_text,
+											C_COLLATION_OID,
+											t_sql,
+											CStringGetTextDatum("@extschema@"),
+											CStringGetTextDatum(qSchemaName));
+			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+						 errmsg("invalid character in extension \"%s\" schema: must not contain any of \"%s\"",
+								control->name, quoting_relevant_chars)));
+		}
+
+		/*
+		 * Likewise, substitute required extensions' schema names for
+		 * occurrences of @extschema:extension_name@.
+		 */
+		Assert(list_length(control->requires) == list_length(requiredSchemas));
+		forboth(lc, control->requires, lc2, requiredSchemas)
+		{
+			Datum		old = t_sql;
+			char	   *reqextname = (char *) lfirst(lc);
+			Oid			reqschema = lfirst_oid(lc2);
+			char	   *schemaName = get_namespace_name(reqschema);
+			const char *qSchemaName = quote_identifier(schemaName);
+			char	   *repltoken;
+
+			repltoken = psprintf("@extschema:%s@", reqextname);
+			t_sql = DirectFunctionCall3Coll(replace_text,
+											C_COLLATION_OID,
+											t_sql,
+											CStringGetTextDatum(repltoken),
+											CStringGetTextDatum(qSchemaName));
+			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+						 errmsg("invalid character in extension \"%s\" schema: must not contain any of \"%s\"",
+								reqextname, quoting_relevant_chars)));
+		}
+
+		/*
+		 * If module_pathname was set in the control file, substitute its
+		 * value for occurrences of MODULE_PATHNAME.
+		 */
+		if (control->module_pathname)
+		{
+			t_sql = DirectFunctionCall3Coll(replace_text,
+											C_COLLATION_OID,
+											t_sql,
+											CStringGetTextDatum("MODULE_PATHNAME"),
+											CStringGetTextDatum(control->module_pathname));
+		}
 
 		/* And now back to C string */
 		c_sql = text_to_cstring(DatumGetTextPP(t_sql));
@@ -1590,6 +1611,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 	{
 		creating_extension = false;
 		CurrentExtensionObject = InvalidOid;
+		scriptOwner = ownerTemplate = NULL;
 		extension_script_pg_dialect = false;	/* IvorySQL */
 	}
 	PG_END_TRY();

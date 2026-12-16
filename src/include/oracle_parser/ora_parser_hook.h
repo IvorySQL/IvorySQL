@@ -44,12 +44,4 @@ extern PGDLLIMPORT fill_in_constant_lengths_hook_type fill_in_constant_lengths_h
 typedef const char *(*quote_identifier_hook_type)(const char *ident);
 extern PGDLLIMPORT quote_identifier_hook_type quote_identifier_hook;
 
-/* Let the Oracle scanner distinguish @extowner@ identifiers from literals. */
-typedef Datum (*expand_script_hook_type)(Datum script, const void *context);
-typedef Datum (*protect_owner_identifiers_hook_type)(Datum script,
-													 const char *quoted, bool guard_case,
-													 expand_script_hook_type expand,
-													 const void *context);
-extern PGDLLIMPORT protect_owner_identifiers_hook_type protect_owner_identifiers_hook;
-
 #endif							/* ORA_PARSER_HOOK_H */
