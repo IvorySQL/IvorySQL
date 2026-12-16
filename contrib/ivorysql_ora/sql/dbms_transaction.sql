@@ -438,37 +438,42 @@ drop role regress_dbms_tx_other_user;
 --
 -- COMMIT_COMMENT, SET_ISOLATION_LEVEL, FORCE_COMMIT, ROLLBACK_FORCE (#3387)
 --
-insert into dbms_tx_t values (20, 'commit_comment');
-call dbms_transaction.commit_comment('batch checkpoint');
-select * from dbms_tx_t where id = 20;
+BEGIN
+    insert into dbms_tx_t values (2001, 'commit_comment');
+    dbms_transaction.commit_comment('batch checkpoint');
+    insert into dbms_tx_t values (2002, 'rolled back after commit_comment');
+    dbms_transaction.rollback();
+END;
+/
+select * from dbms_tx_t where id in (2001, 2002) order by id;
 
-begin;
 call dbms_transaction.set_isolation_level('SERIALIZABLE');
+begin;
 show transaction_isolation;
 commit;
 
-begin;
 call dbms_transaction.set_isolation_level('  repeatable read  ');
+begin;
 show transaction_isolation;
 commit;
 
-begin;
 call dbms_transaction.set_isolation_level('READ COMMITTED');
+begin;
 show transaction_isolation;
 commit;
 
 \set VERBOSITY terse
-begin;
 call dbms_transaction.set_isolation_level('READ UNCOMMITTED');
-rollback;
-
-begin;
 call dbms_transaction.set_isolation_level(NULL);
-rollback;
 
--- FORCE_COMMIT / ROLLBACK_FORCE parameter and transaction-block guards
+-- FORCE_COMMIT / ROLLBACK_FORCE parameter, expression-context, and transaction-block guards
 call dbms_transaction.force_commit(NULL);
 call dbms_transaction.rollback_force(NULL);
+call dbms_transaction.force_commit(repeat('x', 200));
+call dbms_transaction.rollback_force(repeat('x', 200));
+
+select sys.ora_dbms_transaction_force_commit('xid_from_select');
+select sys.ora_dbms_transaction_rollback_force('xid_from_select');
 
 begin;
 call dbms_transaction.force_commit('xid_in_tx');

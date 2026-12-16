@@ -99,6 +99,7 @@
 #include "access/xact.h"
 #include "executor/spi.h"
 #include "fmgr.h"
+#include "tcop/pquery.h"
 #include "utils/builtins.h"
 
 /*
@@ -240,6 +241,16 @@ get_prepared_xid(FunctionCallInfo fcinfo, const char *procname)
 	return xid;
 }
 
+static void
+check_top_level_call_portal(const char *procname)
+{
+	if (ActivePortal == NULL || ActivePortal->commandTag != CMDTAG_CALL)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TRANSACTION_STATE),
+				 errmsg("DBMS_TRANSACTION.%s must be invoked via a top-level CALL statement",
+						procname)));
+}
+
 /*
  * DBMS_TRANSACTION.FORCE_COMMIT(xid)
  *
@@ -251,6 +262,7 @@ ora_dbms_transaction_force_commit(PG_FUNCTION_ARGS)
 {
 	char	   *xid = get_prepared_xid(fcinfo, "FORCE_COMMIT");
 
+	check_top_level_call_portal("FORCE_COMMIT");
 	PreventInTransactionBlock(true, "COMMIT PREPARED");
 	check_not_nested_in_pl_call("FORCE_COMMIT");
 	FinishPreparedTransaction(xid, true);
@@ -269,6 +281,7 @@ ora_dbms_transaction_rollback_force(PG_FUNCTION_ARGS)
 {
 	char	   *xid = get_prepared_xid(fcinfo, "ROLLBACK_FORCE");
 
+	check_top_level_call_portal("ROLLBACK_FORCE");
 	PreventInTransactionBlock(true, "ROLLBACK PREPARED");
 	check_not_nested_in_pl_call("ROLLBACK_FORCE");
 	FinishPreparedTransaction(xid, false);

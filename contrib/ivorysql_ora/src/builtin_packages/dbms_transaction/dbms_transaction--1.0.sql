@@ -122,6 +122,13 @@ CREATE OR REPLACE PACKAGE BODY dbms_transaction IS
         EXECUTE 'SET TRANSACTION READ WRITE';
     END;
 
+    /*
+     * PostgreSQL acquires a transaction snapshot before entering CALL, so
+     * SET TRANSACTION ISOLATION LEVEL would be rejected by
+     * check_transaction_isolation() whenever the requested level differs from
+     * the current one.  Update session transaction characteristics instead so
+     * subsequent transactions reliably adopt the requested isolation level.
+     */
     PROCEDURE set_isolation_level(level IN VARCHAR2) IS
         normalized TEXT;
     BEGIN
@@ -132,11 +139,11 @@ CREATE OR REPLACE PACKAGE BODY dbms_transaction IS
 
         normalized := UPPER(BTRIM(level));
         IF normalized = 'SERIALIZABLE' THEN
-            EXECUTE 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE';
+            EXECUTE 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL SERIALIZABLE';
         ELSIF normalized = 'REPEATABLE READ' THEN
-            EXECUTE 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ';
+            EXECUTE 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL REPEATABLE READ';
         ELSIF normalized = 'READ COMMITTED' THEN
-            EXECUTE 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED';
+            EXECUTE 'SET SESSION CHARACTERISTICS AS TRANSACTION ISOLATION LEVEL READ COMMITTED';
         ELSE
             RAISE EXCEPTION 'DBMS_TRANSACTION.SET_ISOLATION_LEVEL: unsupported isolation level "%"', level
                 USING ERRCODE = '22023';
