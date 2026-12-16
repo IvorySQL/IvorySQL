@@ -79,6 +79,7 @@ ORA_REGRESS = \
 	ora_number \
 	ora_number_output \
 	ora_to_number_hex \
+	ora_to_char_hex \
 	ora_binary_float \
 	ora_binary_double \
 	ora_nanvl \
