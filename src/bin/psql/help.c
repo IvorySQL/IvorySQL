@@ -586,6 +586,33 @@ helpVariables(unsigned short int pager)
 }
 
 
+/* Return the online documentation URL for a SQL help entry. */
+static char *
+sql_help_url(const char *docbook_id)
+{
+	static const struct
+	{
+		const char *id;
+		const char *section;
+	} package_sections[] = {
+		{"sql-alterpackage", "alter-package"},
+		{"sql-createpackage", "create-the-specification-of-a-package"},
+		{"sql-createpackagebody", "create-package-body"},
+		{"sql-droppackage", "drop-package-and-package-body"}
+	};
+
+	for (int i = 0; i < lengthof(package_sections); i++)
+	{
+		if (strcmp(docbook_id, package_sections[i].id) == 0)
+			return psprintf("https://docs.ivorysql.org/en/ivorysql-doc/master/"
+							"oracle_compatibility/package#%s", package_sections[i].section);
+	}
+
+	return psprintf("https://www.postgresql.org/docs/%s/%s.html",
+					strstr(PG_VERSION, "devel") ? "devel" : PG_MAJORVERSION,
+					docbook_id);
+}
+
 /*
  * helpSQL -- help with SQL commands
  *
@@ -715,18 +742,7 @@ helpSQL(const char *topic, unsigned short int pager)
 
 					initPQExpBuffer(&buffer);
 					QL_HELP[i].syntaxfunc(&buffer);
-					if (pg_strncasecmp(QL_HELP[i].docbook_id, "sql-createpackage", 17) == 0 || 
-					    pg_strncasecmp(QL_HELP[i].docbook_id, "sql-droppackage", 15) == 0 || 
-					    pg_strncasecmp(QL_HELP[i].docbook_id, "sql-alterpackage", 16) == 0) 
-					{
-						url= psprintf("https://docs.ivorysql.org/en/ivorysql-doc");
-					}
-					else
-					{
-						url = psprintf("https://www.postgresql.org/docs/%s/%s.html",
-								   strstr(PG_VERSION, "devel") ? "devel" : PG_MAJORVERSION,
-								   QL_HELP[i].docbook_id);
-					}
+					url = sql_help_url(QL_HELP[i].docbook_id);
 
 					/* # of newlines in format must match constant above! */
 					fprintf(output, _("Command:     %s\n"
