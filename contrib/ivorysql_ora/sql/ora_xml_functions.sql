@@ -452,7 +452,8 @@ select XMLELEMENT("r", XMLATTRIBUTES(s."cD", s."CD", s.val, s."Ab")),
   from xml_name_case_t s;
 -- A name of the reference written with Unicode escapes does not stop the last
 -- name from being restored.
-select XMLELEMENT("r", XMLATTRIBUTES(U&"\0073".val)), XMLFOREST(U&"\0073".val)
+select XMLELEMENT("r", XMLATTRIBUTES(U&"\0073".val)), XMLFOREST(U&"\0073".val),
+       XMLELEMENT("r", XMLATTRIBUTES(U&"!0073" UESCAPE '!'.val)), XMLFOREST(U&"!0073" UESCAPE '!'.val)
   from xml_name_case_t U&"\0073";
 -- A quoted name longer than 63 bytes is truncated like any identifier; the
 -- part that is kept has the case it was written with.
@@ -495,10 +496,11 @@ drop view xml_name_case_v;
 -- xml is escaped in a name taken from a column and kept in a written one.  Such
 -- an attribute is deparsed without an alias, so that the name is taken from
 -- the column again.
-create table xml_name_case_x ("xmlFoo" int);
-insert into xml_name_case_x values (1);
+create table xml_name_case_x ("xmlFoo" int, U&"xmlfoo" int);
+insert into xml_name_case_x values (1, 2);
 create view xml_name_case_v as
-  select XMLELEMENT("r", XMLATTRIBUTES(s."xmlFoo")) as a, XMLFOREST(s."xmlFoo") as b
+  select XMLELEMENT("r", XMLATTRIBUTES(s."xmlFoo", s.U&"xmlfoo")) as a,
+         XMLFOREST(s."xmlFoo", s.U&"xmlfoo") as b
   from xml_name_case_x s;
 select pg_get_viewdef('xml_name_case_v'::regclass);
 select format('create view xml_name_case_v2 as %s', pg_get_viewdef('xml_name_case_v'::regclass)) \gexec
