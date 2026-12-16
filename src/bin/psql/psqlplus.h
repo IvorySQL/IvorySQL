@@ -87,7 +87,6 @@ extern int psqlplus_yyparse(yyscan_t yyscanner);
 extern int psqlplus_yylex(union YYSTYPE *lvalp, yyscan_t yyscanner);
 extern int orapsql_yylex(psql_YYSTYPE *lvalp, yyscan_t yyscanner);
 extern void psqlplus_yyerror(yyscan_t yyscanner, const char *message);
-extern void orapsql_yyerror(yyscan_t yyscanner, const char *message);
 
 /* Callback functions for the flex lexer */
 static const Ora_psqlScanCallbacks psqlplus_callbacks = {
