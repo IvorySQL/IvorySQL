@@ -736,8 +736,6 @@ nextval_internal(Oid relid, bool check_permissions)
 		Assert(elm->last_valid);
 		Assert(elm->increment != 0);
 		elm->last += elm->increment;
-		sequence_close(seqrel, NoLock);
-		ReleaseSysCache(pgstuple);
 
 		if (isScale)
 		{
@@ -792,7 +790,6 @@ nextval_internal(Oid relid, bool check_permissions)
 					elm->last = pgsform->seqmax;
 
 				result = elm->scale_value + elm->last;
-				return result;
 			}
 			else
 			{
@@ -813,12 +810,13 @@ nextval_internal(Oid relid, bool check_permissions)
 								RelationGetRelationName(seqrel), 6 + len - maxvalue_bits)));
 
 				result = elm->scale_value + elm->last;
-				return result;
 			}
 		}
 
 		last_used_seq = elm;
-		return elm->last;
+		sequence_close(seqrel, NoLock);
+		ReleaseSysCache(pgstuple);
+		return isScale ? result : elm->last;
 	}
 
 	incby = pgsform->seqincrement;
