@@ -2399,6 +2399,8 @@ ExecUpdateAct(IvyModifyTableContext *context, ResultRelInfo *resultRelInfo,
 	TM_Result	result;
 
 	updateCxt->crossPartUpdate = false;
+	updateCxt->crossPartResultRelInfo = NULL;
+	updateCxt->crossPartTupleSlot = NULL;
 
 	/*
 	 * If we move the tuple to a new partition, we loop back here to recompute
@@ -2442,7 +2444,7 @@ lreplace:
 	 */
 	if (partition_constraint_failed)
 	{
-		TupleTableSlot *inserted_tuple,
+		TupleTableSlot *inserted_tuple = NULL,
 				   *retry_slot;
 		ResultRelInfo *insert_destrel = NULL;
 
@@ -2462,6 +2464,8 @@ lreplace:
 		{
 			/* success! */
 			updateCxt->crossPartUpdate = true;
+			updateCxt->crossPartResultRelInfo = insert_destrel;
+			updateCxt->crossPartTupleSlot = inserted_tuple;
 
 			/*
 			 * If the partitioned table being updated is referenced in foreign

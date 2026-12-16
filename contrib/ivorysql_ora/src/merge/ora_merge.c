@@ -266,6 +266,8 @@ lmerge_matched:
 		CmdType	 commandType = relaction->mas_action->commandType;
 		TM_Result	 result;
 		IvyUpdateContext updateCxt = {0};
+		ResultRelInfo *deleteResultRelInfo = resultRelInfo;
+		TupleTableSlot *deleteSlot = NULL;
 
 		/*
 		 * Test condition, if any.
@@ -330,9 +332,21 @@ lmerge_matched:
 										 newslot, mtstate->canSetTag, &updateCxt);
 				if (result == TM_Ok)
 				{
-					/* Fire row-level after update trigger */
-					ExecUpdateEpilogue(context, &updateCxt, resultRelInfo,
-										 tupleid, NULL, newslot);
+					deleteSlot = newslot;
+					if (updateCxt.crossPartUpdate)
+					{
+						deleteResultRelInfo = updateCxt.crossPartResultRelInfo;
+						deleteSlot = updateCxt.crossPartTupleSlot;
+					}
+
+					/* Complete same-partition updates here.  A cross-partition
+					 * update already completed its insert, indexes, triggers, and
+					 * RETURNING in ExecCrossPartitionUpdate().
+					 */
+					if (deleteSlot != NULL && !updateCxt.crossPartUpdate)
+						ExecUpdateEpilogue(context, &updateCxt,
+									 deleteResultRelInfo, tupleid, NULL,
+									 deleteSlot);
 					mtstate->mt_merge_updated += 1;
 
 					if (canSetTag)
@@ -344,27 +358,51 @@ lmerge_matched:
 					del = (MergeActionState *) lfirst(ld);
 					if (del->mas_action->commandType == CMD_DELETE)
 					{
-						econtext->ecxt_scantuple = newslot;
-						if (ExecQual(del->mas_whenqual, econtext))
+						if (result == TM_Ok && deleteSlot != NULL)
 						{
-							/* Fire row-level before delete trigger */
-							if (!ExecDeletePrologue(context, resultRelInfo, &newslot->tts_tid, NULL, NULL, &result))
+							econtext->ecxt_scantuple = deleteSlot;
+							if (ExecQual(del->mas_whenqual, econtext))
 							{
+								/* DELETE WHERE is a separate MERGE action for RLS. */
+								mtstate->mt_merge_action = del;
+								if (deleteResultRelInfo->ri_WithCheckOptions)
+									ExecWithCheckOptions(WCO_RLS_MERGE_DELETE_CHECK,
+														 deleteResultRelInfo, deleteSlot,
+														 context->mtstate->ps.state);
+
+								/* Fire row-level before delete trigger */
+								if (!ExecDeletePrologue(context, deleteResultRelInfo, &deleteSlot->tts_tid, NULL, NULL, &result))
+								{
+									if (result == TM_Ok)
+										goto out;	/* "do nothing" */
+									break;
+								}
+								result = execDelete4Merge(context, deleteResultRelInfo, &deleteSlot->tts_tid, false);
 								if (result == TM_Ok)
-									goto out;	/* "do nothing" */
-								break;
+								{
+									/* Fire row-level after delete trigger */
+									ExecDeleteEpilogue(context, deleteResultRelInfo, &deleteSlot->tts_tid, NULL, false);
+									mtstate->mt_merge_deleted += 1;
+								}
 							}
-							result = execDelete4Merge(context, resultRelInfo, &newslot->tts_tid, false);
-							if (result == TM_Ok)
+							else
 							{
-								/* Fire row-level after delete trigger */
-								ExecDeleteEpilogue(context, resultRelInfo, &newslot->tts_tid, NULL, false);
-								mtstate->mt_merge_deleted += 1;
+								econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
 							}
 						}
-						else
+						else if (result == TM_SelfModified)
 						{
-							econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
+							/*
+							 * Preserve IvorySQL's Oracle-mode error when a
+							 * duplicate source match hits UPDATE ... DELETE
+							 * after the target row was already deleted, without
+							 * passing an invalid tid into BEFORE DELETE
+							 * triggers or bypassing TM_Updated/TM_Deleted.
+							 */
+							econtext->ecxt_scantuple = newslot;
+							if (ExecQual(del->mas_whenqual, econtext))
+								result = execDelete4Merge(context, resultRelInfo,
+														  &newslot->tts_tid, false);
 						}
 					}
 				}
