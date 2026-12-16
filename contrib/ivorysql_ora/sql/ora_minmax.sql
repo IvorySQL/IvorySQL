@@ -56,6 +56,20 @@ SELECT id, GREATEST(n, 'bad') IS NULL AS skipped_bad_number,
 FROM minmax_inputs WHERE id = 2;
 SELECT id, GREATEST(n, LEAST(1, 'bad')) IS NULL AS nested_expression
 FROM minmax_inputs WHERE id = 2;
+-- A strict comparison with a constant NULL keeps its NULL result while a
+-- later GREATEST/LEAST argument is only simplified, not evaluated.
+SELECT id,
+       GREATEST(n, CASE WHEN (n > 0) = CAST(NULL AS boolean) THEN 10 ELSE 20 END) AS greatest,
+       LEAST(n, CASE WHEN (n > 0) <> CAST(NULL AS boolean) THEN 10 ELSE 20 END) AS least
+FROM minmax_inputs ORDER BY id;
+-- Inputs where reading the NULL constant as false would change the result,
+-- and the same comparison with the NULL constant on the left-hand side.
+SELECT n,
+       GREATEST(n, CASE WHEN (n > 0) = CAST(NULL AS boolean) THEN 10 ELSE 20 END) AS greatest,
+       LEAST(n, CASE WHEN (n > 0) <> CAST(NULL AS boolean) THEN 10 ELSE 20 END) AS least,
+       GREATEST(n, CASE WHEN CAST(NULL AS boolean) = (n > 0) THEN 10 ELSE 20 END) AS left_null,
+       LEAST(n, CASE WHEN CAST(NULL AS boolean) <> (n > 0) THEN 10 ELSE 20 END) AS left_null_least
+FROM (VALUES (-1), (0), (1), (21)) AS t(n) ORDER BY n;
 -- Earlier errors and incompatible argument types must still be rejected.
 SELECT GREATEST(1, 'bad', NULL);
 SELECT LEAST(1, 'bad');

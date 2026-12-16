@@ -2970,10 +2970,13 @@ eval_const_expressions_mutator(Node *node,
 				/*
 				 * If the operator is boolean equality or inequality, we know
 				 * how to simplify cases involving one constant and one
-				 * non-constant argument.
+				 * non-constant argument.  During deferred evaluation,
+				 * simplify_function may have left a constant NULL in place,
+				 * violating simplify_boolean_equality's assumptions.
 				 */
-				if (expr->opno == BooleanEqualOperator ||
-					expr->opno == BooleanNotEqualOperator)
+				if (!context->defer_evaluation &&
+					(expr->opno == BooleanEqualOperator ||
+					 expr->opno == BooleanNotEqualOperator))
 				{
 					simple = (Expr *) simplify_boolean_equality(expr->opno,
 																args);
