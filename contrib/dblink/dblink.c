@@ -3147,7 +3147,10 @@ applyRemoteGucs(PGconn *conn)
 {
 	static const char *const GUCsAffectingIO[] = {
 		"DateStyle",
-		"IntervalStyle"
+		"IntervalStyle",
+		"nls_date_format",
+		"nls_timestamp_format",
+		"nls_timestamp_tz_format"
 	};
 
 	int			nestlevel = -1;
@@ -3160,10 +3163,9 @@ applyRemoteGucs(PGconn *conn)
 		const char *localVal;
 
 		/*
-		 * If the remote server is pre-8.4, it won't have IntervalStyle, but
-		 * that's okay because its output format won't be ambiguous.  So just
-		 * skip the GUC if we don't get a value for it.  (We might eventually
-		 * need more complicated logic with remote-version checks here.)
+		 * Older servers may not report IntervalStyle, and PostgreSQL and
+		 * older IvorySQL servers won't report the Oracle datetime formats.
+		 * Keep the local setting for any parameter the peer doesn't send.
 		 */
 		if (remoteVal == NULL)
 			continue;

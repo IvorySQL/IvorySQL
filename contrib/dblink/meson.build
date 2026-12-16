@@ -39,6 +39,7 @@ tests += {
   'tap': {
     'tests': [
       't/001_auth_scram.pl',
+      't/002_oracle_datetime.pl',
     ],
   },
 }
