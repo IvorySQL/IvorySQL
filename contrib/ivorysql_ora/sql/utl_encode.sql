@@ -52,6 +52,10 @@ SELECT utl_encode.base64_decode(NULL) IS NULL;
 -- hextoraw('534756736247383D0A') = 'SGVsbG8=\n', hextoraw('48656C6C6F') = 'Hello'
 SELECT rawtohex(utl_encode.base64_decode(hextoraw('534756736247383D0A'))) = '48656C6C6F';
 
+-- Both legal padding lengths decode their final partial quartet.
+SELECT rawtohex(utl_encode.base64_decode(hextoraw('54513D3D'))) = '4D';
+SELECT rawtohex(utl_encode.base64_decode(hextoraw('5457453D'))) = '4D61';
+
 -- Round-trip: base64_decode(base64_encode(x)) = x for 'Hello'
 SELECT utl_encode.base64_decode(utl_encode.base64_encode(
     hextoraw('48656C6C6F')
@@ -70,6 +74,14 @@ SELECT rawtohex(utl_encode.base64_decode(hextoraw('0A0D200A'))) IS NULL;
 -- Invalid base64 characters raise ERROR
 -- hextoraw('5A5A5A21') = 'ZZZ!' where '!' is not a valid base64 character
 SELECT utl_encode.base64_decode(hextoraw('5A5A5A21'));
+
+-- Padding must terminate the encoded value; a valid quartet after it is invalid.
+SELECT utl_encode.base64_decode(hextoraw('54513D3D41414141'));
+SELECT utl_encode.base64_decode(hextoraw('3D414141'));
+SELECT utl_encode.base64_decode(hextoraw('54513D41'));
+
+-- An incomplete final quartet is truncated input.
+SELECT utl_encode.base64_decode(hextoraw('5451'));
 
 -- PL/iSQL package interface test for decode
 DECLARE
