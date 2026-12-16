@@ -279,7 +279,7 @@ CREATE TABLE TEST_ALL_TAB_COLUMNS (
 
 ANALYZE TEST_ALL_TAB_COLUMNS;
 
-SELECT 
+SELECT
     TABLE_NAME,
     COLUMN_NAME,
     COLUMN_ID,
@@ -429,4 +429,44 @@ DROP TABLE regress_ora_source.source_row;
 DROP SCHEMA regress_ora_source;
 DROP USER regress_ora_source_reader;
 DROP USER regress_ora_source_owner;
+
+-- ORA_CASE_TRANS applies identifier case rules without truncating SQL text.
+SELECT length(sys.ora_case_trans(repeat('a', 128)::varchar2)) AS transformed_length;
+
+CREATE VIEW long_case_trans_view AS
+SELECT
+       1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1 AS result;
+SELECT text_length = length(text) AS full_view_text
+FROM sys.user_views
+WHERE view_name = 'LONG_CASE_TRANS_VIEW';
+DROP VIEW long_case_trans_view;
 \pset format aligned

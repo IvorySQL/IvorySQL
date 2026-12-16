@@ -38,15 +38,47 @@ Datum
 ora_case_trans(PG_FUNCTION_ARGS)
 {
 	char	*string;
+	char	*upper_string;
+	char	*lower_string;
 	char	*retval;
+	int		len;
 
 	if (PG_ARGISNULL(0))
 		PG_RETURN_NULL();
 
 	string = (char *) TextDatumGetCString(PG_GETARG_DATUM(0));
 
-	retval = identifier_case_transform(string, strlen(string));
+	/*
+	 * This routine also serves SYS.ALL_VIEWS.TEXT, which contains arbitrary
+	 * SQL text rather than an identifier.  Keep its case-switch semantics,
+	 * but do not apply the identifier NAMEDATALEN limit to the text.
+	 */
+	len = strlen(string);
+	upper_string = upcase_identifier(string, len, false, false);
+	lower_string = downcase_identifier(string, len, false, false);
 
-	PG_RETURN_TEXT_P(cstring_to_text(retval));
+	if (memcmp(upper_string, string, len) == 0)
+	{
+		retval = lower_string;
+		pfree(upper_string);
+	}
+	else if (memcmp(lower_string, string, len) == 0)
+	{
+		retval = upper_string;
+		pfree(lower_string);
+	}
+	else
+	{
+		retval = pstrdup(string);
+		pfree(upper_string);
+		pfree(lower_string);
+	}
+
+	{
+		text *result = cstring_to_text(retval);
+
+		pfree(retval);
+		PG_RETURN_TEXT_P(result);
+	}
 }
 
