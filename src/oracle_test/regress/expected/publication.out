@@ -203,11 +203,11 @@ SELECT pubname, puballtables FROM pg_publication WHERE pubname = 'testpub_forall
 (1 row)
 
 \d+ testpub_tbl2
-                                                          Table "public.testpub_tbl2"
- Column |      Type       | Collation | Nullable |                 Default                  | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+------------------------------------------+-----------+----------+--------------+-------------
- id     | pg_catalog.int4 |           | not null | nextval('testpub_tbl2_id_seq'::regclass) |           | plain    |              | 
- data   | text            |           |          |                                          |           | extended |              | 
+                                                      Table "public.testpub_tbl2"
+ Column |  Type   | Collation | Nullable |                 Default                  | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+------------------------------------------+-----------+----------+--------------+-------------
+ id     | integer |           | not null | nextval('testpub_tbl2_id_seq'::regclass) |           | plain    |              | 
+ data   | text    |           |          |                                          |           | extended |              | 
 Indexes:
     "testpub_tbl2_pkey" PRIMARY KEY, btree (id)
 Included in publications:
@@ -252,11 +252,11 @@ Except tables:
 -- Check that the table description shows the publications where it is listed
 -- in the EXCEPT clause
 \d testpub_tbl1
-                                Table "public.testpub_tbl1"
- Column |      Type       | Collation | Nullable |                 Default                  
---------+-----------------+-----------+----------+------------------------------------------
- id     | pg_catalog.int4 |           | not null | nextval('testpub_tbl1_id_seq'::regclass)
- data   | text            |           |          | 
+                            Table "public.testpub_tbl1"
+ Column |  Type   | Collation | Nullable |                 Default                  
+--------+---------+-----------+----------+------------------------------------------
+ id     | integer |           | not null | nextval('testpub_tbl1_id_seq'::regclass)
+ data   | text    |           |          | 
 Indexes:
     "testpub_tbl1_pkey" PRIMARY KEY, btree (id)
 Included in publications:
@@ -439,19 +439,19 @@ Except tables:
     "public.testpub_root"
 
 \d testpub_part1
-               Table "public.testpub_part1"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           |          | 
+           Table "public.testpub_part1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ a      | integer |           |          | 
 Partition of: testpub_root FOR VALUES FROM (0) TO (100)
 Excluded from publications:
     "testpub8"
 
 \d testpub_root
-          Partitioned table "public.testpub_root"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           |          | 
+      Partitioned table "public.testpub_root"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ a      | integer |           |          | 
 Partition key: RANGE (a)
 Excluded from publications:
     "testpub8"
@@ -624,10 +624,10 @@ Tables:
     "public.testpub_rf_tbl2" WHERE ((c <> 'test'::text) AND (d < 5))
 
 \d testpub_rf_tbl3
-              Table "public.testpub_rf_tbl3"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- e      | pg_catalog.int4 |           |          | 
+          Table "public.testpub_rf_tbl3"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ e      | integer |           |          | 
 
 ALTER PUBLICATION testpub5 ADD TABLE testpub_rf_tbl3 WHERE (e > 1000 AND e < 2000);
 \dRp+ testpub5
@@ -641,10 +641,10 @@ Tables:
     "public.testpub_rf_tbl3" WHERE ((e > 1000) AND (e < 2000))
 
 \d testpub_rf_tbl3
-              Table "public.testpub_rf_tbl3"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- e      | pg_catalog.int4 |           |          | 
+          Table "public.testpub_rf_tbl3"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ e      | integer |           |          | 
 Included in publications:
     "testpub5" WHERE ((e > 1000) AND (e < 2000))
 
@@ -669,10 +669,10 @@ Tables:
     "public.testpub_rf_tbl3" WHERE ((e > 300) AND (e < 500))
 
 \d testpub_rf_tbl3
-              Table "public.testpub_rf_tbl3"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- e      | pg_catalog.int4 |           |          | 
+          Table "public.testpub_rf_tbl3"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ e      | integer |           |          | 
 Included in publications:
     "testpub5" WHERE ((e > 300) AND (e < 500))
 
@@ -682,11 +682,11 @@ CREATE PUBLICATION testpub_rf_yes FOR TABLE testpub_rf_tbl1 WHERE (a > 1) WITH (
 CREATE PUBLICATION testpub_rf_no FOR TABLE testpub_rf_tbl1;
 RESET client_min_messages;
 \d testpub_rf_tbl1
-              Table "public.testpub_rf_tbl1"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           |          | 
- b      | text            |           |          | 
+          Table "public.testpub_rf_tbl1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ a      | integer |           |          | 
+ b      | text    |           |          | 
 Included in publications:
     "testpub_rf_no"
     "testpub_rf_yes" WHERE (a > 1)
@@ -739,7 +739,7 @@ ERROR:  conflicting or redundant WHERE clauses for table "testpub_rf_tbl1"
 RESET client_min_messages;
 -- fail - publication WHERE clause must be boolean
 ALTER PUBLICATION testpub5 SET TABLE testpub_rf_tbl3 WHERE (1234);
-ERROR:  argument of PUBLICATION WHERE must be type boolean, not type pg_catalog.int4
+ERROR:  argument of PUBLICATION WHERE must be type boolean, not type integer
 LINE 1: ...PUBLICATION testpub5 SET TABLE testpub_rf_tbl3 WHERE (1234);
                                                                  ^
 -- fail - aggregate functions not allowed in WHERE clause
@@ -1156,12 +1156,12 @@ UPDATE testpub_tbl6 SET a = 1;
 CREATE TABLE testpub_tbl7 (a int primary key, b text, c text);
 ALTER PUBLICATION testpub_fortable ADD TABLE testpub_tbl7 (a, b);
 \d+ testpub_tbl7
-                                          Table "public.testpub_tbl7"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- b      | text            |           |          |         |           | extended |              | 
- c      | text            |           |          |         |           | extended |              | 
+                                      Table "public.testpub_tbl7"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ a      | integer |           | not null |         |           | plain    |              | 
+ b      | text    |           |          |         |           | extended |              | 
+ c      | text    |           |          |         |           | extended |              | 
 Indexes:
     "testpub_tbl7_pkey" PRIMARY KEY, btree (a)
 Included in publications:
@@ -1172,12 +1172,12 @@ Not-null constraints:
 -- ok: the column list is the same, we should skip this table (or at least not fail)
 ALTER PUBLICATION testpub_fortable SET TABLE testpub_tbl7 (a, b);
 \d+ testpub_tbl7
-                                          Table "public.testpub_tbl7"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- b      | text            |           |          |         |           | extended |              | 
- c      | text            |           |          |         |           | extended |              | 
+                                      Table "public.testpub_tbl7"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ a      | integer |           | not null |         |           | plain    |              | 
+ b      | text    |           |          |         |           | extended |              | 
+ c      | text    |           |          |         |           | extended |              | 
 Indexes:
     "testpub_tbl7_pkey" PRIMARY KEY, btree (a)
 Included in publications:
@@ -1188,12 +1188,12 @@ Not-null constraints:
 -- ok: the column list changes, make sure the catalog gets updated
 ALTER PUBLICATION testpub_fortable SET TABLE testpub_tbl7 (a, c);
 \d+ testpub_tbl7
-                                          Table "public.testpub_tbl7"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- b      | text            |           |          |         |           | extended |              | 
- c      | text            |           |          |         |           | extended |              | 
+                                      Table "public.testpub_tbl7"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ a      | integer |           | not null |         |           | plain    |              | 
+ b      | text    |           |          |         |           | extended |              | 
+ c      | text    |           |          |         |           | extended |              | 
 Indexes:
     "testpub_tbl7_pkey" PRIMARY KEY, btree (a)
 Included in publications:
@@ -1326,12 +1326,12 @@ Tables:
     "public.testpub_tbl_both_filters" (a, c) WHERE (c <> 1)
 
 \d+ testpub_tbl_both_filters
-                                   Table "public.testpub_tbl_both_filters"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
- b      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- c      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                               Table "public.testpub_tbl_both_filters"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ a      | integer |           | not null |         |           | plain   |              | 
+ b      | integer |           |          |         |           | plain   |              | 
+ c      | integer |           | not null |         |           | plain   |              | 
 Indexes:
     "testpub_tbl_both_filters_pkey" PRIMARY KEY, btree (a, c) REPLICA IDENTITY
 Included in publications:
@@ -1546,22 +1546,22 @@ ALTER PUBLICATION testpub_default SET TABLE testpub_tbl1;
 ALTER PUBLICATION testpub_default ADD TABLE pub_test.testpub_nopk;
 ALTER PUBLICATION testpub_ins_trunct ADD TABLE pub_test.testpub_nopk, testpub_tbl1;
 \d+ pub_test.testpub_nopk
-                                        Table "pub_test.testpub_nopk"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- foo    | pg_catalog.int4 |           |          |         |           | plain   |              | 
- bar    | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                                    Table "pub_test.testpub_nopk"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ foo    | integer |           |          |         |           | plain   |              | 
+ bar    | integer |           |          |         |           | plain   |              | 
 Included in publications:
     "testpub_default"
     "testpub_fortbl"
     "testpub_ins_trunct"
 
 \d+ testpub_tbl1
-                                                          Table "public.testpub_tbl1"
- Column |      Type       | Collation | Nullable |                 Default                  | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+------------------------------------------+-----------+----------+--------------+-------------
- id     | pg_catalog.int4 |           | not null | nextval('testpub_tbl1_id_seq'::regclass) |           | plain    |              | 
- data   | text            |           |          |                                          |           | extended |              | 
+                                                      Table "public.testpub_tbl1"
+ Column |  Type   | Collation | Nullable |                 Default                  | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+------------------------------------------+-----------+----------+--------------+-------------
+ id     | integer |           | not null | nextval('testpub_tbl1_id_seq'::regclass) |           | plain    |              | 
+ data   | text    |           |          |                                          |           | extended |              | 
 Indexes:
     "testpub_tbl1_pkey" PRIMARY KEY, btree (id)
 Included in publications:
@@ -1585,11 +1585,11 @@ ALTER PUBLICATION testpub_default DROP TABLE testpub_tbl1, pub_test.testpub_nopk
 ALTER PUBLICATION testpub_default DROP TABLE pub_test.testpub_nopk;
 ERROR:  relation "testpub_nopk" is not part of the publication
 \d+ testpub_tbl1
-                                                          Table "public.testpub_tbl1"
- Column |      Type       | Collation | Nullable |                 Default                  | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+------------------------------------------+-----------+----------+--------------+-------------
- id     | pg_catalog.int4 |           | not null | nextval('testpub_tbl1_id_seq'::regclass) |           | plain    |              | 
- data   | text            |           |          |                                          |           | extended |              | 
+                                                      Table "public.testpub_tbl1"
+ Column |  Type   | Collation | Nullable |                 Default                  | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+------------------------------------------+-----------+----------+--------------+-------------
+ id     | integer |           | not null | nextval('testpub_tbl1_id_seq'::regclass) |           | plain    |              | 
+ data   | text    |           |          |                                          |           | extended |              | 
 Indexes:
     "testpub_tbl1_pkey" PRIMARY KEY, btree (id)
 Included in publications:

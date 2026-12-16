@@ -131,6 +131,10 @@ SELECT format_type(to_regtype('varchar(32)'), to_regtypemod('varchar(32)'));
 SELECT format_type(to_regtype('bit'), to_regtypemod('bit'));
 SELECT format_type(to_regtype('"bit"'), to_regtypemod('"bit"'));
 
+-- Use the SQL spelling for the built-in integer type and its array.
+SELECT format_type('pg_catalog.int4'::regtype, NULL) = 'integer' AS integer_name,
+       format_type('pg_catalog.int4[]'::regtype, NULL) = 'integer[]' AS array_name;
+
 -- Test soft-error API
 
 SELECT * FROM pg_input_error_info('ng_catalog.pg_class', 'regclass');
