@@ -749,3 +749,12 @@ ora_binary_float_div(PG_FUNCTION_ARGS)
 {
 	PG_RETURN_FLOAT4(ora_binary_float_result(PG_GETARG_FLOAT4(0) / PG_GETARG_FLOAT4(1)));
 }
+
+PG_FUNCTION_INFO_V1(ora_binary_float_um);
+
+/* Prefix minus; see ora_binary_double_um(). */
+Datum
+ora_binary_float_um(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT4(ora_binary_float_result(-PG_GETARG_FLOAT4(0)));
+}

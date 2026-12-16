@@ -88,3 +88,34 @@ CREATE FUNCTION sys.length(pg_catalog.int8)
 RETURNS pg_catalog.int4
 AS 'SELECT sys.length($1::pg_catalog.text)'
 LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
+
+/*
+ * Prefix minus for the binary floating-point types.  Without it, "-x" resolves
+ * to pg_catalog.-(float8) and the result is a float8, not a BINARY_DOUBLE or
+ * BINARY_FLOAT.
+ */
+CREATE FUNCTION sys.binary_double_um(sys.binary_double)
+RETURNS sys.binary_double
+AS 'MODULE_PATHNAME', 'ora_binary_double_um'
+LANGUAGE C
+IMMUTABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE OPERATOR - (
+	procedure = sys.binary_double_um,
+	rightarg = sys.binary_double
+);
+
+CREATE FUNCTION sys.binary_float_um(sys.binary_float)
+RETURNS sys.binary_float
+AS 'MODULE_PATHNAME', 'ora_binary_float_um'
+LANGUAGE C
+IMMUTABLE
+STRICT
+PARALLEL SAFE;
+
+CREATE OPERATOR - (
+	procedure = sys.binary_float_um,
+	rightarg = sys.binary_float
+);

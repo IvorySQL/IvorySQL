@@ -240,3 +240,14 @@ SELECT 3.4e38f * 10d;
 SELECT 10d * 3.4e38f;
 SELECT 1f + 1e-10d;
 
+
+-- Prefix minus keeps binary_float.  Without a binary_float operator the parser
+-- resolves it through pg_catalog.-(float8) and the result is a float8.
+SELECT pg_typeof(-1.5f), -1.5f;
+SELECT pg_typeof(-'Infinity'::binary_float), -'Infinity'::binary_float;
+SELECT -'NaN'::binary_float;
+SELECT to_char(-1.5f);
+
+-- Oracle keeps a single zero: negating zero gives +0, never -0.
+SELECT 1f / -0f;
+SELECT pg_typeof(-(0f - 1.5f)), -(0f - 1.5f) + 1f;

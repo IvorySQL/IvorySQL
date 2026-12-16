@@ -279,3 +279,14 @@ SELECT 2d * 3d;
 SELECT 7d / 2d;
 SELECT (0d - 1e308d) * 10;
 
+
+-- Prefix minus keeps binary_double.  Without a binary_double operator the parser
+-- resolves it through pg_catalog.-(float8) and the result is a float8.
+SELECT pg_typeof(-1.5d), -1.5d;
+SELECT pg_typeof(-'Infinity'::binary_double), -'Infinity'::binary_double;
+SELECT -'NaN'::binary_double;
+SELECT to_char(-1.5d);
+
+-- Oracle keeps a single zero: negating zero gives +0, never -0.
+SELECT 1d / -0d;
+SELECT pg_typeof(-(0d - 1.5d)), -(0d - 1.5d) + 1d;

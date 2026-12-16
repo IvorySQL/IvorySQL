@@ -781,3 +781,42 @@ SELECT (0d - 1e308d) * 10;
  -Inf
 (1 row)
 
+-- Prefix minus keeps binary_double.  Without a binary_double operator the parser
+-- resolves it through pg_catalog.-(float8) and the result is a float8.
+SELECT pg_typeof(-1.5d), -1.5d;
+   pg_typeof   | ?column?  
+---------------+-----------
+ binary_double | -1.5E+000
+(1 row)
+
+SELECT pg_typeof(-'Infinity'::binary_double), -'Infinity'::binary_double;
+   pg_typeof   | ?column? 
+---------------+----------
+ binary_double | -Inf
+(1 row)
+
+SELECT -'NaN'::binary_double;
+ ?column? 
+----------
+ Nan
+(1 row)
+
+SELECT to_char(-1.5d);
+  to_char  
+-----------
+ -1.5E+000
+(1 row)
+
+-- Oracle keeps a single zero: negating zero gives +0, never -0.
+SELECT 1d / -0d;
+ ?column? 
+----------
+ Inf
+(1 row)
+
+SELECT pg_typeof(-(0d - 1.5d)), -(0d - 1.5d) + 1d;
+   pg_typeof   | ?column? 
+---------------+----------
+ binary_double | 2.5E+000
+(1 row)
+
