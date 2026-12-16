@@ -814,4 +814,22 @@ DROP PROCEDURE sched_reg_proc;
 -- runs next against this database.
 DELETE FROM sys.scheduler_job_run_details;
 DROP ROLE regress_dbms_scheduler;
+
+SET timezone = 'UTC';
+
+-- Extreme timestamp bounds must report overflow instead of wrapping.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=SECONDLY', '-infinity', 'infinity');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=HOURLY;INTERVAL=24', '294276-12-31 23:59:59.999999+00',
+  '294276-12-31 23:59:59.999999+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYHOUR=9', '2000-01-01 08:00:00+00',
+  '2000-01-01 08:00:00+00') AS ordinary_after_start;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=HOURLY;BYMINUTE=30', '2000-01-01 08:00:00+00',
+  '2000-01-01 08:30:00+00') AS strictly_after;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=SECONDLY;INTERVAL=2', '2000-01-01 08:00:00+00',
+  '2000-01-01 08:00:00+00') AS interval_step;
 RESET timezone;
