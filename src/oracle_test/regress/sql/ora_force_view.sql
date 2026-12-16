@@ -161,3 +161,66 @@ DROP VIEW noforce_plain, noforce_view;
 DROP TABLE noforce;
 DROP ROLE regress_noforce_reader;
 \pset format aligned
+
+
+-- Oracle CREATE VIEW clauses: a named WITH READ ONLY / WITH CHECK OPTION
+-- constraint, EDITIONABLE / NONEDITIONABLE, and FORCE views whose definition
+-- ends in WITH [LOCAL] CHECK OPTION.  View constraints are not stored, so a
+-- constraint name is accepted and discarded; there are no editions, so the
+-- edition keywords have no effect.  DEFAULT COLLATION USING_NLS_COMP (written
+-- by DBMS_METADATA) is accepted; other collations are rejected.
+CREATE TABLE vwc_t (a int, b varchar2(10));
+INSERT INTO vwc_t VALUES (1, 'x');
+CREATE VIEW vwc_ro AS SELECT a, b FROM vwc_t WITH READ ONLY CONSTRAINT vwc_ro_c;
+INSERT INTO vwc_ro VALUES (2, 'y');
+CREATE VIEW vwc_ck AS SELECT a, b FROM vwc_t WHERE a > 0
+  WITH CHECK OPTION CONSTRAINT vwc_ck_c;
+INSERT INTO vwc_ck VALUES (-1, 'n');
+INSERT INTO vwc_ck VALUES (3, 'z');
+CREATE OR REPLACE VIEW vwc_ck AS SELECT a, b FROM vwc_t WHERE a > 1
+  WITH CHECK OPTION CONSTRAINT "Vwc_Ck";
+INSERT INTO vwc_ck VALUES (1, 'n');
+SELECT * FROM vwc_ck ORDER BY a;
+CREATE VIEW vwc_bad AS SELECT a FROM vwc_t WITH CHECK OPTION CONSTRAINT;
+CREATE EDITIONABLE VIEW vwc_e1 AS SELECT a FROM vwc_t;
+CREATE OR REPLACE EDITIONABLE VIEW vwc_e1 AS SELECT a FROM vwc_t WHERE a = 1;
+SELECT * FROM vwc_e1;
+CREATE OR REPLACE NONEDITIONABLE VIEW vwc_e2 AS SELECT a FROM vwc_t
+  WITH READ ONLY CONSTRAINT vwc_e2_c;
+DELETE FROM vwc_e2;
+CREATE OR REPLACE FORCE EDITIONABLE VIEW vwc_e3 AS SELECT a FROM vwc_t;
+CREATE OR REPLACE NOFORCE NONEDITIONABLE VIEW vwc_e4 AS SELECT a FROM vwc_t;
+CREATE NO FORCE EDITIONABLE VIEW vwc_e5 AS SELECT a FROM vwc_t;
+SELECT (SELECT count(*) FROM vwc_e3) AS e3, (SELECT count(*) FROM vwc_e4) AS e4,
+       (SELECT count(*) FROM vwc_e5) AS e5;
+CREATE OR REPLACE FORCE EDITIONABLE VIEW "VWC_DDL" ("A", "B") DEFAULT COLLATION "USING_NLS_COMP"  AS
+  SELECT a, b FROM vwc_t;
+SELECT * FROM "VWC_DDL";
+CREATE VIEW vwc_coll DEFAULT COLLATION binary_ci AS SELECT a FROM vwc_t;
+CREATE VIEW vwc_coll2 (x) DEFAULT COLLATION using_nls_comp AS SELECT a FROM vwc_t;
+CREATE FORCE VIEW vwc_f1 AS SELECT a FROM vwc_absent WHERE a > 0 WITH CHECK OPTION;
+CREATE FORCE VIEW vwc_f2 AS SELECT a FROM vwc_absent WHERE a > 0 WITH LOCAL CHECK OPTION;
+CREATE FORCE VIEW vwc_f3 AS SELECT a FROM vwc_absent WHERE a > 0
+  WITH CHECK OPTION CONSTRAINT vwc_f3_c;
+CREATE FORCE VIEW vwc_f4 AS SELECT a FROM vwc_absent WITH READ ONLY CONSTRAINT vwc_f4_c;
+CREATE OR REPLACE FORCE EDITIONABLE VIEW vwc_f5 AS SELECT a FROM vwc_absent;
+CREATE FORCE VIEW vwc_f6 AS SELECT a FROM vwc_absent WHERE a > 0 WITH CASCADED CHECK OPTION;
+-- the stored definitions must end with the complete clause
+SELECT source FROM pg_force_view f JOIN pg_class c ON c.oid = f.fvoid
+  WHERE c.relname LIKE 'vwc_f%' ORDER BY c.relname;
+CREATE TABLE vwc_absent (a int);
+INSERT INTO vwc_absent VALUES (1);
+SELECT * FROM vwc_f1;
+SELECT * FROM vwc_f2;
+SELECT * FROM vwc_f3;
+SELECT * FROM vwc_f4;
+SELECT * FROM vwc_f5;
+SELECT * FROM vwc_f6;
+INSERT INTO vwc_f2 VALUES (-1);
+INSERT INTO vwc_f1 VALUES (-1);
+INSERT INTO vwc_f3 VALUES (-1);
+INSERT INTO vwc_f4 VALUES (2);
+SELECT relname, reloptions FROM pg_class WHERE relname LIKE 'vwc_f%' ORDER BY relname;
+DROP VIEW "VWC_DDL", vwc_coll2, vwc_ro, vwc_ck, vwc_e1, vwc_e2, vwc_e3, vwc_e4, vwc_e5;
+DROP VIEW vwc_f1, vwc_f2, vwc_f3, vwc_f4, vwc_f5, vwc_f6;
+DROP TABLE vwc_t, vwc_absent;
