@@ -804,6 +804,80 @@ FROM (VALUES ('A', 1), ('B', 2)) t(g, x);
 SELECT stats_one_way_anova(g, x, (SELECT 'SUM_SQUARES_BETWEEN' FROM (VALUES (1)) v))::pg_catalog.numeric AS nonvol_initplan_ssb
 FROM (VALUES ('A', 1), ('A', 3), ('B', 5)) t(g, x);
 
+-- Ordinary correlated SubPlans and join predicates (joinqual) inside selector
+-- InitPlans must also be checked for volatility while keeping nonvolatile ones
+-- accepted.
+SELECT stats_one_way_anova(deptno, sal,
+    (SELECT CASE WHEN (SELECT random() + e.empno::float8) > 0
+                 THEN 'DF_BETWEEN' ELSE 'SIG' END
+     FROM ora_anova_emp e LIMIT 1))
+FROM ora_anova_emp;
+
+SELECT stats_one_way_anova(deptno, sal,
+    (SELECT CASE WHEN (SELECT e.empno + v.x FROM (VALUES (1)) v(x) OFFSET 0) > 0
+                 THEN 'DF_BETWEEN' ELSE 'SIG' END
+     FROM ora_anova_emp e ORDER BY e.empno LIMIT 1)) AS nonvol_subplan_dfb
+FROM ora_anova_emp;
+
+SELECT stats_one_way_anova(deptno, sal,
+    (SELECT CASE WHEN r.empno IS NOT NULL THEN 'DF_BETWEEN' ELSE 'SIG' END
+     FROM ora_anova_emp l LEFT JOIN ora_anova_emp r
+       ON l.empno::float8 + r.empno::float8 > random()
+     LIMIT 1))
+FROM ora_anova_emp;
+
+DO $$
+DECLARE
+    join_mode text;
+    expect_node text;
+    plan_line text;
+    plan_txt text;
+    q text := $q$
+        SELECT stats_one_way_anova(deptno, sal,
+            (SELECT CASE WHEN r.empno IS NOT NULL THEN 'DF_BETWEEN' ELSE 'SIG' END
+             FROM ora_anova_emp l LEFT JOIN ora_anova_emp r
+               ON l.deptno = r.deptno
+              AND l.empno::float8 + r.empno::float8 > random()
+             LIMIT 1))
+        FROM ora_anova_emp
+    $q$;
+    caught int := 0;
+BEGIN
+    FOREACH join_mode IN ARRAY ARRAY['nestloop', 'mergejoin', 'hashjoin'] LOOP
+        PERFORM set_config('enable_nestloop', CASE WHEN join_mode = 'nestloop' THEN 'on' ELSE 'off' END, true);
+        PERFORM set_config('enable_mergejoin', CASE WHEN join_mode = 'mergejoin' THEN 'on' ELSE 'off' END, true);
+        PERFORM set_config('enable_hashjoin', CASE WHEN join_mode = 'hashjoin' THEN 'on' ELSE 'off' END, true);
+        expect_node := CASE join_mode
+            WHEN 'nestloop' THEN 'Nested Loop Left Join'
+            WHEN 'mergejoin' THEN 'Merge Left Join'
+            ELSE 'Hash Left Join'
+        END;
+        plan_txt := '';
+        FOR plan_line IN EXECUTE 'EXPLAIN (COSTS OFF) ' || q LOOP
+            plan_txt := plan_txt || plan_line || E'\n';
+        END LOOP;
+        IF position(expect_node in plan_txt) = 0 THEN
+            RAISE EXCEPTION 'expected % in plan for %, got: %', expect_node, join_mode, plan_txt;
+        END IF;
+        BEGIN
+            EXECUTE q;
+            RAISE EXCEPTION 'expected volatile % joinqual to be rejected', join_mode;
+        EXCEPTION WHEN invalid_parameter_value THEN
+            caught := caught + 1;
+        END;
+    END LOOP;
+    IF caught <> 3 THEN
+        RAISE EXCEPTION 'expected 3 volatile join modes rejected, got %', caught;
+    END IF;
+END $$;
+
+SELECT stats_one_way_anova(deptno, sal,
+    (SELECT CASE WHEN r.empno IS NOT NULL THEN 'DF_BETWEEN' ELSE 'SIG' END
+     FROM ora_anova_emp l LEFT JOIN ora_anova_emp r
+       ON l.deptno = r.deptno AND l.empno = r.empno
+     ORDER BY l.empno LIMIT 1)) AS nonvol_joinqual_dfb
+FROM ora_anova_emp;
+
 -- Count calls to a test-only STABLE selector. A non-inlined PL function and
 -- an uncached sequence make repeated evaluations visible.
 CREATE SEQUENCE ora_anova_selector_evals NOCACHE;

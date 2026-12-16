@@ -2162,6 +2162,24 @@ anova_find_initplan_by_paramid(const PlannedStmt *pstmt, int paramid)
 }
 
 static bool
+anova_subplan_id_has_volatile(int plan_id, AnovaInitPlanWalkCtx *ctx)
+{
+	const Plan *subp;
+
+	if (ctx == NULL || ctx->pstmt == NULL)
+		return false;
+	if (plan_id < 1 || plan_id > list_length(ctx->pstmt->subplans))
+		return false;
+	if (bms_is_member(plan_id, ctx->visited_subplans))
+		return false;
+
+	ctx->visited_subplans = bms_add_member(ctx->visited_subplans, plan_id);
+	subp = (const Plan *) list_nth(ctx->pstmt->subplans, plan_id - 1);
+
+	return anova_plan_has_volatile(subp, ctx);
+}
+
+static bool
 anova_param_exec_volatile_walker(Node *node, AnovaInitPlanWalkCtx *ctx)
 {
 	if (node == NULL)
@@ -2175,21 +2193,19 @@ anova_param_exec_volatile_walker(Node *node, AnovaInitPlanWalkCtx *ctx)
 		{
 			SubPlan	   *sp = anova_find_initplan_by_paramid(ctx->pstmt, prm->paramid);
 
-			if (sp != NULL && !bms_is_member(sp->plan_id, ctx->visited_subplans))
-			{
-				ctx->visited_subplans = bms_add_member(ctx->visited_subplans, sp->plan_id);
-				if (sp->plan_id >= 1 &&
-					sp->plan_id <= list_length(ctx->pstmt->subplans))
-				{
-					const Plan *subp = (const Plan *) list_nth(ctx->pstmt->subplans,
-															   sp->plan_id - 1);
-
-					if (anova_plan_has_volatile(subp, ctx))
-						return true;
-				}
-			}
+			if (sp != NULL && anova_subplan_id_has_volatile(sp->plan_id, ctx))
+				return true;
 		}
 		return false;
+	}
+
+	if (IsA(node, SubPlan))
+	{
+		const SubPlan *sp = (const SubPlan *) node;
+
+		if (anova_subplan_id_has_volatile(sp->plan_id, ctx))
+			return true;
+		/* Fall through so expression_tree_walker inspects testexpr and args. */
 	}
 
 	return expression_tree_walker(node, anova_param_exec_volatile_walker, ctx);
@@ -2218,29 +2234,27 @@ anova_plan_node_has_volatile_visit(const Plan *plan, void *arg)
 		anova_expr_has_volatile((Node *) plan->initPlan, ctx))
 		return true;
 
-	foreach(lc, plan->initPlan)
-	{
-		SubPlan	   *sp = lfirst_node(SubPlan, lc);
-
-		if (!bms_is_member(sp->plan_id, ctx->visited_subplans))
-		{
-			ctx->visited_subplans = bms_add_member(ctx->visited_subplans, sp->plan_id);
-			if (sp->plan_id >= 1 &&
-				sp->plan_id <= list_length(ctx->pstmt->subplans))
-			{
-				const Plan *subp = (const Plan *) list_nth(ctx->pstmt->subplans,
-														   sp->plan_id - 1);
-
-				if (anova_plan_has_volatile(subp, ctx))
-					return true;
-			}
-		}
-	}
-
 	switch (nodeTag(plan))
 	{
 		case T_Result:
 			return anova_expr_has_volatile(((const Result *) plan)->resconstantqual, ctx);
+		case T_NestLoop:
+			return anova_expr_has_volatile((Node *) ((const NestLoop *) plan)->join.joinqual,
+										   ctx);
+		case T_MergeJoin:
+			{
+				const MergeJoin *mj = (const MergeJoin *) plan;
+
+				return anova_expr_has_volatile((Node *) mj->join.joinqual, ctx) ||
+					anova_expr_has_volatile((Node *) mj->mergeclauses, ctx);
+			}
+		case T_HashJoin:
+			{
+				const HashJoin *hj = (const HashJoin *) plan;
+
+				return anova_expr_has_volatile((Node *) hj->join.joinqual, ctx) ||
+					anova_expr_has_volatile((Node *) hj->hashclauses, ctx);
+			}
 		case T_FunctionScan:
 			foreach(lc, ((const FunctionScan *) plan)->functions)
 			{
@@ -2261,21 +2275,8 @@ anova_plan_node_has_volatile_visit(const Plan *plan, void *arg)
 					anova_expr_has_volatile(lim->limitCount, ctx);
 			}
 		case T_CteScan:
-			{
-				int			cte_id = ((const CteScan *) plan)->ctePlanId;
-
-				if (cte_id >= 1 &&
-					cte_id <= list_length(ctx->pstmt->subplans) &&
-					!bms_is_member(cte_id, ctx->visited_subplans))
-				{
-					const Plan *subp = (const Plan *) list_nth(ctx->pstmt->subplans,
-															   cte_id - 1);
-
-					ctx->visited_subplans = bms_add_member(ctx->visited_subplans, cte_id);
-					return anova_plan_has_volatile(subp, ctx);
-				}
-			}
-			return false;
+			return anova_subplan_id_has_volatile(((const CteScan *) plan)->ctePlanId,
+												 ctx);
 		default:
 			return false;
 	}
