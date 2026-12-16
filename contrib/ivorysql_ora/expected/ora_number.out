@@ -1934,14 +1934,42 @@ SELECT to_number('-$123', '$999') AS negative_value;
 (1 row)
 
 SELECT to_number('+$123', '$999') AS plus_value;
- plus_value 
-------------
+ERROR:  invalid number
+SELECT to_number('+$123', 'S$999') AS explicit_plus;
+ explicit_plus 
+---------------
  123
+(1 row)
+
+SELECT to_number('-$123', 'S$999') AS explicit_minus;
+ explicit_minus 
+----------------
+ -123
+(1 row)
+
+SELECT to_number('+$123', '$999S') AS plus_with_trailing_sign;
+ERROR:  invalid number
+SELECT to_number('<$123>', '$999PR') AS bracketed_value;
+ bracketed_value 
+-----------------
+ -123
+(1 row)
+
+SELECT to_number('$123-', '$999MI') AS trailing_minus_value;
+ trailing_minus_value 
+----------------------
+ -123
 (1 row)
 
 SELECT to_number('$123', '999$') AS dollar_at_end_of_model;
  dollar_at_end_of_model 
 ------------------------
+ 123
+(1 row)
+
+SELECT to_number('$123', '9$99') AS dollar_in_middle_of_model;
+ dollar_in_middle_of_model 
+---------------------------
  123
 (1 row)
 
@@ -1968,6 +1996,16 @@ SELECT to_number(to_char(-1234.5, '$9,999.99'), '$9,999.99') AS round_trip;
 (1 row)
 
 SELECT to_number('$-123', '$999') AS sign_after_dollar;
+ERROR:  invalid number
+SELECT to_number('$ 123', '$999') AS blank_after_dollar;
+ERROR:  invalid number
+SELECT to_number('$  12', '$999') AS blanks_after_dollar;
+ERROR:  invalid number
+SELECT to_number('$  -123', '$999') AS blank_before_misplaced_sign;
+ERROR:  invalid number
+SELECT to_number('$$123', '$999') AS duplicate_input_dollar;
+ERROR:  invalid number
+SELECT to_number('$1$234', '$9,999') AS dollar_at_group_position;
 ERROR:  invalid number
 SELECT to_number('1$23', '$999') AS dollar_inside_value;
 ERROR:  invalid number
