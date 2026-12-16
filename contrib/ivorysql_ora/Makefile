@@ -54,6 +54,9 @@ install: install-data
 clean: cleansql
 
 # SQL(s) merge using perl
+ivorysql_ora--1.1--1.2.sql: src/builtin_functions/builtin_functions--1.1--1.2.sql \
+	src/sysview/sysview--1.1--1.2.sql
+
 $(DATA_built): gensql.pl
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
