@@ -248,6 +248,7 @@ static void set_guc_source(struct config_generic *gconf, GucSource newsource);
 static void pg_timezone_abbrev_initialize(void);
 static void push_old_value(struct config_generic *gconf, GucAction action);
 static void ReportGUCOption(struct config_generic *record);
+static void report_pending_gucs(bool statement_only);
 static void set_config_sourcefile(const char *name, char *sourcefile,
 								  int sourceline);
 static void reapply_stacked_values(struct config_generic *variable,
@@ -2497,7 +2498,7 @@ BeginReportingGUCOptions(void)
  * This is called just before we wait for a new client query.
  *
  * By handling things this way, we ensure that a ParameterStatus message
- * is sent at most once per variable per query, even if the variable
+ * is normally sent at most once per variable per query, even if the variable
  * changed multiple times within the query.  That's quite possible when
  * using features such as function SET clauses.  Function SET clauses
  * also tend to cause values to change intraquery but eventually revert
@@ -2507,8 +2508,6 @@ BeginReportingGUCOptions(void)
 void
 ReportChangedGUCOptions(void)
 {
-	slist_mutable_iter iter;
-
 	/* Quick exit if not (yet) enabled */
 	if (!reporting_enabled)
 		return;
@@ -2523,13 +2522,36 @@ ReportChangedGUCOptions(void)
 		SetConfigOption("in_hot_standby", "false",
 						PGC_INTERNAL, PGC_S_OVERRIDE);
 
-	/* Transmit new values of interesting variables */
+	report_pending_gucs(false);
+}
+
+/*
+ * A later statement in the same simple query can return rows in a new
+ * format.  Send only settings that must precede those rows.  Keep the
+ * usual ReadyForQuery timing for other settings and avoid reporting
+ * temporary changes made within a statement.
+ */
+void
+ReportStatementGUCOptions(void)
+{
+	if (reporting_enabled)
+		report_pending_gucs(true);
+}
+
+static void
+report_pending_gucs(bool statement_only)
+{
+	slist_mutable_iter iter;
+
 	slist_foreach_modify(iter, &guc_report_list)
 	{
 		struct config_generic *conf = slist_container(struct config_generic,
 													  report_link, iter.cur);
 
 		Assert((conf->flags & GUC_REPORT) && (conf->status & GUC_NEEDS_REPORT));
+		if (statement_only && !(conf->flags & GUC_REPORT_PER_STMT))
+			continue;
+
 		ReportGUCOption(conf);
 		conf->status &= ~GUC_NEEDS_REPORT;
 		slist_delete_current(&iter);

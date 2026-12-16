@@ -1416,6 +1416,10 @@ exec_simple_query(const char *query_string)
 		 */
 		EndCommand(&qc, dest, false);
 
+		/* The next result may need a different datetime input format. */
+		if (lnext(parsetree_list, parsetree_item) != NULL)
+			ReportStatementGUCOptions();
+
 		/* Now we may drop the per-parsetree context, if one was created. */
 		if (per_parsetree_context)
 			MemoryContextDelete(per_parsetree_context);
