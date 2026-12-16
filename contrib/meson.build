@@ -52,6 +52,9 @@ subdir('pgcrypto')
 subdir('pg_freespacemap')
 subdir('pg_logicalinspect')
 subdir('pg_overexplain')
+if get_option('pg_partman_dir') != ''
+  subdir('pg_partman')
+endif
 subdir('pg_plan_advice')
 subdir('pg_prewarm')
 subdir('pgrowlocks')
