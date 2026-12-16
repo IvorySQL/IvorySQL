@@ -89,3 +89,13 @@ RESET search_path;
 SELECT regexp_like_user.REGEXP_LIKE('abc', 'a', 'q') AS explicitly_user;
 DROP FUNCTION regexp_like_user.regexp_like(text, text, text);
 DROP SCHEMA regexp_like_user;
+
+-- Oracle limits the pattern to 512 bytes, independent of the source length.
+SELECT sys.regexp_like(repeat('a', 513)::varchar2, repeat('a', 512)::varchar2) AS at_limit;
+-- 171 three-byte characters exceed the limit in UTF8.
+SELECT sys.regexp_like('a'::varchar2, repeat('中', 171)::varchar2);
+SELECT sys.regexp_count('a'::varchar2, repeat('a', 513)::varchar2);
+SELECT sys.regexp_instr('a'::varchar2, repeat('a', 513)::varchar2);
+SELECT sys.regexp_substr('a'::varchar2, repeat('a', 513)::varchar2);
+SELECT sys.regexp_replace('a'::varchar2, repeat('a', 513)::varchar2, 'b'::varchar2);
+SELECT pg_catalog.regexp_like(repeat('a', 513), repeat('a', 513)) AS pg_long;
