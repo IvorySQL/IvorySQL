@@ -1110,6 +1110,11 @@ make_view_invalid(Oid viewid)
 	Datum		viewdef;
 	Oid			ruleoid = InvalidOid;
 	bool		isnull;
+	bool		has_local_check_option;
+	bool		has_cascaded_check_option;
+	bool		is_read_only;
+	char	   *viewdef_str;
+	size_t		viewdef_len;
 
 	if (rel_is_force_view(viewid))
 		return true;
@@ -1123,6 +1128,9 @@ make_view_invalid(Oid viewid)
 	viewdef = DirectFunctionCall1(pg_get_viewdef, ObjectIdGetDatum(viewid));
 	viewrel = relation_open(viewid, AccessExclusiveLock);
 	CheckTableNotInUse(viewrel, "INVALID VIEW");
+	has_local_check_option = RelationHasLocalCheckOption(viewrel);
+	has_cascaded_check_option = RelationHasCascadedCheckOption(viewrel);
+	is_read_only = RelationIsReadOnlyView(viewrel);
 
 	/*
 	 * 1.pg_attribute
@@ -1178,13 +1186,29 @@ make_view_invalid(Oid viewid)
 	 * 5.pg_force_view
 	 * Store the definition of force view.
 	 */
+	viewdef_str = TextDatumGetCString(viewdef);
+	viewdef_len = strlen(viewdef_str);
+	while (viewdef_len > 0 &&
+		   (viewdef_str[viewdef_len - 1] == ';' ||
+			viewdef_str[viewdef_len - 1] == ' ' ||
+			viewdef_str[viewdef_len - 1] == '\n' ||
+			viewdef_str[viewdef_len - 1] == '\r' ||
+			viewdef_str[viewdef_len - 1] == '\t'))
+		viewdef_len--;
+
 	buf = makeStringInfo();
 	appendStringInfoString(buf, "CREATE FORCE VIEW ");
 	appendStringInfoString(buf, quote_identifier(get_namespace_name(get_rel_namespace(viewid))));
 	appendStringInfoChar(buf, '.');
 	appendStringInfoString(buf, quote_identifier(get_rel_name(viewid)));
 	appendStringInfoString(buf, " AS \n");
-	appendStringInfoString(buf, TextDatumGetCString(viewdef));
+	appendBinaryStringInfo(buf, viewdef_str, viewdef_len);
+	if (has_local_check_option)
+		appendStringInfoString(buf, " WITH LOCAL CHECK OPTION");
+	else if (has_cascaded_check_option)
+		appendStringInfoString(buf, " WITH CASCADED CHECK OPTION");
+	else if (is_read_only)
+		appendStringInfoString(buf, " WITH READ ONLY");
 
 	/*
 	 * When invalidating the view, we do not obtain the view definition directly
