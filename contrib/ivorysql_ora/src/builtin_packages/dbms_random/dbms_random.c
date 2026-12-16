@@ -204,7 +204,7 @@ ora_dbms_random_string(PG_FUNCTION_ARGS)
 	size_t		chrset_size;
 	StringInfoData str;
 	const char *opt;
-	Numeric		truncated_len;
+	Numeric		rounded_len;
 	int			len;
 	int			i;
 
@@ -261,23 +261,28 @@ ora_dbms_random_string(PG_FUNCTION_ARGS)
 			break;
 	}
 
-	truncated_len = DatumGetNumeric(DirectFunctionCall2(numeric_trunc,
-															NumericGetDatum(PG_GETARG_NUMERIC(1)),
-															Int32GetDatum(0)));
+	/*
+	 * Oracle's DBMS_RANDOM.STRING(opt, len) rounds fractional NUMBER lengths
+	 * half away from zero (matching PL/SQL FOR i IN 1 .. len), so e.g. 0.5
+	 * yields length 1, 4.5 yields 5, and 5.5 yields 6, while 0.4 yields NULL.
+	 */
+	rounded_len = DatumGetNumeric(DirectFunctionCall2(numeric_round,
+													  NumericGetDatum(PG_GETARG_NUMERIC(1)),
+													  Int32GetDatum(0)));
 	if (DatumGetInt32(DirectFunctionCall2(numeric_cmp,
-														NumericGetDatum(truncated_len),
-														DirectFunctionCall1(int4_numeric,
-																			Int32GetDatum(0)))) <= 0)
+										  NumericGetDatum(rounded_len),
+										  DirectFunctionCall1(int4_numeric,
+															  Int32GetDatum(0)))) <= 0)
 		PG_RETURN_NULL();
 
 	if (DatumGetInt32(DirectFunctionCall2(numeric_cmp,
-														NumericGetDatum(truncated_len),
-														DirectFunctionCall1(int4_numeric,
-																			Int32GetDatum(DBMS_RANDOM_MAX_STRING_LEN)))) > 0)
+										  NumericGetDatum(rounded_len),
+										  DirectFunctionCall1(int4_numeric,
+															  Int32GetDatum(DBMS_RANDOM_MAX_STRING_LEN)))) > 0)
 		len = DBMS_RANDOM_MAX_STRING_LEN;
 	else
 		len = DatumGetInt32(DirectFunctionCall1(numeric_int4,
-														NumericGetDatum(truncated_len)));
+												NumericGetDatum(rounded_len)));
 
 	ensure_seeded();
 
