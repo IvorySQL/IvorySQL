@@ -30,3 +30,16 @@ SELECT TO_CHAR(TIMESTAMP '2024-02-29 00:00:05', 'FMSSSSS') AS fm_short,
 SELECT TO_CHAR(TIMESTAMP '2024-02-29 00:00:05', 'FMHH24:SSSSS') AS fm_carried,
        TO_CHAR(TIMESTAMP '2024-02-29 00:00:05', 'FMHH24:FMSSSSS') AS fm_toggled_off,
        TO_CHAR(TIMESTAMP '2024-02-29 00:00:05', 'HH24:SSSSS') AS no_fm;
+
+-- FM is a toggle in Oracle mode: it applies to all following elements
+-- until the next FM turns it off again.
+SELECT to_char(date '2024-02-07', 'FMDD-MM-YYYY') FROM dual;
+SELECT to_char(date '2024-02-07', 'FMMonth DD, YYYY') FROM dual;
+SELECT to_char(date '2024-02-07', 'FMDay, Month DD') FROM dual;
+SELECT to_char(timestamp '2024-02-07 03:05:09', 'FMHH24:MI:SS') FROM dual;
+SELECT to_char(timestamp '2024-02-07 03:05:09', 'FMHH:MI:SS AM') FROM dual;
+SELECT to_char(date '2024-02-07', 'FMDD FMMM') FROM dual;
+SELECT to_char(date '2024-02-07', 'DD FMMM DD') FROM dual;
+SELECT to_char(date '2024-02-07', 'FMDD FMMM FMDD') FROM dual;
+SELECT to_char(date '2024-02-07', 'Month DD') FROM dual;
+SELECT to_char(timestamp '2024-02-07 00:00:05', 'FMDD SSSSS') FROM dual;
