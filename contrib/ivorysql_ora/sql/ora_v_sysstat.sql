@@ -22,6 +22,21 @@ SELECT count(*) = 21 AS total_ok,
        bool_and(value IS NOT NULL AND value >= 0) AS values_ok
 FROM sys.v$sysstat;
 
+-- Verify mapped counters match source PostgreSQL statistics within one snapshot
+BEGIN;
+SELECT
+    (SELECT value FROM sys.v$sysstat WHERE name = 'user commits') = COALESCE(db.xact_commit, 0)::sys.number AS commits_match,
+    (SELECT value FROM sys.v$sysstat WHERE name = 'user rollbacks') = COALESCE(db.xact_rollback, 0)::sys.number AS rollbacks_match,
+    (SELECT value FROM sys.v$sysstat WHERE name = 'session logical reads') = (COALESCE(db.blks_hit, 0) + COALESCE(db.blks_read, 0))::sys.number AS logical_reads_match,
+    (SELECT value FROM sys.v$sysstat WHERE name = 'redo entries') = COALESCE(w.wal_records, 0)::sys.number AS redo_entries_match,
+    (SELECT value FROM sys.v$sysstat WHERE name = 'redo size') = COALESCE(w.wal_bytes, 0)::sys.number AS redo_size_match,
+    (SELECT value FROM sys.v$sysstat WHERE name = 'background checkpoints completed') = COALESCE(ck.num_done, 0)::sys.number AS ckpt_done_match
+FROM pg_catalog.pg_stat_database db
+CROSS JOIN pg_catalog.pg_stat_wal w
+CROSS JOIN pg_catalog.pg_stat_checkpointer ck
+WHERE db.datname = pg_catalog.current_database();
+COMMIT;
+
 -- Verify key Oracle statistics are present and queryable by name
 SELECT name
 FROM v$sysstat
