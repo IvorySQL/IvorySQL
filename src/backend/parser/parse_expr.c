@@ -38,6 +38,7 @@
 #include "parser/parse_target.h"
 #include "parser/parse_type.h"
 #include "parser/parser.h"
+#include "parser/scansup.h"
 #include "utils/builtins.h"
 #include "utils/date.h"
 #include "utils/guc.h"
@@ -3427,6 +3428,37 @@ transformSQLValueFunction(ParseState *pstate, SQLValueFunction *svf)
 	return (Node *) svf;
 }
 
+/*
+ * xml_name_as_written
+ *
+ * In Oracle mode with INTERCHANGE identifier case, the lexer swaps the case
+ * of quoted identifiers ("a" becomes A, "A" becomes a) and folds unquoted
+ * ones to lower case, so that they match the names kept in the catalogs.
+ * An XML element or attribute name is not a catalog identifier, though:
+ * Oracle uses a quoted name exactly as written and upper-cases an unquoted
+ * one.  Applying the same involution a second time yields exactly that, so
+ * undo the lexer's transformation here.
+ *
+ * The involution can only undo a transformation that is its own inverse.
+ * With LOWERCASE identifier case the lexer only folds upper-case quoted
+ * identifiers, and the U&"..." spelling of a quoted identifier is not
+ * switched at all, so the written case is lost before this point in both.
+ * Deparsed text quotes XML names (quote_xml_name() in ruleutils.c), so that
+ * parsing it again does not change them.
+ */
+static const char *
+xml_name_as_written(const char *name)
+{
+	if (name != NULL &&
+		compatible_db == ORA_PARSER &&
+		enable_case_switch &&
+		identifier_case_switch == INTERCHANGE &&
+		!identifier_case_from_pg_dump)
+		return identifier_case_transform(name, strlen(name));
+
+	return name;
+}
+
 static Node *
 transformXmlExpr(ParseState *pstate, XmlExpr *x)
 {
@@ -3437,7 +3469,8 @@ transformXmlExpr(ParseState *pstate, XmlExpr *x)
 	newx = makeNode(XmlExpr);
 	newx->op = x->op;
 	if (x->name)
-		newx->name = map_sql_identifier_to_xml_name(x->name, false, false);
+		newx->name = map_sql_identifier_to_xml_name(xml_name_as_written(x->name),
+													false, false);
 	else
 		newx->name = NULL;
 	newx->xmloption = x->xmloption;
@@ -3461,9 +3494,10 @@ transformXmlExpr(ParseState *pstate, XmlExpr *x)
 		expr = transformExprRecurse(pstate, r->val);
 
 		if (r->name)
-			argname = map_sql_identifier_to_xml_name(r->name, false, false);
+			argname = map_sql_identifier_to_xml_name(xml_name_as_written(r->name),
+													 false, false);
 		else if (IsA(r->val, ColumnRef) || IsA(r->val, ColumnRefOrFuncCall))
-			argname = map_sql_identifier_to_xml_name(FigureColname(r->val),
+			argname = map_sql_identifier_to_xml_name(xml_name_as_written(FigureColname(r->val)),
 													 true, false);
 		else
 		{

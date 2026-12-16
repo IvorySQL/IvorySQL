@@ -419,3 +419,30 @@ select insertxmlafter(XMLtype('<a>A<b>B</b></a>'), '/', XMLType('<c>C</c>'));
 select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>'));
 
 
+
+-- Element and attribute names keep the case they are written with: a quoted
+-- name is used verbatim and an unquoted one is upper-cased, as in Oracle.
+-- The regression cluster starts with identifier_case_switch = normal; use the
+-- production default here.
+SET ivorysql.enable_case_switch = true;
+SET ivorysql.identifier_case_switch = interchange;
+select XMLELEMENT("root", 1) from dual;
+select XMLELEMENT(root, 1) from dual;
+select XMLELEMENT("aB", XMLATTRIBUTES(1 AS "xY", 2 AS xy)) from dual;
+select XMLFOREST(1 AS "aB", 2 AS "CD", 3 AS cd) from dual;
+select XMLAGG(XMLELEMENT("item", 1)) from dual;
+-- The name of a column reference is taken as it is written at the reference.
+select XMLELEMENT("r", XMLATTRIBUTES(s."aB", s.cd)), XMLFOREST(s."aB", s.cd)
+  from (select 1 as "aB", 2 as cd) s;
+-- Processing instruction targets are named the same way.
+select XMLPI(NAME "aB", 'x'), XMLPI(NAME ab, 'x') from dual;
+-- Deparsed text quotes the names, so that parsing it again, as a dump and
+-- restore does, yields the same names.
+create view xml_name_case_v as
+  select XMLELEMENT("root", 1) as a, XMLELEMENT("aB", XMLATTRIBUTES(1 AS "cD")) as b
+  from dual;
+select pg_get_viewdef('xml_name_case_v'::regclass);
+select * from xml_name_case_v;
+drop view xml_name_case_v;
+RESET ivorysql.identifier_case_switch;
+RESET ivorysql.enable_case_switch;

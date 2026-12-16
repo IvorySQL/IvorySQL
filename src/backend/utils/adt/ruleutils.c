@@ -10269,6 +10269,39 @@ get_json_expr_options(JsonExpr *jsexpr, deparse_context *context,
 }
 
 /* ----------
+ * quote_xml_name			- Quote an XML element or attribute name for output
+ *
+ * An XML name is a string, not a catalog identifier, so in an Oracle-mode
+ * database it is printed in quotes even where quote_identifier() would leave
+ * it bare.  There a bare name in the NAME clause or after AS is upper-cased
+ * when the text is parsed again (see xml_name_as_written() in parse_expr.c),
+ * so a lower-case name printed bare would not round-trip through
+ * pg_get_viewdef() or a dump and restore.
+ * ----------
+ */
+static const char *
+quote_xml_name(const char *name)
+{
+	StringInfoData buf;
+	const char *s;
+
+	if (compatible_db != ORA_PARSER)
+		return quote_identifier(name);
+
+	initStringInfo(&buf);
+	appendStringInfoChar(&buf, '"');
+	for (s = name; *s; s++)
+	{
+		if (*s == '"')
+			appendStringInfoChar(&buf, '"');
+		appendStringInfoChar(&buf, *s);
+	}
+	appendStringInfoChar(&buf, '"');
+
+	return buf.data;
+}
+
+/* ----------
  * get_rule_expr			- Parse back an expression
  *
  * Note: showimplicit determines whether we display any implicit cast that
@@ -11166,7 +11199,7 @@ get_rule_expr(Node *node, deparse_context *context,
 				if (xexpr->name)
 				{
 					appendStringInfo(buf, "NAME %s",
-									 quote_identifier(map_xml_name_to_sql_identifier(xexpr->name)));
+									 quote_xml_name(map_xml_name_to_sql_identifier(xexpr->name)));
 					needcomma = true;
 				}
 				if (xexpr->named_args)
@@ -11187,7 +11220,7 @@ get_rule_expr(Node *node, deparse_context *context,
 							appendStringInfoString(buf, ", ");
 						get_rule_expr(e, context, true);
 						appendStringInfo(buf, " AS %s",
-										 quote_identifier(map_xml_name_to_sql_identifier(argname)));
+										 quote_xml_name(map_xml_name_to_sql_identifier(argname)));
 						needcomma = true;
 					}
 					if (xexpr->op != IS_XMLFOREST)
