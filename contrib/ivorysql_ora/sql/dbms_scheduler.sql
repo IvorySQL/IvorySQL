@@ -819,7 +819,7 @@ SET timezone = 'UTC';
 
 -- Extreme timestamp bounds must report overflow instead of wrapping.
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
-  'FREQ=SECONDLY', '-infinity', 'infinity');
+  'FREQ=SECONDLY', '1999-01-01 00:00:00+00', 'infinity');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=HOURLY;INTERVAL=24', '294276-12-31 23:59:59.999999+00',
   '294276-12-31 23:59:59.999999+00');

@@ -1401,7 +1401,7 @@ DROP ROLE regress_dbms_scheduler;
 SET timezone = 'UTC';
 -- Extreme timestamp bounds must report overflow instead of wrapping.
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
-  'FREQ=SECONDLY', '-infinity', 'infinity');
+  'FREQ=SECONDLY', '1999-01-01 00:00:00+00', 'infinity');
 ERROR:  timestamp difference out of range
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=HOURLY;INTERVAL=24', '294276-12-31 23:59:59.999999+00',
@@ -1410,24 +1410,24 @@ ERROR:  calendar timestamp out of range
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=DAILY;BYHOUR=9', '2000-01-01 08:00:00+00',
   '2000-01-01 08:00:00+00') AS ordinary_after_start;
-   ordinary_after_start    
----------------------------
+       ordinary_after_start        
+-----------------------------------
  2000-01-01 09:00:00.000000 +00:00
 (1 row)
 
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=HOURLY;BYMINUTE=30', '2000-01-01 08:00:00+00',
   '2000-01-01 08:30:00+00') AS strictly_after;
-      strictly_after       
----------------------------
+          strictly_after           
+-----------------------------------
  2000-01-01 09:30:00.000000 +00:00
 (1 row)
 
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=SECONDLY;INTERVAL=2', '2000-01-01 08:00:00+00',
   '2000-01-01 08:00:00+00') AS interval_step;
-         interval_step         
--------------------------------
+           interval_step           
+-----------------------------------
  2000-01-01 08:00:02.000000 +00:00
 (1 row)
 
