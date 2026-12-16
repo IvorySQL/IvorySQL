@@ -73,6 +73,12 @@ select length(dbms_random.string('U', '12')) as text_len;
 select length(dbms_random.string('U', 1e2)) as exponent_len;
 select length(dbms_random.string('U', '1e2')) as text_exponent_len;
 select length(dbms_random.string('U', 11.22)) as fractional_len;
+select dbms_random.string('U', 0.4) is null as len_0_4_is_null from dual;
+select length(dbms_random.string('U', 0.5)) as len_0_5 from dual;
+select length(dbms_random.string('U', 4.5)) as len_4_5 from dual;
+select length(dbms_random.string('U', 5.5)) as len_5_5 from dual;
+select length(dbms_random.string('U', 5.9)) as len_5_9 from dual;
+select dbms_random.string('U', -0.6) is null as len_neg_0_6_is_null from dual;
 select length(dbms_random.string('U', '32767')) as capped_text_len;
 select length(dbms_random.string('U', '32768')) as capped_text_len_over;
 
