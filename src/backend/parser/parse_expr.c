@@ -2368,8 +2368,13 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 
 	newc = makeNode(CaseExpr);
 
-	/* transform the test expression, if any */
-	arg = transformExprRecurse(pstate, (Node *) c->arg);
+	/*
+	 * Transform the test expression, if any.  c->arg is copied again below to
+	 * build the IS NULL / = tests for every search value, so transform a copy
+	 * here: transformation modifies some raw nodes in place (a SubLink gets its
+	 * subselect replaced by a Query), and the copies must stay untransformed.
+	 */
+	arg = transformExprRecurse(pstate, (Node *) copyObject(c->arg));
 
 	whenexprs = NIL;
 	if (compatible_db == ORA_PARSER)
@@ -2384,7 +2389,8 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 
 			warg = (Node *) w->expr;
 
-			tmp = (Expr *) transformExprRecurse(pstate, warg);
+			/* likewise, w->expr is reused below, so transform a copy */
+			tmp = (Expr *) transformExprRecurse(pstate, copyObject(warg));
 			whenexprs = lappend(whenexprs, tmp);
 		}
 		ptype = select_common_type_for_nvl(pstate, whenexprs, "DECODE", NULL);
@@ -2593,8 +2599,8 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 				 *  current step: a = b
 				 */
 				aexpr = makeSimpleA_Expr(AEXPR_OP, "=",
-												 (Node *) c->arg,
-												 warg,
+												 (Node *) copyObject(c->arg),
+												 copyObject(warg),
 												 w->location);
 				blist1 = lappend(blist1, aexpr);
 
