@@ -42,6 +42,7 @@ bool		enable_emptystring_to_NULL = false;
 
 int			database_mode = DB_PG;
 int			compatible_db = PG_PARSER;
+bool		mysql_compatible = false;
 
 bool		allow_out_parameter_const = false;
 bool		out_parameter_column_position = false;

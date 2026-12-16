@@ -428,3 +428,20 @@ ROLLBACK;
 --
 DROP TABLE CASE_TBL;
 DROP TABLE CASE2_TBL;
+-- Opt in locally.  Ordinary resolution resumes when the transaction ends.
+BEGIN;
+CREATE SCHEMA mysql_test;
+CREATE FUNCTION mysql_test.ifnull(int, int) RETURNS int
+    LANGUAGE SQL AS 'SELECT -1';
+SET LOCAL search_path = mysql_test, pg_catalog;
+COPY (SELECT ifnull(1, 2)) TO STDOUT;
+-1
+SET LOCAL ivorysql.mysql_compatible = on;
+COPY (SELECT IFNULL(NULL, 2), IFNULL(1, 1 / 0),
+             IFNULL(NULL::int, NULL::int), mysql_test.ifnull(1, 2)) TO STDOUT;
+2	1	\N	-1
+COPY (SELECT IFNULL(NULL::text, 'fallback'), IFNULL(0, 5)) TO STDOUT;
+fallback	0
+ROLLBACK;
+COPY (SELECT current_setting('ivorysql.mysql_compatible')) TO STDOUT;
+off
