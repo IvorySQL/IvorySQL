@@ -437,12 +437,22 @@ ora_dbms_session_list_context(PG_FUNCTION_ARGS)
  * Resets all PL/iSQL package state in the current session (Oracle semantics):
  * closes refcursors, frees variable memory, and marks every package
  * uninitialized so the full init sequence runs lazily on next access.
+ *
+ * Built-in packages implemented in C (DBMS_OUTPUT, DBMS_RANDOM) store their
+ * package-level state outside PL/iSQL's PackageCache, so reset them here as
+ * well to match Oracle (where both are PL/SQL packages whose buffer/PRNG
+ * state is discarded by RESET_PACKAGE).  DBMS_SESSION application contexts
+ * live at the session level rather than in package variables and are
+ * deliberately preserved.
+ *
  * Session-local only — does not affect other sessions.
  */
 Datum
 ora_dbms_session_reset_package(PG_FUNCTION_ARGS)
 {
 	ResetAllPackagesContext();
+	ora_dbms_output_reset();
+	ora_dbms_random_reset();
 	PG_RETURN_VOID();
 }
 
