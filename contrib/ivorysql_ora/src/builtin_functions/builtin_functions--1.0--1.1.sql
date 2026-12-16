@@ -19,6 +19,28 @@ CALLED ON NULL INPUT
 STABLE;
 
 /*
+ * Print an interval with the given typmod, the way the type's output
+ * function does when a row is sent to the client.  The planner replaces
+ * TO_CHAR(interval) and casts of an interval to a character type by calls
+ * of these functions.
+ */
+CREATE FUNCTION sys.yminterval_text(sys.yminterval, integer)
+RETURNS varchar2
+AS 'MODULE_PATHNAME', 'orayminterval_to_text'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+CREATE FUNCTION sys.dsinterval_text(sys.dsinterval, integer)
+RETURNS varchar2
+AS 'MODULE_PATHNAME', 'oradsinterval_to_text'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
+/*
  * The pre-existing VARCHAR2 signature depends on the length semantics used
  * when the extension was installed.  Preserve its identity while allowing a
  * NULL match_param to mean the default options.

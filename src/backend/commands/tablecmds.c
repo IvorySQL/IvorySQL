@@ -80,6 +80,7 @@
 #include "nodes/makefuncs.h"
 #include "nodes/nodeFuncs.h"
 #include "nodes/parsenodes.h"
+#include "optimizer/clauses.h"
 #include "optimizer/optimizer.h"
 #include "parser/parse_coerce.h"
 #include "parser/parse_collate.h"
@@ -15595,6 +15596,8 @@ ATPrepAlterColumnType(List **wqueue,
 														  targettypmod)) : 0));
 		}
 
+		transform = rewrite_interval_text(transform);
+
 		/* Fix collations after all else */
 		assign_expr_collations(pstate, transform);
 
@@ -15887,9 +15890,12 @@ ATExecAlterColumnType(AlteredTableInfo *tab, Relation rel,
 	 */
 	if (attTup->atthasdef)
 	{
+		Node	   *orig_defaultexpr;
+
 		defaultexpr = build_column_default(rel, attnum);
 		Assert(defaultexpr);
 		defaultexpr = strip_implicit_coercions(defaultexpr);
+		orig_defaultexpr = defaultexpr;
 		defaultexpr = coerce_to_target_type(NULL,	/* no UNKNOWN params */
 											defaultexpr, exprType(defaultexpr),
 											targettype, targettypmod,
@@ -15909,6 +15915,9 @@ ATExecAlterColumnType(AlteredTableInfo *tab, Relation rel,
 						 errmsg("default for column \"%s\" cannot be cast automatically to type %s",
 								colName, format_type_be(targettype))));
 		}
+
+		defaultexpr = rewrite_interval_text_new_coercion(defaultexpr,
+														 orig_defaultexpr);
 	}
 	else
 		defaultexpr = NULL;

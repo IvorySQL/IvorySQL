@@ -37,6 +37,7 @@
 #include "nodes/makefuncs.h"
 #include "nodes/nodeFuncs.h"
 #include "nodes/queryjumble.h"
+#include "optimizer/clauses.h"
 #include "optimizer/optimizer.h"
 #include "parser/analyze.h"
 #include "parser/parse_agg.h"
@@ -453,6 +454,13 @@ transformStmt(ParseState *pstate, Node *parseTree)
 	/* Mark as original query until we learn differently */
 	result->querySource = QSRC_ORIGINAL;
 	result->canSetTag = true;
+
+	/*
+	 * Rewrite Oracle interval-to-text conversions after the whole query has
+	 * been transformed, so that coercions added after transformExpr() (such
+	 * as assignment coercions) are included as well.
+	 */
+	result = (Query *) rewrite_interval_text((Node *) result);
 
 	return result;
 }

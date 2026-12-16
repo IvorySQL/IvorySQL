@@ -27,6 +27,7 @@
 #include "commands/prepare.h"
 #include "funcapi.h"
 #include "nodes/nodeFuncs.h"
+#include "optimizer/clauses.h"
 #include "parser/parse_coerce.h"
 #include "parser/parse_collate.h"
 #include "parser/parse_expr.h"
@@ -336,6 +337,9 @@ EvaluateParams(ParseState *pstate, PreparedStatement *pstmt, List *params,
 							format_type_be(expected_type_id)),
 					 errhint("You will need to rewrite or cast the expression."),
 					 parser_errposition(pstate, exprLocation(lfirst(l)))));
+
+		/* Rewrite conversions chosen in the current compatibility mode. */
+		expr = rewrite_interval_text(expr);
 
 		/* Take care of collations in the finished expression. */
 		assign_expr_collations(pstate, expr);
