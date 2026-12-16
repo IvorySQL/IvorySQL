@@ -33,6 +33,7 @@
 #include "ora_gramparse.h"
 #include "parser/parser.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "oracle_parser/ora_parser_hook.h"
 #include "parser/scansup.h"
 #include "utils/ora_compatible.h"
@@ -129,6 +130,14 @@ oracle_raw_parser(const char *str, RawParseMode mode)
 	/* initialize the flex scanner */
 	yyscanner = ora_scanner_init(str, &yyextra.core_yy_extra,
 							 &OraScanKeywords, OraScanKeywordTokens);
+
+	/*
+	 * Have the lexer record what the identifier case switch does to each
+	 * identifier token; xml_name_as_written() in ora_gram.y undoes it for XML
+	 * names.  Only an Oracle-mode database switches the case.
+	 */
+	if (compatible_db == ORA_PARSER)
+		yyextra.core_yy_extra.record_ident_case = true;
 
 	yyextra.max_pushbacks = MAX_PUSHBACKS;
 	yyextra.pushback_token = palloc(sizeof(int)* MAX_PUSHBACKS);

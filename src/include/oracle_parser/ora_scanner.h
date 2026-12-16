@@ -59,6 +59,25 @@ typedef union ora_core_YYSTYPE
  */
 
 /*
+ * What the Oracle-mode identifier case switch did to one identifier token.
+ * The lexer records it, and the grammar undoes the switch where the token is
+ * a string rather than an identifier (see xml_name_as_written() in ora_gram.y).
+ */
+typedef struct OraIdentCase
+{
+	const char *text;			/* the name the lexer returned */
+	int			location;		/* start of the token, like YYLTYPE */
+	char		state;			/* ORA_IDENT_* */
+} OraIdentCase;
+
+/* Values for OraIdentCase.state */
+#define ORA_IDENT_UNQUOTED		'u' /* unquoted identifier or keyword */
+#define ORA_IDENT_UNQUOTED_ORA	'U' /* ditto, with the case switch on */
+#define ORA_IDENT_QUOTED		'q' /* quoted identifier, case as written */
+#define ORA_IDENT_QUOTED_SWAP	's' /* quoted identifier, case swapped */
+#define ORA_IDENT_QUOTED_FOLD	'f' /* quoted identifier, folded to lower case */
+
+/*
  * The YY_EXTRA data that a flex scanner allows us to pass around.
  * Private state needed by the core scanner goes here.  Note that the actual
  * yy_extra struct may be larger and have this as its first component, thus
@@ -114,6 +133,17 @@ typedef struct ora_core_yy_extra_type
 	/* state variables for literal-lexing warnings */
 	bool		warn_on_first_escape;
 	bool		saw_non_ascii;
+
+	/*
+	 * What the identifier case switch did to the identifier tokens read so
+	 * far, in the order they were read.  ora_scanner_init() leaves the record
+	 * empty and switched off; the raw SQL parser switches it on in an
+	 * Oracle-mode database.
+	 */
+	bool		record_ident_case;
+	OraIdentCase *ident_cases;
+	int			nident_cases;
+	int			maxident_cases;
 } ora_core_yy_extra_type;
 
 /*

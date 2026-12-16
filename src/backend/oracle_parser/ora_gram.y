@@ -155,6 +155,9 @@ typedef struct KeyActions
 static void ora_base_yyerror(YYLTYPE *yylloc, ora_core_yyscan_t yyscanner,
 						 const char *msg);
 static RawStmt *makeRawStmt(Node *stmt, int stmt_location);
+static char *xml_name_as_written(int location, char *name,
+								 ora_core_yyscan_t yyscanner);
+static char *xml_colname_as_written(Node *expr, ora_core_yyscan_t yyscanner);
 static void updateRawStmtEnd(RawStmt *rs, int end_location);
 static Node *makeColumnRef(char *colname, List *indirection,
 						   int location, ora_core_yyscan_t yyscanner);
@@ -642,7 +645,8 @@ static bool oracleJoinOpExists(const Node *expr);
 %type <str>		opt_provider security_label
 
 %type <target>	labeled_expr
-%type <list>	labeled_expr_list xml_attributes
+%type <target>	xml_attribute_elm
+%type <list>	labeled_expr_list xml_attributes xml_attribute_list
 %type <node>	xml_root_version opt_xml_root_standalone
 %type <node>	xmlexists_argument
 %type <ival>	document_or_content
@@ -19802,35 +19806,43 @@ func_expr_common_subexpr:
 				}
 			| XMLELEMENT '(' NAME_P ColLabel ')'
 				{
-					$$ = makeXmlExpr(IS_XMLELEMENT, $4, NIL, NIL, @1);
+					$$ = makeXmlExpr(IS_XMLELEMENT,
+									 xml_name_as_written(@4, $4, yyscanner), NIL, NIL, @1);
 				}
 			| XMLELEMENT '(' NAME_P ColLabel ',' xml_attributes ')'
 				{
-					$$ = makeXmlExpr(IS_XMLELEMENT, $4, $6, NIL, @1);
+					$$ = makeXmlExpr(IS_XMLELEMENT,
+									 xml_name_as_written(@4, $4, yyscanner), $6, NIL, @1);
 				}
 			| XMLELEMENT '(' NAME_P ColLabel ',' expr_list ')'
 				{
-					$$ = makeXmlExpr(IS_XMLELEMENT, $4, NIL, $6, @1);
+					$$ = makeXmlExpr(IS_XMLELEMENT,
+									 xml_name_as_written(@4, $4, yyscanner), NIL, $6, @1);
 				}
 			| XMLELEMENT '(' NAME_P ColLabel ',' xml_attributes ',' expr_list ')'
 				{
-					$$ = makeXmlExpr(IS_XMLELEMENT, $4, $6, $8, @1);
+					$$ = makeXmlExpr(IS_XMLELEMENT,
+									 xml_name_as_written(@4, $4, yyscanner), $6, $8, @1);
 				}
 			| XMLELEMENT '(' ColLabel ')'
 				{
-					$$ = makeXmlExpr(IS_XMLELEMENT, $3, NIL, NIL, @1);
+					$$ = makeXmlExpr(IS_XMLELEMENT,
+									 xml_name_as_written(@3, $3, yyscanner), NIL, NIL, @1);
 				}
 			| XMLELEMENT '(' ColLabel ',' xml_attributes ')'
 				{
-					$$ = makeXmlExpr(IS_XMLELEMENT, $3, $5, NIL, @1);
+					$$ = makeXmlExpr(IS_XMLELEMENT,
+									 xml_name_as_written(@3, $3, yyscanner), $5, NIL, @1);
 				}
 			| XMLELEMENT '(' ColLabel ',' expr_list ')'
 				{
-					$$ = makeXmlExpr(IS_XMLELEMENT, $3, NIL, $5, @1);
+					$$ = makeXmlExpr(IS_XMLELEMENT,
+									 xml_name_as_written(@3, $3, yyscanner), NIL, $5, @1);
 				}
 			| XMLELEMENT '(' ColLabel ',' xml_attributes ',' expr_list ')'
 				{
-					$$ = makeXmlExpr(IS_XMLELEMENT, $3, $5, $7, @1);
+					$$ = makeXmlExpr(IS_XMLELEMENT,
+									 xml_name_as_written(@3, $3, yyscanner), $5, $7, @1);
 				}
 			| XMLEXISTS '(' c_expr xmlexists_argument ')'
 				{
@@ -19841,7 +19853,7 @@ func_expr_common_subexpr:
 											   COERCE_SQL_SYNTAX,
 											   @1);
 				}
-			| XMLFOREST '(' labeled_expr_list ')'
+			| XMLFOREST '(' xml_attribute_list ')'
 				{
 					$$ = makeXmlExpr(IS_XMLFOREST, NULL, $3, NIL, @1);
 				}
@@ -19857,11 +19869,14 @@ func_expr_common_subexpr:
 				}
 			| XMLPI '(' NAME_P ColLabel ')'
 				{
-					$$ = makeXmlExpr(IS_XMLPI, $4, NULL, NIL, @1);
+					$$ = makeXmlExpr(IS_XMLPI,
+									 xml_name_as_written(@4, $4, yyscanner), NULL, NIL, @1);
 				}
 			| XMLPI '(' NAME_P ColLabel ',' a_expr ')'
 				{
-					$$ = makeXmlExpr(IS_XMLPI, $4, NULL, list_make1($6), @1);
+					$$ = makeXmlExpr(IS_XMLPI,
+									 xml_name_as_written(@4, $4, yyscanner), NULL,
+									 list_make1($6), @1);
 				}
 			| XMLROOT '(' a_expr ',' xml_root_version opt_xml_root_standalone ')'
 				{
@@ -20115,7 +20130,47 @@ opt_xml_root_standalone: ',' STANDALONE_P YES_P
 				{ $$ = makeIntConst(XML_STANDALONE_OMITTED, -1); }
 		;
 
-xml_attributes: XMLATTRIBUTES '(' labeled_expr_list ')'	{ $$ = $3; }
+xml_attributes:
+			XMLATTRIBUTES '(' xml_attribute_list ')'
+				{
+					$$ = $3;
+				}
+		;
+
+xml_attribute_list:
+			xml_attribute_elm
+				{
+					$$ = list_make1($1);
+				}
+			| xml_attribute_list ',' xml_attribute_elm
+				{
+					$$ = lappend($1, $3);
+				}
+		;
+
+/*
+ * The label is an XML attribute name, which is a string and not an
+ * identifier, so its written case is kept (xml_name_as_written()).  Without a
+ * label the name is that of the column reference, kept the same way
+ * (xml_colname_as_written()).
+ */
+xml_attribute_elm:
+			a_expr AS ColLabel
+				{
+					$$ = makeNode(ResTarget);
+					$$->name = xml_name_as_written(@3, $3, yyscanner);
+					$$->indirection = NIL;
+					$$->val = (Node *) $1;
+					$$->location = @1;
+				}
+			| a_expr
+				{
+					$$ = makeNode(ResTarget);
+					$$->name = xml_colname_as_written($1, yyscanner);
+					$$->indirection = NIL;
+					$$->val = (Node *) $1;
+					$$->location = @1;
+				}
 		;
 
 labeled_expr_list:	labeled_expr					{ $$ = list_make1($1); }
@@ -23847,6 +23902,108 @@ makeSQLValueFunction(SQLValueFunctionOp op, int32 typmod, int location)
 	svf->typmod = typmod;
 	svf->location = location;
 	return (Node *) svf;
+}
+
+/*
+ * xml_name_as_written
+ *
+ * An XML element, attribute or processing-instruction name is spelled like an
+ * identifier, so the Oracle-mode lexer applies the identifier case switch to
+ * it, but it is a string that is not looked up anywhere.  Oracle uses a
+ * quoted name exactly as written and upper-cases an unquoted one.
+ *
+ * The lexer records what it did to each identifier token (record_ident_case()
+ * in ora_scan.l).  Go by that record: it describes the settings in force when
+ * the token was read, which the settings current now need not match.
+ */
+static char *
+ident_case_as_written(OraIdentCase *ident_case, char *name)
+{
+	switch (ident_case->state)
+	{
+		case ORA_IDENT_QUOTED_SWAP:
+			return identifier_case_transform(name, strlen(name));
+		case ORA_IDENT_QUOTED_FOLD:
+		case ORA_IDENT_UNQUOTED_ORA:
+			return upcase_identifier(name, strlen(name), false, false);
+		default:
+			return name;
+	}
+}
+
+static char *
+xml_name_as_written(int location, char *name, ora_core_yyscan_t yyscanner)
+{
+	ora_core_yy_extra_type *yyextra = &pg_yyget_extra(yyscanner)->core_yy_extra;
+	int			i;
+
+	/* The name is one of the tokens read last, so search from the end. */
+	for (i = yyextra->nident_cases - 1; i >= 0; i--)
+	{
+		if (yyextra->ident_cases[i].location > location)
+			continue;
+		if (yyextra->ident_cases[i].location == location)
+			return ident_case_as_written(&yyextra->ident_cases[i], name);
+		break;
+	}
+
+	/* Not recorded: the lexer was not asked to, so leave the name alone. */
+	return name;
+}
+
+/*
+ * xml_colname_as_written
+ *
+ * The name of an XML attribute that is not written, as in XMLFOREST(t.cd), is
+ * taken from the column reference.  Return the written form of its last name,
+ * or NULL when that is the name the lexer returned and there is nothing to
+ * restore.
+ *
+ * The first name of the reference starts at the location of the reference,
+ * and the other names follow it separated by dots, so they are that many
+ * consecutive entries of the record.  Leave the name alone when they are not:
+ * parse analysis then takes it from the reference as it does elsewhere.
+ */
+static char *
+xml_colname_as_written(Node *expr, ora_core_yyscan_t yyscanner)
+{
+	ora_core_yy_extra_type *yyextra = &pg_yyget_extra(yyscanner)->core_yy_extra;
+	ColumnRef  *colref;
+	OraIdentCase *ident_case = NULL;
+	ListCell   *lc;
+	char	   *name,
+			   *written;
+	int			i;
+
+	if (IsA(expr, ColumnRef))
+		colref = (ColumnRef *) expr;
+	else if (IsA(expr, ColumnRefOrFuncCall))
+		colref = ((ColumnRefOrFuncCall *) expr)->cref;
+	else
+		return NULL;
+
+	i = yyextra->nident_cases - 1;
+	while (i >= 0 && yyextra->ident_cases[i].location > colref->location)
+		i--;
+	if (i < 0 || yyextra->ident_cases[i].location != colref->location)
+		return NULL;
+
+	for (lc = list_head(colref->fields);
+		 lc != NULL && i < yyextra->nident_cases;
+		 lc = lnext(colref->fields, lc), i++)
+	{
+		if (!IsA(lfirst(lc), String) ||
+			strcmp(yyextra->ident_cases[i].text, strVal(lfirst(lc))) != 0)
+			return NULL;
+		ident_case = &yyextra->ident_cases[i];
+	}
+	if (lc != NULL || ident_case == NULL)
+		return NULL;
+
+	name = strVal(llast(colref->fields));
+	written = ident_case_as_written(ident_case, name);
+
+	return strcmp(written, name) == 0 ? NULL : written;
 }
 
 static Node *
