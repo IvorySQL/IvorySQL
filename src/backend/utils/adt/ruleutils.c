@@ -10344,6 +10344,74 @@ xml_argname_is_inferred(const char *colname, const char *argname)
 }
 
 /* ----------
+ * xml_colname_needs_unicode_quote - Would Oracle's identifier case switch
+ *									change colname if printed by
+ *									quote_identifier()?
+ *
+ * In Oracle mode with identifier_case_switch active, a bare all-lowercase
+ * identifier is upper-cased on reparse and a quoted all-uppercase identifier
+ * is case-swapped or folded.  Mixed-case identifiers are always quoted and
+ * left alone by the case switch.  Printing a single-case ASCII column name as
+ * U&"..." bypasses the case switch so an inferred XML name survives view
+ * recreation verbatim.
+ * ----------
+ */
+static bool
+xml_colname_needs_unicode_quote(const char *colname)
+{
+	bool		has_lower = false;
+	bool		has_upper = false;
+	const char *s;
+
+	if (compatible_db != ORA_PARSER || colname == NULL)
+		return false;
+
+	for (s = colname; *s; s++)
+	{
+		unsigned char c = (unsigned char) *s;
+
+		if (c >= 'a' && c <= 'z')
+			has_lower = true;
+		else if (c >= 'A' && c <= 'Z')
+			has_upper = true;
+	}
+
+	return has_lower != has_upper;
+}
+
+/* ----------
+ * replace_trailing_colname_with_unicode - Rewrite the column name just
+ *										appended by get_variable() as U&"...".
+ * ----------
+ */
+static void
+replace_trailing_colname_with_unicode(StringInfo buf, const char *colname)
+{
+	const char *printed = quote_identifier(colname);
+	size_t		printed_len = strlen(printed);
+	const char *s;
+
+	if (buf->len < printed_len ||
+		memcmp(buf->data + buf->len - printed_len, printed, printed_len) != 0)
+		return;
+
+	buf->len -= printed_len;
+	buf->data[buf->len] = '\0';
+
+	appendStringInfoString(buf, "U&\"");
+	for (s = colname; *s; s++)
+	{
+		if (*s == '"')
+			appendStringInfoString(buf, "\"\"");
+		else if (*s == '\\')
+			appendStringInfoString(buf, "\\\\");
+		else
+			appendStringInfoChar(buf, *s);
+	}
+	appendStringInfoChar(buf, '"');
+}
+
+/* ----------
  * get_rule_expr			- Parse back an expression
  *
  * Note: showimplicit determines whether we display any implicit cast that
@@ -11268,6 +11336,8 @@ get_rule_expr(Node *node, deparse_context *context,
 						if (!xml_argname_is_inferred(colname, argname))
 							appendStringInfo(buf, " AS %s",
 											 quote_xml_name(map_xml_name_to_sql_identifier(argname)));
+						else if (xml_colname_needs_unicode_quote(colname))
+							replace_trailing_colname_with_unicode(buf, colname);
 						needcomma = true;
 					}
 					if (xexpr->op != IS_XMLFOREST)
