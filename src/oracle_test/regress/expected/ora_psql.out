@@ -1389,3 +1389,38 @@ print x
 -- host variable not exist
 exec :nohostvar := '123'
 Bind variable "nohostvar" not declared.
+--
+-- Declaration validation precedes initial value validation
+--
+var invalid_len char(0) = 'a'
+Bind variable length cannot be less than 1.
+var invalid_len char(2001) = 'a'
+Bind variable length cannot exceed 2000.
+var invalid_len varchar2(0) = 'a'
+Bind variable length cannot be less than 1.
+var invalid_len varchar2(32768) = 'a'
+Bind variable length cannot exceed 32767.
+var invalid_len
+Bind variable "invalid_len" not declared.
+\set shell_init_var 1
+var shell_init_var number = 'abc'
+the variable name "shell_init_var" is already taken by a psql shell variable.
+var shell_init_var number = 123
+the variable name "shell_init_var" is already taken by a psql shell variable.
+var shell_init_var
+Bind variable "shell_init_var" not declared.
+var keep_bind number = 42
+var keep_bind char(0) = 'a'
+Bind variable length cannot be less than 1.
+print keep_bind
+ KEEP_BIND 
+-----------
+ 42
+
+var keep_bind number = 'abc'
+"abc" is not a valid NUMBER.
+print keep_bind
+ KEEP_BIND 
+-----------
+ 
+
