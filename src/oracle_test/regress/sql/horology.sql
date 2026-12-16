@@ -514,6 +514,38 @@ SELECT to_timestamp(' 2005 03 02', 'YYYYMMDD');
 
 SELECT to_timestamp('  20050302', 'YYYYMMDD');
 
+-- Compact unseparated YY/RR/DDD formats and DCHCache sep reset across modes
+SELECT to_char(to_date('240515', 'YYMMDD'), 'YYYY-MM-DD') AS yymmdd,
+       to_char(to_date('000515', 'YYMMDD'), 'YYYY-MM-DD') AS yymmdd_00,
+       to_char(to_date('2405', 'YYMM'), 'YYYY-MM-DD') AS yymm,
+       to_char(to_date('24136', 'YYDDD'), 'YYYY-MM-DD') AS yyddd,
+       to_char(to_date('240515143025', 'YYMMDDHH24MISS'), 'YYYY-MM-DD HH24:MI:SS') AS yymmddhh24miss;
+
+SELECT to_char(to_date('990515', 'RRMMDD'), 'YYYY-MM-DD') AS rrmmdd_99,
+       to_char(to_date('500515', 'RRMMDD'), 'YYYY-MM-DD') AS rrmmdd_50,
+       to_char(to_date('490515', 'RRMMDD'), 'YYYY-MM-DD') AS rrmmdd_49,
+       to_char(to_date('000515', 'RRMMDD'), 'YYYY-MM-DD') AS rrmmdd_00,
+       to_char(to_date('9905', 'RRMM'), 'YYYY-MM-DD') AS rrmm_99,
+       to_char(to_date('2405', 'RRMM'), 'YYYY-MM-DD') AS rrmm_24,
+       to_char(to_date('99136', 'RRDDD'), 'YYYY-MM-DD') AS rrddd_99;
+
+SELECT to_char(to_date('1362024', 'DDDYYYY'), 'YYYY-MM-DD') AS dddyyyy,
+       to_char(to_date('0012024', 'DDDYYYY'), 'YYYY-MM-DD') AS dddyyyy_jan1,
+       to_char(to_date('3662024', 'DDDYYYY'), 'YYYY-MM-DD') AS dddyyyy_leap,
+       to_char(to_date('13624', 'DDDYY'), 'YYYY-MM-DD') AS dddyy,
+       to_char(to_date('15-2024', 'DDD-YYYY'), 'YYYY-MM-DD') AS ddd_sep;
+
+SELECT to_char(to_timestamp('240515143025', 'YYMMDDHH24MISS'), 'YYYY-MM-DD HH24:MI:SS') AS ts_yymmdd,
+       to_char(to_timestamp('990515143025', 'RRMMDDHH24MISS'), 'YYYY-MM-DD HH24:MI:SS') AS ts_rrmmdd,
+       to_char(to_timestamp('1362024143025', 'DDDYYYYHH24MISS'), 'YYYY-MM-DD HH24:MI:SS') AS ts_dddyyyy;
+
+SELECT to_char(to_date('2024 05 15', 'YYYYMMDD'), 'YYYY-MM-DD') AS ora_yyyymmdd_spaced;
+SET ivorysql.compatible_mode = pg;
+SELECT to_date('20240515', 'YYYYMMDD') AS pg_yyyymmdd_after_ora,
+       to_date('240515', 'YYMMDD') AS pg_yymmdd_after_ora,
+       to_date('1362024', 'DDDYYYY') AS pg_dddyyyy_after_ora;
+RESET ivorysql.compatible_mode;
+
 SELECT to_timestamp('2011-12-18 11:38 AM', 'YYYY-MM-DD HH12:MI PM');
 SELECT to_timestamp('2011-12-18 11:38 PM', 'YYYY-MM-DD HH12:MI PM');
 
