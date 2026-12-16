@@ -25,6 +25,7 @@
 #include "postgres.h"
 #include "fmgr.h"
 #include "miscadmin.h"
+#include "nodes/miscnodes.h"
 
 #include "catalog/pg_type.h"
 #include "common/pg_prng.h"
@@ -83,6 +84,8 @@ typedef struct OwnerOccurrence
 typedef struct OwnerScan
 {
 	char		marker[18];
+	const char *quoted;
+	bool		collision;
 	int			count;
 	OwnerOccurrence *items;
 } OwnerScan;
@@ -97,32 +100,118 @@ owner_marker(const char *str, OwnerScan *scan)
 {
 	const char *digits = str + strlen(scan->marker);
 	char	   *end;
-	long		index = strtol(digits, &end, 10);
+	long		index;
+
+	if (!isdigit((unsigned char) *digits))
+		return NULL;
+	index = strtol(digits, &end, 10);
 
 	if (end == digits || *end != 'f' || index < 0 || index >= scan->count)
 		return NULL;
 	return &scan->items[index];
 }
 
-/* Track the enclosing escapes without exposing them to the actual parser. */
+static int
+owner_marker_length(const char *p, OwnerScan *scan);
+
+/* A decoded string must not manufacture a new reference to an edit site. */
+static int
+owner_marker_count(const char *str, const char *end, OwnerScan *scan)
+{
+	int			count = 0;
+	Size		len = strlen(scan->marker);
+
+	if (!end)
+		end = str + strlen(str);
+	while (end - str >= len)
+	{
+		str = memchr(str, scan->marker[0], end - str - len + 1);
+		if (!str)
+			break;
+		if (memcmp(str, scan->marker, len) == 0)
+			count++;
+		str++;
+	}
+	return count;
+}
+
+/*
+ * An unquoted name can provide hex digits in a Unicode escape. In that
+ * case the decoder must consume the actual digits, not the site number.
+ * Quoted names cannot complete an escape. Other sites must survive to
+ * identify owner references in nested commands.
+ */
+static bool
+owner_inside_escape(const char *start, const char *p, char escape)
+{
+	const char *digits = p;
+	const char *run;
+	int			width = 4;
+
+	while (digits > start && p - digits < 7 && isxdigit((unsigned char) digits[-1]))
+		digits--;
+	if (digits > start && digits[-1] == '+')
+	{
+		width = 7;			/* include the plus sign */
+		digits--;
+	}
+	if (p - digits >= width)
+		return false;
+	run = digits;
+	while (run > start && run[-1] == escape)
+		run--;
+	return (digits - run) % 2 != 0;
+}
+
 static char *
 decode_owner_string(const char *str, char escape, int loc,
 					ora_core_yyscan_t scanner, OwnerScan *scan)
 {
-	if (escape != '\\')
+	const char *p = str;
+	const char *start = str;
+	StringInfoData expanded = {0};
+	char	   *decoded;
+
+	while ((p = strstr(p, scan->marker)) != NULL)
 	{
-		const char *p = str;
+		OwnerOccurrence *owner = owner_marker(p, scan);
 
-		while ((p = strstr(p, scan->marker)) != NULL)
+		if (owner && escape != '\\')
+			owner->escapes = lcons_int(escape, owner->escapes);
+
+		if (owner && !owner->format_len && scan->quoted[0] != '"')
 		{
-			OwnerOccurrence *owner = owner_marker(p, scan);
-
-			if (owner)
-				owner->escapes = lcons_int(escape, owner->escapes);
-			p += strlen(scan->marker);
+			/* Check the expanded prefix: consecutive sites can supply
+			 * digits of the same escape. Preserve any custom escaping. */
+			if (!expanded.data)
+				initStringInfo(&expanded);
+			appendBinaryStringInfo(&expanded, start, p - start);
+			start = p;
+			if (owner_inside_escape(expanded.data, expanded.data + expanded.len,
+									escape))
+			{
+				for (const char *q = scan->quoted; *q; q += pg_mblen(q))
+				{
+					if (*q == escape)
+						appendStringInfoChar(&expanded, escape);
+					appendBinaryStringInfo(&expanded, q, pg_mblen(q));
+				}
+				p += owner_marker_length(p, scan);
+				start = p;
+				continue;
+			}
 		}
+		p += strlen(scan->marker);
 	}
-	return str_udeescape(str, escape, loc, scanner);
+	if (expanded.data)
+	{
+		appendStringInfoString(&expanded, start);
+		str = expanded.data;
+	}
+	decoded = str_udeescape(str, escape, loc, scanner);
+	if (owner_marker_count(decoded, NULL, scan) > owner_marker_count(str, NULL, scan))
+		scan->collision = true;
+	return decoded;
 }
 
 /*
@@ -372,10 +461,129 @@ owner_quoted_atom(const OwnerToken *t, int i, int end)
 	return NULL;
 }
 
+/* Restrict cast recognition to unqualified SQL types and built-in aliases. */
+static bool
+owner_numeric_type(const OwnerToken *t, int first, int end)
+{
+	if (end - first == 3 && owner_name(&t[first], 0, "pg_catalog") &&
+		t[first + 1].kind == '.')
+		first += 2;
+	if (first + 1 != end)
+		return false;
+	return owner_name(&t[first], INT_P, "int4") ||
+		owner_name(&t[first], INTEGER, "integer") ||
+		owner_name(&t[first], BIGINT, "int8") ||
+		owner_name(&t[first], SMALLINT, "int2") ||
+		owner_name(&t[first], NUMERIC, "numeric") ||
+		t[first].kind == DECIMAL_P;
+}
+
+/*
+ * Accept numeric literals as %s operands without evaluating SQL. Use
+ * decimal text for ICONST (including binary, octal and hex input). A
+ * leading sign must stay adjacent to the value, since '-' can start a
+ * comment. Never assume the result of a call or a user-defined cast.
+ */
+static const char *
+owner_number(const OwnerToken *t, int i, int end)
+{
+	bool		negative = false;
+
+	while (i < end)
+	{
+		if (owner_unwrap(t, &i, &end))
+			continue;
+		if (i + 2 < end && t[end - 2].kind == TYPECAST &&
+			owner_numeric_type(t, end - 1, end))
+		{
+			end -= 2;
+			continue;
+		}
+		if (i + 4 < end && t[end - 4].kind == TYPECAST &&
+			owner_numeric_type(t, end - 3, end))
+		{
+			end -= 4;
+			continue;
+		}
+		if (i + 5 < end && t[i].kind == CAST && t[i + 1].kind == '(' &&
+			t[i + 1].mate == end - 1)
+		{
+			int			as = end - 3;
+
+			if (t[as].kind == '.')
+				as -= 2;
+			if (as <= i + 2 || t[as].kind != AS || !owner_numeric_type(t, as + 1, end - 1))
+				return NULL;
+			i += 2;
+			end = as;
+			continue;
+		}
+		if (t[i].kind == '+' || t[i].kind == '-')
+		{
+			if (t[i++].kind == '-')
+				negative = !negative;
+			continue;
+		}
+		break;
+	}
+	if (i >= end || owner_skip_casts(t, i + 1, end) != end ||
+		(t[i].kind != ICONST && t[i].kind != FCONST) || !t[i].text)
+		return NULL;
+	return negative && strcmp(t[i].text, "0") != 0 ?
+		psprintf("-%s", t[i].text) : t[i].text;
+}
+
+/*
+ * A delimited arithmetic expression on numeric constants can stand in for
+ * a number if neither boundary can join an operator or identifier. We only
+ * need its lexical class. Never evaluate the expression in the scanner.
+ */
+static bool
+owner_numeric_expression(const OwnerToken *t, int first, int end)
+{
+	bool		number = false;
+
+	for (int i = first; i < end; i++)
+	{
+		switch (t[i].kind)
+		{
+			case ICONST:
+			case FCONST:
+				number = true;
+				break;
+			case '(':
+			case ')':
+			case '+':
+			case '-':
+			case '*':
+			case '/':
+			case '%':
+				break;
+			default:
+				return false;
+		}
+	}
+	return number;
+}
+
+/* Joining fragments must never create a reference to an unrelated site.
+ * Inspect only the bytes that could span this boundary. */
+static void
+owner_fragment(StringInfo buf, const char *text, int len, OwnerScan *scan)
+{
+	int			join = buf->len;
+	int			width = strlen(scan->marker) - 1;
+
+	appendBinaryStringInfo(buf, text, len);
+	if (join && owner_marker_count(buf->data + Max(join - width, 0),
+								   buf->data + join + Min(len, width), scan))
+		scan->collision = true;
+}
+
 /*
  * Only the SQL template of format() is code.  %I and %L yield quoted
  * atoms.  For %s the argument can contain arbitrary SQL, so only inline
- * a known string constant.  Never execute a function in the scan pass.
+ * a known literal.  Never execute a function in the scan pass.
  */
 static bool
 owner_format(StringInfo buf, const OwnerToken *t, int first, int end,
@@ -392,7 +600,15 @@ owner_format(StringInfo buf, const OwnerToken *t, int first, int end,
 	{
 		const char *flags;
 
-		if (*p != '%' || *++p == '%')
+		if (*p != '%')
+		{
+			Size		length = strcspn(p, "%");
+
+			owner_fragment(buf, p, length, scan);
+			p += length - 1;
+			continue;
+		}
+		if (*++p == '%')
 		{
 			appendStringInfoChar(buf, *p);
 			continue;
@@ -423,9 +639,15 @@ owner_format(StringInfo buf, const OwnerToken *t, int first, int end,
 			}
 			argend = owner_arg_end(t, arg, end);
 			value = owner_quoted_atom(t, arg, argend);
+			if (!value)
+				value = owner_number(t, arg, argend);
+			if (!value && (buf->len == 0 || scanner_isspace(buf->data[buf->len - 1])) &&
+				(p[site + 1] == '\0' || scanner_isspace(p[site + 1])) &&
+				owner_numeric_expression(t, arg, argend))
+				value = "0";
 			if (value)
 			{
-				appendStringInfoString(buf, value);
+				owner_fragment(buf, value, strlen(value), scan);
 				p += site;
 				used = bms_add_member(used, argument);
 				argument++;
@@ -456,7 +678,7 @@ owner_format(StringInfo buf, const OwnerToken *t, int first, int end,
 						return false;
 					inlined = bms_add_member(inlined, argument);
 				}
-				appendStringInfoString(buf, value);
+				owner_fragment(buf, value, strlen(value), scan);
 			}
 			p += site;
 		}
@@ -492,7 +714,11 @@ owner_command(StringInfo buf, const OwnerToken *tokens, int n, int first, int en
 		kind = tokens[i].kind;
 
 		if (kind == SCONST)
-			appendStringInfoString(buf, tokens[i++].text);
+		{
+			const char *value = tokens[i++].text;
+
+			owner_fragment(buf, value, strlen(value), scan);
+		}
 		else if (kind == '(' || kind == CAST)
 		{
 			int			open = i + (kind == CAST);
@@ -524,7 +750,7 @@ owner_command(StringInfo buf, const OwnerToken *tokens, int n, int first, int en
 
 				if (!value)
 					return false;
-				appendStringInfoString(buf, value);
+				owner_fragment(buf, value, strlen(value), scan);
 			}
 			i = close + 1;
 		}
@@ -535,7 +761,7 @@ owner_command(StringInfo buf, const OwnerToken *tokens, int n, int first, int en
 
 			if (!command)
 				return false;
-			appendStringInfoString(buf, command);
+			owner_fragment(buf, command, strlen(command), scan);
 			i++;
 		}
 		else
@@ -660,7 +886,7 @@ owner_statement(const OwnerToken *t, int n, int start, int end, bool procedural,
 					break;
 			}
 			initStringInfo(&command);
-			if (owner_command(&command, t, n, first, last, scan) &&
+			if (owner_command(&command, t, n, first, last, scan) && !scan->collision &&
 				strstr(command.data, scan->marker))
 				owner_scan_nested(command.data, scan, false);
 			pfree(command.data);
@@ -677,12 +903,33 @@ owner_statement(const OwnerToken *t, int n, int start, int end, bool procedural,
 	}
 }
 
+/*
+ * Feed the first body token back to the normal Oracle routine lexer.
+ * It already knows how to handle declarations, local routines, nested
+ * blocks and END IF/LOOP. Leave quoted bodies to the language check.
+ */
+static void ora_push_back_token(ora_core_yyscan_t yyscanner, int token,
+								ora_core_YYSTYPE lval, YYLTYPE lloc, int length);
+
+static bool
+owner_routine_header(const OwnerToken *t, int start, int n)
+{
+	int			i = start + 1;
+
+	if (n <= start + 2 || t[start].kind != CREATE ||
+		(t[n - 1].kind != AS && t[n - 1].kind != IS))
+		return false;
+	if (t[i].kind == OR && t[i + 1].kind == REPLACE)
+		i += 2;
+	return i < n && (t[i].kind == FUNCTION || t[i].kind == PROCEDURE);
+}
+
 static void
 scan_owner_identifiers(const char *sql, OwnerScan *scan,
 					   bool procedural)
 {
 	ora_core_yyscan_t scanner;
-	ora_core_yy_extra_type extra;
+	ora_base_yy_extra_type extra = {0};
 	ora_core_YYSTYPE lookahead = {0};
 	YYLTYPE		nextloc;
 	int			next;
@@ -694,9 +941,12 @@ scan_owner_identifiers(const char *sql, OwnerScan *scan,
 
 	check_stack_depth();
 	tokens = palloc_array(OwnerToken, capacity);
-	scanner = ora_scanner_init(sql, &extra, &OraScanKeywords,
+	scanner = ora_scanner_init(sql, &extra.core_yy_extra, &OraScanKeywords,
 							   OraScanKeywordTokens);
-	extra.escape_string_warning = false;
+	extra.core_yy_extra.escape_string_warning = false;
+	extra.max_pushbacks = MAX_PUSHBACKS;
+	extra.pushback_token = palloc_array(int, MAX_PUSHBACKS);
+	extra.pushback_auxdata = palloc_array(TokenAuxData, MAX_PUSHBACKS);
 
 	next = ora_core_yylex(&lookahead, &nextloc, scanner);
 	while (next != 0)
@@ -706,7 +956,39 @@ scan_owner_identifiers(const char *sql, OwnerScan *scan,
 		ora_core_YYSTYPE value = lookahead;
 
 		CHECK_FOR_INTERRUPTS();
-		next = ora_core_yylex(&lookahead, &nextloc, scanner);
+		if (open < 0 && token != SCONST && token != USCONST && token != ';' &&
+			owner_routine_header(tokens, start, n))
+		{
+			YYSTYPE		body;
+
+			ora_push_back_token(scanner, token, value, loc, 0);
+			set_oracle_plsql_body(scanner, OraBody_FUNC);
+			set_oracle_plsql_bodystart(scanner, loc, 0);
+			token = ora_base_yylex(&body, &loc, scanner);
+			Assert(token == SCONST);
+			value = body.core_yystype;
+			if (extra.num_pushbacks)
+			{
+				YYSTYPE		separator;
+
+				next = ora_base_yylex(&separator, &nextloc, scanner);
+				Assert(next == ';');
+				lookahead = separator.core_yystype;
+			}
+			else
+				next = 0;
+		}
+		else
+			next = ora_core_yylex(&lookahead, &nextloc, scanner);
+
+		/* E strings and continued literals can also synthesize markers. */
+		if (token == SCONST && strstr(value.str, scan->marker) &&
+			owner_marker_count(value.str, NULL, scan) >
+			owner_marker_count(sql + loc, next ? sql + nextloc : NULL, scan))
+		{
+			scan->collision = true;
+			break;
+		}
 
 		/* Decode Unicode language names as well as Unicode bodies. */
 		if (token == USCONST || token == UIDENT)
@@ -726,6 +1008,9 @@ scan_owner_identifiers(const char *sql, OwnerScan *scan,
 											scan);
 			token = token == UIDENT ? IDENT : SCONST;
 		}
+
+		if (scan->collision)
+			break;
 
 		if (token == IDENT &&
 			sql[loc] == '"' &&
@@ -749,6 +1034,18 @@ scan_owner_identifiers(const char *sql, OwnerScan *scan,
 		tokens[n].kind = token;
 		tokens[n].text = (token == IDENT || token == SCONST || token == Op)
 			? value.str : NULL;
+		if (token == ICONST)
+			tokens[n].text = psprintf("%d", value.ival);
+		else if (token == FCONST)
+		{
+			ErrorSaveContext escontext = {T_ErrorSaveContext};
+			int64		number = pg_strtoint64_safe(value.str, (Node *) &escontext);
+
+			if (!escontext.error_occurred)
+				tokens[n].text = psprintf(INT64_FORMAT, number);
+			else if (value.str[strspn(value.str, "0123456789.")] == '\0')
+				tokens[n].text = value.str;
+		}
 		tokens[n].mate = -1;
 		if (token == '(')
 		{
@@ -763,8 +1060,13 @@ scan_owner_identifiers(const char *sql, OwnerScan *scan,
 			open = prev;
 		}
 		n++;
+		if (token == ';')
+			start = n;
 	}
 	ora_scanner_finish(scanner);
+	start = 0;
+	if (scan->collision)
+		return;
 	for (int i = 0; i <= n; i++)
 	{
 		if (i == n || tokens[i].kind == ';')
@@ -849,107 +1151,109 @@ owner_next_site(const char *p, int *site)
 	return NULL;
 }
 
-static Datum
-oracle_protect_owner_identifiers(Datum script, List *requires,
-								 const char *quoted, bool guard_case)
+static void
+owner_scan_script(const char *sql, OwnerScan *scan, expand_script_hook_type expand,
+				  const void *context)
 {
-	const char *sql = TextDatumGetCString(script);
 	const char *start = sql;
-	OwnerScan	state;
-	int			site;
-	const char *match;
 	StringInfoData buf;
-	OwnerOccurrence *owners;
-	int			count = 0;
-	ListCell   *lc;
-	MemoryContext scanctx;
-	MemoryContext oldctx;
+	const char *expanded;
+	Datum		script;
 
-	/* Number conversion sites as well as owner references in source order. */
-	if (!strstr(sql, OWNER_PLACEHOLDER))
-		return script;
-	for (match = sql; (match = owner_next_site(match, &site)) != NULL;
-		 match += site ? site : strlen(OWNER_PLACEHOLDER))
-		count++;
-
-	/*
-	 * A fixed prefix can be synthesized during Unicode decoding or string
-	 * concatenation, even if the original script does not contain it.
-	 * Use only hex characters, which cannot be custom escape characters.
-	 */
-	do
-	{
-		uint32		hi = pg_prng_uint32(&pg_global_prng_state);
-		uint32		lo = pg_prng_uint32(&pg_global_prng_state);
-
-		snprintf(state.marker, sizeof(state.marker), "a%08x%08x", hi, lo);
-	} while (strstr(sql, state.marker));
-	state.count = count;
-	state.items = owners = palloc0_array(OwnerOccurrence, count);
 	initStringInfo(&buf);
-	for (int i = 0; i < count; i++)
+	for (int i = 0; i < scan->count; i++)
 	{
-		match = owner_next_site(start, &site);
-		owners[i].location = match;
-		owners[i].format_len = site;
+		int			site;
+		const char *match = owner_next_site(start, &site);
+
+		scan->items[i].location = match;
+		scan->items[i].format_len = site;
 		appendBinaryStringInfo(&buf, start, match - start);
 		if (site)
 			appendBinaryStringInfo(&buf, match, site);
-		else if (*quoted == '"')
+		else if (*scan->quoted == '"')
 			appendStringInfoChar(&buf, '"');
-		appendStringInfo(&buf, "%s%df", state.marker, i);
-		if (!site && *quoted == '"')
+		appendStringInfo(&buf, "%s%df", scan->marker, i);
+		if (!site && *scan->quoted == '"')
 			appendStringInfoChar(&buf, '"');
 		start = match + (site ? site : strlen(OWNER_PLACEHOLDER));
 	}
 	appendStringInfoString(&buf, start);
 
-	/* The target schema is substituted later, after the owner. */
-	for (char *pos = buf.data; (pos = strstr(pos, "@extschema@")) != NULL;)
-	{
-		memset(pos, 'a', strlen("@extschema@"));
-		pos += strlen("@extschema@");
-	}
+	/* Resolve schema and module placeholders exactly as extension.c will. */
+	script = expand(CStringGetTextDatum(buf.data), context);
+	expanded = TextDatumGetCString(script);
+	if (owner_marker_count(expanded, NULL, scan) > scan->count)
+		scan->collision = true;
+	else
+		scan_owner_identifiers(expanded, scan, false);
+}
 
-	/*
-	 * Dependency names such as dep-1beta need not be valid SQL tokens.
-	 * Mask the exact templates in the scan copy only.  extension.c still
-	 * performs the remaining substitutions in the original order.
-	 */
-	foreach(lc, requires)
-	{
-		char	   *key = psprintf("@extschema:%s@", (char *) lfirst(lc));
-		Size		len = strlen(key);
-		char	   *pos;
+static Datum
+oracle_protect_owner_identifiers(Datum script, const char *quoted, bool guard_case,
+								 expand_script_hook_type expand, const void *context)
+{
+	const char *sql = TextDatumGetCString(script);
+	const char *start = sql;
+	OwnerScan	state = {0};
+	int			site;
+	const char *match;
+	StringInfoData buf;
+	MemoryContext scanctx;
+	MemoryContext oldctx;
 
-		for (pos = buf.data; (pos = strstr(pos, key)) != NULL; pos += len)
-			memset(pos, 'a', len);
-		pfree(key);
-	}
-
-	/* Keep the per-occurrence escape lists until the rewrite is complete. */
+	if (!strstr(sql, OWNER_PLACEHOLDER))
+		return script;
+	for (match = sql; (match = owner_next_site(match, &site)) != NULL;
+		 match += site ? site : strlen(OWNER_PLACEHOLDER))
+		state.count++;
+	state.quoted = quoted;
 	scanctx = AllocSetContextCreate(CurrentMemoryContext,
 									"extension owner scan",
 									ALLOCSET_DEFAULT_SIZES);
 	oldctx = MemoryContextSwitchTo(scanctx);
-	scan_owner_identifiers(buf.data, &state, false);
-	MemoryContextSwitchTo(oldctx);
-	resetStringInfo(&buf);
-	start = sql;
-	for (int i = 0; i < count; i++)
+
+	/* A collision invalidates the entire analysis, including nested edits. */
+	for (uint32 attempt = 0;; attempt++)
 	{
-		if (owners[i].format_len && !(guard_case && owners[i].identifier))
+		uint32		hi = pg_prng_uint32(&pg_global_prng_state);
+		uint32		lo = pg_prng_uint32(&pg_global_prng_state);
+
+		CHECK_FOR_INTERRUPTS();
+#ifdef USE_ASSERT_CHECKING
+		/* Exercise the retry path deterministically in 003_superuser_name. */
+		if (attempt == 0)
+		{
+			hi = 0x12345678;
+			lo = 0xabcdef01;
+		}
+#endif
+		snprintf(state.marker, sizeof(state.marker), "a%08x%08x", hi, lo + attempt);
+		if (strstr(sql, state.marker) || strstr(quoted, state.marker))
 			continue;
-		match = owners[i].location;
+		state.collision = false;
+		state.items = palloc0_array(OwnerOccurrence, state.count);
+		owner_scan_script(sql, &state, expand, context);
+		if (!state.collision)
+			break;
+		MemoryContextReset(scanctx);
+	}
+	MemoryContextSwitchTo(oldctx);
+	initStringInfo(&buf);
+	for (int i = 0; i < state.count; i++)
+	{
+		OwnerOccurrence *owner = &state.items[i];
+
+		if (owner->format_len && !(guard_case && owner->identifier))
+			continue;
+		match = owner->location;
 		appendBinaryStringInfo(&buf, start, match - start);
-		append_owner(&buf, &owners[i], quoted, guard_case);
-		start = match + (owners[i].format_len ? owners[i].format_len :
+		append_owner(&buf, owner, quoted, guard_case);
+		start = match + (owner->format_len ? owner->format_len :
 						 strlen(OWNER_PLACEHOLDER));
 	}
 	appendStringInfoString(&buf, start);
 	MemoryContextDelete(scanctx);
-	pfree(owners);
-
 	return CStringGetTextDatum(buf.data);
 }
 

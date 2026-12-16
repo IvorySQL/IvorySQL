@@ -37,6 +37,7 @@ for my $settings (
 		'postgres',
 		"SELECT string_agg(lanname || '=' || lanowner::regrole::text, ',' ORDER BY lanname)"
 		  . " FROM pg_language WHERE lanname IN ('plisql', 'plpgsql')",
+		connstr => 'postgres',
 		extra_params => [ '--username', $user ]);
 	# psql() chomps LF, but IPC::Run can leave CR on Windows.
 	$owners =~ s/\r\z// if $windows_os;
@@ -66,9 +67,10 @@ $dir =~ s!\\!/!g if $windows_os;
 my $probe = PostgreSQL::Test::Cluster->new('owner_probe');
 $probe->init(extra => [ '-m', 'oracle', '-C', 'interchange' ]);
 $probe->start;
-my $port = $probe->safe_psql('postgres', 'SHOW ivorysql.port');
+# Cluster supplies PGHOST and PGPORT in the environment. A plain dbname
+# avoids reparsing socket paths and overriding the Oracle port with the PG port.
+my $port = $probe->safe_psql('postgres', 'SHOW ivorysql.port', connstr => 'postgres');
 $port =~ s/\r\z// if $windows_os;
-my $connstr = $probe->connstr('postgres') . " port=$port";
 for my $role ('Mixed-Owner', 'ci-runner')
 {
 	# regrole itself switches the case of a quoted all-lowercase name.
@@ -77,7 +79,7 @@ for my $role ('Mixed-Owner', 'ci-runner')
 	  : 'owner_name = quote_ident(current_user) AND owner_dollar = owner_name';
 	my $result = $probe->safe_psql(
 		'postgres', qq{
-			SET extension_control_path = '$dir';
+			SET extension_control_path = :'probe_dir';
 			CREATE ROLE U&"$role" SUPERUSER;
 			SET ROLE U&"$role";
 			CREATE EXTENSION owner_probe;
@@ -87,7 +89,8 @@ for my $role ('Mixed-Owner', 'ci-runner')
 			FROM owner_probe JOIN pg_class ON oid = 'owner_probe'::regclass;
 			DROP EXTENSION owner_probe;
 		},
-		extra_params => [ '--dbname', $connstr ]);
+		connstr => 'postgres',
+		extra_params => [ '-p', $port, '--set', "probe_dir=$dir" ]);
 	$result =~ s/\r\z// if $windows_os;
 	is($result, 't', "owner substitution in identifiers and literals for $role");
 }
@@ -95,23 +98,25 @@ for my $role ('Mixed-Owner', 'ci-runner')
 # Exercise each script separately so a parser error cannot hide another.
 sub install_probe
 {
-	my ($name, $script, $role, $check, $requires, $mode, $fixed_schema) = @_;
+	my ($name, $script, $role, $check, $requires, $mode, $fixed_schema, $schema) = @_;
 	$mode //= 'interchange';
 	my $relocatable = $fixed_schema ? 'false' : 'true';
 	my $control = "default_version = '1.0'\nrelocatable = $relocatable\n";
 	$control .= "requires = '$requires'\n" if defined $requires;
+	$control .= "schema = '$schema'\n" if defined $schema;
 	append_to_file("$dir/extension/$name.control", $control);
 	append_to_file("$dir/extension/$name--1.0.sql", $script);
 	my ($status, $out, $err) = $probe->psql(
 		'postgres', qq{
-			SET extension_control_path = '$dir';
+			SET extension_control_path = :'probe_dir';
 			SET ROLE U&"$role";
 			SET ivorysql.identifier_case_switch = '$mode';
 			CREATE EXTENSION U&"$name";
 			$check
 		},
 		on_error_stop => 1,
-		extra_params => [ '--dbname', $connstr ]);
+		connstr => 'postgres',
+		extra_params => [ '-p', $port, '--set', "probe_dir=$dir" ]);
 	$out =~ s/\r\z// if $windows_os;
 	ok($status == 0 && $out eq 't', $name) or diag("$err\n$out");
 }
@@ -256,7 +261,7 @@ install_probe('owner_normal_escape', q{
 
 # A missing case guard can silently transfer ownership to the wrong role.
 # Keep both roles present and compare OIDs, even where ALTER TABLE succeeds.
-$probe->safe_psql('postgres', 'CREATE ROLE "CI-RUNNER" SUPERUSER;');
+$probe->safe_psql('postgres', 'CREATE ROLE "CI-RUNNER" SUPERUSER;', connstr => 'postgres');
 install_probe('owner_commands', q{
 	CREATE TABLE owner_a(i int);
 	CREATE TABLE owner_b(i int);
@@ -295,7 +300,7 @@ install_probe('owner_commands', q{
 		 'owner_g','owner_h','owner_j');
 });
 
-$probe->safe_psql('postgres', 'CREATE ROLE bob SUPERUSER;');
+$probe->safe_psql('postgres', 'CREATE ROLE bob SUPERUSER;', connstr => 'postgres');
 install_probe('owner_delimiters', q{
 	CREATE TABLE owner_plain AS SELECT U&'x' AS "@extowner@";
 }, 'bob', q{SELECT "bob" = 'x' FROM owner_plain;}, undef, 'normal');
@@ -383,13 +388,118 @@ install_probe('owner_deferred', q{
 });
 
 # Decoding a string can reproduce a literal scan marker even when it
-# doesn't appear in the original source. It must not redirect a rewrite.
+# doesn't appear in the original source. In an assertion build this is
+# the exact first marker and site 0, which refers to data, not an identifier.
 install_probe('owner_marker_data', q{
 	CREATE TABLE owner_marker_data AS SELECT '@extowner@'::text AS val;
-	DO LANGUAGE plpgsql U&'BEGIN EXECUTE ''SELECT 1 AS "\0061ee0facade0b0f"''; END';
+	DO LANGUAGE plpgsql U&'BEGIN EXECUTE ''SELECT 1 AS "\006112345678abcdef010f"''; END';
 }, 'ci-runner', q{
 	SELECT val = quote_ident(current_user) FROM owner_marker_data;
 });
+
+# Joining fragments must not manufacture an edit for the stored literal.
+install_probe('owner_marker_join', q{
+	CREATE TABLE join_data AS SELECT '@extowner@'::text AS val;
+	DO LANGUAGE plpgsql $body$
+	BEGIN
+		EXECUTE 'SELECT 1 AS "a12345678' || 'abcdef010f"';
+		EXECUTE format('SELECT 1 AS "a12345678%s"', 'abcdef010f');
+		EXECUTE 'CREATE TABLE join_real AS SELECT 1 AS @extowner@';
+	END
+	$body$;
+}, 'ci-runner', q{
+	SELECT val = quote_ident(current_user) AND U&"ci-runner" = 1
+	FROM join_data, join_real;
+});
+
+# The routine lexer, rather than the first semicolon, delimits each body.
+# Both case variants exist. Successful execution alone is insufficient.
+install_probe('owner_bare', q{
+	CREATE TABLE bare_as(i int);
+	CREATE TABLE bare_is(i int);
+	CREATE TABLE bare_fn(i int);
+	CREATE OR REPLACE PROCEDURE owner_as() AS
+	BEGIN
+		NULL;
+		EXECUTE 'ALTER TABLE bare_as OWNER TO @extowner@';
+	END;
+	CREATE PROCEDURE owner_is() IS
+		cmd text := 'ALTER TABLE bare_is OWNER TO @extowner@';
+	BEGIN
+		IF true THEN
+			BEGIN
+				EXECUTE cmd;
+			END;
+		END IF;
+	END;
+	CREATE FUNCTION bare_func() RETURN integer IS
+	BEGIN
+		EXECUTE 'ALTER TABLE bare_fn OWNER TO @extowner@';
+		RETURN 1;
+	END;
+	CALL owner_as();
+	CALL owner_is();
+	SELECT bare_func();
+	CREATE TABLE after_body AS SELECT '@extowner@'::text AS val;
+}, 'ci-runner', q{
+	SELECT count(*) = 3 AND bool_and(pg_get_userbyid(relowner) = current_user)
+		AND (SELECT val = quote_ident(current_user) FROM after_body)
+	FROM pg_class WHERE relname IN ('bare_as','bare_is','bare_fn');
+});
+
+install_probe('owner_numbers', q{
+	CREATE TABLE fmt_number(i int);
+	DO LANGUAGE plpgsql $body$
+	BEGIN
+		EXECUTE format('ALTER TABLE fmt_number OWNER TO %s /* %s */',
+					   '@extowner@', 1);
+		EXECUTE format('CREATE TABLE fmt_digits AS SELECT %2$s AS %1$s',
+					   '@extowner@', ((0x1)));
+		EXECUTE format('CREATE TABLE fmt_cast AS SELECT %s AS @extowner@',
+					   CAST(1 AS integer));
+		EXECUTE format('CREATE TABLE fmt_sum AS SELECT %s AS @extowner@', (1 + 0));
+		EXECUTE format('CREATE TABLE fmt_signed AS SELECT %s AS @extowner@', -1);
+		EXECUTE format('CREATE TABLE fmt_large AS SELECT %s AS @extowner@',
+					   2147483648::bigint);
+	END
+	$body$;
+}, 'ci-runner', q{
+	SELECT pg_get_userbyid(relowner) = current_user
+		AND (SELECT U&"ci-runner" = 1 FROM fmt_digits)
+		AND (SELECT U&"ci-runner" = 1 FROM fmt_cast)
+		AND (SELECT U&"ci-runner" = 1 FROM fmt_sum)
+		AND (SELECT U&"ci-runner" = -1 FROM fmt_signed)
+		AND (SELECT U&"ci-runner" = 2147483648 FROM fmt_large)
+	FROM pg_class WHERE oid = 'fmt_number'::regclass;
+});
+
+# The substitution supplies exactly two hex digits of a surrogate pair.
+$probe->safe_psql('postgres', 'CREATE ROLE aa SUPERUSER; CREATE SCHEMA aa;',
+	connstr => 'postgres');
+install_probe('owner_hex', q{
+	CREATE TABLE aa.hex_owner AS
+		SELECT U&'\D8@extowner@\DC00' AS a,
+			   U&'!D8@extschema@!DC00' UESCAPE '!' AS b;
+}, 'aa', q{
+	SELECT a = b AND a = U&'\D8aa\DC00' FROM aa.hex_owner;
+}, undef, 'normal', 1, 'aa');
+
+$probe->safe_psql('postgres', 'CREATE ROLE a SUPERUSER;',
+	connstr => 'postgres');
+install_probe('owner_hex_pair', q{
+	CREATE TABLE adjacent_digits AS
+		SELECT U&'\D8@extowner@@extowner@\DC00' AS val;
+}, 'a', q{
+	SELECT val = U&'\D8aa\DC00' FROM adjacent_digits;
+}, undef, 'normal');
+
+install_probe('owner_hex_dep', q{
+	CREATE TABLE hex_dep AS
+		SELECT U&'\D8@extschema:owner_hex@\DC00' AS a,
+			   '@extowner@'::text AS b;
+}, 'ci-runner', q{
+	SELECT a = U&'\D8aa\DC00' AND b = quote_ident(current_user) FROM hex_dep;
+}, 'owner_hex');
 
 install_probe('owner_equivalent', q{
 	CREATE TABLE owner_const(i int);
@@ -432,7 +542,9 @@ my $acl_result = $probe->safe_psql(
 		SET LOCAL ivorysql.identifier_case_switch = interchange;
 		SET LOCAL ivorysql.enable_case_switch = on;
 		ALTER EXTENSION ivorysql_ora UPDATE TO '1.2';
-		SELECT pg_get_userbyid(proowner) = 'ci-runner'
+		SELECT p.prosrc = 'ora_regexp_instr_number'
+		    AND p.prorettype = 'sys.number'::regtype
+		    AND pg_get_userbyid(proowner) = 'ci-runner'
 		    AND has_function_privilege(
 		        (SELECT oid FROM pg_roles WHERE rolname = 'acl-reader'),
 		        p.oid, 'EXECUTE WITH GRANT OPTION')
@@ -443,7 +555,8 @@ my $acl_result = $probe->safe_psql(
 		    FROM pg_proc p WHERE p.oid='sys.regexp_instr(text,text,integer)'::pg_catalog.regprocedure;
 		ROLLBACK;
 	},
-	extra_params => [ '--dbname', $connstr ]);
+	connstr => 'postgres',
+	extra_params => [ '-p', $port ]);
 $acl_result =~ s/\r\z// if $windows_os;
 is($acl_result, 't', 'upgrade preserves owner, grants and case setting');
 
