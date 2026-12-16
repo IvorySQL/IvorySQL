@@ -284,6 +284,29 @@ typedef struct count_param_references_context
 } count_param_references_context;
 
 
+/*
+ * A record variable declared with a "TYPE ... IS RECORD" type is a RECORD
+ * whose structure was fixed at compile time (RECORDOID plus the blessed
+ * typmod of the declaration).  Unlike a plain RECORD variable, it must keep
+ * its declared fields when a row is assigned to it: Oracle assigns SELECT
+ * INTO / FETCH INTO values to the record's fields by position, converting
+ * each value to the declared field type.
+ */
+#define REC_HAS_DECLARED_ROWTYPE(rec) \
+	((rec)->rectypeid == RECORDOID && (rec)->datatype != NULL && \
+	 (rec)->datatype->atttypmod >= 0)
+
+/* True if the record variable adopts the rowtype of whatever is assigned */
+#define REC_ADOPTS_ANY_ROWTYPE(rec) \
+	((rec)->rectypeid == RECORDOID && !REC_HAS_DECLARED_ROWTYPE(rec))
+
+/* True if a value of rowtype (typid, typmod) already has rec's rowtype */
+#define REC_ROWTYPE_MATCHES(rec, typid, typmod) \
+	((rec)->rectypeid == (typid) && \
+	 ((typid) != RECORDOID || \
+	  (REC_HAS_DECLARED_ROWTYPE(rec) && \
+	   (rec)->datatype->atttypmod == (typmod))))
+
 /************************************************************
  * Local function forward declarations
  ************************************************************/
@@ -6788,8 +6811,9 @@ exec_for_query(PLiSQL_execstate * estate, PLiSQL_stmt_forq * stmt,
 					if (tupdescs_match)
 					{
 						tupdescs_match =
-							(rec->rectypeid == RECORDOID ||
-							 rec->rectypeid == tuptab->tupdesc->tdtypeid ||
+							(REC_ADOPTS_ANY_ROWTYPE(rec) ||
+							 REC_ROWTYPE_MATCHES(rec, tuptab->tupdesc->tdtypeid,
+												 tuptab->tupdesc->tdtypmod) ||
 							 compatible_tupdescs(tuptab->tupdesc,
 												 expanded_record_get_tupdesc(rec->erh)));
 					}
@@ -7928,8 +7952,8 @@ exec_move_row(PLiSQL_execstate * estate,
 		 * but is actually physically compatible with a named-composite-type
 		 * target, so it's worth spending extra cycles to check for that.
 		 */
-		if (rec->rectypeid == RECORDOID ||
-			rec->rectypeid == tupdesc->tdtypeid ||
+		if (REC_ADOPTS_ANY_ROWTYPE(rec) ||
+			REC_ROWTYPE_MATCHES(rec, tupdesc->tdtypeid, tupdesc->tdtypmod) ||
 			!HeapTupleIsValid(tup) ||
 			compatible_tupdescs(tupdesc, expanded_record_get_tupdesc(newerh)))
 		{
@@ -8113,11 +8137,16 @@ make_expanded_record_for_rec(PLiSQL_execstate * estate,
 	else
 	{
 		/*
-		 * We'll adopt the input tupdesc.  We can still use
+		 * We'll adopt the input tupdesc, unless the variable has a declared
+		 * "TYPE ... IS RECORD" structure, which it keeps.  We can still use
 		 * make_expanded_record_from_exprecord, if srcerh isn't a composite
 		 * domain.  (If it is, we effectively adopt its base type.)
 		 */
-		if (srcerh && !ExpandedRecordIsDomain(srcerh))
+		if (REC_HAS_DECLARED_ROWTYPE(rec))
+			newerh = make_expanded_record_from_typeid(RECORDOID,
+													  rec->datatype->atttypmod,
+													  mcontext);
+		else if (srcerh && !ExpandedRecordIsDomain(srcerh))
 			newerh = make_expanded_record_from_exprecord(srcerh,
 														 mcontext);
 		else
@@ -8643,8 +8672,8 @@ exec_move_row_from_datum(PLiSQL_execstate * estate,
 			 * compare logic in make_expanded_record_for_rec.)
 			 */
 			if (VARATT_IS_EXTERNAL_EXPANDED_RW(DatumGetPointer(value)) &&
-				(rec->rectypeid == erh->er_decltypeid ||
-				 (rec->rectypeid == RECORDOID &&
+				(REC_ROWTYPE_MATCHES(rec, erh->er_decltypeid, erh->er_typmod) ||
+				 (REC_ADOPTS_ANY_ROWTYPE(rec) &&
 				  !ExpandedRecordIsDomain(erh))))
 			{
 				assign_record_var(estate, rec, erh);
@@ -8690,8 +8719,8 @@ exec_move_row_from_datum(PLiSQL_execstate * estate,
 			 * catch the case where the record variable was previously empty.)
 			 */
 			if ((erh->flags & ER_FLAG_FVALUE_VALID) &&
-				(rec->rectypeid == RECORDOID ||
-				 rec->rectypeid == erh->er_typeid))
+				(REC_ADOPTS_ANY_ROWTYPE(rec) ||
+				 REC_ROWTYPE_MATCHES(rec, erh->er_typeid, erh->er_typmod)))
 			{
 				expanded_record_set_tuple(newerh, erh->fvalue,
 										  true, !estate->atomic);
@@ -8795,7 +8824,8 @@ exec_move_row_from_datum(PLiSQL_execstate * estate,
 			 * into it.  Using make_expanded_record_from_typeid() here saves
 			 * one typcache lookup compared to the code below.
 			 */
-			if (rec->rectypeid == RECORDOID || rec->rectypeid == tupType)
+			if (REC_ADOPTS_ANY_ROWTYPE(rec) ||
+				REC_ROWTYPE_MATCHES(rec, tupType, tupTypmod))
 			{
 				ExpandedRecordHeader *newerh;
 				MemoryContext mcontext = plisql_get_relevantContext(rec->pkgoid,
