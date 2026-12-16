@@ -63,6 +63,10 @@ test: sanity_check
 # ----------
 test: select_into select_distinct select_distinct_on select_implicit select_having subselect union case join aggregates transactions random portals arrays btree_index hash_index update delete namespace prepared_xacts
 
+
+# array I/O in a GB18030 database; creates and drops its own database
+test: arrays_gb18030
+
 # ----------
 # Another group of parallel tests
 # ----------
