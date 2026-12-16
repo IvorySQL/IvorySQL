@@ -92,3 +92,16 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+/*
+ * Resolve ordinary text calls to TRANSLATE to the Oracle version, which
+ * returns NULL instead of a zero-length string when every character of the
+ * source is removed.
+ */
+CREATE FUNCTION sys.translate(text, text, text)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ora_translate'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
