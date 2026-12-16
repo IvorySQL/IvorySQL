@@ -922,11 +922,18 @@ ProcedureCreate(const char *procedureName,
 				replaces_array[Anum_pg_proc_prostatus - 1] = true;
 				values_array[Anum_pg_proc_prostatus - 1] = CharGetDatum(PROSTATUS_INVALID);
 
-				old_tup = SearchSysCache1(PROCOID, ObjectIdGetDatum(retval));
-				newtup = heap_modify_tuple(old_tup, tupDesc, values_array, nulls_array, replaces_array);
-				CatalogTupleUpdate(rel, &newtup->t_self, newtup);
+				{
+					Relation	procrel = table_open(ProcedureRelationId, RowExclusiveLock);
 
-				ReleaseSysCache(old_tup);
+					old_tup = SearchSysCache1(PROCOID, ObjectIdGetDatum(retval));
+					newtup = heap_modify_tuple(old_tup, RelationGetDescr(procrel),
+											   values_array, nulls_array, replaces_array);
+					CatalogTupleUpdate(procrel, &newtup->t_self, newtup);
+
+					ReleaseSysCache(old_tup);
+					heap_freetuple(newtup);
+					table_close(procrel, RowExclusiveLock);
+				}
 			}
 			else
 				PG_RE_THROW();
