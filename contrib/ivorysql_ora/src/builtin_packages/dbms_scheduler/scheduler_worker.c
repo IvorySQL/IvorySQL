@@ -201,9 +201,9 @@ SchedulerJobWorkerMain(Datum main_arg)
 {
 	SchedWorkerArgs args;
 	SchedJobDef def;
-	bool		found;
+	volatile bool found;
 	TimestampTz start_ts;
-	ErrorData  *edata = NULL;
+	ErrorData  *volatile edata = NULL;
 
 	memcpy(&args, MyBgworkerEntry->bgw_extra, sizeof(args));
 

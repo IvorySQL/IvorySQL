@@ -1050,7 +1050,7 @@ sched_claim_one_job(SchedDueRow *row, MemoryContext caller_ctx, List **due)
 static List *
 scheduler_claim_due_jobs(int limit, TimestampTz *next_due)
 {
-	List	   *due = NIL;
+	List	   *volatile due = NIL;
 	Oid			argtypes[1] = {INT4OID};
 	Datum		values[1] = {Int32GetDatum(limit)};
 	uint64		nrows;
@@ -1139,7 +1139,10 @@ scheduler_claim_due_jobs(int limit, TimestampTz *next_due)
 
 		PG_TRY();
 		{
-			sched_claim_one_job(&rows[i], caller_ctx, &due);
+			List	   *cur_due = due;
+
+			sched_claim_one_job(&rows[i], caller_ctx, &cur_due);
+			due = cur_due;
 
 			ReleaseCurrentSubTransaction();
 			MemoryContextSwitchTo(subcxt);
