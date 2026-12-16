@@ -645,3 +645,39 @@ DROP SEQUENCE seq_scale2;
 create sequence seq_restart3 increment by 1 start with 32 minvalue 10 maxvalue 50;
 alter sequence seq_restart3 start with 20;
 SET ivorysql.enable_seq_scale_fixed = FALSE;
+
+-- Oracle sequence pseudocolumns: schema-qualified and quoted sequence names
+CREATE SCHEMA seq_pc_sch;
+CREATE SEQUENCE seq_pc_sch.seq_pc START WITH 10;
+SELECT seq_pc_sch.seq_pc.NEXTVAL FROM dual;
+SELECT seq_pc_sch.seq_pc.CURRVAL FROM dual;
+-- an object named like the schema must not be picked up instead
+CREATE SEQUENCE seq_pc_sch START WITH 500;
+SELECT seq_pc_sch.seq_pc.NEXTVAL FROM dual;
+SELECT seq_pc_sch.NEXTVAL FROM dual;
+CREATE SEQUENCE "Seq_PC_Mixed" START WITH 100;
+SELECT "Seq_PC_Mixed".NEXTVAL FROM dual;
+SELECT "Seq_PC_Mixed".CURRVAL FROM dual;
+CREATE SCHEMA "Seq_PC_Sch";
+CREATE SEQUENCE "Seq_PC_Sch"."Seq_PC_Q" START WITH 7;
+SELECT "Seq_PC_Sch"."Seq_PC_Q".NEXTVAL FROM dual;
+SELECT format('SELECT %I.seq_pc_sch.seq_pc.NEXTVAL FROM dual', current_database()) AS q \gset
+:q;
+CREATE TABLE seq_pc_sch.tab (id int);
+INSERT INTO seq_pc_sch.tab VALUES (seq_pc_sch.seq_pc.NEXTVAL);
+INSERT INTO seq_pc_sch.tab VALUES ("Seq_PC_Mixed".NEXTVAL);
+SELECT id FROM seq_pc_sch.tab ORDER BY id;
+-- a missing sequence is still reported
+SELECT seq_pc_sch.no_such_seq.NEXTVAL FROM dual;
+SELECT no_such_seq.NEXTVAL FROM dual;
+-- a view can use a qualified sequence pseudocolumn
+CREATE VIEW seq_pc_v AS SELECT seq_pc_sch.seq_pc.NEXTVAL AS n FROM dual;
+DROP SEQUENCE seq_pc_sch.seq_pc;
+DROP VIEW seq_pc_v;
+DROP TABLE seq_pc_sch.tab;
+DROP SEQUENCE seq_pc_sch.seq_pc;
+DROP SEQUENCE seq_pc_sch;
+DROP SEQUENCE "Seq_PC_Mixed";
+DROP SEQUENCE "Seq_PC_Sch"."Seq_PC_Q";
+DROP SCHEMA "Seq_PC_Sch";
+DROP SCHEMA seq_pc_sch;
