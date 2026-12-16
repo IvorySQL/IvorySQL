@@ -36,7 +36,7 @@ FROM (VALUES (1, '20'), (2, '2020'), (3, 'e4b8ad'),
              (6, 'e4b8ade69687'), (7, 'e4b8ade6968720')) AS v(n, expected);
 SELECT bool_and(encode(sys.oracharbytesend(
                    sys.oracharbyte('é😀'::sys.oracharbyte, n + 4, true)), 'hex') = expected)
-FROM (VALUES (1, '20'), (2, '2020'), (3, 'c3a920'),
+FROM (VALUES (1, '20'), (2, 'c3a9'), (3, 'c3a920'),
              (4, 'c3a92020'), (5, 'c3a9202020'),
              (6, 'c3a9f09f9880')) AS v(n, expected);
 SELECT cast('中文' AS char(5 byte)) = cast('中' AS char(5 byte))
@@ -45,12 +45,13 @@ SELECT sys.oracharbytehash(cast('中文' AS char(5 byte)))
        = sys.oracharbytehash(cast('中' AS char(3 byte)));
 SELECT sys.oracharbytecmp(cast('中文' AS char(5 byte)),
                          cast('中' AS char(3 byte))) = 0;
-SELECT lengthb(sys.oracharbyte(cast('中' AS char(5 byte)), 7, false)) = 3;
+SELECT lengthb(cast(cast('中' AS char(5 byte)) AS char(3 byte))) = 3;
 SELECT encode(sys.oracharbytesend(cast('abcdef' AS char(4 byte))), 'hex')
        = '61626364';
 SELECT encode(sys.oracharbytesend(cast('abc' AS char(4 byte))), 'hex')
        = '61626320';
--- Assignment and input must still reject overlength multibyte strings
+-- Assignment and input must still reject overlength strings (including trailing spaces)
+SELECT sys.oracharbyte(cast('中' AS char(5 byte)), 7, false);
 SELECT sys.oracharbyte('中文'::sys.oracharbyte, 9, false);
 SELECT sys.oravarcharbyte('中文'::sys.oravarcharbyte, 9, false);
 
