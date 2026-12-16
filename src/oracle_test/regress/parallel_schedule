@@ -211,3 +211,9 @@ test: alter_index create_index_online
 # ----------
 
 test: with_function
+
+# ----------
+# NUMBER arguments for integer parameters of built-in functions
+# ----------
+
+test: ora_number_integer_args
