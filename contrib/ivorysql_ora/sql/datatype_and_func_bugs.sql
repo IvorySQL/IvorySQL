@@ -90,9 +90,15 @@ SELECT char_length('aé中'::varchar2(3 char)) AS chars,
 
 CREATE TEMP TABLE test_varchar2_char_length (v varchar2(2 char));
 INSERT INTO test_varchar2_char_length VALUES ('你好');
+COPY test_varchar2_char_length FROM stdin;
+aé
+\.
 SELECT char_length(v) AS chars, octet_length(v) AS bytes
-FROM test_varchar2_char_length;
+FROM test_varchar2_char_length
+ORDER BY octet_length(v) DESC;
+-- Both COPY FROM stdin and assignment reject an extra character.
+COPY test_varchar2_char_length FROM stdin;
+你好x
+\.
+INSERT INTO test_varchar2_char_length VALUES ('你好x');
 DROP TABLE test_varchar2_char_length;
-
--- The declared character limit still rejects an extra character.
-SELECT '你好x'::varchar2(2 char);
