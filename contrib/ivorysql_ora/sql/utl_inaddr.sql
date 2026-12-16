@@ -23,7 +23,7 @@ SELECT length(utl_inaddr.get_host_name(NULL)) > 0 AS null_name_ok;
 SELECT length(utl_inaddr.get_host_name('')) > 0 AS empty_name_ok;
 
 -- Explicit loopback IP reverse lookup (including named parameter)
-SELECT length(utl_inaddr.get_host_name(ip => '127.0.0.1')) > 0 AS reverse_loopback_ok;
+SELECT length(utl_inaddr.get_host_name(ip => '127.0.0.1')) > 0 AND utl_inaddr.get_host_name(ip => '127.0.0.1') <> '127.0.0.1' AS reverse_loopback_ok;
 
 -- Invalid host / non-IP inputs raise ORA-29257
 \set VERBOSITY terse
