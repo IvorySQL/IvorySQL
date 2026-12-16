@@ -81,6 +81,28 @@ SELECT existsnode(XMLType('<a><b>d</b></a>'), null) from dual;
 
 SELECT existsnode(data, 'soapenv:Envelope/soapenv:Body/web:BBB/typ:EEE', 'xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:typ="http://www.def.com" xmlns:web="http://www.abc.com"') from xmlnstest where id = 1;
 
+-- existsnode with non-nodeset XPath results (boolean, number, string)
+SELECT existsnode(XMLType('<a>1</a>'), '/a = 1') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), '/a = 2') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'boolean(/a)') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'boolean(/b)') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'not(/b)') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'not(/a)') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'true()') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'false()') from dual;
+SELECT existsnode(XMLType('<a>hello</a>'), 'contains(/a, "ell")') from dual;
+SELECT existsnode(XMLType('<a>hello</a>'), 'contains(/a, "xyz")') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'count(/a)') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'count(/b)') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), '0') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'number("abc")') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'string(/a)') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), 'string(/b)') from dual;
+SELECT existsnode(XMLType('<a>1</a>'), '""') from dual;
+SELECT existsnode(XMLType('<a xmlns="urn:x">1</a>'), '/p:a = 1', 'xmlns:p="urn:x"') from dual;
+SELECT existsnode(XMLType('<a xmlns="urn:x">1</a>'), '/p:a = 2', 'xmlns:p="urn:x"') from dual;
+SELECT existsnode(XMLType('<a xmlns="urn:x">1</a>'), 'count(/p:b)', 'xmlns:p="urn:x"') from dual;
+
 --
 -- deletexml
 --
