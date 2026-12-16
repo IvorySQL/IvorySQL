@@ -38,6 +38,7 @@ OBJS = \
 	src/builtin_packages/dbms_session/dbms_session.o \
 	src/builtin_packages/dbms_transaction/dbms_transaction.o \
 	src/builtin_packages/dbms_random/dbms_random.o \
+	src/builtin_functions/ora_stats_anova.o \
 	src/builtin_packages/utl_match/utl_match.o \
 	src/builtin_packages/dbms_scheduler/dbms_scheduler.o \
 	src/builtin_packages/dbms_scheduler/scheduler_calendar.o \
@@ -54,7 +55,7 @@ install: install-data
 clean: cleansql
 
 # SQL(s) merge using perl
-$(DATA_built): gensql.pl
+$(DATA_built): gensql.pl ivorysql_ora_merge_sqls
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
@@ -112,6 +113,7 @@ ORA_REGRESS = \
 	utl_encode \
 	utl_url \
 	dbms_session \
+	ora_stats_anova \
 	dbms_transaction \
 	dbms_random \
 	utl_match \
@@ -132,6 +134,10 @@ top_builddir = ../..
 include $(top_builddir)/src/Makefile.global
 include $(top_srcdir)/contrib/contrib-global.mk
 endif
+
+# Track SQL fragments in both in-tree and VPATH/out-of-tree builds while
+# keeping gensql.pl as the first prerequisite ($<) in the recipe above.
+$(DATA_built): $(wildcard $(srcdir)/src/*/*--*.sql $(srcdir)/src/*/*/*--*.sql)
 
 ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
