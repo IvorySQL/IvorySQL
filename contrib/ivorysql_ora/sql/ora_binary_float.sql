@@ -187,6 +187,15 @@ SELECT to_binary_float('inf');
 SELECT to_binary_float('-Infinity');
 SELECT to_binary_float('-inf');
 
+-- Reject internal parser "BF" literal sentinel prefix in user strings
+SELECT to_binary_float('BF123');
+SELECT to_binary_float('bf-1.5');
+SELECT to_binary_float('  BF3.14  ');
+SELECT to_binary_float('BFNaN');
+SELECT to_binary_float('BFInf');
+SELECT to_binary_float('BF');
+SELECT to_binary_float('BF1e500');
+
 -- Conversion overloads from other numeric types
 SELECT to_binary_float(42::numeric);
 SELECT to_binary_float(42::sys.binary_float);

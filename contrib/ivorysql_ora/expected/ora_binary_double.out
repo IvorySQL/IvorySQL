@@ -678,6 +678,21 @@ SELECT to_binary_double('-inf');
  -Inf
 (1 row)
 
+-- Reject internal parser "BD" literal sentinel prefix in user strings
+SELECT to_binary_double('BD123');
+ERROR:  invalid input syntax for type binary_double: "BD123"
+SELECT to_binary_double('bd-1.5');
+ERROR:  invalid input syntax for type binary_double: "bd-1.5"
+SELECT to_binary_double('  BD3.14  ');
+ERROR:  invalid input syntax for type binary_double: "  BD3.14  "
+SELECT to_binary_double('BDNaN');
+ERROR:  invalid input syntax for type binary_double: "BDNaN"
+SELECT to_binary_double('BDInf');
+ERROR:  invalid input syntax for type binary_double: "BDInf"
+SELECT to_binary_double('BD');
+ERROR:  invalid input syntax for type binary_double: "BD"
+SELECT to_binary_double('BD1e500');
+ERROR:  invalid input syntax for type binary_double: "BD1e500"
 -- Conversion overloads from other numeric types
 SELECT to_binary_double(42::numeric);
  to_binary_double 
