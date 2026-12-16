@@ -192,3 +192,90 @@ WHERE p.pkgowner = current_user::pg_catalog.regrole
 	$view$, varchar2_type);
 END
 $$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE VIEW SYS.V$SYSSTAT AS
+WITH db_stat AS (
+    SELECT
+        COALESCE(numbackends, 0) AS numbackends,
+        COALESCE(xact_commit, 0) AS xact_commit,
+        COALESCE(xact_rollback, 0) AS xact_rollback,
+        COALESCE(blks_read, 0) AS blks_read,
+        COALESCE(blks_hit, 0) AS blks_hit,
+        COALESCE(tup_returned, 0) AS tup_returned,
+        COALESCE(tup_fetched, 0) AS tup_fetched,
+        COALESCE(tup_inserted, 0) AS tup_inserted,
+        COALESCE(tup_updated, 0) AS tup_updated,
+        COALESCE(tup_deleted, 0) AS tup_deleted,
+        COALESCE(conflicts, 0) AS conflicts,
+        COALESCE(temp_files, 0) AS temp_files,
+        COALESCE(temp_bytes, 0) AS temp_bytes,
+        COALESCE(deadlocks, 0) AS deadlocks
+    FROM pg_catalog.pg_stat_database
+    WHERE datname = pg_catalog.current_database()
+),
+wal_stat AS (
+    SELECT
+        COALESCE(wal_records, 0) AS wal_records,
+        COALESCE(wal_bytes, 0) AS wal_bytes,
+        COALESCE(wal_buffers_full, 0) AS wal_buffers_full
+    FROM pg_catalog.pg_stat_wal
+),
+ckpt_stat AS (
+    SELECT
+        COALESCE(num_timed, 0) + COALESCE(num_requested, 0) AS ckpt_started,
+        COALESCE(num_done, 0) AS ckpt_completed,
+        COALESCE(buffers_written, 0) AS buffers_written
+    FROM pg_catalog.pg_stat_checkpointer
+)
+SELECT
+    s.stat_num::sys.number AS "statistic#",
+    s.name::varchar2(64) AS name,
+    s.class::sys.number AS class,
+    s.value::sys.number AS value,
+    s.stat_id::sys.number AS stat_id,
+    0::sys.number AS con_id
+FROM (
+    SELECT 1 AS stat_num, 'logons current' AS name, 1 AS class, db.numbackends::numeric AS value, 1001 AS stat_id FROM db_stat db
+    UNION ALL
+    SELECT 2, 'user commits', 1, db.xact_commit::numeric, 1002 FROM db_stat db
+    UNION ALL
+    SELECT 3, 'user rollbacks', 1, db.xact_rollback::numeric, 1003 FROM db_stat db
+    UNION ALL
+    SELECT 4, 'session logical reads', 1, (db.blks_hit + db.blks_read)::numeric, 1004 FROM db_stat db
+    UNION ALL
+    SELECT 5, 'consistent gets', 8, db.blks_hit::numeric, 1005 FROM db_stat db
+    UNION ALL
+    SELECT 6, 'physical reads', 8, db.blks_read::numeric, 1006 FROM db_stat db
+    UNION ALL
+    SELECT 7, 'physical writes', 8, ck.buffers_written::numeric, 1007 FROM ckpt_stat ck
+    UNION ALL
+    SELECT 8, 'table scan rows gotten', 64, db.tup_returned::numeric, 1008 FROM db_stat db
+    UNION ALL
+    SELECT 9, 'table fetch by rowid', 64, db.tup_fetched::numeric, 1009 FROM db_stat db
+    UNION ALL
+    SELECT 10, 'rows inserted', 64, db.tup_inserted::numeric, 1010 FROM db_stat db
+    UNION ALL
+    SELECT 11, 'rows updated', 64, db.tup_updated::numeric, 1011 FROM db_stat db
+    UNION ALL
+    SELECT 12, 'rows deleted', 64, db.tup_deleted::numeric, 1012 FROM db_stat db
+    UNION ALL
+    SELECT 13, 'sorts (disk)', 64, db.temp_files::numeric, 1013 FROM db_stat db
+    UNION ALL
+    SELECT 14, 'temp space allocated (bytes)', 64, db.temp_bytes::numeric, 1014 FROM db_stat db
+    UNION ALL
+    SELECT 15, 'enqueue deadlocks', 4, db.deadlocks::numeric, 1015 FROM db_stat db
+    UNION ALL
+    SELECT 16, 'recovery conflicts', 32, db.conflicts::numeric, 1016 FROM db_stat db
+    UNION ALL
+    SELECT 17, 'redo entries', 2, w.wal_records::numeric, 1017 FROM wal_stat w
+    UNION ALL
+    SELECT 18, 'redo size', 2, w.wal_bytes::numeric, 1018 FROM wal_stat w
+    UNION ALL
+    SELECT 19, 'redo buffer allocation retries', 2, w.wal_buffers_full::numeric, 1019 FROM wal_stat w
+    UNION ALL
+    SELECT 20, 'background checkpoints started', 8, ck.ckpt_started::numeric, 1020 FROM ckpt_stat ck
+    UNION ALL
+    SELECT 21, 'background checkpoints completed', 8, ck.ckpt_completed::numeric, 1021 FROM ckpt_stat ck
+) s;
+
+GRANT SELECT ON SYS.V$SYSSTAT TO PUBLIC;
