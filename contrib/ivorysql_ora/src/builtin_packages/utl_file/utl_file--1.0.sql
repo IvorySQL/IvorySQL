@@ -202,7 +202,7 @@ CREATE OR REPLACE PACKAGE UTL_FILE IS
     TYPE FILE_TYPE IS RECORD (
         id          INTEGER, 
         datatype    INTEGER,    -- 1 for NCHAR, 0 otherwise
-        byte_mode   BOOLEAN);   -- alway false, byte mode is not supported yet
+        byte_mode   BOOLEAN);   -- true for RB, WB and AB
 
     PROCEDURE FCLOSE(
         file IN OUT UTL_FILE.FILE_TYPE
@@ -385,7 +385,7 @@ CREATE OR REPLACE PACKAGE BODY UTL_FILE IS
     BEGIN
         file.id := sys.ora_utl_file_fopen(location, filename, open_mode, max_linesize);
         file.datatype := 0;
-        file.byte_mode := false;
+        file.byte_mode := length(open_mode) = 2;
         RETURN file;
     END;
 

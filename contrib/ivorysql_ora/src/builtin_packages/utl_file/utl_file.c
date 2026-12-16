@@ -101,7 +101,7 @@ static size_t
 do_write(PG_FUNCTION_ARGS, int n, FILE *fd,
 	size_t max_linesize, int encoding);
 static FILE *
-get_file_handle_from_slot(uint32 sid, size_t *max_linesize, int *encoding);
+get_text_file(uint32 sid, size_t *max_linesize, int *encoding);
 static void do_flush(FILE *fd);
 static char *
 encode_text(int encoding, text *t, size_t *length);
@@ -118,7 +118,8 @@ resource_cleanup_callback(ResourceReleasePhase phase,
                          bool isTopLevel,
                          void *arg);
 static FILE *free_slot(uint32 sid);
-static uint32 reserve_slot(FILE *fd, int max_linesize, int encoding);
+static uint32 reserve_slot(FILE *fd, int max_linesize, int encoding,
+						   const char *mode);
 
 /* Helper macros */
 #define IS_VALID_PTR(d) ((d) != (NULL))
@@ -191,8 +192,12 @@ typedef struct FileSlot
 	FILE	*fd;
 	int		max_linesize;
 	int		encoding;
+	bool	byte_mode;
+	bool	read_only;
 	uint32	id;
 } FileSlot;
+
+static FileSlot *get_file_slot(uint32 sid);
 
 #define MAX_SLOTS		50			/* Oracle 10g supports 50 files */
 #define INVALID_SLOTID	0			/* invalid slot id */
@@ -216,7 +221,7 @@ next_slotid(void)
  * Returns slot ID or INVALID_SLOTID if no free slot found
  */
 static uint32
-reserve_slot(FILE *fd, int max_linesize, int encoding)
+reserve_slot(FILE *fd, int max_linesize, int encoding, const char *mode)
 {
 	if(fd == NULL)
 	{
@@ -233,6 +238,8 @@ reserve_slot(FILE *fd, int max_linesize, int encoding)
 		slots[i].fd = fd;
 		slots[i].max_linesize = max_linesize;
 		slots[i].encoding = encoding;
+		slots[i].byte_mode = mode[1] == 'b';
+		slots[i].read_only = mode[0] == 'r';
 
 		return slots[i].id;
 	}
@@ -256,10 +263,7 @@ free_slot(uint32 sid)
 		{
 			fd = slots[i].fd;
 
-			slots[i].id = INVALID_SLOTID;
-			slots[i].fd = NULL;
-			slots[i].max_linesize = 0;
-			slots[i].encoding = 0;
+			MemSet(&slots[i], 0, sizeof(FileSlot));
 
 			return fd;
 		}
@@ -294,7 +298,7 @@ IO_EXCEPTION(void)
  *          RETURNS UTL_FILE.FILE_TYPE;
  *
  * The FOPEN function opens specified file and returns file handle (i.e. FILE_TYPE).
- *  open_mode: ['R', 'W', 'A']
+ *  open_mode: ['R', 'W', 'A', 'RB', 'WB', 'AB']
  *  max_linesize: [1 .. 32767]
  *
  * Exceptions:
@@ -306,7 +310,8 @@ ora_utl_file_fopen(PG_FUNCTION_ARGS)
 	text			*open_mode;
 	int				max_linesize;
 	int				encoding;
-	const char		*mode = NULL;
+	const char		*mode;
+	bool			byte_mode;
 	FILE			*fd;
 	const char		*fullname;
 	uint32			sid;
@@ -337,24 +342,32 @@ ora_utl_file_fopen(PG_FUNCTION_ARGS)
 	else
 		encoding = GetDatabaseEncoding();
 
-	if (VARSIZE(open_mode) - VARHDRSZ != 1)
+	/*
+	 * Only pass known modes to stdio.  A byte stream has no character
+	 * encoding, so reject the encoding overload used by FOPEN_NCHAR.
+	 */
+	byte_mode = VARSIZE_ANY_EXHDR(open_mode) == 2 &&
+		(VARDATA_ANY(open_mode)[1] == 'b' || VARDATA_ANY(open_mode)[1] == 'B');
+	if (byte_mode && PG_NARGS() > 4 && !PG_ARGISNULL(4))
+		CUSTOM_EXCEPTION(INVALID_MODE, "Byte mode does not accept a character encoding.");
+	if (!byte_mode && VARSIZE_ANY_EXHDR(open_mode) != 1)
 		CUSTOM_EXCEPTION(INVALID_MODE, "The open_mode parameter in FOPEN is invalid.");
 
 	switch (*((char*)VARDATA(open_mode)))
 	{
 		case 'a':
 		case 'A':
-			mode = "a";
+			mode = byte_mode ? "ab" : "a";
 			break;
 
 		case 'r':
 		case 'R':
-			mode = "r";
+			mode = byte_mode ? "rb" : "r";
 			break;
 
 		case 'w':
 		case 'W':
-			mode = "w";
+			mode = byte_mode ? "wb" : "w";
 			break;
 
 		default:
@@ -377,7 +390,7 @@ ora_utl_file_fopen(PG_FUNCTION_ARGS)
 	if (fd == NULL)
 		IO_EXCEPTION();
 
-	sid = reserve_slot(fd, max_linesize, encoding);
+	sid = reserve_slot(fd, max_linesize, encoding, mode);
 	if (sid == INVALID_SLOTID)
 	{
 		fclose(fd);
@@ -553,7 +566,7 @@ ora_utl_file_fflush(PG_FUNCTION_ARGS)
 	FILE *fd;
 
 	CHECK_FILE_HANDLE();
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), NULL, NULL);
+	fd = get_file_slot(PG_GETARG_UINT32(0))->fd;
 	do_flush(fd);
 
 	PG_RETURN_VOID();
@@ -685,7 +698,7 @@ ora_utl_file_fseek(PG_FUNCTION_ARGS)
 	long		file_size;
 
 	CHECK_FILE_HANDLE();
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), NULL, NULL);
+	fd = get_file_slot(PG_GETARG_UINT32(0))->fd;
 	if (fd == NULL)
 		INVALID_FILEHANDLE_EXCEPTION();
 
@@ -737,7 +750,7 @@ ora_utl_file_ftell(PG_FUNCTION_ARGS)
 {
 	FILE   *fd;
 	CHECK_FILE_HANDLE();
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), NULL, NULL);
+	fd = get_file_slot(PG_GETARG_UINT32(0))->fd;
 
 	if(fd == NULL)
 		INVALID_FILEHANDLE_EXCEPTION();
@@ -764,7 +777,7 @@ ora_utl_file_get_line(PG_FUNCTION_ARGS)
 	bool	iseof;
 
 	CHECK_FILE_HANDLE();
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), &max_linesize, &encoding);
+	fd = get_text_file(PG_GETARG_UINT32(0), &max_linesize, &encoding);
 
 	/* 'len' overwrites max_linesize, but must be smaller than max_linesize */
 	if (PG_NARGS() > 1 && !PG_ARGISNULL(1))
@@ -798,7 +811,7 @@ ora_utl_file_new_line(PG_FUNCTION_ARGS)
 	int		lines;
 
 	CHECK_FILE_HANDLE();
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), NULL, NULL);
+	fd = get_text_file(PG_GETARG_UINT32(0), NULL, NULL);
 	lines = PG_GETARG_IF_EXISTS(1, INT32, 1);
 
 	put_lines(fd, lines);
@@ -843,7 +856,7 @@ ora_utl_file_putf(PG_FUNCTION_ARGS)
 	size_t	cur_len = 0;
 
 	CHECK_FILE_HANDLE();
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), &max_linesize, &encoding);
+	fd = get_text_file(PG_GETARG_UINT32(0), &max_linesize, &encoding);
 
 	NOT_NULL_ARG(1);
 	format = encode_text(encoding, PG_GETARG_TEXT_P(1), &format_length);
@@ -933,13 +946,18 @@ ora_utl_file_put_line(PG_FUNCTION_ARGS)
 	PG_RETURN_BOOL(true);
 }
 
-Datum ora_utl_file_put_raw(PG_FUNCTION_ARGS)
+Datum
+ora_utl_file_put_raw(PG_FUNCTION_ARGS)
 {
+	FileSlot *slot;
 	FILE   *fd;
 	bool    autoflush;
 
 	CHECK_FILE_HANDLE();
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), NULL, NULL);
+	slot = get_file_slot(PG_GETARG_UINT32(0));
+	if (slot->read_only)
+		CUSTOM_EXCEPTION(INVALID_OPERATION, "Cannot write to a read-only file.");
+	fd = slot->fd;
 
 	NOT_NULL_ARG(1);
 	{
@@ -955,7 +973,8 @@ Datum ora_utl_file_put_raw(PG_FUNCTION_ARGS)
 			do_flush(fd);
 
 		PG_FREE_IF_COPY(data, 1);
-	}	PG_RETURN_VOID();
+	}
+	PG_RETURN_VOID();
 }
 
 /*
@@ -1139,10 +1158,7 @@ close_all_files(void)
 		{
 			fd = slots[i].fd;
 
-			slots[i].id = INVALID_SLOTID;
-			slots[i].fd = NULL;
-			slots[i].max_linesize = 0;
-			slots[i].encoding = 0;
+			MemSet(&slots[i], 0, sizeof(FileSlot));
 
 			/* 
 			 * Oracle documentation says: FCLOSE_ALL does not alter the state of the 
@@ -1272,7 +1288,7 @@ do_put(PG_FUNCTION_ARGS)
 	if (PG_ARGISNULL(0))
 		INVALID_FILEHANDLE_EXCEPTION();
 
-	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), &max_linesize, &encoding);
+	fd = get_text_file(PG_GETARG_UINT32(0), &max_linesize, &encoding);
 
 	NOT_NULL_ARG(1);
 	do_write(fcinfo, 1, fd, max_linesize, encoding);
@@ -1300,12 +1316,9 @@ do_write(PG_FUNCTION_ARGS, int n, FILE *fd, size_t max_linesize, int encoding)
 	return len;
 }
 
-/* 
- * Returns stored FILE handle
- * Also, sets max_linesize and encoding
- */
-static FILE *
-get_file_handle_from_slot(uint32 sid, size_t *max_linesize, int *encoding)
+/* The handle ID, unlike the fields of a PL/iSQL record, identifies the slot. */
+static FileSlot *
+get_file_slot(uint32 sid)
 {
 	int i;
 
@@ -1315,17 +1328,30 @@ get_file_handle_from_slot(uint32 sid, size_t *max_linesize, int *encoding)
 	for (i = 0; i < MAX_SLOTS; i++)
 	{
 		if (slots[i].id == sid)
-		{
-			if (max_linesize)
-				*max_linesize = slots[i].max_linesize;
-			if (encoding)
-				*encoding = slots[i].encoding;
-			return slots[i].fd;
-		}
+			return &slots[i];
 	}
 
 	INVALID_FILEHANDLE_EXCEPTION();
 	pg_unreachable();  /* ereport(ERROR) does not return */
+}
+
+/*
+ * Validate before any conversion, read or write.  Do this in the backend
+ * so callers of the SQL wrappers get the same checks as package callers.
+ */
+static FILE *
+get_text_file(uint32 sid, size_t *max_linesize, int *encoding)
+{
+	FileSlot   *slot = get_file_slot(sid);
+
+	if (slot->byte_mode)
+		CUSTOM_EXCEPTION(INVALID_OPERATION, "Text operations require a file opened in text mode.");
+
+	if (max_linesize)
+		*max_linesize = slot->max_linesize;
+	if (encoding)
+		*encoding = slot->encoding;
+	return slot->fd;
 }
 
 static void
