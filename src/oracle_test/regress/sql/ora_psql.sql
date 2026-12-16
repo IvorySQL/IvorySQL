@@ -621,3 +621,21 @@ print x
 
 -- host variable not exist
 exec :nohostvar := '123'
+
+-- SQL*Plus VAR[IABLE] and EXEC[UTE] prefix abbreviations
+vari abbr_a number
+varia abbr_b number
+variab abbr_c number
+variabl abbr_d number
+execu :abbr_a := 10;
+execut :abbr_b := 20;
+ExEcU :abbr_c := 30;
+ExEcUt :abbr_d := 40;
+print abbr_a abbr_b abbr_c abbr_d
+VaRi abbr_a = 15
+print abbr_a
+-- Usage and error reporting for abbreviated commands
+execu
+execut
+vari 1bad
+vari abbr_a badtype
