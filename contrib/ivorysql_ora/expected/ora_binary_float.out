@@ -553,6 +553,21 @@ SELECT to_binary_float('-inf');
  -Inf
 (1 row)
 
+-- Reject internal parser "BF" literal sentinel prefix in user strings
+SELECT to_binary_float('BF123');
+ERROR:  invalid input syntax for type binary_float: "BF123"
+SELECT to_binary_float('bf-1.5');
+ERROR:  invalid input syntax for type binary_float: "bf-1.5"
+SELECT to_binary_float('  BF3.14  ');
+ERROR:  invalid input syntax for type binary_float: "  BF3.14  "
+SELECT to_binary_float('BFNaN');
+ERROR:  invalid input syntax for type binary_float: "BFNaN"
+SELECT to_binary_float('BFInf');
+ERROR:  invalid input syntax for type binary_float: "BFInf"
+SELECT to_binary_float('BF');
+ERROR:  invalid input syntax for type binary_float: "BF"
+SELECT to_binary_float('BF1e500');
+ERROR:  invalid input syntax for type binary_float: "BF1e500"
 -- Conversion overloads from other numeric types
 SELECT to_binary_float(42::numeric);
  to_binary_float 

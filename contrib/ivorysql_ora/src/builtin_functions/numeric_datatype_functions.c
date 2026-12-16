@@ -28,6 +28,7 @@
  */
 
 #include "postgres.h"
+#include <ctype.h>
 #include <math.h>
 #include "fmgr.h"
 #include "varatt.h"
@@ -256,6 +257,30 @@ binary_double_nanvl(PG_FUNCTION_ARGS)
 }
 
 /*
+ * binary_float_in() and binary_double_in() treat a leading "BF"/"BD"
+ * prefix (case-insensitively, after optional whitespace) as an internal
+ * sentinel prepended by the SQL parser for f/d floating-point literals.
+ * User strings passed to TO_BINARY_FLOAT()/TO_BINARY_DOUBLE() must never
+ * be accepted with that internal prefix.
+ */
+static void
+ora_reject_binary_literal_prefix(const char *numstr,
+								 const char *prefix,
+								 const char *type_name)
+{
+	const char *p = numstr;
+
+	while (*p != '\0' && isspace((unsigned char) *p))
+		p++;
+
+	if (pg_strncasecmp(p, prefix, 2) == 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+				 errmsg("invalid input syntax for type %s: \"%s\"",
+						type_name, numstr)));
+}
+
+/*
  * ora_to_binary_float_internal
  * Convert a character string, with an optional number format model, to a
  * single-precision floating-point value in the same manner as Oracle's
@@ -291,6 +316,7 @@ ora_to_binary_float_internal(text *value, text *fmt, bool *isnull)
 	{
 		char	   *numstr = text_to_cstring(value);
 
+		ora_reject_binary_literal_prefix(numstr, "BF", "binary_float");
 		result = DirectFunctionCall1(binary_float_in,
 									 CStringGetDatum(numstr));
 		pfree(numstr);
@@ -332,6 +358,7 @@ ora_to_binary_double_internal(text *value, text *fmt, bool *isnull)
 	{
 		char	   *numstr = text_to_cstring(value);
 
+		ora_reject_binary_literal_prefix(numstr, "BD", "binary_double");
 		result = DirectFunctionCall1(binary_double_in,
 									 CStringGetDatum(numstr));
 		pfree(numstr);

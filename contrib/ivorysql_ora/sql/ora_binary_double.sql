@@ -245,6 +245,15 @@ SELECT to_binary_double('inf');
 SELECT to_binary_double('-Infinity');
 SELECT to_binary_double('-inf');
 
+-- Reject internal parser "BD" literal sentinel prefix in user strings
+SELECT to_binary_double('BD123');
+SELECT to_binary_double('bd-1.5');
+SELECT to_binary_double('  BD3.14  ');
+SELECT to_binary_double('BDNaN');
+SELECT to_binary_double('BDInf');
+SELECT to_binary_double('BD');
+SELECT to_binary_double('BD1e500');
+
 -- Conversion overloads from other numeric types
 SELECT to_binary_double(42::numeric);
 SELECT to_binary_double(42::sys.binary_double);
