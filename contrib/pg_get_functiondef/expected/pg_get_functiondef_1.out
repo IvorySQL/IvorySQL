@@ -96,4 +96,57 @@ SELECT pg_get_functiondef('char_length', 'substring');
  ")
 (2 rows)
 
+-- NULL arguments should return empty set instead of crashing or returning bogus oid 0
+SELECT * FROM pg_get_functiondef(VARIADIC NULL::text[]);
+ name | pg_get_functiondef 
+------+--------------------
+(0 rows)
+
+SELECT * FROM pg_get_functiondef(3::oid, VARIADIC NULL::oid[]);
+ oid | pg_get_functiondef 
+-----+--------------------
+(0 rows)
+
+SELECT * FROM pg_get_functiondef(NULL::oid, 3::oid);
+ oid | pg_get_functiondef 
+-----+--------------------
+(0 rows)
+
+-- Early termination and interleaved SRF calls must not leak SPI state or crash
+SELECT pg_get_functiondef(1, 2, 3) LIMIT 1;
+ pg_get_functiondef 
+--------------------
+ (1,"")
+(1 row)
+
+DO LANGUAGE plpgsql $$
+DECLARE
+	r record;
+BEGIN
+	SELECT pg_get_functiondef(1, 2, 3) INTO r LIMIT 1;
+END;
+$$;
+SELECT (a).oid AS a_oid, (b).oid AS b_oid
+FROM (SELECT pg_get_functiondef(1, 2) AS a, pg_get_functiondef(1, 2, 3) AS b) s;
+ a_oid | b_oid 
+-------+-------
+     1 |     1
+     2 |     2
+       |     3
+(3 rows)
+
+-- Large OIDs (> INT_MAX) and >1664 OIDs should work without signed overflow or targetlist limit
+SELECT oid FROM pg_get_functiondef(3000000000::oid, 4294967295::oid);
+    oid     
+------------
+ 3000000000
+ 4294967295
+(2 rows)
+
+SELECT count(*) FROM pg_get_functiondef(1::oid, VARIADIC (SELECT array_agg(g::oid) FROM generate_series(1, 1700) g));
+ count 
+-------
+  1701
+(1 row)
+
 DROP EXTENSION pg_get_functiondef;
