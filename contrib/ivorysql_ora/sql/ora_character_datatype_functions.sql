@@ -1025,6 +1025,28 @@ select regexp_count('x' || chr(10) || 'b' || chr(10) || 'y',
                     '^b$', 1, 'm') as m_mode
 from dual;
 
+-- A search cannot begin past the last character of source_char.
+select regexp_count('abc', '$', 1) as pos1_end,
+       regexp_count('abc', '$', 3) as pos3_end,
+       regexp_count('abc', '$', 4) as pos4_past_end,
+       regexp_count('abc', '$', 5) as pos5_past_end,
+       regexp_count('abc', 'a*', 4) as pos4_astar,
+       regexp_count('abc', '.*', 4) as pos4_dotstar,
+       regexp_count('abc', '^|$', 4) as pos4_alt,
+       regexp_count('abc', '$', 3.9) as frac_3_9,
+       regexp_count('abc', '$', 4.1) as frac_4_1,
+       regexp_count('abc', '$', 2147483647) as pos_max
+from dual;
+
+select regexp_count(unistr('\4E2D\6587'), '$', 2) as mb_pos2,
+       regexp_count(unistr('\4E2D\6587'), '$', 3) as mb_pos3_past_end,
+       regexp_count('a' || chr(10), '^$', 3, 'm') as multiline_past_end,
+       regexp_count(pg_catalog.substr('a', 1, 0), '$', 1) as empty_text_dollar
+from dual;
+
+-- Invalid patterns are still rejected when position is past the end.
+select regexp_count('abc', '[', 4) from dual;
+
 -- REGEXP_COUNT, SUBSTR, INSTR, and REPLACE share these semantics.
 select length(regexp_substr('X' || chr(10), 'X.', 1, 1))
        as default_mode,
