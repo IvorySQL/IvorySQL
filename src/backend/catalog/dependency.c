@@ -1420,6 +1420,7 @@ reportDependentObjects(const ObjectAddresses *targetObjects,
 			 */
 			if (refinddepobj)
 				*refinddepobj = true;
+			free_object_addresses(viewObjects);
 			return;
 		}
 
