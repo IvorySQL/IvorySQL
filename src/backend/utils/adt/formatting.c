@@ -164,6 +164,8 @@ typedef struct
 								 * (DCH_SUFFIX_*) */
 	const KeyWord *key;			/* if type is ACTION */
 	bool		sep;
+	bool		quoted;			/* if type is CHAR: from a double-quoted
+								 * string */
 } FormatNode;
 
 
@@ -1040,6 +1042,8 @@ typedef struct NUMProc
 				read_post,		/* to_number - number of dec. digit */
 				read_pre;		/* to_number - number non-dec. digit */
 
+	bool		dollar;			/* to_char - Oracle $ still to be written */
+
 	char	   *number,			/* string with number	*/
 			   *number_p,		/* pointer to current number position */
 			   *inout,			/* in / out buffer	*/
@@ -1520,6 +1524,7 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 					n->character[chlen] = '\0';
 					n->key = NULL;
 					n->suffix = 0;
+					n->quoted = true;
 					n++;
 					str += chlen;
 				}
@@ -1552,6 +1557,7 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 				n->character[chlen] = '\0';
 				n->key = NULL;
 				n->suffix = 0;
+				n->quoted = false;
 				n++;
 				str += chlen;
 			}
@@ -6659,6 +6665,7 @@ static void
 NUM_numpart_to_char(NUMProc *Np, int id)
 {
 	int			end;
+	bool		number_starts;
 
 	if (IS_ROMAN(Np->Num))
 		return;
@@ -6684,9 +6691,11 @@ NUM_numpart_to_char(NUMProc *Np, int id)
 	 * Write sign if real number will write to output Note: IS_PREDEC_SPACE()
 	 * handle "9.9" --> " .1"
 	 */
-	if (Np->sign_wrote == false &&
+	number_starts =
 		(Np->num_curr >= Np->out_pre_spaces || (IS_ZERO(Np->Num) && Np->Num->zero_start == Np->num_curr)) &&
-		(IS_PREDEC_SPACE(Np) == false || (Np->last_relevant && *Np->last_relevant == '.')))
+		(IS_PREDEC_SPACE(Np) == false || (Np->last_relevant && *Np->last_relevant == '.'));
+
+	if (Np->sign_wrote == false && number_starts)
 	{
 		if (IS_LSIGN(Np->Num))
 		{
@@ -6721,6 +6730,16 @@ NUM_numpart_to_char(NUMProc *Np, int id)
 		}
 	}
 
+	/*
+	 * Oracle's $ floats: it goes after the sign, in front of the first digit.
+	 * When the value overflows the format, it is filled like the digits.
+	 */
+	if (Np->dollar && number_starts)
+	{
+		*Np->inout_p = (*Np->number == '#') ? '#' : '$';
+		++Np->inout_p;
+		Np->dollar = false;
+	}
 
 	/*
 	 * digits / FM / Zero / Dec. point
@@ -7042,6 +7061,13 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 		Np->number_p = Np->number;
 	else
 		Np->number_p = Np->number + 1;	/* first char is space for sign */
+
+	/* a model such as '""' has no nodes for the reverse matching below */
+	if (node->type == NODE_TYPE_END)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("invalid number format model")));
+
 	/**
 	 *Reverse matching, if the match does not match, an error is reported
 	 */
@@ -7439,6 +7465,96 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	}
 }
 
+/* Make a text of the len bytes at s, leaving out the byte at pos */
+static text *
+ora_text_without_byte(const char *s, int len, int pos)
+{
+	text	   *result = (text *) palloc(VARHDRSZ + len - 1);
+
+	SET_VARSIZE(result, VARHDRSZ + len - 1);
+	memcpy(VARDATA(result), s, pos);
+	memcpy(VARDATA(result) + pos, s + pos + 1, len - pos - 1);
+	return result;
+}
+
+static bool
+ora_is_floating_dollar(const FormatNode *node)
+{
+	return node->type == NODE_TYPE_CHAR && !node->quoted &&
+		strcmp(node->character, "$") == 0;
+}
+
+/*
+ * Remove a floating dollar sign from the parsed format and the input value.
+ * Parse first so that removing the dollar cannot join keywords or change
+ * quoting.  Use a private copy so that cached formats retain the dollar node.
+ */
+static text *
+ora_remove_dollar(text *value, FormatNode **format, bool *shouldFree)
+{
+	const FormatNode *dollar = NULL;
+	const FormatNode *node;
+	const FormatNode *leading;
+	FormatNode *filtered;
+	const char *v = VARDATA(value);
+	int			vlen = VARSIZE(value) - VARHDRSZ;
+	int			i;
+	bool		leading_plus;
+
+	for (node = *format; node->type != NODE_TYPE_END; node++)
+	{
+		if (!ora_is_floating_dollar(node))
+			continue;
+		if (dollar != NULL)
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("invalid number format model")));
+		dollar = node;
+	}
+
+	if (dollar == NULL)
+		return value;
+
+	if (node - *format == 1)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("invalid number format model")));
+
+	/* Check whether the model consumes an explicit leading plus sign. */
+	leading = *format;
+	while (leading == dollar ||
+		   (leading->type == NODE_TYPE_ACTION && leading->key->id == NUM_FM))
+		leading++;
+	leading_plus = leading->type == NODE_TYPE_ACTION &&
+		(leading->key->id == NUM_S || leading->key->id == NUM_PL ||
+		 leading->key->id == NUM_SG);
+
+	for (i = 0; i < vlen && v[i] == ' '; i++)
+		;
+	if (i < vlen && (v[i] == '-' || v[i] == '<' ||
+					 (v[i] == '+' && leading_plus)))
+		i++;
+	if (i + 1 >= vlen || v[i] != '$' ||
+		v[i + 1] == '-' || v[i + 1] == '+' || v[i + 1] == '<' ||
+		isspace((unsigned char) v[i + 1]) ||
+		memchr(v + i + 1, '$', vlen - i - 1) != NULL)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+				 errmsg("invalid number")));
+
+	/* Copy the nodes on either side of the dollar, including the end node. */
+	filtered = palloc_array(FormatNode, node - *format);
+	memcpy(filtered, *format, (dollar - *format) * sizeof(FormatNode));
+	memcpy(filtered + (dollar - *format), dollar + 1,
+		   (node - dollar) * sizeof(FormatNode));
+	if (*shouldFree)
+		pfree(*format);
+	*format = filtered;
+	*shouldFree = true;
+
+	return ora_text_without_byte(v, vlen, i);
+}
+
 Numeric ora_to_number_internal(text *value, text *fmt)
 {
 	NUMDesc		Num;
@@ -7452,21 +7568,26 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 
 	if(fmt)
 	{
+		text	   *input;
+
 		len = VARSIZE(fmt) - VARHDRSZ;
 		if (len <= 0 || len >= INT_MAX / NUM_MAX_ITEM_SIZ)
 			return NULL;
 
 		format = NUM_cache(len, &Num, fmt, &shouldFree);
+		input = ora_remove_dollar(value, &format, &shouldFree);
 		numstr = (char *) palloc((len * NUM_MAX_ITEM_SIZ) + 1);
 
-		ora_NUM_processor(format, &Num, VARDATA(value), numstr,
-			VARSIZE(value) - VARHDRSZ, 0, 0, false, 0);
+		ora_NUM_processor(format, &Num, VARDATA(input), numstr,
+			VARSIZE(input) - VARHDRSZ, 0, 0, false, 0);
 
 		scale = Num.post;
 		precision = Max(0, Num.pre) + scale;
 
 		if (shouldFree)
 			pfree(format);
+		if (input != value)
+			pfree(input);
 	}
 	else
 	{
@@ -7669,12 +7790,39 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	if (Np->Num->zero_start)
 		--Np->Num->zero_start;
 
+	/*
+	 * In Oracle mode, $ in a TO_CHAR format is a floating dollar sign rather
+	 * than a literal.  It may appear once, anywhere in the format.
+	 */
+	if (is_to_char && ORA_PARSER == compatible_db)
+	{
+		for (n = node; n->type != NODE_TYPE_END; n++)
+		{
+			if (!ora_is_floating_dollar(n))
+				continue;
+			if (Np->dollar || IS_ROMAN(Np->Num))
+				ereport(ERROR,
+						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+						 errmsg("invalid number format model")));
+			Np->dollar = true;
+		}
+	}
+
 	if (IS_EEEE(Np->Num))
 	{
 		if (!Np->is_to_char)
 			ereport(ERROR,
 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 					 errmsg("\"EEEE\" not supported for input")));
+
+		/* number starts with its sign, or a space for it */
+		if (Np->dollar)
+		{
+			inout[0] = number[0];
+			inout[1] = (number[1] == '#') ? '#' : '$';
+			strcpy(inout + 2, number + 1);
+			return inout;
+		}
 		return strcpy(inout, number);
 	}
 
@@ -8085,6 +8233,9 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			 */
 			if (Np->is_to_char)
 			{
+				/* Oracle's $ is written in front of the number instead */
+				if (ORA_PARSER == compatible_db && ora_is_floating_dollar(n))
+					continue;
 				strcpy(Np->inout_p, n->character);
 				Np->inout_p += strlen(Np->inout_p);
 			}
@@ -8121,17 +8272,62 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	}
 }
 
-/*
- * MACRO: Start part of NUM - for all NUM's to_char variants
- *	(sorry, but I hate copy same code - macro is better..)
- */
-#define NUM_TOCHAR_prepare \
+/* Look for a single $ with no format elements other than fill mode. */
+static bool
+ora_dollar_only_format(const FormatNode *node)
+{
+	bool		found_dollar = false;
+
+	for (; node->type != NODE_TYPE_END; node++)
+	{
+		if (ora_is_floating_dollar(node) && !found_dollar)
+			found_dollar = true;
+		else if (node->type != NODE_TYPE_ACTION || node->key->id != NUM_FM)
+			return false;
+	}
+	return found_dollar;
+}
+
+static text *
+ora_dollar_only_text(bool is_zero, bool negative, bool fill_mode)
+{
+	if (!is_zero)
+		return cstring_to_text("##");
+	if (negative)
+		return cstring_to_text("-$");
+	return cstring_to_text(fill_mode ? "$" : " $");
+}
+
+static text *
+ora_numeric_dollar_only(Datum value, bool fill_mode)
+{
+	Datum		zero = NumericGetDatum(int64_to_numeric(0));
+	Datum		rounded = DirectFunctionCall2(numeric_round, value,
+											 Int32GetDatum(0));
+	bool		is_zero = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+															rounded, zero)) == 0;
+	bool		negative = is_zero &&
+		DatumGetInt32(DirectFunctionCall2(numeric_cmp, value, zero)) < 0;
+
+	/* Oracle rounds NUMBER but retains the sign of the original value. */
+	return ora_dollar_only_text(is_zero, negative, fill_mode);
+}
+
+/* Start part of NUM, shared by the TO_CHAR variants. */
+#define NUM_TOCHAR_prepare(dollar_only_result) \
 do { \
 	int len = VARSIZE_ANY_EXHDR(fmt); \
 	if (len <= 0 || len >= (INT_MAX-VARHDRSZ)/NUM_MAX_ITEM_SIZ)		\
 		PG_RETURN_TEXT_P(cstring_to_text("")); \
-	result	= (text *) palloc0((len * NUM_MAX_ITEM_SIZ) + 1 + VARHDRSZ);	\
 	format	= NUM_cache(len, &Num, fmt, &shouldFree);		\
+	if (ORA_PARSER == compatible_db && Num.pre == 0 && Num.post == 0 && \
+		ora_dollar_only_format(format)) \
+	{ \
+		if (shouldFree) \
+			pfree(format); \
+		PG_RETURN_TEXT_P(dollar_only_result); \
+	} \
+	result	= (text *) palloc0((len * NUM_MAX_ITEM_SIZ) + 1 + VARHDRSZ);	\
 } while (0)
 
 /*
@@ -8309,7 +8505,8 @@ numeric_to_char(PG_FUNCTION_ARGS)
 			   *orgnum,
 			   *p;
 
-	NUM_TOCHAR_prepare;
+	NUM_TOCHAR_prepare(ora_numeric_dollar_only(NumericGetDatum(value),
+											   IS_FILLMODE(&Num)));
 
 	/*
 	 * On DateType depend part (numeric)
@@ -8437,7 +8634,7 @@ int4_to_char(PG_FUNCTION_ARGS)
 	char	   *numstr,
 			   *orgnum;
 
-	NUM_TOCHAR_prepare;
+	NUM_TOCHAR_prepare(ora_dollar_only_text(value == 0, false, IS_FILLMODE(&Num)));
 
 	/*
 	 * On DateType depend part (int32)
@@ -8532,7 +8729,7 @@ int8_to_char(PG_FUNCTION_ARGS)
 	char	   *numstr,
 			   *orgnum;
 
-	NUM_TOCHAR_prepare;
+	NUM_TOCHAR_prepare(ora_dollar_only_text(value == 0, false, IS_FILLMODE(&Num)));
 
 	/*
 	 * On DateType depend part (int64)
@@ -8645,7 +8842,7 @@ float4_to_char(PG_FUNCTION_ARGS)
 	char	   *numstr,
 			   *p;
 
-	NUM_TOCHAR_prepare;
+	NUM_TOCHAR_prepare(ora_dollar_only_text(value == 0, false, IS_FILLMODE(&Num)));
 
 	if (IS_ROMAN(&Num))
 	{
@@ -8759,7 +8956,7 @@ float8_to_char(PG_FUNCTION_ARGS)
 	char	   *numstr,
 			   *p;
 
-	NUM_TOCHAR_prepare;
+	NUM_TOCHAR_prepare(ora_dollar_only_text(value == 0, false, IS_FILLMODE(&Num)));
 
 	if (IS_ROMAN(&Num))
 	{
