@@ -970,6 +970,14 @@ SELECT '[' || to_char(12345::int, '$99,999') || ']' AS int4_value;
 SELECT '[' || to_char(1.5::float8, '$9.9') || ']' AS float8_value;
 SELECT to_char(1, '$$999') AS two_dollars;
 SELECT to_char(1, '$RN') AS dollar_rn;
+-- Dollar-only formats reserve the sign and the currency marker.
+SELECT '[' || to_char(1, '$') || ']' AS dollar_only,
+       '[' || to_char(1, 'FM$') || ']' AS fm_dollar_only;
+SELECT '[' || to_char(0, '$') || ']' AS zero_dollar,
+       '[' || to_char(0, 'FM$') || ']' AS zero_fm;
+SELECT '[' || to_char(-0.49, 'FM$') || ']' AS rounded_zero,
+       '[' || to_char(0.5, '$') || ']' AS rounded_nonzero;
+SELECT '[' || to_char(CAST(-0.49 AS BINARY_FLOAT), '$') || ']' AS binary_nonzero;
 SELECT to_number('$123', '$999') AS dollar_value;
 SELECT to_number('-$123', '$999') AS negative_value;
 SELECT to_number('+$123', '$999') AS plus_value;
@@ -983,6 +991,8 @@ SELECT to_number('$-123', '$999') AS sign_after_dollar;
 SELECT to_number('1$23', '$999') AS dollar_inside_value;
 SELECT to_number('$1', '$$9') AS two_dollars_in_model;
 SELECT to_number('$1', '""$') AS only_dollar_in_model;
+-- Removing the currency marker must not turn F$M into the FM keyword.
+SELECT to_number('$1', 'F$M9') AS split_fill_mode;
 -- a $ in double quotes stays literal text
 SELECT '[' || to_char(12, '"$"999') || ']' AS quoted_dollar;
 SELECT '[' || to_char(12, '"$"$999') || ']' AS quoted_and_floating;
