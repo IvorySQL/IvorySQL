@@ -172,3 +172,42 @@ CREATE INDEX test_dsinterval_brin on TEST_DSINTERVAL USING brin (a);
 DROP TABLE TEST_YMINTERVAL;
 
 DROP TABLE TEST_DSINTERVAL;
+
+-- DEFAULT ON CONVERSION ERROR accepts SQL and ISO interval strings.
+\pset format unaligned
+SELECT TO_YMINTERVAL('bad' DEFAULT '01-02' ON CONVERSION ERROR) AS ym,
+       TO_DSINTERVAL('bad' DEFAULT 'P1DT2H' ON CONVERSION ERROR) AS ds;
+SELECT TO_YMINTERVAL('1-12' DEFAULT 'P2Y' ON CONVERSION ERROR) AS ym,
+       SYS.TO_DSINTERVAL('1 24:01:00' DEFAULT '02 08:00:00' ON CONVERSION ERROR) AS ds;
+SELECT TO_YMINTERVAL('01-03' DEFAULT 'bad' ON CONVERSION ERROR) AS ym,
+       TO_DSINTERVAL('1 02:03:04' DEFAULT 'bad' ON CONVERSION ERROR) AS ds;
+SELECT TO_YMINTERVAL(NULL DEFAULT '01-02' ON CONVERSION ERROR) IS NULL AS null_input,
+       TO_DSINTERVAL('bad' DEFAULT NULL ON CONVERSION ERROR) IS NULL AS null_default;
+
+-- Only convert the default after failure, even in a generic plan.
+SET plan_cache_mode = force_generic_plan;
+SELECT TO_YMINTERVAL($1 DEFAULT 'bad' ON CONVERSION ERROR) AS ym
+\parse interval_unused_default
+\bind_named interval_unused_default '01-03' \g
+\close_prepared interval_unused_default
+
+-- Test bound inputs and defaults, including a default that cannot be converted.
+SELECT TO_YMINTERVAL($1 DEFAULT $2 ON CONVERSION ERROR) AS ym
+\parse interval_default
+\bind_named interval_default '01-03' 'bad' \g
+\bind_named interval_default 'bad' '01-02' \g
+\bind_named interval_default 'bad' 'bad' \g
+\close_prepared interval_default
+RESET plan_cache_mode;
+
+-- Evaluate the input once and skip a default expression when conversion succeeds.
+CREATE TEMP SEQUENCE interval_default_seq;
+SELECT TO_YMINTERVAL(CASE WHEN nextval('interval_default_seq') = 1
+                          THEN '01-02' ELSE 'bad' END
+                     DEFAULT CAST(nextval('interval_default_seq') AS text)
+                     ON CONVERSION ERROR) AS ym;
+SELECT currval('interval_default_seq') AS evaluations;
+DROP SEQUENCE interval_default_seq;
+
+-- Errors evaluating the input are outside the conversion attempt.
+SELECT TO_DSINTERVAL(CAST(1 / 0 AS text) DEFAULT '0 00:00:00' ON CONVERSION ERROR);
