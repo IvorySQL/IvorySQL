@@ -1616,8 +1616,7 @@ SELECT to_timestamp('Fri 1-Jan-1999', 'DY DD MON YYYY');  -- ok
 
 -- Value clobbering:
 SELECT to_timestamp('1997-11-Jan-16', 'YYYY-MM-Mon-DD');
-ERROR:  conflicting values for "Mon" field in formatting string
-DETAIL:  This value contradicts a previous setting for the same field type.
+ERROR:  month may only be specified once
 -- Non-numeric input:
 SELECT to_timestamp('199711xy', 'YYYYMMDD');
 ERROR:  invalid value "xy" for "DD"
