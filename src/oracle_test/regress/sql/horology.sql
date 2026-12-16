@@ -700,3 +700,30 @@ SELECT to_char(to_timestamp('2024-01-01 12:00:00 AM', 'YYYY-MM-DD HH12:MI:SS AM'
 
 SELECT to_char(to_timestamp_tz('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS tstz_1230_am,
        to_char(to_timestamp_tz('2024-01-01 12:30:00 PM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS tstz_1230_pm;
+
+--
+-- Check mixed-case format keywords preserve the longest match in index_seq_search()
+--
+SELECT to_char(date '2024-05-15', 'Yyyy-Mm-Dd') AS yyyy_mixed,
+       to_char(date '2024-05-15', 'Yyy') AS yyy_mixed,
+       to_char(date '2024-05-15', 'Rrrr-Mm-Dd') AS rrrr_mixed,
+       to_char(date '2024-05-15', 'Iyyy-Iw-Id') AS iyyy_mixed,
+       to_char(date '2024-05-15', 'Ddd') AS ddd_mixed,
+       to_char(date '2024-05-15', 'Iddd') AS iddd_mixed;
+
+SELECT to_char(timestamp '2024-05-15 14:30:45.123456', 'Hh24:Mi:Ss.Ff3') AS hh24_ff3_mixed,
+       to_char(timestamp '2024-05-15 14:30:45', 'Hh12:Mi:Ss PM') AS hh12_mixed,
+       to_char(timestamp '2024-05-15 01:02:03', 'Sssss') AS sssss_mixed;
+
+SELECT to_char(date '2024-05-15', 'MoNTh') AS month_title,
+       to_char(date '2024-05-15', 'MOntH') AS month_upper,
+       to_char(date '2024-05-15', 'mONTH') AS month_lower,
+       to_char(date '2024-05-15', 'MoN') AS mon_title,
+       to_char(date '2024-05-15', 'MOn') AS mon_upper,
+       to_char(date '2024-05-15', 'DaY') AS day_title,
+       to_char(date '2024-05-15', 'DAy') AS day_upper;
+
+SELECT to_char(to_date('2024-05-15', 'Yyyy-Mm-Dd'), 'YYYY-MM-DD') AS td_yyyy,
+       to_char(to_date('2024-05-15', 'Rrrr-Mm-Dd'), 'YYYY-MM-DD') AS td_rrrr,
+       to_char(to_date('2024-05-15 14:30:45', 'Yyyy-Mm-Dd Hh24:Mi:Ss'), 'YYYY-MM-DD HH24:MI:SS') AS td_hh24,
+       to_char(to_timestamp('2024-05-15 14:30:45.123', 'Yyyy-Mm-Dd Hh24:Mi:Ss.Ff3'), 'YYYY-MM-DD HH24:MI:SS.FF3') AS ts_ff3;
