@@ -60,8 +60,10 @@ typedef enum IVY_VALUE_TYPE
 	IVY_VALUE_BYTE
 } ivy_value_type;
 
-static void IvyassignOutParameters2(const Ivyresult *res,
+static void IvyassignOutParameters2(PGconn *conn,
+					const Ivyresult *res,
 					IvyBindOutInfo *outbind);
+static bool ivy_pos_in_out_list(const char *out_positions, int pos);
 static void IvyAssignPLISQLOutParameter(const Ivyresult *res,
 					IvyPreparedStatement *stmtHandle);
 static void assign_value_internel(PGresult *res, char *column,
@@ -2436,7 +2438,7 @@ IvyStmtExecute(Ivyconn *tconn,
 
 	/* assign out parameters */
 	if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
-		IvyassignOutParameters2(tresult, stmtHandle->outbind);
+		IvyassignOutParameters2(conn, tresult, stmtHandle->outbind);
 	else
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 
@@ -2715,7 +2717,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 
 	/* assign OUT parameters */
 	if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
-		IvyassignOutParameters2(tresult, stmtHandle->outbind);
+		IvyassignOutParameters2(conn, tresult, stmtHandle->outbind);
 	else
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 
@@ -3205,27 +3207,59 @@ Ivyfreelist(Ivylist *list)
 	return;
 }
 
+static bool
+ivy_pos_in_out_list(const char *out_positions, int pos)
+{
+	const char *p = out_positions;
+
+	if (p == NULL || *p == '\0' || pos <= 0)
+		return false;
+
+	while (*p != '\0')
+	{
+		char	   *endptr;
+		long		val = strtol(p, &endptr, 10);
+
+		if (endptr == p)
+			break;
+		if (val == pos)
+			return true;
+		if (*endptr != ',')
+			break;
+		p = endptr + 1;
+	}
+
+	return false;
+}
+
 /*
  * like IvyassignOutParameters, assign by _column_%d
  */
 static void
-IvyassignOutParameters2(const Ivyresult *tres, IvyBindOutInfo *outbind)
+IvyassignOutParameters2(PGconn *conn, const Ivyresult *tres, IvyBindOutInfo *outbind)
 {
 	IvyBindOutInfo *serbind;
-	PGresult	*res = tres->result;
+	PGresult	*res;
 	PQExpBuffer	column_buf;
+	const char	*out_positions;
 
 	if (outbind == NULL)
 		return;
 
-	/* no result, we return */
-	if (tres == NULL || tres->result == NULL )
+	/* no result or no rows, we return */
+	if (tres == NULL || tres->result == NULL || tres->result->ntups <= 0)
 		return;
 
+	res = tres->result;
+	out_positions = conn ? PQparameterStatus(conn, "ivorysql.out_parameter_positions") : NULL;
 	column_buf = createPQExpBuffer();
 
 	for (serbind = outbind; serbind != NULL; serbind = serbind->next)
 	{
+		if (out_positions != NULL &&
+			!ivy_pos_in_out_list(out_positions, serbind->position))
+			continue;
+
 		appendPQExpBuffer(column_buf, "_column_%d", serbind->position);
 		assign_value_internel(res,
 					column_buf->data,
@@ -3255,8 +3289,8 @@ IvyAssignPLISQLOutParameter(const Ivyresult *tres,
 	if (stmtHandle->namebind == NULL && stmtHandle->outbind == NULL)
 		return;
 
-	/* no result, return */
-	if (tres == NULL || tres->result == NULL )
+	/* no result or no rows, return */
+	if (tres == NULL || tres->result == NULL || tres->result->ntups <= 0)
 		return;
 
 	column_buf = createPQExpBuffer();

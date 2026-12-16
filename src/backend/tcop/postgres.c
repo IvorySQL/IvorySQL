@@ -35,13 +35,16 @@
 #include "access/parallel.h"
 #include "access/printtup.h"
 #include "access/xact.h"
+#include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
 #include "commands/async.h"
 #include "commands/event_trigger.h"
 #include "commands/explain_state.h"
 #include "commands/prepare.h"
+#include "commands/proclang.h"
 #include "commands/repack.h"
 #include "common/pg_prng.h"
+#include "funcapi.h"
 #include "jit/jit.h"
 #include "libpq/libpq.h"
 #include "libpq/pqformat.h"
@@ -53,6 +56,7 @@
 #include "optimizer/optimizer.h"
 #include "parser/analyze.h"
 #include "parser/parser.h"
+#include "parser/parsetree.h"
 #include "pg_trace.h"
 #include "pgstat.h"
 #include "port/pg_getopt_ctx.h"
@@ -86,6 +90,7 @@
 #include "utils/ora_compatible.h"
 #include "utils/ps_status.h"
 #include "utils/snapmgr.h"
+#include "utils/syscache.h"
 #include "utils/timeout.h"
 #include "utils/timestamp.h"
 #include "parser/parse_param.h"
@@ -203,6 +208,7 @@ static void log_disconnections(int code, Datum arg);
 static void enable_statement_timeout(void);
 static void disable_statement_timeout(void);
 static void InitIvorysql(void);
+static void send_out_parameter_positions(CachedPlanSource *psrc);
 
 
 /* ----------------------------------------------------------------
@@ -2278,6 +2284,13 @@ exec_bind_message(StringInfo input_message)
 	error_context_stack = error_context_stack->previous;
 
 	/*
+	 * Report genuine function OUT/IN OUT parameter positions before
+	 * BindComplete when libpq/psql enables out_parameter_column_position.
+	 */
+	if (out_parameter_column_position && whereToSendOutput == DestRemote)
+		send_out_parameter_positions(psrc);
+
+	/*
 	 * Send BindComplete.
 	 */
 	if (whereToSendOutput == DestRemote)
@@ -2312,6 +2325,187 @@ exec_bind_message(StringInfo input_message)
 	valgrind_report_error_query(debug_query_string);
 
 	debug_query_string = NULL;
+}
+
+/*
+ * tle_function_out_bind_pos
+ *
+ * If tle is a direct, unshadowed reference to a function OUT/IN OUT column
+ * whose name matches "_column_<pos>" and whose corresponding function argument
+ * is Param(<pos>), return that 1-based bind position; otherwise return 0.
+ */
+static int
+tle_function_out_bind_pos(Query *query, TargetEntry *tle)
+{
+	Var		   *var;
+	RangeTblEntry *rte;
+	RangeTblFunction *matched_rtfunc = NULL;
+	FuncExpr   *fexpr;
+	HeapTuple	procTup;
+	Form_pg_proc procStruct;
+	Oid		   *argtypes = NULL;
+	char	  **argnames = NULL;
+	char	   *argmodes = NULL;
+	int			numargs;
+	int			relattno = 0;
+	int			atts_done = 0;
+	int			out_idx = 0;
+	int			matched_arg = -1;
+	int			i;
+	bool		is_plisql_func;
+	char		expected[32];
+	Node	   *arg;
+	ListCell   *lc;
+
+	if (tle->resjunk || tle->resname == NULL || !IsA(tle->expr, Var))
+		return 0;
+
+	var = (Var *) tle->expr;
+	if (var->varlevelsup != 0 ||
+		var->varno < 1 ||
+		var->varno > list_length(query->rtable))
+		return 0;
+
+	rte = rt_fetch(var->varno, query->rtable);
+	if (rte->rtekind != RTE_FUNCTION)
+		return 0;
+
+	foreach(lc, rte->functions)
+	{
+		RangeTblFunction *rtfunc = lfirst_node(RangeTblFunction, lc);
+
+		if (var->varattno > atts_done &&
+			var->varattno <= atts_done + rtfunc->funccolcount)
+		{
+			matched_rtfunc = rtfunc;
+			relattno = var->varattno - atts_done;
+			break;
+		}
+		atts_done += rtfunc->funccolcount;
+	}
+
+	if (matched_rtfunc == NULL ||
+		matched_rtfunc->funccolnames != NIL ||
+		!IsA(matched_rtfunc->funcexpr, FuncExpr))
+		return 0;
+
+	fexpr = (FuncExpr *) matched_rtfunc->funcexpr;
+	if (!FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
+		return 0;
+
+	procTup = SearchSysCache1(PROCOID, ObjectIdGetDatum(fexpr->funcid));
+	if (!HeapTupleIsValid(procTup))
+		return 0;
+
+	procStruct = (Form_pg_proc) GETSTRUCT(procTup);
+	numargs = get_func_arg_info_raw(procTup, &argtypes, &argnames, &argmodes);
+	if (argmodes == NULL || numargs <= 0)
+	{
+		ReleaseSysCache(procTup);
+		return 0;
+	}
+
+	is_plisql_func = (compatible_db == ORA_PARSER &&
+					  procStruct->prolang == LANG_PLISQL_OID &&
+					  procStruct->prokind == PROKIND_FUNCTION);
+
+	for (i = 0; i < numargs; i++)
+	{
+		if (argmodes[i] == PROARGMODE_IN ||
+			argmodes[i] == PROARGMODE_VARIADIC)
+			continue;
+		out_idx++;
+		if (out_idx == relattno)
+			matched_arg = i;
+	}
+
+	if (matched_arg < 0 ||
+		(is_plisql_func ? (out_idx < 1) :
+		 (procStruct->prorettype != RECORDOID ||
+		  (out_idx < 2 && procStruct->prokind != PROKIND_PROCEDURE))) ||
+		(argmodes[matched_arg] != PROARGMODE_OUT &&
+		 argmodes[matched_arg] != PROARGMODE_INOUT))
+	{
+		ReleaseSysCache(procTup);
+		return 0;
+	}
+
+	ReleaseSysCache(procTup);
+
+	snprintf(expected, sizeof(expected), "_column_%d", matched_arg + 1);
+	if (strcmp(tle->resname, expected) != 0 ||
+		matched_arg >= list_length(fexpr->args))
+		return 0;
+
+	/*
+	 * Reject if an earlier non-resjunk result column already carries the same
+	 * "_column_N" name, since libpq matches the first column with that name.
+	 */
+	foreach(lc, query->targetList)
+	{
+		TargetEntry *prev_tle = lfirst_node(TargetEntry, lc);
+
+		if (prev_tle == tle)
+			break;
+		if (!prev_tle->resjunk &&
+			prev_tle->resname != NULL &&
+			strcmp(prev_tle->resname, expected) == 0)
+			return 0;
+	}
+
+	arg = ParseParamVariable((Node *) list_nth(fexpr->args, matched_arg));
+	if (IsA(arg, Param) && ((Param *) arg)->paramid == matched_arg + 1)
+		return matched_arg + 1;
+
+	return 0;
+}
+
+/*
+ * send_out_parameter_positions
+ *
+ * Inspect the analyzed Query for genuine function OUT/IN OUT targetlist
+ * entries produced under ivorysql.out_parameter_column_position and report
+ * their 1-based bind positions to the client via ParameterStatus.  Ordinary
+ * SELECT/DML queries report an empty list so user-supplied aliases such as
+ * "_COLUMN_1" and "_retval_" are never mistaken for function OUT parameters.
+ */
+static void
+send_out_parameter_positions(CachedPlanSource *psrc)
+{
+	StringInfoData positions;
+	StringInfoData msgbuf;
+
+	initStringInfo(&positions);
+
+	if (psrc != NULL && list_length(psrc->query_list) == 1)
+	{
+		Query	   *query = linitial_node(Query, psrc->query_list);
+
+		if (query->commandType == CMD_SELECT && query->rtable != NIL)
+		{
+			ListCell   *lc;
+
+			foreach(lc, query->targetList)
+			{
+				TargetEntry *tle = lfirst_node(TargetEntry, lc);
+				int			pos = tle_function_out_bind_pos(query, tle);
+
+				if (pos > 0)
+				{
+					if (positions.len > 0)
+						appendStringInfoChar(&positions, ',');
+					appendStringInfo(&positions, "%d", pos);
+				}
+			}
+		}
+	}
+
+	pq_beginmessage(&msgbuf, PqMsg_ParameterStatus);
+	pq_sendstring(&msgbuf, "ivorysql.out_parameter_positions");
+	pq_sendstring(&msgbuf, positions.data);
+	pq_endmessage(&msgbuf);
+
+	pfree(positions.data);
 }
 
 /*
