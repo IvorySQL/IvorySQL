@@ -1580,3 +1580,57 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+-- Oracle datetime X is the local radix element. Quoted X stays literal.
+BEGIN;
+SET LOCAL lc_numeric = 'C';
+SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'HH24:MI:SSXFF3') AS formatted,
+       to_char(timestamp '2026-12-13 14:05:06.123', 'SSxff3') AS lowercase,
+       to_char(timestamp '2026-12-13 14:05:06.123', 'SS"X"FF3') AS quoted;
+SELECT to_char(to_timestamp('2026-12-13 14:05:06.123',
+                            'YYYY-MM-DD HH24:MI:SSXFF3'), 'SS.FF3') AS parsed;
+SET LOCAL nls_timestamp_format = 'YYYY-MM-DD HH24:MI:SSXFF3';
+SELECT timestamp '2026-12-13 14:05:06.123' AS displayed;
+
+-- The same cached picture must follow lc_numeric. Comma locales are optional.
+DO $test$
+DECLARE
+    loc text;
+BEGIN
+    FOREACH loc IN ARRAY ARRAY['de_DE.UTF-8', 'de_DE.utf8', 'fr_FR.UTF-8', 'German_Germany.1252']
+    LOOP
+        BEGIN
+            PERFORM set_config('lc_numeric', loc, true);
+        EXCEPTION WHEN invalid_parameter_value THEN
+            CONTINUE;
+        END;
+        IF to_char(timestamp '2026-12-13 14:05:06.123', 'HH24:MI:SSXFF3')
+           IS DISTINCT FROM '14:05:06,123' THEN
+            RAISE EXCEPTION 'unexpected comma radix output';
+        END IF;
+        IF to_char(to_timestamp('2026-12-13 14:05:06,123',
+                                'YYYY-MM-DD HH24:MI:SSXFF3'), 'SS.FF3')
+           IS DISTINCT FROM '06.123' THEN
+            RAISE EXCEPTION 'unexpected fractional seconds';
+        END IF;
+        EXIT;
+    END LOOP;
+END
+$test$ LANGUAGE plpgsql;
+SET LOCAL lc_numeric = 'C';
+SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'HH24:MI:SSXFF3') AS formatted;
+
+-- Reuse pictures in both parser modes, in both orders.
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'HH24:MI:SSXFF3') AS literal_x,
+       to_char(timestamp '2026-12-13 14:05:06.123', 'SSXFF3') AS pg_first;
+SET LOCAL ivorysql.compatible_mode = oracle;
+SELECT to_char(timestamp '2026-12-13 14:05:06.123', 'SSXFF3') AS oracle_second;
+
+-- Force cache eviction before parsing adjacent numeric fields in PG mode.
+SELECT count(to_timestamp('2026-12-13 14:05:06.123-' || i::text,
+                          'YYYY-MM-DD HH24:MI:SSXFF3"-' || i::text || '"')) AS parsed
+FROM generate_series(1, 32) AS g(i);
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT to_timestamp('20261213', 'YYYYMMDD') = date '2026-12-13' AS recycled;
+ROLLBACK;
