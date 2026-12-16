@@ -480,6 +480,63 @@ SELECT a FROM TEST_INTERVAL_TEXT WHERE TO_CHAR(a) = '+123 23:59:59.99';
 (1 row)
 
 RESET enable_seqscan;
+-- Implicit assignments print the declared precision as well
+CREATE TABLE test_interval_mode(a interval day(3) to second(2));
+INSERT INTO test_interval_mode VALUES ('5 01:02:03.45');
+CREATE TABLE test_interval_mode_text(s varchar2(40));
+INSERT INTO test_interval_mode_text SELECT a FROM test_interval_mode;
+SELECT s FROM test_interval_mode_text;
+        s         
+------------------
+ +005 01:02:03.45
+(1 row)
+
+UPDATE test_interval_mode_text SET s = 'x';
+UPDATE test_interval_mode_text SET s = (SELECT a FROM test_interval_mode);
+SELECT s FROM test_interval_mode_text;
+        s         
+------------------
+ +005 01:02:03.45
+(1 row)
+
+DROP TABLE test_interval_mode_text;
+-- Expression indexes keep the semantics of the mode that created them
+SET ivorysql.compatible_mode = pg;
+CREATE INDEX test_interval_mode_pg_idx ON test_interval_mode (sys.to_char(a));
+SET enable_seqscan = off;
+SELECT a FROM test_interval_mode WHERE sys.to_char(a) = '+000000005 01:02:03.450000000';
+               a               
+-------------------------------
+ +000000005 01:02:03.450000000
+(1 row)
+
+SET ivorysql.compatible_mode = oracle;
+SELECT a FROM test_interval_mode WHERE TO_CHAR(a) = '+005 01:02:03.45';
+        a         
+------------------
+ +005 01:02:03.45
+(1 row)
+
+SET enable_seqscan = on;
+DROP INDEX test_interval_mode_pg_idx;
+CREATE INDEX test_interval_mode_ora_idx ON test_interval_mode (TO_CHAR(a));
+SET ivorysql.compatible_mode = pg;
+SET enable_seqscan = off;
+SELECT a FROM test_interval_mode WHERE sys.to_char(a) = '+000000005 01:02:03.450000000';
+               a               
+-------------------------------
+ +000000005 01:02:03.450000000
+(1 row)
+
+SET ivorysql.compatible_mode = oracle;
+SELECT a FROM test_interval_mode WHERE TO_CHAR(a) = '+005 01:02:03.45';
+        a         
+------------------
+ +005 01:02:03.45
+(1 row)
+
+RESET enable_seqscan;
+DROP TABLE test_interval_mode;
 -- View
 CREATE VIEW test_interval_text_view AS SELECT a, TO_CHAR(a) AS a_text, a || '' AS a_cat FROM TEST_INTERVAL_TEXT;
 SELECT a_text, a_cat FROM test_interval_text_view ORDER BY a;

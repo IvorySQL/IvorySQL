@@ -56,4 +56,6 @@ extern Query *inline_function_in_from(PlannerInfo *root,
 
 extern Bitmapset *pull_paramids(Expr *expr);
 
+extern Node *rewrite_interval_text(Node *node);
+
 #endif							/* CLAUSES_H */

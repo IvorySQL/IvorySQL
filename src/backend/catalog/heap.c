@@ -59,6 +59,7 @@
 #include "common/int.h"
 #include "miscadmin.h"
 #include "nodes/nodeFuncs.h"
+#include "optimizer/clauses.h"
 #include "optimizer/optimizer.h"
 #include "parser/parse_coerce.h"
 #include "parser/parse_collate.h"
@@ -3458,6 +3459,12 @@ cookDefault(ParseState *pstate,
 							format_type_be(type_id)),
 					 errhint("You will need to rewrite or cast the expression.")));
 	}
+
+	/*
+	 * Rewrite Oracle interval-to-text conversions chosen in the current
+	 * compatibility mode, including the coercion just added above.
+	 */
+	expr = rewrite_interval_text(expr);
 
 	/*
 	 * Finally, take care of collations in the finished expression.

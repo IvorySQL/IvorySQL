@@ -2505,10 +2505,12 @@ rowtype_field_matches(Oid rowtypeid, int fieldnum,
  * the value is cast to a character type nor in TO_CHAR() or ||, which
  * printed every value with nine digits.
  *
- * In Oracle mode, eval_const_expressions() therefore starts by replacing
- * such a conversion with a call of sys.dsinterval_text() or
- * sys.yminterval_text(), which take the typmod as their second argument,
- * followed by the conversion of that text to the target type.
+ * In Oracle mode, parse analysis therefore replaces such a conversion with
+ * a call of sys.dsinterval_text() or sys.yminterval_text(), which take the
+ * typmod as their second argument, followed by the conversion of that text
+ * to the target type.  Doing this during parse analysis keeps the choice
+ * tied to the mode that parsed a stored expression; index keys and queries
+ * parsed in different modes will not be treated as the same expression.
  *--------------------
  */
 
@@ -2628,15 +2630,20 @@ is_interval_to_char(FuncExpr *funcexpr, Node *arg)
  * value without the precision are replaced: I/O casts, TO_CHAR() without a
  * format model, and the "any" operand of ||.
  *
- * Callers may keep the tree that was passed to eval_const_expressions(),
- * for example as the definition of an index, so this must not change it:
- * a node is copied only when one of its children was replaced.
+ * Callers may keep the tree that was passed for rewriting, for example as
+ * the definition of an index, so this must not change it: a node is copied
+ * only when one of its children was replaced.
  */
 static Node *
 rewrite_interval_text_mutator(Node *node, void *context)
 {
 	if (node == NULL)
 		return NULL;
+
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node,
+										   rewrite_interval_text_mutator,
+										   context, 0);
 
 	if (IsA(node, CoerceViaIO))
 	{
@@ -2758,6 +2765,78 @@ rewrite_interval_text_mutator(Node *node, void *context)
 								   context);
 }
 
+/*
+ * Return whether an expression contains a conversion that
+ * rewrite_interval_text_mutator() would replace.  This lets
+ * rewrite_interval_text() return the original node unchanged otherwise,
+ * preserving node identities relied on by parser checks such as
+ * set-returning-function placement.
+ */
+static bool
+has_interval_text_rewrite(Node *node, void *context)
+{
+	if (node == NULL)
+		return false;
+
+	if (IsA(node, Query))
+		return query_tree_walker((Query *) node,
+								 has_interval_text_rewrite, context, 0);
+
+	if (IsA(node, CoerceViaIO))
+	{
+		CoerceViaIO *iocoerce = (CoerceViaIO *) node;
+
+		if (interval_text_typmod((Node *) iocoerce->arg) >= 0 &&
+			iocoerce->resulttype != exprType((Node *) iocoerce->arg))
+			return true;
+	}
+	else if (IsA(node, OpExpr))
+	{
+		OpExpr	   *op = (OpExpr *) node;
+		Oid			opfuncid = op->opfuncid;
+
+		if (!OidIsValid(opfuncid))
+			opfuncid = get_opcode(op->opno);
+		if (opfuncid == F_ANYTEXTCAT || opfuncid == F_TEXTANYCAT)
+		{
+			ListCell   *lc;
+
+			foreach(lc, op->args)
+			{
+				if (interval_text_typmod((Node *) lfirst(lc)) >= 0)
+					return true;
+			}
+		}
+	}
+	else if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *funcexpr = (FuncExpr *) node;
+
+		if (list_length(funcexpr->args) == 1 &&
+			interval_text_typmod((Node *) linitial(funcexpr->args)) >= 0 &&
+			is_interval_to_char(funcexpr, (Node *) linitial(funcexpr->args)))
+			return true;
+	}
+
+	return expression_tree_walker(node, has_interval_text_rewrite, context);
+}
+
+/*
+ * Rewrite Oracle interval-to-text conversions for a freshly parsed
+ * expression.  Doing this at parse time, instead of in
+ * eval_const_expressions(), keeps stored expressions (views and index
+ * definitions) tied to the compatibility mode that created them.
+ */
+Node *
+rewrite_interval_text(Node *node)
+{
+	if (node == NULL || ORA_PARSER != compatible_db)
+		return node;
+	if (!has_interval_text_rewrite(node, NULL))
+		return node;
+	return rewrite_interval_text_mutator(node, NULL);
+}
+
 /*--------------------
  * eval_const_expressions
  *
@@ -2800,14 +2879,6 @@ Node *
 eval_const_expressions(PlannerInfo *root, Node *node)
 {
 	eval_const_expressions_context context;
-
-	/*
-	 * In Oracle mode, an interval is converted to text with the precision of
-	 * its type.  This must come first, so that the conversion of a literal is
-	 * folded below with that precision.
-	 */
-	if (ORA_PARSER == compatible_db)
-		node = rewrite_interval_text_mutator(node, NULL);
 
 	if (root)
 		context.boundParams = root->glob->boundParams;	/* bound Params */
