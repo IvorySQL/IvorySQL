@@ -96,12 +96,12 @@ tests += {
     'env': {'with_readline': readline.found() ? 'yes' : 'no'},
     'tests': [
       't/001_basic.pl',
+      't/005_gb18030.pl',
       't/010_tab_completion.pl',
       't/020_cancel.pl',
       't/030_pager.pl',
       't/040_prompt.pl',
       't/050_oracle_multiline.pl',
-      't/055_gb18030.pl',
     ],
   },
 }
