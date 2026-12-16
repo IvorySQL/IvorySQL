@@ -90,3 +90,20 @@ SELECT CAST(HEXTORAW('') AS VARCHAR2(10)) IS NULL AS empty_raw_is_null;
 SELECT CASE WHEN HEXTORAW('414243') = CAST('414243' AS RAW(10))
             THEN 'same' ELSE 'diff' END AS raw_equality;
 
+-- The base typmod of a character domain applies during RAW-to-text conversion.
+CREATE DOMAIN raw_text_domain AS sys.oravarcharbyte(2);
+SELECT CAST(HEXTORAW('41') AS raw_text_domain) AS domain_fits;
+SELECT CAST(HEXTORAW('414243') AS raw_text_domain) AS domain_too_short;
+DROP DOMAIN raw_text_domain;
+
+-- A stored RAW-to-text cast must keep its conversion when deparsed and reparsed.
+CREATE TABLE raw_cast_view_source(r raw(10));
+INSERT INTO raw_cast_view_source VALUES (HEXTORAW('414243'));
+CREATE VIEW raw_cast_view AS SELECT CAST(r AS text) AS x FROM raw_cast_view_source;
+SELECT x FROM raw_cast_view;
+SELECT 'CREATE OR REPLACE VIEW raw_cast_view AS ' ||
+       pg_get_viewdef('raw_cast_view'::regclass) \gexec
+SELECT x FROM raw_cast_view;
+DROP VIEW raw_cast_view;
+DROP TABLE raw_cast_view_source;
+

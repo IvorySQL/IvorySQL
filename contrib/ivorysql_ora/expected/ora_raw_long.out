@@ -336,3 +336,36 @@ SELECT CASE WHEN HEXTORAW('414243') = CAST('414243' AS RAW(10))
  same
 (1 row)
 
+-- The base typmod of a character domain applies during RAW-to-text conversion.
+CREATE DOMAIN raw_text_domain AS sys.oravarcharbyte(2);
+SELECT CAST(HEXTORAW('41') AS raw_text_domain) AS domain_fits;
+ domain_fits 
+-------------
+ 41
+(1 row)
+
+SELECT CAST(HEXTORAW('414243') AS raw_text_domain) AS domain_too_short;
+ERROR:  Data value out of range
+DROP DOMAIN raw_text_domain;
+-- A stored RAW-to-text cast must keep its conversion when deparsed and reparsed.
+CREATE TABLE raw_cast_view_source(r raw(10));
+INSERT INTO raw_cast_view_source VALUES (HEXTORAW('414243'));
+CREATE VIEW raw_cast_view AS SELECT CAST(r AS text) AS x FROM raw_cast_view_source;
+SELECT x FROM raw_cast_view;
+   x    
+--------
+ 414243
+(1 row)
+
+SELECT 'CREATE OR REPLACE VIEW raw_cast_view AS ' ||
+       pg_get_viewdef('raw_cast_view'::regclass) \gexec
+CREATE OR REPLACE VIEW raw_cast_view AS  SELECT ora_raw_to_text((r)::bytea, '-1'::pg_catalog.int4) AS x
+   FROM raw_cast_view_source;
+SELECT x FROM raw_cast_view;
+   x    
+--------
+ 414243
+(1 row)
+
+DROP VIEW raw_cast_view;
+DROP TABLE raw_cast_view_source;

@@ -3790,11 +3790,14 @@ transformOracleRawToTextCast(ParseState *pstate, Node *expr,
 {
 	Oid			argtypes[2] = {BYTEAOID, INT4OID};
 	Oid			funcid;
+	Oid			targetBaseType;
 	Node	   *rawExpr;
 	FuncExpr   *fexpr;
+	int32		effectiveTypmod = targetTypmod;
 
+	targetBaseType = getBaseTypeAndTypmod(targetType, &effectiveTypmod);
 	if (getBaseType(inputType) != BYTEAOID ||
-		TypeCategory(targetType) != TYPCATEGORY_STRING)
+		TypeCategory(targetBaseType) != TYPCATEGORY_STRING)
 		return NULL;
 
 	/*
@@ -3831,9 +3834,9 @@ transformOracleRawToTextCast(ParseState *pstate, Node *expr,
 						 list_make2(rawExpr,
 									makeConst(INT4OID, -1, InvalidOid,
 											  sizeof(int32),
-											  Int32GetDatum(targetTypmod),
+											  Int32GetDatum(effectiveTypmod),
 											  false, true)),
-						 InvalidOid, InvalidOid, COERCE_EXPLICIT_CAST);
+						 InvalidOid, InvalidOid, COERCE_EXPLICIT_CALL);
 	fexpr->location = location;
 
 	return coerce_to_target_type(pstate, (Node *) fexpr, TEXTOID,
