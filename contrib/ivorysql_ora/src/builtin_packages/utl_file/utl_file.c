@@ -736,13 +736,21 @@ Datum
 ora_utl_file_ftell(PG_FUNCTION_ARGS)
 {
 	FILE   *fd;
+	long	pos;
+
 	CHECK_FILE_HANDLE();
 	fd = get_file_handle_from_slot(PG_GETARG_UINT32(0), NULL, NULL);
 
-	if(fd == NULL)
+	if (fd == NULL)
 		INVALID_FILEHANDLE_EXCEPTION();
 
-	PG_RETURN_INT32(ftell(fd));
+	pos = ftell(fd);
+	if (pos < 0)
+		IO_EXCEPTION();
+	if (pos > PG_INT32_MAX)
+		CUSTOM_EXCEPTION(INVALID_OFFSET, "File position exceeds 32-bit integer range.");
+
+	PG_RETURN_INT32((int32) pos);
 }
 
 /*
