@@ -419,3 +419,110 @@ select insertxmlafter(XMLtype('<a>A<b>B</b></a>'), '/', XMLType('<c>C</c>'));
 select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>'));
 
 
+
+-- Element and attribute names keep the case they are written with: a quoted
+-- name is used verbatim and an unquoted one is upper-cased, as in Oracle.
+-- The regression cluster starts with identifier_case_switch = normal; use the
+-- production default here.
+SET ivorysql.enable_case_switch = true;
+SET ivorysql.identifier_case_switch = interchange;
+select XMLELEMENT("root", 1) from dual;
+select XMLELEMENT(root, 1) from dual;
+select XMLELEMENT("aB", XMLATTRIBUTES(1 AS "xY", 2 AS xy)) from dual;
+select XMLFOREST(1 AS "aB", 2 AS "CD", 3 AS cd) from dual;
+select XMLAGG(XMLELEMENT("item", 1)) from dual;
+-- Processing instruction targets are named the same way, and so is a name
+-- written with the Unicode escape spelling.
+select XMLPI(NAME "aB", 'x'), XMLPI(NAME ab, 'x') from dual;
+select XMLELEMENT(U&"root", 1), XMLFOREST(1 AS U&"aB") from dual;
+-- An expression in a PL/iSQL function is parsed the same way.
+create or replace function xml_name_case_f() returns text as $$
+begin
+  return XMLELEMENT("root", 1)::text || ' ' || XMLELEMENT(root, 1)::text || ' ' || XMLFOREST(1 AS "CD")::text;
+end;
+$$ language plisql;
+/
+select xml_name_case_f();
+drop function xml_name_case_f();
+-- An attribute without a name takes it from the column reference.
+create table xml_name_case_t ("cD" int, "CD" int, val int, "Ab" int);
+insert into xml_name_case_t values (1, 2, 3, 4);
+select XMLELEMENT("r", XMLATTRIBUTES(s."cD", s."CD", s.val, s."Ab")),
+       XMLFOREST(s."cD", s."CD", s.val, s."Ab")
+  from xml_name_case_t s;
+-- A name of the reference written with Unicode escapes does not stop the last
+-- name from being restored.
+select XMLELEMENT("r", XMLATTRIBUTES(U&"\0073".val)), XMLFOREST(U&"\0073".val),
+       XMLELEMENT("r", XMLATTRIBUTES(U&"!0073" UESCAPE '!'.val)), XMLFOREST(U&"!0073" UESCAPE '!'.val)
+  from xml_name_case_t U&"\0073";
+-- A quoted name longer than 63 bytes is truncated like any identifier; the
+-- part that is kept has the case it was written with.
+SET client_min_messages = warning;
+select format('select XMLELEMENT("%s", 1) as "%s"', repeat('a', 63) || 'B', 'x') \gexec
+select format('select XMLELEMENT("%s", 1) as "%s"', repeat('a', 64), 'x') \gexec
+select format('select XMLELEMENT("%s", 1) as "%s"', repeat('A', 64), 'x') \gexec
+RESET client_min_messages;
+-- The lexer reads a whole query string before the SET in it runs.  The names
+-- in this string are read while identifier case switching is off.
+SET ivorysql.enable_case_switch = false;
+create table xml_name_case_u ("cd" int, "CD" int);
+insert into xml_name_case_u values (1, 2);
+do $$ begin execute 'SET ivorysql.enable_case_switch = true; create table xml_name_case_t2 as select XMLELEMENT("root", 1) as a, XMLELEMENT(root, 1) as b, XMLELEMENT("r", XMLATTRIBUTES(s."cd", s."CD")) as c from xml_name_case_u s'; end $$;
+select a, b, c from xml_name_case_t2;
+drop table xml_name_case_t2;
+RESET ivorysql.enable_case_switch;
+-- The names in this one are read while it is on.
+do $$ begin execute 'SET ivorysql.enable_case_switch = false; create table xml_name_case_t2 as select XMLELEMENT("ROOT", 1) as a, XMLELEMENT(root, 1) as b, XMLELEMENT("r", XMLATTRIBUTES(s."CD", s."cd")) as c from xml_name_case_u s'; end $$;
+select a, b, c from xml_name_case_t2;
+drop table xml_name_case_t2;
+RESET ivorysql.enable_case_switch;
+-- Deparsed text quotes the names, so that parsing it again, as a dump and
+-- restore does, yields the same names.
+create view xml_name_case_v as
+  select XMLELEMENT("root", 1) as a, XMLELEMENT("aB", XMLATTRIBUTES(1 AS "cD")) as b,
+         XMLELEMENT("r", XMLATTRIBUTES(s."cD", s."CD", s.val)) as c,
+         XMLFOREST(s."cD", s."CD", s.val) as d
+  from xml_name_case_t s;
+select pg_get_viewdef('xml_name_case_v'::regclass);
+select format('create view xml_name_case_v2 as %s', pg_get_viewdef('xml_name_case_v'::regclass)) \gexec
+select (select a::text from xml_name_case_v) = (select a::text from xml_name_case_v2) as a_round_trips,
+       (select b::text from xml_name_case_v) = (select b::text from xml_name_case_v2) as b_round_trips,
+       (select c::text from xml_name_case_v) = (select c::text from xml_name_case_v2) as c_round_trips,
+       (select d::text from xml_name_case_v) = (select d::text from xml_name_case_v2) as d_round_trips,
+       pg_get_viewdef('xml_name_case_v2'::regclass) = pg_get_viewdef('xml_name_case_v'::regclass) as same_definition;
+drop view xml_name_case_v2;
+drop view xml_name_case_v;
+-- A name taken from a column cannot always be written as an alias: a leading
+-- xml is escaped in a name taken from a column and kept in a written one.  Such
+-- an attribute is deparsed without an alias, so that the name is taken from
+-- the column again.
+create table xml_name_case_x ("xmlFoo" int, U&"xmlfoo" int);
+insert into xml_name_case_x values (1, 2);
+create view xml_name_case_v as
+  select XMLELEMENT("r", XMLATTRIBUTES(s."xmlFoo", s.U&"xmlfoo")) as a,
+         XMLFOREST(s."xmlFoo", s.U&"xmlfoo") as b
+  from xml_name_case_x s;
+select pg_get_viewdef('xml_name_case_v'::regclass);
+select format('create view xml_name_case_v2 as %s', pg_get_viewdef('xml_name_case_v'::regclass)) \gexec
+select (select a::text from xml_name_case_v) = (select a::text from xml_name_case_v2) as a_round_trips,
+       (select b::text from xml_name_case_v) = (select b::text from xml_name_case_v2) as b_round_trips,
+       pg_get_viewdef('xml_name_case_v2'::regclass) = pg_get_viewdef('xml_name_case_v'::regclass) as same_definition;
+drop view xml_name_case_v2;
+drop view xml_name_case_v;
+drop table xml_name_case_x;
+-- With lowercase identifier case a quoted upper-case name is folded to lower
+-- case, and its written case is restored the same way.
+SET ivorysql.identifier_case_switch = lowercase;
+select XMLELEMENT("ROOT", 1), XMLELEMENT("Root", 1), XMLELEMENT(root, 1), XMLELEMENT("root", 1) from dual;
+select XMLFOREST(1 AS "ROOT", 2 AS "Root", 3 AS root) from dual;
+select XMLELEMENT("r", XMLATTRIBUTES(s."cD", s."CD", s.val)), XMLFOREST(s."cD", s."CD", s.val)
+  from xml_name_case_t s;
+-- With normal identifier case nothing changes.
+SET ivorysql.identifier_case_switch = normal;
+select XMLELEMENT("ROOT", 1), XMLELEMENT(root, 1) from dual;
+select XMLELEMENT("r", XMLATTRIBUTES(s."cd", s."CD")), XMLFOREST(s."cd", s."CD")
+  from xml_name_case_u s;
+RESET ivorysql.identifier_case_switch;
+drop table xml_name_case_t;
+drop table xml_name_case_u;
+RESET ivorysql.enable_case_switch;

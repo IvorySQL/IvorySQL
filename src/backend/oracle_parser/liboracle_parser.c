@@ -33,6 +33,7 @@
 #include "ora_gramparse.h"
 #include "parser/parser.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "oracle_parser/ora_parser_hook.h"
 #include "parser/scansup.h"
 #include "utils/ora_compatible.h"
@@ -129,6 +130,14 @@ oracle_raw_parser(const char *str, RawParseMode mode)
 	/* initialize the flex scanner */
 	yyscanner = ora_scanner_init(str, &yyextra.core_yy_extra,
 							 &OraScanKeywords, OraScanKeywordTokens);
+
+	/*
+	 * Have the lexer record what the identifier case switch does to each
+	 * identifier token; xml_name_as_written() in ora_gram.y undoes it for XML
+	 * names.  Only an Oracle-mode database switches the case.
+	 */
+	if (compatible_db == ORA_PARSER)
+		yyextra.core_yy_extra.record_ident_case = true;
 
 	yyextra.max_pushbacks = MAX_PUSHBACKS;
 	yyextra.pushback_token = palloc(sizeof(int)* MAX_PUSHBACKS);
@@ -918,6 +927,7 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 			{
 				/* Yup, so get third token, which had better be SCONST */
 				const char *escstr;
+				int			orig_loc = *llocp;
 
 				/* Un-truncate current token so errors point to third token */
 				*(yyextra->lookahead_end) = yyextra->lookahead_hold_char;
@@ -939,8 +949,18 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 				lvalp->core_yystype.str =
 					str_udeescape(lvalp->core_yystype.str,
 								  escstr[0],
-								  *llocp,
+								  orig_loc,
 								  yyscanner);
+
+				/*
+				 * Restore the identifier/literal's original location and drop
+				 * the consumed UESCAPE keyword from the identifier-case record
+				 * so column-reference lookups still see consecutive fields.
+				 */
+				*llocp = orig_loc;
+				if (yyextra->core_yy_extra.nident_cases > 0 &&
+					yyextra->core_yy_extra.ident_cases[yyextra->core_yy_extra.nident_cases - 1].location > orig_loc)
+					yyextra->core_yy_extra.nident_cases--;
 
 				/*
 				 * We don't need to revert the un-truncation of UESCAPE.  What

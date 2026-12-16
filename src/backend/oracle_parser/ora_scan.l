@@ -133,6 +133,11 @@ static char *litbufdup(ora_core_yyscan_t yyscanner);
 static unsigned char unescape_single_char(unsigned char c, ora_core_yyscan_t yyscanner);
 static int	process_integer_literal(const char *token, YYSTYPE *lval, int base);
 static void addunicode(char32_t c, yyscan_t yyscanner);
+static void record_ident_case(ora_core_yy_extra_type * extra, int location,
+							  char state, const char *name);
+static void record_unquoted_ident_case(ora_core_yy_extra_type * extra,
+									   int location, const char *name);
+static bool ident_case_switch_on(void);
 
 #define yyerror(msg)  ora_scanner_yyerror(msg, yyscanner)
 
@@ -916,6 +921,7 @@ other			.
 				}
 <xd>{xdstop}	{
 					char	   *ident;
+					char		ident_state = ORA_IDENT_QUOTED;
 
 					BEGIN(INITIAL);
 					if (yyextra->literallen == 0)
@@ -937,6 +943,7 @@ other			.
 
 							ident = downcase_identifier(ident, strlen(ident), true, true);
 							pfree(lowerident);
+							ident_state = ORA_IDENT_QUOTED_FOLD;
 						}
 						else if (identifier_case_switch == INTERCHANGE)
 						{
@@ -945,12 +952,22 @@ other			.
 							ident = identifier_case_transform(ident, yyextra->literallen);
 
 							Assert (interident != ident);
+
+							/*
+							 * A mixed-case name is left alone, and so is one that is
+							 * too long for the comparison made inside the transform.
+							 */
+							if (strcmp(ident, interident) != 0)
+								ident_state = ORA_IDENT_QUOTED_SWAP;
 							pfree(interident);
 						}
 					}
 
 					if (yyextra->literallen >= NAMEDATALEN)
 						truncate_identifier(ident, yyextra->literallen, true);
+
+					/* Remember what the case switch did (ora_gram.y). */
+					record_ident_case(yyextra, *(yylloc), ident_state, ident);
 					yylval->str = ident;
 					return IDENT;
 				}
@@ -960,6 +977,9 @@ other			.
 						yyerror("zero-length delimited identifier");
 					/* can't truncate till after we de-escape the ident */
 					yylval->str = litbufdup(yyscanner);
+					/* Not subject to the case switch (ora_gram.y). */
+					record_ident_case(yyextra, *(yylloc), ORA_IDENT_UNICODE,
+									  yylval->str);
 					return UIDENT;
 				}
 <xd,xui>{xddouble}	{
@@ -979,6 +999,7 @@ other			.
 					/* and treat it as {identifier} */
 					ident = downcase_truncate_identifier(yytext, yyleng, true);
 					yylval->str = ident;
+					record_unquoted_ident_case(yyextra, *(yylloc), ident);
 					return IDENT;
 				}
 
@@ -1284,6 +1305,9 @@ other			.
 					{
 						yylval->keyword = GetScanKeyword(kwnum,
 														 yyextra->keywordlist);
+						/* Remember what the case switch did (ora_gram.y). */
+						record_unquoted_ident_case(yyextra, *(yylloc),
+												   yylval->keyword);
 						return yyextra->keyword_tokens[kwnum];
 					}
 
@@ -1293,6 +1317,7 @@ other			.
 					 */
 					ident = downcase_truncate_identifier(yytext, yyleng, true);
 					yylval->str = ident;
+					record_unquoted_ident_case(yyextra, *(yylloc), ident);
 					return IDENT;
 				}
 
@@ -1475,6 +1500,12 @@ ora_scanner_init(const char *str,
 	yyext->scanbuf[slen] = yyext->scanbuf[slen + 1] = YY_END_OF_BUFFER_CHAR;
 	yy_scan_buffer(yyext->scanbuf, slen + 2, scanner);
 
+	/* the identifier case record starts out empty and switched off */
+	yyext->record_ident_case = false;
+	yyext->ident_cases = NULL;
+	yyext->nident_cases = 0;
+	yyext->maxident_cases = 0;
+
 	/* initialize literal buffer to a reasonable but expansible size */
 	yyext->literalalloc = 1024;
 	yyext->literalbuf = (char *) palloc(yyext->literalalloc);
@@ -1506,6 +1537,72 @@ ora_scanner_finish(ora_core_yyscan_t yyscanner)
 		pfree(yyextra->literalbuf);
 }
 
+
+/*
+ * Is the Oracle-mode identifier case switch on?  The lexer has to ask this as
+ * it reads each token: the answer says what was done to the token, which is
+ * not necessarily what the settings current at some later time would imply.
+ */
+static bool
+ident_case_switch_on(void)
+{
+	return compatible_db == ORA_PARSER && enable_case_switch &&
+		identifier_case_switch != NORMAL && !identifier_case_from_pg_dump;
+}
+
+/*
+ * Record what the identifier case switch did to the identifier token just
+ * read, along with the name the lexer returns for it, for ora_gram.y.  The
+ * record lives as long as the scan does.  Only the raw SQL parser asks for it.
+ */
+static void
+record_ident_case(ora_core_yy_extra_type * extra, int location,
+				  char state, const char *name)
+{
+	OraIdentCase *ident_case;
+
+	if (!extra->record_ident_case)
+		return;
+
+	if (extra->nident_cases >= extra->maxident_cases)
+	{
+		if (extra->ident_cases == NULL)
+		{
+			extra->maxident_cases = 64;
+			extra->ident_cases = (OraIdentCase *)
+				palloc(extra->maxident_cases * sizeof(OraIdentCase));
+		}
+		else
+		{
+			extra->maxident_cases *= 2;
+			extra->ident_cases = (OraIdentCase *)
+				repalloc(extra->ident_cases,
+						 extra->maxident_cases * sizeof(OraIdentCase));
+		}
+	}
+
+	ident_case = &extra->ident_cases[extra->nident_cases];
+	ident_case->text = name;
+	ident_case->location = location;
+	ident_case->state = state;
+	extra->nident_cases++;
+}
+
+/*
+ * Record an unquoted identifier or keyword: with the case switch on it is
+ * used in upper case, as Oracle does, and is not changed otherwise.
+ */
+static void
+record_unquoted_ident_case(ora_core_yy_extra_type * extra, int location,
+						   const char *name)
+{
+	if (!extra->record_ident_case)
+		return;
+
+	record_ident_case(extra, location,
+					  ident_case_switch_on() ?
+					  ORA_IDENT_UNQUOTED_ORA : ORA_IDENT_UNQUOTED, name);
+}
 
 static void
 addlit(char *ytext, int yleng, ora_core_yyscan_t yyscanner)
