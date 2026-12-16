@@ -6843,15 +6843,13 @@ NUM_eat_non_data_chars(NUMProc *Np, int n, size_t input_len)
 #define ORA_NUM_IS_DIGIT_NODE(n) \
 	((n)->type == NODE_TYPE_ACTION && \
 	 ((n)->key->id == NUM_9 || (n)->key->id == NUM_0))
-#define ORA_NUM_IS_NODE(n, kid) \
-	((n)->type == NODE_TYPE_ACTION && (n)->key->id == (kid))
 
 static char *
 ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 		   char *number, int from_char_input_len, int to_char_out_pre_spaces,
 			  int sign, bool is_to_char, Oid collid)
 {
-	FormatNode *n, *ntem, *lead;
+	FormatNode *n, *ntem;
 	NUMProc		_Np,
 			   *Np = &_Np;
 	char *input_tem;
@@ -7218,37 +7216,9 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	 * pairs with a trailing '>' for PR, or '-' or '+' when the model has no
 	 * S, MI, SG or PR.  PL alone leaves the minus sign in front of the digits.
 	 * A digit position may already have read the sign at the start.
-	 *
-	 * The currency symbol of a leading L or C is read by the forward pass,
-	 * and it can be longer than the one character matched above.  For L the
-	 * forward pass skips the length of the local currency symbol.  For C it
-	 * stops at the first digit, sign or separator, so the ISO currency symbol
-	 * cannot contain one.
 	 */
-	lead = node;
-	if (ORA_NUM_IS_NODE(lead, NUM_FM))
-		lead++;
 	input_rest = Np->inout;
-	if (ntem <= lead && ORA_NUM_IS_NODE(lead, NUM_L))
-	{
-		if ((size_t) (input_tem + 1 - Np->inout) != strlen(Np->L_currency_symbol))
-			ereport(ERROR,
-				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
-					errmsg("invalid number")));
-		input_rest = input_tem;
-	}
-	else if (ntem <= lead && ORA_NUM_IS_NODE(lead, NUM_C))
-	{
-		while (input_rest <= input_tem &&
-			   strchr("0123456789.,+-", *input_rest) == NULL)
-			input_rest++;
-		if (input_rest <= input_tem)
-			ereport(ERROR,
-				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
-					errmsg("invalid number")));
-		input_rest = input_tem;
-	}
-	else if (bracketed)
+	if (bracketed)
 	{
 		if (*input_rest != '<')
 			ereport(ERROR,
