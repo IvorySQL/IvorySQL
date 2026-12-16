@@ -81,3 +81,18 @@ drop function s1.f_alter(arg1 number, arg2 number);
 drop function s1.f_alter(arg1 OUT int);
 drop function s1.f_alter(arg1 text);
 drop function s1.f_alter(arg1 number, arg2 number, arg3 number);
+
+-- VARCHAR2 CHAR typmods count characters, including multibyte input.
+SELECT char_length('你好'::varchar2(2 char)) AS chars,
+       octet_length('你好'::varchar2(2 char)) AS bytes;
+SELECT char_length('aé中'::varchar2(3 char)) AS chars,
+       octet_length('aé中'::varchar2(3 char)) AS bytes;
+
+CREATE TEMP TABLE test_varchar2_char_length (v varchar2(2 char));
+INSERT INTO test_varchar2_char_length VALUES ('你好');
+SELECT char_length(v) AS chars, octet_length(v) AS bytes
+FROM test_varchar2_char_length;
+DROP TABLE test_varchar2_char_length;
+
+-- The declared character limit still rejects an extra character.
+SELECT '你好x'::varchar2(2 char);

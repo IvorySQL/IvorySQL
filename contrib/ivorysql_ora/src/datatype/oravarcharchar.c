@@ -98,16 +98,13 @@ varchar_input(const char *s, size_t len, int32 atttypmod)
 	
 	maxlen = atttypmod - VARHDRSZ;
 
-	if (atttypmod >= (int32) VARHDRSZ && len > maxlen)
+	if (atttypmod >= (int32) VARHDRSZ &&
+		pg_mbstrlen_with_len(s, len) > maxlen)
 	{
-		/* Verify that the length of multi-byte characters equal len */
-		size_t		mbmaxlen = pg_mbcharcliplen(s, len, maxlen);
-
-		if (len != mbmaxlen)
-			ereport(ERROR,
-					(errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
-				  errmsg("value too long for type varchar2(%d char)",
-						 (int) maxlen)));
+		ereport(ERROR,
+				(errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
+				 errmsg("value too long for type varchar2(%d char)",
+						(int) maxlen)));
 	}
 
 	result = (VarChar *) palloc(len + VARHDRSZ);
