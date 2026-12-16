@@ -473,4 +473,21 @@ extern void DropLOIfExists(ArchiveHandle *AH, Oid oid);
 void		ahwrite(const void *ptr, size_t size, size_t nmemb, ArchiveHandle *AH);
 int			ahprintf(ArchiveHandle *AH, const char *fmt, ...) pg_attribute_printf(2, 3);
 
+/*
+ * IvorySQL: the Oracle-compatible DATE and TIMESTAMP types are printed and
+ * read according to nls_date_format, nls_timestamp_format and
+ * nls_timestamp_tz_format, not DateStyle.  The default nls_date_format has
+ * no time of day, and user formats such as DD-MON-RR drop the century, so
+ * both the dump connection and the restore script switch to lossless formats.
+ * Going through pg_settings makes this a no-op on servers that do not have
+ * these settings.
+ */
+#define IVY_SET_LOSSLESS_NLS_FORMATS \
+	"SELECT pg_catalog.set_config(name, CASE name" \
+	" WHEN 'nls_date_format' THEN 'YYYY-MM-DD HH24:MI:SS BC'" \
+	" WHEN 'nls_timestamp_format' THEN 'YYYY-MM-DD HH24:MI:SS.FF6 BC'" \
+	" ELSE 'YYYY-MM-DD HH24:MI:SS.FF6 BC TZH:TZM' END, false)" \
+	" FROM pg_catalog.pg_settings WHERE name IN ('nls_date_format'," \
+	" 'nls_timestamp_format', 'nls_timestamp_tz_format')"
+
 #endif
