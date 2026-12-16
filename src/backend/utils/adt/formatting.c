@@ -64,15 +64,16 @@
 
 #include "postgres.h"
 
+#include <float.h>
 #include <ctype.h>
 #include <unistd.h>
 #include <math.h>
-#include <float.h>
 #include <limits.h>
 
 #include "catalog/pg_type.h"
 #include "common/int.h"
 #include "mb/pg_wchar.h"
+#include "miscadmin.h"
 #include "nodes/miscnodes.h"
 #include "parser/scansup.h"
 #include "utils/builtins.h"
@@ -8169,7 +8170,7 @@ ora_format_hex_digits(const char *digits_lsb, int hexlen, int width,
  * values wider than 64 bits whose low-order hex digits are all zero.
  */
 static text *
-ora_format_hex_uint64(uint64 u, int zero_digits, int width, bool fill_mode,
+ora_format_hex_uint64(uint64 u, int width, bool fill_mode,
 					  bool zero_pad, bool uppercase)
 {
 	const char *hexdigits = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
@@ -8177,12 +8178,7 @@ ora_format_hex_uint64(uint64 u, int zero_digits, int width, bool fill_mode,
 	int			hexlen = 0;
 	text	   *res;
 
-	if (zero_digits >= width)
-		return ora_hex_overflow_text(width);
-
 	buf = (char *) palloc(width);
-	while (hexlen < zero_digits)
-		buf[hexlen++] = '0';
 
 	do
 	{
@@ -8214,7 +8210,7 @@ ora_try_to_char_hex_int64(int64 value, text *fmt)
 	if (value < 0)
 		return ora_hex_overflow_text(width);
 
-	return ora_format_hex_uint64((uint64) value, 0, width, fill_mode, zero_pad,
+	return ora_format_hex_uint64((uint64) value, width, fill_mode, zero_pad,
 								 uppercase);
 }
 
@@ -8272,6 +8268,8 @@ ora_try_to_char_hex_numeric(Numeric value, text *fmt)
 		Numeric		remainder;
 		Numeric		quotient;
 
+		CHECK_FOR_INTERRUPTS();
+
 		if (hexlen >= width)
 		{
 			res = ora_hex_overflow_text(width);
@@ -8310,38 +8308,25 @@ ora_try_to_char_hex_float8(float8 value, text *fmt)
 	bool		zero_pad;
 	bool		uppercase;
 	int			width = ora_parse_hex_format(fmt, &fill_mode, &zero_pad, &uppercase);
-	double		mantissa;
-	int			exponent;
-	int			shift;
+	uint64		integer;
 
 	if (width <= 0)
 		return NULL;
 
-	if (isnan(value) || isinf(value))
+	if (!isfinite(value) || value < 0)
 		return ora_hex_overflow_text(width);
 
 	/*
-	 * Round the binary value directly (round() is half away from zero, like
-	 * Oracle).  Going through float8_numeric would first truncate to DBL_DIG
-	 * significant digits and could round values such as 15.499999999999998
-	 * up, or drop the last digit of large integers.
+	 * Round in binary. At 2^52 and above, the value is already integral.
+	 * Oracle's half-unit adjustment rounds large odd doubles to the next
+	 * even double. The converted value then saturates at the signed limit
+	 * for BINARY_DOUBLE before rendering the format.
 	 */
-	value = round(value);
-	if (value < 0)
-		return ora_hex_overflow_text(width);
-	if (value < 9223372036854775808.0)
-		return ora_format_hex_uint64((uint64) value, 0, width, fill_mode,
-									 zero_pad, uppercase);
+	value = value < 0x1p52 ? round(value) : value + 0.5;
+	integer = value >= 0x1p63 ? PG_INT64_MAX : (uint64) value;
 
-	/*
-	 * value >= 2^63 is an exact integer m * 2^shift with a 53-bit m and
-	 * shift >= 11.  Fold shift % 4 bits into m and emit the rest as trailing
-	 * zero hex digits.
-	 */
-	mantissa = frexp(value, &exponent);
-	shift = exponent - DBL_MANT_DIG;
-	return ora_format_hex_uint64(((uint64) ldexp(mantissa, DBL_MANT_DIG)) << (shift % 4),
-								 shift / 4, width, fill_mode, zero_pad, uppercase);
+	return ora_format_hex_uint64(integer, width, fill_mode, zero_pad,
+								 uppercase);
 }
 
 /*
