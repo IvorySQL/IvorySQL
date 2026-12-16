@@ -49,15 +49,29 @@ RETURNS VOID
 AS 'MODULE_PATHNAME', 'ora_dbms_transaction_rollback_savepoint'
 LANGUAGE C VOLATILE;
 
+CREATE FUNCTION sys.ora_dbms_transaction_force_commit(xid TEXT)
+RETURNS VOID
+AS 'MODULE_PATHNAME', 'ora_dbms_transaction_force_commit'
+LANGUAGE C VOLATILE;
+
+CREATE FUNCTION sys.ora_dbms_transaction_rollback_force(xid TEXT)
+RETURNS VOID
+AS 'MODULE_PATHNAME', 'ora_dbms_transaction_rollback_force'
+LANGUAGE C VOLATILE;
+
 CREATE OR REPLACE PACKAGE dbms_transaction AUTHID CURRENT_USER IS
 
     PROCEDURE commit;
+    PROCEDURE commit_comment(cmnt IN VARCHAR2);
+    PROCEDURE force_commit(xid IN VARCHAR2);
     PROCEDURE rollback;
+    PROCEDURE rollback_force(xid IN VARCHAR2);
     PROCEDURE savepoint(savept IN VARCHAR2);
     PROCEDURE rollback_savepoint(savept IN VARCHAR2);
 
     PROCEDURE read_only;
     PROCEDURE read_write;
+    PROCEDURE set_isolation_level(level IN VARCHAR2);
 
 END dbms_transaction;
 
@@ -68,9 +82,24 @@ CREATE OR REPLACE PACKAGE BODY dbms_transaction IS
         COMMIT;
     END;
 
+    PROCEDURE commit_comment(cmnt IN VARCHAR2) IS
+    BEGIN
+        COMMIT;
+    END;
+
+    PROCEDURE force_commit(xid IN VARCHAR2) IS
+    BEGIN
+        PERFORM sys.ora_dbms_transaction_force_commit(xid);
+    END;
+
     PROCEDURE rollback IS
     BEGIN
         ROLLBACK;
+    END;
+
+    PROCEDURE rollback_force(xid IN VARCHAR2) IS
+    BEGIN
+        PERFORM sys.ora_dbms_transaction_rollback_force(xid);
     END;
 
     PROCEDURE savepoint(savept IN VARCHAR2) IS
@@ -91,6 +120,27 @@ CREATE OR REPLACE PACKAGE BODY dbms_transaction IS
     PROCEDURE read_write IS
     BEGIN
         EXECUTE 'SET TRANSACTION READ WRITE';
+    END;
+
+    PROCEDURE set_isolation_level(level IN VARCHAR2) IS
+        normalized TEXT;
+    BEGIN
+        IF level IS NULL THEN
+            RAISE EXCEPTION 'DBMS_TRANSACTION.SET_ISOLATION_LEVEL: isolation level must not be NULL'
+                USING ERRCODE = '22023';
+        END IF;
+
+        normalized := UPPER(BTRIM(level));
+        IF normalized = 'SERIALIZABLE' THEN
+            EXECUTE 'SET TRANSACTION ISOLATION LEVEL SERIALIZABLE';
+        ELSIF normalized = 'REPEATABLE READ' THEN
+            EXECUTE 'SET TRANSACTION ISOLATION LEVEL REPEATABLE READ';
+        ELSIF normalized = 'READ COMMITTED' THEN
+            EXECUTE 'SET TRANSACTION ISOLATION LEVEL READ COMMITTED';
+        ELSE
+            RAISE EXCEPTION 'DBMS_TRANSACTION.SET_ISOLATION_LEVEL: unsupported isolation level "%"', level
+                USING ERRCODE = '22023';
+        END IF;
     END;
 
 END dbms_transaction;

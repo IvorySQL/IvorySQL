@@ -577,4 +577,69 @@ select * from regress_dbms_tx_other_user_t order by id;
 reset session authorization;
 drop table regress_dbms_tx_other_user_t;
 drop role regress_dbms_tx_other_user;
+--
+-- COMMIT_COMMENT, SET_ISOLATION_LEVEL, FORCE_COMMIT, ROLLBACK_FORCE (#3387)
+--
+insert into dbms_tx_t values (20, 'commit_comment');
+call dbms_transaction.commit_comment('batch checkpoint');
+select * from dbms_tx_t where id = 20;
+ id |      val       
+----+----------------
+ 20 | commit_comment
+(1 row)
+
+begin;
+call dbms_transaction.set_isolation_level('SERIALIZABLE');
+show transaction_isolation;
+ transaction_isolation 
+-----------------------
+ serializable
+(1 row)
+
+commit;
+begin;
+call dbms_transaction.set_isolation_level('  repeatable read  ');
+show transaction_isolation;
+ transaction_isolation 
+-----------------------
+ repeatable read
+(1 row)
+
+commit;
+begin;
+call dbms_transaction.set_isolation_level('READ COMMITTED');
+show transaction_isolation;
+ transaction_isolation 
+-----------------------
+ read committed
+(1 row)
+
+commit;
+\set VERBOSITY terse
+begin;
+call dbms_transaction.set_isolation_level('READ UNCOMMITTED');
+ERROR:  DBMS_TRANSACTION.SET_ISOLATION_LEVEL: unsupported isolation level "READ UNCOMMITTED"
+rollback;
+begin;
+call dbms_transaction.set_isolation_level(NULL);
+ERROR:  DBMS_TRANSACTION.SET_ISOLATION_LEVEL: isolation level must not be NULL
+rollback;
+-- FORCE_COMMIT / ROLLBACK_FORCE parameter and transaction-block guards
+call dbms_transaction.force_commit(NULL);
+ERROR:  DBMS_TRANSACTION.FORCE_COMMIT transaction identifier must not be NULL
+call dbms_transaction.rollback_force(NULL);
+ERROR:  DBMS_TRANSACTION.ROLLBACK_FORCE transaction identifier must not be NULL
+begin;
+call dbms_transaction.force_commit('xid_in_tx');
+ERROR:  COMMIT PREPARED cannot run inside a transaction block
+rollback;
+begin;
+call dbms_transaction.rollback_force('xid_in_tx');
+ERROR:  ROLLBACK PREPARED cannot run inside a transaction block
+rollback;
+call dbms_transaction.force_commit('nonexistent_xid_3387');
+ERROR:  prepared transaction with identifier "nonexistent_xid_3387" does not exist
+call dbms_transaction.rollback_force('nonexistent_xid_3387');
+ERROR:  prepared transaction with identifier "nonexistent_xid_3387" does not exist
+\set VERBOSITY default
 drop table dbms_tx_t;

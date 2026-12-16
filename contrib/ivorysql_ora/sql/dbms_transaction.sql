@@ -435,4 +435,51 @@ reset session authorization;
 drop table regress_dbms_tx_other_user_t;
 drop role regress_dbms_tx_other_user;
 
+--
+-- COMMIT_COMMENT, SET_ISOLATION_LEVEL, FORCE_COMMIT, ROLLBACK_FORCE (#3387)
+--
+insert into dbms_tx_t values (20, 'commit_comment');
+call dbms_transaction.commit_comment('batch checkpoint');
+select * from dbms_tx_t where id = 20;
+
+begin;
+call dbms_transaction.set_isolation_level('SERIALIZABLE');
+show transaction_isolation;
+commit;
+
+begin;
+call dbms_transaction.set_isolation_level('  repeatable read  ');
+show transaction_isolation;
+commit;
+
+begin;
+call dbms_transaction.set_isolation_level('READ COMMITTED');
+show transaction_isolation;
+commit;
+
+\set VERBOSITY terse
+begin;
+call dbms_transaction.set_isolation_level('READ UNCOMMITTED');
+rollback;
+
+begin;
+call dbms_transaction.set_isolation_level(NULL);
+rollback;
+
+-- FORCE_COMMIT / ROLLBACK_FORCE parameter and transaction-block guards
+call dbms_transaction.force_commit(NULL);
+call dbms_transaction.rollback_force(NULL);
+
+begin;
+call dbms_transaction.force_commit('xid_in_tx');
+rollback;
+
+begin;
+call dbms_transaction.rollback_force('xid_in_tx');
+rollback;
+
+call dbms_transaction.force_commit('nonexistent_xid_3387');
+call dbms_transaction.rollback_force('nonexistent_xid_3387');
+\set VERBOSITY default
+
 drop table dbms_tx_t;
