@@ -403,6 +403,27 @@ SELECT conname FROM pg_constraint
   WHERE conrelid = 'regress_multi_atomic'::regclass
   ORDER BY conname;
 DROP TABLE regress_multi_atomic;
+-- ALTER TABLE ... ADD ( column_definition [, column_definition ...] )
+-- Oracle's add_column_clause accepts a parenthesized list of columns.
+CREATE TABLE regress_multi_addcol (a integer);
+INSERT INTO regress_multi_addcol VALUES (1);
+ALTER TABLE regress_multi_addcol ADD (
+    b integer,
+    c varchar2(10) DEFAULT 'x' NOT NULL,
+    d integer INVISIBLE
+);
+ALTER TABLE regress_multi_addcol ADD (e integer);
+ALTER TABLE regress_multi_addcol ADD (f integer), ADD (g integer, h integer);
+SELECT attname, atttypid::regtype, attnotnull FROM pg_attribute
+  WHERE attrelid = 'regress_multi_addcol'::regclass AND attnum > 0
+  ORDER BY attnum;
+SELECT * FROM regress_multi_addcol;
+-- an error in any column rolls back the whole list
+ALTER TABLE regress_multi_addcol ADD (i integer, b integer);
+ALTER TABLE regress_multi_addcol ADD (j integer, rowid integer);
+SELECT count(*) FROM pg_attribute
+  WHERE attrelid = 'regress_multi_addcol'::regclass AND attname IN ('i', 'j');
+DROP TABLE regress_multi_addcol;
 
 -- FOREIGN KEY CONSTRAINT adding TEST
 

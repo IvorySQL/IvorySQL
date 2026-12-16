@@ -566,9 +566,9 @@ ERROR:  syntax error at or near ")"
 LINE 1: ALTER TABLE regress_multi_add ADD (CHECK (a > 0),);
                                                          ^
 ALTER TABLE regress_multi_add ADD (e int, CHECK (a > 0));
-ERROR:  syntax error at or near ","
+ERROR:  syntax error at or near "CHECK"
 LINE 1: ALTER TABLE regress_multi_add ADD (e int, CHECK (a > 0));
-                                                ^
+                                                  ^
 ALTER TABLE regress_multi_add ADD (CHECK (a > 0), e int);
 ERROR:  syntax error at or near "e"
 LINE 1: ALTER TABLE regress_multi_add ADD (CHECK (a > 0), e int);
@@ -599,6 +599,51 @@ SELECT conname FROM pg_constraint
 (0 rows)
 
 DROP TABLE regress_multi_atomic;
+-- ALTER TABLE ... ADD ( column_definition [, column_definition ...] )
+-- Oracle's add_column_clause accepts a parenthesized list of columns.
+CREATE TABLE regress_multi_addcol (a integer);
+INSERT INTO regress_multi_addcol VALUES (1);
+ALTER TABLE regress_multi_addcol ADD (
+    b integer,
+    c varchar2(10) DEFAULT 'x' NOT NULL,
+    d integer INVISIBLE
+);
+ALTER TABLE regress_multi_addcol ADD (e integer);
+ALTER TABLE regress_multi_addcol ADD (f integer), ADD (g integer, h integer);
+SELECT attname, atttypid::regtype, attnotnull FROM pg_attribute
+  WHERE attrelid = 'regress_multi_addcol'::regclass AND attnum > 0
+  ORDER BY attnum;
+ attname |    atttypid     | attnotnull 
+---------+-----------------+------------
+ a       | pg_catalog.int4 | f
+ b       | pg_catalog.int4 | f
+ c       | varchar2        | t
+ d       | pg_catalog.int4 | f
+ e       | pg_catalog.int4 | f
+ f       | pg_catalog.int4 | f
+ g       | pg_catalog.int4 | f
+ h       | pg_catalog.int4 | f
+(8 rows)
+
+SELECT * FROM regress_multi_addcol;
+ a | b | c | e | f | g | h 
+---+---+---+---+---+---+---
+ 1 |   | x |   |   |   |  
+(1 row)
+
+-- an error in any column rolls back the whole list
+ALTER TABLE regress_multi_addcol ADD (i integer, b integer);
+ERROR:  column "b" of relation "regress_multi_addcol" already exists
+ALTER TABLE regress_multi_addcol ADD (j integer, rowid integer);
+ERROR:  column name "rowid" conflicts with a system column name
+SELECT count(*) FROM pg_attribute
+  WHERE attrelid = 'regress_multi_addcol'::regclass AND attname IN ('i', 'j');
+ count 
+-------
+     0
+(1 row)
+
+DROP TABLE regress_multi_addcol;
 -- FOREIGN KEY CONSTRAINT adding TEST
 CREATE TABLE attmp2 (a int primary key);
 CREATE TABLE attmp3 (a int, b int);

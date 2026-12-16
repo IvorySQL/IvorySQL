@@ -352,7 +352,7 @@ static bool oracleJoinOpExists(const Node *expr);
 %type <list>	create_index_opt_list
 %type <defelt>	create_index_opt
 %type <list>	alter_table_cmds alter_type_cmds
-%type <list>	alter_table_cmd_group table_constraint_list
+%type <list>	alter_table_cmd_group table_constraint_list add_column_def_list
 %type <list>    alter_identity_column_option_list
 %type <defelt>  alter_identity_column_option
 %type <node>	set_statistics_value
@@ -2668,6 +2668,31 @@ alter_table_cmd_group:
 					}
 					$$ = cmds;
 				}
+			/* ALTER TABLE <name> ADD ( <coldef> [, ...] ) */
+			| ADD_P '(' add_column_def_list ')'
+				{
+					List	   *cmds = NIL;
+					ListCell   *lc;
+
+					foreach(lc, $3)
+					{
+						ColumnDef  *colDef = lfirst_node(ColumnDef, lc);
+						AlterTableCmd *n = makeNode(AlterTableCmd);
+
+						if (strcmp(colDef->colname, "rowid") == 0)
+							elog(ERROR, "column name \"%s\" conflicts with a system column name", colDef->colname);
+						n->subtype = AT_AddColumn;
+						n->def = (Node *) colDef;
+						n->missing_ok = false;
+						cmds = lappend(cmds, n);
+					}
+					$$ = cmds;
+				}
+		;
+
+add_column_def_list:
+			columnDef								{ $$ = list_make1($1); }
+			| add_column_def_list ',' columnDef	{ $$ = lappend($1, $3); }
 		;
 
 table_constraint_list:
@@ -2892,19 +2917,6 @@ alter_table_cmd:
 					if (strcmp(colDef->colname, "rowid") == 0)
 						elog(ERROR, "column name \"%s\" conflicts with a system column name", colDef->colname);
 					$$ = (Node *) n;
-				}
-			/* ALTER TABLE <name> ADD ( <coldef> ) */
-			| ADD_P '(' columnDef ')'
-			{
-				ColumnDef  *colDef;
-				AlterTableCmd *n = makeNode(AlterTableCmd);
-				n->subtype = AT_AddColumn;
-				n->def = $3;
-				n->missing_ok = false;
-				colDef = castNode(ColumnDef, $3);
-					if (strcmp(colDef->colname, "rowid") == 0)
-						elog(ERROR, "column name \"%s\" conflicts with a system column name", colDef->colname);
-				$$ = (Node *)n;
 				}
 			/* ALTER TABLE <name> ADD IF NOT EXISTS <coldef> */
 			| ADD_P IF_P NOT EXISTS columnDef
