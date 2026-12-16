@@ -30,7 +30,7 @@ SELECT '|' || to_char(15.4::numeric, 'XX') || '|' AS round_down,
        '|' || to_char(-0.4::numeric, 'XX') || '|' AS neg_to_zero,
        '|' || to_char(-0.5::numeric, 'XX') || '|' AS neg_overflow,
        '|' || to_char(15.5::binary_double, 'XX') || '|' AS bdouble_round_up,
-       '|' || to_char(-0.4::binary_float, 'XX') || '|' AS bfloat_neg_zero
+       '|' || to_char(-0.4::binary_float, 'XX') || '|' AS bfloat_negative
 FROM dual;
 
 -- Overflow, negative inputs, NaN and Infinity return width + 1 '#' characters.
@@ -51,11 +51,20 @@ SELECT to_char(power(2::numeric, 64), 'XXXXXXXXXXXXXXXXX') AS two_pow_64,
        to_char(power(2::numeric, 64) - 1, 'FMXXXXXXXXXXXXXXXX') AS uint64_max
 FROM dual;
 
--- BINARY_DOUBLE is rounded in binary, without DBL_DIG decimal truncation.
+-- Binary rounding and saturation at the BINARY_DOUBLE integer boundary.
 SELECT '|' || to_char('15.499999999999998'::binary_double, 'FMX') || '|' AS below_half,
        to_char('9007199254740991'::binary_double, 'FMXXXXXXXXXXXXXX') AS max_safe_int,
        to_char('1e20'::binary_double, 'FMXXXXXXXXXXXXXXXXX') AS beyond_int64,
-       to_char('1e20'::binary_double, 'FMXXXXXXXXXXXXXXXX') AS beyond_int64_overflow
+       to_char('1e20'::binary_double, 'FMXXXXXXXXXXXXXXX') AS beyond_int64_overflow
+FROM dual;
+
+-- Floating-point limits differ from the arbitrary-precision NUMBER path.
+SELECT to_char('9223372036854774784'::binary_double, 'FMXXXXXXXXXXXXXXXX') AS below_int64,
+       to_char(power(2::numeric, 63)::binary_double, 'FMXXXXXXXXXXXXXXXX') AS at_int64,
+       to_char(power(2::numeric, 68), 'FMXXXXXXXXXXXXXXXXXX') AS numeric_pow_68
+FROM dual;
+
+SELECT to_char('-0.49'::binary_double, 'FMX') AS negative_fraction
 FROM dual;
 
 -- Quoted literal "X" and mixed format models are not treated as hex.
