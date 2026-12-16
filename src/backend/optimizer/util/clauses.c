@@ -2970,10 +2970,13 @@ eval_const_expressions_mutator(Node *node,
 				/*
 				 * If the operator is boolean equality or inequality, we know
 				 * how to simplify cases involving one constant and one
-				 * non-constant argument.
+				 * non-constant argument.  During deferred evaluation,
+				 * simplify_function may have left a constant NULL in place,
+				 * violating simplify_boolean_equality's assumptions.
 				 */
-				if (expr->opno == BooleanEqualOperator ||
-					expr->opno == BooleanNotEqualOperator)
+				if (!context->defer_evaluation &&
+					(expr->opno == BooleanEqualOperator ||
+					 expr->opno == BooleanNotEqualOperator))
 				{
 					simple = (Expr *) simplify_boolean_equality(expr->opno,
 																args);
@@ -4680,11 +4683,7 @@ simplify_and_arguments(List *args,
  * example, partial index matching.
  *
  * We come here only if simplify_function has failed; therefore we cannot
- * see two constant inputs, nor a constant-NULL input, except while argument
- * evaluation is deferred (for example, in a later argument of Oracle
- * GREATEST/LEAST).  In the latter case the strict operator's NULL result
- * has not been folded yet, so the constant-NULL operand must be left alone
- * instead of being treated as a Boolean value.
+ * see two constant inputs, nor a constant-NULL input.
  */
 static Node *
 simplify_boolean_equality(Oid opno, List *args)
@@ -4697,8 +4696,7 @@ simplify_boolean_equality(Oid opno, List *args)
 	rightop = lsecond(args);
 	if (leftop && IsA(leftop, Const))
 	{
-		if (((Const *) leftop)->constisnull)
-			return NULL;
+		Assert(!((Const *) leftop)->constisnull);
 		if (opno == BooleanEqualOperator)
 		{
 			if (DatumGetBool(((Const *) leftop)->constvalue))
@@ -4716,8 +4714,7 @@ simplify_boolean_equality(Oid opno, List *args)
 	}
 	if (rightop && IsA(rightop, Const))
 	{
-		if (((Const *) rightop)->constisnull)
-			return NULL;
+		Assert(!((Const *) rightop)->constisnull);
 		if (opno == BooleanEqualOperator)
 		{
 			if (DatumGetBool(((Const *) rightop)->constvalue))
