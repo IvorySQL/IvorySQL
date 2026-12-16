@@ -382,6 +382,9 @@ void
 ExecReScanNestLoop(NestLoopState *node)
 {
 	PlanState  *outerPlan = outerPlanState(node);
+	/* restart Oracle ROWNUM numbering of this join's output rows */
+	node->js.js_rownum = 0;
+
 
 	/*
 	 * If outerPlan->chgParam is not null then plan will be automatically

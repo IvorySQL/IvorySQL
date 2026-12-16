@@ -1652,6 +1652,9 @@ ExecReScanHashJoin(HashJoinState *node)
 {
 	PlanState  *outerPlan = outerPlanState(node);
 	PlanState  *innerPlan = innerPlanState(node);
+	/* restart Oracle ROWNUM numbering of this join's output rows */
+	node->js.js_rownum = 0;
+
 
 	/*
 	 * We're always going to rescan the outer rel, so drop the associated

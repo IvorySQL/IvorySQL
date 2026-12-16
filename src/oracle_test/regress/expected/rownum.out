@@ -704,9 +704,9 @@ GROUP BY id
 ORDER BY id;
  id | join_count 
 ----+------------
-  1 |          0
-  2 |          0
-  3 |          0
+  1 |          1
+  2 |          1
+  3 |          1
 (3 rows)
 
 --
@@ -1618,6 +1618,208 @@ ERROR:  ROWNUM cannot be used as a table alias
 LINE 1: SELECT rownum.id FROM alias_test rownum;
                               ^
 DROP TABLE alias_test;
+--
+-- ROWNUM condition evaluated by a join: ROWNUM numbers the joined rows
+-- ("the order in which Oracle selects the row from a table or set of joined
+-- rows").  These queries are not rewritten to LIMIT (aggregate, ORDER BY,
+-- sublink), so the condition stays in the join's quals.
+--
+CREATE TABLE rownum_j1 (id int);
+CREATE TABLE rownum_j2 (id int);
+INSERT INTO rownum_j1 SELECT generate_series(1, 10);
+INSERT INTO rownum_j2 SELECT generate_series(1, 10);
+ANALYZE rownum_j1;
+ANALYZE rownum_j2;
+SET enable_mergejoin = off;
+SET enable_nestloop = off;
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+                QUERY PLAN                 
+-------------------------------------------
+ Aggregate
+   ->  Hash Join
+         Hash Cond: (a.id = b.id)
+         Join Filter: (ROWNUM <= 3)
+         ->  Seq Scan on rownum_j1 a
+         ->  Hash
+               ->  Seq Scan on rownum_j2 b
+(7 rows)
+
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+ count 
+-------
+     3
+(1 row)
+
+SELECT count(*) FROM rownum_j1 a LEFT JOIN rownum_j2 b ON a.id = b.id + 100 WHERE ROWNUM <= 3;
+ count 
+-------
+     3
+(1 row)
+
+RESET enable_mergejoin;
+RESET enable_nestloop;
+SET enable_hashjoin = off;
+SET enable_nestloop = off;
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+                QUERY PLAN                 
+-------------------------------------------
+ Aggregate
+   ->  Merge Join
+         Merge Cond: (a.id = b.id)
+         Join Filter: (ROWNUM <= 3)
+         ->  Sort
+               Sort Key: a.id
+               ->  Seq Scan on rownum_j1 a
+         ->  Sort
+               Sort Key: b.id
+               ->  Seq Scan on rownum_j2 b
+(10 rows)
+
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+ count 
+-------
+     3
+(1 row)
+
+SELECT count(*) FROM rownum_j1 a LEFT JOIN rownum_j2 b ON a.id = b.id + 100 WHERE ROWNUM <= 3;
+ count 
+-------
+     3
+(1 row)
+
+RESET enable_hashjoin;
+RESET enable_nestloop;
+SET enable_hashjoin = off;
+SET enable_mergejoin = off;
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+                       QUERY PLAN                       
+--------------------------------------------------------
+ Aggregate
+   ->  Nested Loop
+         Join Filter: ((ROWNUM <= 3) AND (a.id = b.id))
+         ->  Seq Scan on rownum_j1 a
+         ->  Materialize
+               ->  Seq Scan on rownum_j2 b
+(6 rows)
+
+SELECT count(*) FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id WHERE ROWNUM <= 3;
+ count 
+-------
+     3
+(1 row)
+
+SELECT count(*) FROM rownum_j1 a LEFT JOIN rownum_j2 b ON a.id = b.id + 100 WHERE ROWNUM <= 3;
+ count 
+-------
+     3
+(1 row)
+
+RESET enable_hashjoin;
+RESET enable_mergejoin;
+-- other conditions and ROWNUM together, ROWNUM = 1, ROWNUM > 1
+SELECT count(*) FROM rownum_j1 a, rownum_j2 b WHERE a.id = b.id AND a.id > 5 AND ROWNUM <= 2;
+ count 
+-------
+     2
+(1 row)
+
+SELECT count(*) FROM rownum_j1 a, rownum_j2 b WHERE a.id = b.id AND ROWNUM = 1;
+ count 
+-------
+     1
+(1 row)
+
+SELECT count(*) FROM rownum_j1 a, rownum_j2 b WHERE a.id = b.id AND ROWNUM > 1;
+ count 
+-------
+     0
+(1 row)
+
+-- ORDER BY is applied after ROWNUM: three rows come back
+SELECT count(*) OVER () AS cnt
+FROM rownum_j1 a JOIN rownum_j2 b ON a.id = b.id
+WHERE ROWNUM <= 3
+ORDER BY a.id DESC;
+ cnt 
+-----
+   3
+   3
+   3
+(3 rows)
+
+-- ROWNUM in a join inside an IN sublink
+SELECT count(*) FROM rownum_j2
+WHERE id IN (SELECT a.id FROM rownum_j1 a, rownum_j1 b WHERE a.id = b.id AND ROWNUM <= 2);
+ count 
+-------
+     2
+(1 row)
+
+DELETE FROM rownum_j2
+WHERE id IN (SELECT a.id FROM rownum_j1 a, rownum_j1 b WHERE a.id = b.id AND ROWNUM <= 2);
+SELECT count(*) FROM rownum_j2;
+ count 
+-------
+     8
+(1 row)
+
+-- Parallel Hash Join switches its ExecProcNode method at parallel startup;
+-- the join's ROWNUM counting must stay in place.  In a parallel plan each
+-- process numbers its own joined rows, so with two workers and the leader
+-- at most 3 * 3 rows pass ROWNUM <= 3 (before, every row passed).
+CREATE TABLE rownum_p1 (id int);
+INSERT INTO rownum_p1 SELECT generate_series(1, 10000);
+ANALYZE rownum_p1;
+SET parallel_setup_cost = 0;
+SET parallel_tuple_cost = 0;
+SET min_parallel_table_scan_size = 0;
+SET max_parallel_workers_per_gather = 2;
+SET enable_nestloop = off;
+SET enable_mergejoin = off;
+SET enable_parallel_hash = on;
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM rownum_p1 a JOIN rownum_p1 b ON a.id = b.id WHERE ROWNUM <= 3;
+                           QUERY PLAN                           
+----------------------------------------------------------------
+ Finalize Aggregate
+   ->  Gather
+         Workers Planned: 2
+         ->  Partial Aggregate
+               ->  Parallel Hash Join
+                     Hash Cond: (a.id = b.id)
+                     Join Filter: (ROWNUM <= 3)
+                     ->  Parallel Seq Scan on rownum_p1 a
+                     ->  Parallel Hash
+                           ->  Parallel Seq Scan on rownum_p1 b
+(10 rows)
+
+SELECT count(*) BETWEEN 1 AND 9 AS limited
+FROM rownum_p1 a JOIN rownum_p1 b ON a.id = b.id WHERE ROWNUM <= 3;
+ limited 
+---------
+ t
+(1 row)
+
+SELECT count(*) BETWEEN 1 AND 3 AS limited
+FROM rownum_p1 a JOIN rownum_p1 b ON a.id = b.id WHERE ROWNUM = 1;
+ limited 
+---------
+ t
+(1 row)
+
+RESET parallel_setup_cost;
+RESET parallel_tuple_cost;
+RESET min_parallel_table_scan_size;
+RESET max_parallel_workers_per_gather;
+RESET enable_nestloop;
+RESET enable_mergejoin;
+RESET enable_parallel_hash;
+DROP TABLE rownum_p1;
+DROP TABLE rownum_j1;
+DROP TABLE rownum_j2;
 --
 -- Cleanup
 --

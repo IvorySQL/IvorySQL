@@ -2168,6 +2168,15 @@ typedef struct JoinState
 	bool		single_match;	/* True if we should skip to next outer tuple
 								 * after finding one inner match */
 	ExprState  *joinqual;		/* JOIN quals (in addition to ps.qual) */
+
+	/*
+	 * Oracle ROWNUM: when joinqual or ps.qual references ROWNUM, the join
+	 * itself is the row source the condition applies to, so ROWNUM there is
+	 * numbered by the rows this join returns (see ExecEvalRownum).
+	 */
+	bool		js_rownum_qual; /* joinqual or ps.qual contains ROWNUM */
+	int64		js_rownum;		/* rows returned by this join so far */
+	ExecProcNodeMtd js_ExecProcNodeReal;	/* wrapped ExecProcNode */
 } JoinState;
 
 /* ----------------
