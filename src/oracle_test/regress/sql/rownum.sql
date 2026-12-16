@@ -955,6 +955,53 @@ COMMIT;
 DROP TABLE cursor_rownum_test;
 
 --
+-- ROWNUM condition over an ordered subquery, view or CTE
+-- When the outer query is not rewritten to LIMIT (it has an aggregate, an
+-- ORDER BY, ...), the ROWNUM condition must stay in the outer query and
+-- number the rows the subquery returns, i.e. after its ORDER BY.  It must
+-- not be pushed down into the subquery.
+--
+
+CREATE TABLE rownum_pd (id int, grp varchar2(10));
+INSERT INTO rownum_pd SELECT g, 'g' || mod(g, 3) FROM generate_series(1, 50) g;
+
+-- Top-N rows of an ordered subquery, re-sorted: expect 48, 49, 50
+SELECT id, ROWNUM FROM (SELECT id FROM rownum_pd ORDER BY id DESC) WHERE ROWNUM <= 3 ORDER BY id;
+
+-- Aggregate over the top-N rows: expect 50, 147, 3
+SELECT max(id), sum(id), count(*) FROM (SELECT id FROM rownum_pd ORDER BY id DESC) WHERE ROWNUM <= 3;
+
+-- ROWNUM = 1: expect 50
+SELECT id FROM (SELECT id FROM rownum_pd ORDER BY id DESC) WHERE ROWNUM = 1 ORDER BY id;
+
+-- Filter inside the subquery: expect 99 (50 + 49)
+SELECT sum(id) FROM (SELECT id FROM rownum_pd WHERE id > 10 ORDER BY id DESC) WHERE ROWNUM <= 2;
+
+-- Other outer conditions are still applied before ROWNUM: expect 50
+SELECT max(id) FROM (SELECT id FROM rownum_pd ORDER BY id DESC) WHERE id > 40 AND ROWNUM <= 3;
+
+-- Ordered view and CTE: expect 48
+CREATE VIEW rownum_pd_v AS SELECT id FROM rownum_pd ORDER BY id DESC;
+SELECT min(id) FROM rownum_pd_v WHERE ROWNUM <= 3;
+WITH x AS (SELECT id FROM rownum_pd ORDER BY id DESC) SELECT min(id) FROM x WHERE ROWNUM <= 3;
+
+-- Classic three-level pagination with an ORDER BY in the middle level:
+-- expect 47, 46, 45
+SELECT * FROM (SELECT a.*, ROWNUM rn FROM (SELECT id FROM rownum_pd ORDER BY id DESC) a WHERE ROWNUM <= 6 ORDER BY id) WHERE rn > 3 ORDER BY rn;
+
+-- DELETE driven by a top-N subquery: deletes 49 and 50
+CREATE TABLE rownum_pd_del AS SELECT id FROM rownum_pd;
+DELETE FROM rownum_pd_del WHERE id IN (SELECT id FROM (SELECT id FROM rownum_pd ORDER BY id DESC) WHERE ROWNUM <= 2 ORDER BY 1);
+SELECT count(*), max(id) FROM rownum_pd_del;
+
+-- The ROWNUM filter is applied above the subquery
+EXPLAIN (COSTS OFF) SELECT max(id) FROM (SELECT id FROM rownum_pd ORDER BY id DESC) WHERE id > 40 AND ROWNUM <= 3;
+
+DROP TABLE rownum_pd_del;
+DROP VIEW rownum_pd_v;
+DROP TABLE rownum_pd;
+
+--
 -- ROWNUM as column/table alias
 -- Oracle does NOT allow ROWNUM as column alias (with or without AS) or table alias.
 -- https://github.com/IvorySQL/IvorySQL/pull/1000#issuecomment-3717690863
