@@ -94,28 +94,27 @@ printf $kwdef <<EOM, $base_filename, uc $base_filename, uc $base_filename;
 
 EOM
 
-# Parse input file for keyword names.
+# Join continued lines before identifying comments, as in C preprocessing.
+my $source = do { local $/; <$kif> };
+$source =~ s/\\\r?\n//g;
+
+# Replace comments with a space, preserving quoted literals ($1) verbatim.
+# Only capture the end of input ($2) if a block comment has no terminator.
+$source =~ s{
+	( "(?: [^"\\\n] | \\. )*" | '(?: [^'\\\n] | \\. )*' )
+	| // [^\n]*
+	| /\* .*? (?: \*/ | (\z) )
+}{
+	die "Unterminated comment in $kw_input_file\n" if defined $2;
+	defined $1 ? $1 : ' ';
+}gsex;
+
+# Match one entry per logical line, allowing horizontal whitespace.
 my @keywords;
-my $in_comment = 0;
-while (<$kif>)
+while ($source =~ /^[ \t]*PG_KEYWORD[ \t]*\([ \t]*"(\w+)"/gm)
 {
-	# Like the C preprocessor, treat comments as whitespace.  Otherwise a
-	# commented-out entry can shift the indexes into the PL/iSQL token arrays.
-	if ($in_comment)
-	{
-		next unless s{^.*?\*/}{ };
-		$in_comment = 0;
-	}
-	s{/\*.*?\*/|//.*}{ }g;
-	$in_comment = 1 if s{/\*.*}{ };
-
-	if (/^[ \t]*PG_KEYWORD[ \t]*\([ \t]*"(\w+)"/)
-	{
-		push @keywords, $1;
-	}
+	push @keywords, $1;
 }
-
-die "Unterminated comment in $kw_input_file\n" if $in_comment;
 
 # When being case-insensitive, insist that the input be all-lower-case.
 if ($case_fold)
