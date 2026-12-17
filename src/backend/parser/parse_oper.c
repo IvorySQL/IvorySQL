@@ -58,6 +58,7 @@ typedef struct OprCacheKey
 	char		oprname[NAMEDATALEN];
 	Oid			left_arg;		/* Left input OID, or 0 if prefix op */
 	Oid			right_arg;		/* Right input OID */
+	int			compatible_db;	/* Active IvorySQL compatibility mode */
 	Oid			search_path[MAX_CACHED_PATH_LEN];
 } OprCacheKey;
 
@@ -273,6 +274,9 @@ binary_oper_exact(List *opname, Oid arg1, Oid arg2)
 {
 	Oid			result;
 	bool		was_unknown = false;
+	bool		tried_oracle_hook = false;
+	Oid			orig_arg1 = arg1;
+	Oid			orig_arg2 = arg2;
 
 	/* Unspecified type for one of the arguments? then use the other */
 	if ((arg1 == UNKNOWNOID) && (arg2 != InvalidOid))
@@ -286,22 +290,65 @@ binary_oper_exact(List *opname, Oid arg1, Oid arg2)
 		was_unknown = true;
 	}
 
+	/*
+	 * In Oracle compatibility mode, when an arithmetic operator has an
+	 * untyped string literal (UNKNOWN) operand, consult the Oracle datatype
+	 * precedence hook with the original operand types before assuming the
+	 * UNKNOWN operand has the same type as the other operand.  Otherwise
+	 * rules such as datetime +/- char -> datetime +/- NUMBER are bypassed and
+	 * e.g. DATE - '5' resolves as DATE - DATE.  Non-arithmetic operators
+	 * (such as comparisons) still check exact matches first so custom domain
+	 * operators are preserved.
+	 */
+	if (was_unknown && oracle_datatype_precedence_hook &&
+		ORA_PARSER == compatible_db)
+	{
+		char	   *schemaname;
+		char	   *opername;
+
+		DeconstructQualifiedName(opname, &schemaname, &opername);
+
+		if (strcmp(opername, "+") == 0 ||
+			strcmp(opername, "-") == 0 ||
+			strcmp(opername, "*") == 0 ||
+			strcmp(opername, "/") == 0)
+		{
+			Oid			result_arg1;
+			Oid			result_arg2;
+
+			if ((*oracle_datatype_precedence_hook) (orig_arg1, orig_arg2,
+													opername,
+													&result_arg1,
+													&result_arg2))
+			{
+				result = OpernameGetOprid(opname, result_arg1, result_arg2);
+				if (OidIsValid(result))
+					return result;
+			}
+			tried_oracle_hook = true;
+		}
+	}
+
 	result = OpernameGetOprid(opname, arg1, arg2);
 	if (OidIsValid(result))
 		return result;
 
-	if (oracle_datatype_precedence_hook && ORA_PARSER == compatible_db)
+	if (!tried_oracle_hook && oracle_datatype_precedence_hook &&
+		ORA_PARSER == compatible_db)
 	{
-		bool	rewrite_args = false;
-		char	*schemaname;
-		char	*opername;
-		Oid		result_arg1;
-		Oid		result_arg2;
+		bool		rewrite_args = false;
+		char	   *schemaname;
+		char	   *opername;
+		Oid			result_arg1;
+		Oid			result_arg2;
 
 		/* Get operator name */
 		DeconstructQualifiedName(opname, &schemaname, &opername);
 
-		rewrite_args = (*oracle_datatype_precedence_hook) (arg1, arg2, opername, &result_arg1, &result_arg2);
+		rewrite_args = (*oracle_datatype_precedence_hook) (orig_arg1, orig_arg2,
+														   opername,
+														   &result_arg1,
+														   &result_arg2);
 
 		if (rewrite_args)
 		{
@@ -1027,10 +1074,11 @@ make_oper_cache_key(ParseState *pstate, OprCacheKey *key, List *opname,
 	/* ensure zero-fill for stable hashing */
 	MemSet(key, 0, sizeof(OprCacheKey));
 
-	/* save operator name and input types into key */
+	/* save operator name, input types, and compatibility mode into key */
 	strlcpy(key->oprname, opername, NAMEDATALEN);
 	key->left_arg = ltypeId;
 	key->right_arg = rtypeId;
+	key->compatible_db = compatible_db;
 
 	if (schemaname)
 	{
