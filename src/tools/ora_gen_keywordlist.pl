@@ -6,7 +6,7 @@
 #
 # The input is a C header file containing a series of macro calls
 #	PG_KEYWORD("keyword", ...)
-# Lines not starting with PG_KEYWORD are ignored.  The keywords are
+# Ignore leading whitespace and comments before PG_KEYWORD.  Keywords are
 # implicitly numbered 0..N-1 in order of appearance in the header file.
 # Currently, the keywords are required to appear in ASCII order.
 #
@@ -96,15 +96,26 @@ EOM
 
 # Parse input file for keyword names.
 my @keywords;
+my $in_comment = 0;
 while (<$kif>)
 {
-	# Match the C preprocessor's treatment of horizontal whitespace so
-	# the keyword indexes stay aligned with the PL/iSQL token arrays.
+	# Like the C preprocessor, treat comments as whitespace.  Otherwise a
+	# commented-out entry can shift the indexes into the PL/iSQL token arrays.
+	if ($in_comment)
+	{
+		next unless s{^.*?\*/}{ };
+		$in_comment = 0;
+	}
+	s{/\*.*?\*/|//.*}{ }g;
+	$in_comment = 1 if s{/\*.*}{ };
+
 	if (/^[ \t]*PG_KEYWORD[ \t]*\([ \t]*"(\w+)"/)
 	{
 		push @keywords, $1;
 	}
 }
+
+die "Unterminated comment in $kw_input_file\n" if $in_comment;
 
 # When being case-insensitive, insist that the input be all-lower-case.
 if ($case_fold)
