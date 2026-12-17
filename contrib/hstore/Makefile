@@ -22,7 +22,7 @@ PGFILEDESC = "hstore - key/value pair data type"
 
 HEADERS = hstore.h
 
-REGRESS = hstore hstore_utf8
+REGRESS = hstore hstore_utf8 hstore_gb18030
 ORA_REGRESS = ivy_hstore hstore_utf8
 
 ifdef USE_PGXS
