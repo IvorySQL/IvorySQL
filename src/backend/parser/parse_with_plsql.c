@@ -58,7 +58,8 @@ struct EState *plisql_active_with_func_estate = NULL;
 
 /* -----------------------------------------------------------------------
  * Internal helpers
- * ----------------------------------------------------------------------- */
+ * -----------------------------------------------------------------------
+ */
 
 /*
  * Oracle SQL single-row built-in function names that WITH FUNCTION must not
@@ -144,7 +145,7 @@ resolveWithFuncArgTypes(ParseState *pstate, List *args)
  * rule applies to WITH FUNCTION.  WITH PROCEDURE does not trigger ORA-06572.
  */
 static void
-rejectNonInParamsInWithFunc(ParseState *pstate, InlineFunctionDef *ifd)
+rejectNonInParamsInWithFunc(ParseState *pstate, InlineFunctionDef * ifd)
 {
 	ListCell   *lc;
 
@@ -201,7 +202,8 @@ checkDuplicateWithFunc(List *func_list, WithFuncEntry * newentry)
 
 /* -----------------------------------------------------------------------
  * Phase 1: parse-analysis
- * ----------------------------------------------------------------------- */
+ * -----------------------------------------------------------------------
+ */
 
 /*
  * transformWithFuncDefs — process InlineFunctionDef nodes from the WITH
@@ -287,7 +289,84 @@ transformWithFuncDefs(ParseState *pstate, List *plsql_defs)
 
 /* -----------------------------------------------------------------------
  * Phase 2: call-site resolution hook
- * ----------------------------------------------------------------------- */
+ * -----------------------------------------------------------------------
+ */
+
+/*
+ * matchWithFuncArgs — map positional and named call-site arguments to an
+ * inline function's declared parameter positions.
+ *
+ * Populates arg_for_param[0..nentryargs-1] with the caller argument index
+ * (0..nargs-1) bound to each declared parameter, or -1 if the parameter was
+ * omitted and must be filled from entry->analyzeddefaults.  Returns false if
+ * any named argument is unknown or collides with a positional argument, or if
+ * any omitted parameter lacks a DEFAULT expression (or expand_defaults is
+ * false).
+ */
+static bool
+matchWithFuncArgs(WithFuncEntry * entry, int nargs, List *fargnames,
+				  bool expand_defaults, int *arg_for_param)
+{
+	int			nentryargs = list_length(entry->argtypes);
+	int			nnameargs = list_length(fargnames);
+	int			nposargs = nargs - nnameargs;
+	ListCell   *lc;
+	int			j;
+	int			p;
+
+	if (nargs > nentryargs || nentryargs > FUNC_MAX_ARGS || nposargs < 0)
+		return false;
+
+	for (p = 0; p < nentryargs; p++)
+		arg_for_param[p] = -1;
+
+	/* Bind leading positional arguments in declared order */
+	for (j = 0; j < nposargs; j++)
+		arg_for_param[j] = j;
+
+	/* Bind trailing named arguments by parameter name */
+	j = nposargs;
+	foreach(lc, fargnames)
+	{
+		const char *argname = (const char *) lfirst(lc);
+		ListCell   *flc;
+		bool		matched = false;
+
+		p = 0;
+		foreach(flc, entry->def->args)
+		{
+			FunctionParameter *fp = (FunctionParameter *) lfirst(flc);
+
+			if (fp->name != NULL && strcmp(argname, fp->name) == 0)
+			{
+				/* Reject collision with an already-bound positional argument */
+				if (arg_for_param[p] != -1)
+					return false;
+
+				arg_for_param[p] = j;
+				matched = true;
+				break;
+			}
+			p++;
+		}
+
+		if (!matched)
+			return false;
+		j++;
+	}
+
+	/* Every omitted parameter must have a pre-analyzed DEFAULT expression */
+	for (p = 0; p < nentryargs; p++)
+	{
+		if (arg_for_param[p] == -1)
+		{
+			if (!expand_defaults || list_nth(entry->analyzeddefaults, p) == NULL)
+				return false;
+		}
+	}
+
+	return true;
+}
 
 /*
  * withFuncLookupHook — ParseSubprocFuncHook implementation.
@@ -334,8 +413,8 @@ withFuncLookupHook(ParseState *pstate,
 	 * We gate on a whitelist of Oracle SQL function names so that PostgreSQL-
 	 * specific pg_catalog entries (e.g. factorial) are still overridable.
 	 *
-	 * NOTE: this is a temporary bridge.  Once IvorySQL implements the STANDARD
-	 * package, LookupPkgFunc("standard.name") will naturally win in
+	 * NOTE: this is a temporary bridge.  Once IvorySQL implements the
+	 * STANDARD package, LookupPkgFunc("standard.name") will naturally win in
 	 * ParseFuncOrColumn before this hook is reached, making this check
 	 * redundant.
 	 */
@@ -358,6 +437,7 @@ withFuncLookupHook(ParseState *pstate,
 	{
 		WithFuncEntry *entry = (WithFuncEntry *) lfirst(lc);
 		int			nentryargs;
+		int			arg_for_param[FUNC_MAX_ARGS];
 		int			i;
 		ListCell   *alc;
 
@@ -366,32 +446,13 @@ withFuncLookupHook(ParseState *pstate,
 
 		nentryargs = list_length(entry->argtypes);
 
-		/* Accept exact match or short call if every omitted param is a
-		 * trailing defaulted parameter.  ndefaults alone is not sufficient:
-		 * defaults may be interspersed, and we must reject calls that omit
-		 * a parameter without a default. */
-		if (nargs > nentryargs)
+		/*
+		 * Match positional and named arguments against declared parameters,
+		 * verifying that every omitted parameter has a DEFAULT expression.
+		 */
+		if (!matchWithFuncArgs(entry, nargs, fargnames, expand_defaults,
+							   arg_for_param))
 			continue;
-		if (nargs < nentryargs)
-		{
-			int			omitted = nentryargs - nargs;
-			int			trailing_defaults = 0;
-			int			j;
-
-			/*
-			 * Defaults are recorded positionally in entry->analyzeddefaults
-			 * (NULL where the IN/INOUT parameter has no default).  Scan from
-			 * the end and count contiguous trailing non-NULL entries.
-			 */
-			for (j = nentryargs - 1; j >= 0; j--)
-			{
-				if (list_nth(entry->analyzeddefaults, j) == NULL)
-					break;
-				trailing_defaults++;
-			}
-			if (omitted > trailing_defaults)
-				continue;
-		}
 
 		/* All provided argument types must be implicitly coercible */
 		i = 0;
@@ -399,10 +460,13 @@ withFuncLookupHook(ParseState *pstate,
 		{
 			Oid			expected = lfirst_oid(alc);
 
-			if (i >= nargs)
-				break;			/* remaining params covered by defaults */
-			if (!can_coerce_type(1, &argtypes[i], &expected, COERCION_IMPLICIT))
-				goto next_entry;
+			if (arg_for_param[i] != -1)
+			{
+				Oid			actual = argtypes[arg_for_param[i]];
+
+				if (!can_coerce_type(1, &actual, &expected, COERCION_IMPLICIT))
+					goto next_entry;
+			}
 			i++;
 		}
 
@@ -426,30 +490,53 @@ withFuncLookupHook(ParseState *pstate,
 			*true_typeids = NULL;
 
 		/*
-		 * If the caller asked us to expand defaults and the call omits
-		 * trailing defaulted parameters, append their pre-analyzed default
-		 * expressions to *fargs so the FuncExpr carries all arguments.
-		 * parse_func.c will sync actual_arg_types from declared_arg_types for
-		 * these extra positions before coercion.
+		 * Reorder named arguments into declared parameter order, unwrap
+		 * NamedArgExpr wrappers, and insert pre-analyzed default expressions
+		 * for any omitted parameters so the FuncExpr carries plain positional
+		 * arguments.  Keep argtypes[0..nargs-1] in sync with the rebuilt
+		 * prefix of *fargs; parse_func.c fills argtypes[nargs..nentryargs-1]
+		 * for any appended positions before type coercion.
 		 *
-		 * The trailing-defaults check above guarantees every omitted position
-		 * has a non-NULL default, so this loop never copies a NULL.
+		 * Skip rewriting when entry->is_proc != proc_call so
+		 * ParseFuncOrColumn can report the wrong-routine-kind error using the
+		 * original call signature.
 		 */
-		if (expand_defaults && nargs < nentryargs)
+		if (entry->is_proc == proc_call &&
+			(fargnames != NIL || (expand_defaults && nargs < nentryargs)))
 		{
-			int			skip = 0;	/* IN/INOUT params seen so far */
-			ListCell   *dlc;
+			Node	   *caller_args[FUNC_MAX_ARGS];
+			List	   *new_fargs = NIL;
+			int			idx = 0;
 
-			foreach(dlc, entry->analyzeddefaults)
+			foreach(alc, *fargs)
 			{
-				Node	   *defexpr = (Node *) lfirst(dlc);
+				Node	   *arg = (Node *) lfirst(alc);
 
-				skip++;
-				if (skip <= nargs)
-					continue;	/* provided by caller */
-
-				*fargs = lappend(*fargs, copyObject(defexpr));
+				if (IsA(arg, NamedArgExpr))
+					arg = (Node *) ((NamedArgExpr *) arg)->arg;
+				caller_args[idx++] = arg;
 			}
+
+			for (i = 0; i < nentryargs; i++)
+			{
+				Node	   *arg;
+
+				if (arg_for_param[i] != -1)
+					arg = caller_args[arg_for_param[i]];
+				else
+				{
+					Node	   *defexpr = (Node *) list_nth(entry->analyzeddefaults, i);
+
+					Assert(defexpr != NULL);
+					arg = (Node *) copyObject(defexpr);
+				}
+
+				new_fargs = lappend(new_fargs, arg);
+				if (i < nargs)
+					argtypes[i] = exprType(arg);
+			}
+
+			*fargs = new_fargs;
 		}
 
 		*argdefaults = NIL;

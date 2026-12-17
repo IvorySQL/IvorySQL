@@ -386,3 +386,100 @@ SELECT shows_body(5) FROM dual;
    Body: BEGIN RETURN n + 100; END
 (4 rows)
 
+-- T21: Named argument notation (declared and swapped order)
+WITH FUNCTION sub_ab(a NUMBER, b NUMBER) RETURN NUMBER IS
+BEGIN RETURN a - b; END;
+SELECT sub_ab(a => 10, b => 3), sub_ab(b => 3, a => 10) FROM dual;
+ sub_ab | sub_ab 
+--------+--------
+ 7      | 7
+(1 row)
+
+-- T22: Mixed positional and named argument notation
+WITH FUNCTION fmt_args(a VARCHAR2, b NUMBER, c VARCHAR2) RETURN VARCHAR2 IS
+BEGIN RETURN a || ':' || b || ':' || c; END;
+SELECT fmt_args('x', c => 'z', b => 42) FROM dual;
+ fmt_args 
+----------
+ x:42:z
+(1 row)
+
+-- T23: Named arguments omitting non-trailing defaulted parameters
+WITH FUNCTION calc_def(a NUMBER DEFAULT 10, b NUMBER DEFAULT 20, c NUMBER) RETURN NUMBER IS
+BEGIN RETURN a * 100 + b * 10 + c; END;
+SELECT calc_def(c => 5), calc_def(c => 5, a => 1), calc_def(b => 3, c => 2) FROM dual;
+ calc_def | calc_def | calc_def 
+----------+----------+----------
+ 1205     | 305      | 1032
+(1 row)
+
+-- T24: Implicit type coercion on reordered named arguments of different types
+WITH FUNCTION combine(label VARCHAR2, n NUMBER) RETURN VARCHAR2 IS
+BEGIN RETURN label || '=' || (n + 1); END;
+SELECT combine(n => '41', label => 'ans') FROM dual;
+ combine 
+---------
+ ans=42
+(1 row)
+
+-- T25: Recursive WITH FUNCTION using named arguments and defaults
+WITH FUNCTION rpow(base NUMBER, exp NUMBER DEFAULT 1) RETURN NUMBER IS
+BEGIN
+  IF exp <= 0 THEN RETURN 1; END IF;
+  RETURN base * rpow(exp => exp - 1, base => base);
+END;
+SELECT rpow(exp => 4, base => 2), rpow(base => 5) FROM dual;
+ rpow | rpow 
+------+------
+ 16   | 5
+(1 row)
+
+-- T26: Overloaded WITH FUNCTION disambiguated by named parameter name
+WITH
+  FUNCTION ov_named(a NUMBER, x NUMBER) RETURN VARCHAR2 IS
+  BEGIN RETURN 'num:' || (a + x); END;
+  FUNCTION ov_named(a NUMBER, y VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN RETURN 'str:' || y || ':' || a; END;
+SELECT ov_named(x => 5, a => 10), ov_named(y => 'hi', a => 10) FROM dual;
+ ov_named | ov_named  
+----------+-----------
+ num:15   | str:hi:10
+(1 row)
+
+-- E10: Unknown named parameter — expect error
+WITH FUNCTION sub_ab(a NUMBER, b NUMBER) RETURN NUMBER IS
+BEGIN RETURN a - b; END;
+SELECT sub_ab(c => 1, a => 2) FROM dual;
+ERROR:  function sub_ab(c => pg_catalog.int4, a => pg_catalog.int4) does not exist
+LINE 3: SELECT sub_ab(c => 1, a => 2) FROM dual;
+               ^
+DETAIL:  There is no function of that name.
+-- E11: Named argument colliding with an already-bound positional argument — expect error
+WITH FUNCTION sub_ab(a NUMBER, b NUMBER) RETURN NUMBER IS
+BEGIN RETURN a - b; END;
+SELECT sub_ab(10, a => 3) FROM dual;
+ERROR:  function sub_ab(pg_catalog.int4, a => pg_catalog.int4) does not exist
+LINE 3: SELECT sub_ab(10, a => 3) FROM dual;
+               ^
+DETAIL:  There is no function of that name.
+-- E12: Named call omitting a required parameter without DEFAULT — expect error
+WITH FUNCTION req_second(a NUMBER DEFAULT 1, b NUMBER) RETURN NUMBER IS
+BEGIN RETURN a - b; END;
+SELECT req_second(a => 10) FROM dual;
+ERROR:  function req_second(a => pg_catalog.int4) does not exist
+LINE 3: SELECT req_second(a => 10) FROM dual;
+               ^
+DETAIL:  There is no function of that name.
+-- E13: Duplicate named argument and positional argument after named — expect errors
+WITH FUNCTION sub_ab(a NUMBER, b NUMBER) RETURN NUMBER IS
+BEGIN RETURN a - b; END;
+SELECT sub_ab(a => 1, a => 2) FROM dual;
+ERROR:  argument name "a" used more than once
+LINE 3: SELECT sub_ab(a => 1, a => 2) FROM dual;
+                              ^
+WITH FUNCTION sub_ab(a NUMBER, b NUMBER) RETURN NUMBER IS
+BEGIN RETURN a - b; END;
+SELECT sub_ab(a => 1, 2) FROM dual;
+ERROR:  positional argument cannot follow named argument
+LINE 3: SELECT sub_ab(a => 1, 2) FROM dual;
+                              ^
