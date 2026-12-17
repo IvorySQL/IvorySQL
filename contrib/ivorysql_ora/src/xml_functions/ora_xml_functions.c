@@ -929,7 +929,6 @@ ivy_xmlCharStrndup(const char *str, size_t len)
 
 	return result;
 }
-#endif		/* USE_LIBXML */
 
 /*
  * ivy_checkXPath
@@ -950,6 +949,7 @@ static void ivy_checkXPath(text *xpath, Oid collid, char *message)
 	}
 
 }
+#endif		/* USE_LIBXML */
 
 /*
  * xmltype IN function
