@@ -330,6 +330,45 @@ BEGIN
 END;
 /
 
+-- Standalone functions can be called with each accepted RESULT_CACHE form.
+\pset format unaligned
+CREATE TABLE result_cache_source (id int);
+
+CREATE FUNCTION result_cache_probe(n integer) RETURN integer RESULT_CACHE IS
+BEGIN
+  RETURN n + 1;
+END;
+/
+SELECT result_cache_probe(6);
+
+CREATE OR REPLACE FUNCTION result_cache_probe(n integer) RETURN integer
+  RESULT_CACHE RELIES_ON () IS
+BEGIN
+  RETURN n + 2;
+END;
+/
+SELECT result_cache_probe(6);
+
+CREATE OR REPLACE FUNCTION result_cache_probe(n integer) RETURN integer
+  RESULT_CACHE RELIES_ON (result_cache_source) IS
+BEGIN
+  RETURN n + 3;
+END;
+/
+SELECT result_cache_probe(6);
+
+-- A duplicate clause is rejected and leaves the previous function intact.
+CREATE OR REPLACE FUNCTION result_cache_probe(n integer) RETURN integer
+  RESULT_CACHE RESULT_CACHE RELIES_ON () IS
+BEGIN
+  RETURN n + 4;
+END;
+/
+SELECT result_cache_probe(6);
+DROP FUNCTION result_cache_probe(integer);
+DROP TABLE result_cache_source;
+\pset format aligned
+
 -- aggregate_clause
 CREATE or replace FUNCTION ora_func RETURN integer
 SHARING = NONE AUTHID DEFINER
