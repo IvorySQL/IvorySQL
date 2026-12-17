@@ -94,10 +94,19 @@ oracle-check oracle-check-tests oracle-installcheck oracle-installcheck-parallel
 oracle-check oracle-check-tests oracle-installcheck oracle-installcheck-parallel oracle-installcheck-tests: submake-generated-headers
 	$(MAKE) -C src/oracle_test/regress $@
 
-#add all check regression
-all-check: check oracle-check
+# Each test mode prepares its own tmp_install and reuses the same test
+# output directories. Run the modes in order, with MAKELEVEL reset so
+# each recursive invocation performs top-level test preparation.
+all-check:
+	MAKELEVEL=0 $(MAKE) check
+	MAKELEVEL=0 $(MAKE) oracle-check
+
+all-check-world:
+	MAKELEVEL=0 $(MAKE) check-world
+	MAKELEVEL=0 $(MAKE) oracle-pg-check-world
+	MAKELEVEL=0 $(MAKE) oracle-check-world
+
 all-installcheck: installcheck oracle-installcheck
-all-check-world:check-world oracle-pg-check-world oracle-check-world
 all-installcheck-world:installcheck-world oracle-installcheck-world
 
 
