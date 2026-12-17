@@ -4107,6 +4107,35 @@ sendquery_cleanup:
 }
 
 /*
+ * Check whether a 1-based bind position appears in the comma-separated
+ * ivorysql.out_parameter_positions ParameterStatus reported by the server.
+ */
+static bool
+bind_pos_in_out_list(const char *out_positions, int pos)
+{
+	const char *p = out_positions;
+
+	if (p == NULL || *p == '\0' || pos <= 0)
+		return false;
+
+	while (*p != '\0')
+	{
+		char	   *endptr;
+		long		val = strtol(p, &endptr, 10);
+
+		if (endptr == p)
+			break;
+		if (val == pos)
+			return true;
+		if (*endptr != ',')
+			break;
+		p = endptr + 1;
+	}
+
+	return false;
+}
+
+/*
  * exec_anonymous_pbe
  * 
  * Execute query using the extended query protocol and update host variables.
@@ -4123,6 +4152,7 @@ psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 	int			*indp = NULL;
 	int			*var_sz = NULL;
 	int			i;
+	const char	*out_positions;
 
 	if (!sql || !hv || !bindvar)
 		return NULL;
@@ -4217,10 +4247,14 @@ psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 		}
 
 		if (bindvar[i]->value)
+		{
 			strcpy(var[i], bindvar[i]->value);
+			indp[i] = 0;
+		}
+		else
+			indp[i] = -1;
 
 		bindinfo[i] = NULL;
-		indp[i] = 0;
 	}
 
 	/* BIND */
@@ -4258,12 +4292,42 @@ psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 	IvyFreeHandle(stmthandle, IVY_HANDLE_STMT);
 	IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
 
+	/*
+	 * Update host variables for PL/iSQL anonymous blocks (DO/EXEC), CALL
+	 * statements, and genuine function OUT/IN OUT bind positions reported by
+	 * the server in ivorysql.out_parameter_positions.  Ordinary SELECT/DML
+	 * statements only read bind variables, so user-supplied column aliases
+	 * such as "_COLUMN_1" and "_retval_" must not overwrite or clear them.
+	 */
+	out_positions = PQparameterStatus(pset.db, "ivorysql.out_parameter_positions");
+
 	/* update host variable */
 	for (i = 0; i < hv->length; i++)
 	{
 		char	*p = hv->hostvars[i].name;
 
-		if (var[i])
+		if (!hv->isdostmt && !hv->iscallstmt)
+		{
+			if (res->result == NULL || PQntuples(res->result) <= 0)
+				continue;
+			/*
+			 * When the server emits ivorysql.out_parameter_positions, treat it
+			 * as authoritative; only older pre-patch servers leave it NULL.
+			 */
+			if (out_positions != NULL &&
+				!bind_pos_in_out_list(out_positions, hv->hostvars[i].position))
+				continue;
+		}
+
+		if (indp[i] == -1)
+		{
+			if (bindvar[i]->value)
+			{
+				pg_free(bindvar[i]->value);
+				bindvar[i]->value = NULL;
+			}
+		}
+		else if (var[i])
 			AssignBindVariable(pset.vars, ++p, var[i]);
 	}
 
