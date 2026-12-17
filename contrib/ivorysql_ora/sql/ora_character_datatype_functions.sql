@@ -258,6 +258,15 @@ select trim(id) from test_trim;
 select trim('35' from id) from test_trim;
 --clean data
 drop table test_trim;
+-- Oracle's TRIM(trim_set FROM string) accepts exactly one character as the
+-- trim set and raises ORA-30001 for a longer one.  LTRIM/RTRIM take a set
+-- of characters, so multi-character sets stay valid there.
+select trim(both 'xy' from 'xyxabcxyx');
+-- a single character still trims, including a multibyte one
+select trim(both 'x' from 'xxabcx');
+select trim(both '中' from '中中abc中');
+-- LTRIM/RTRIM keep their set semantics
+select ltrim('xyxabc','xy') || '|' || rtrim('abcxy','xy');
 
 -- Oracle TRIM returns NULL when it removes the entire string.
 SELECT trim(translate(name, 'hello', ' ')) IS NULL AS is_empty

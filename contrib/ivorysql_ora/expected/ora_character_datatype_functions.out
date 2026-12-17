@@ -401,13 +401,34 @@ select trim(id) from test_trim;
 (1 row)
 
 select trim('35' from id) from test_trim;
- trim 
-------
- 124.
-(1 row)
-
+ERROR:  ORA-30001: trim set should have only one character
 --clean data
 drop table test_trim;
+-- Oracle's TRIM(trim_set FROM string) accepts exactly one character as the
+-- trim set and raises ORA-30001 for a longer one.  LTRIM/RTRIM take a set
+-- of characters, so multi-character sets stay valid there.
+select trim(both 'xy' from 'xyxabcxyx');
+ERROR:  ORA-30001: trim set should have only one character
+-- a single character still trims, including a multibyte one
+select trim(both 'x' from 'xxabcx');
+ trim 
+------
+ abc
+(1 row)
+
+select trim(both '中' from '中中abc中');
+ trim 
+------
+ abc
+(1 row)
+
+-- LTRIM/RTRIM keep their set semantics
+select ltrim('xyxabc','xy') || '|' || rtrim('abcxy','xy');
+ ?column? 
+----------
+ abc|abc
+(1 row)
+
 -- Oracle TRIM returns NULL when it removes the entire string.
 SELECT trim(translate(name, 'hello', ' ')) IS NULL AS is_empty
 FROM (VALUES (1, 'hello'::varchar2), (2, 'hello world'::varchar2)) AS test(id, name)
