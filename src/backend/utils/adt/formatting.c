@@ -6896,15 +6896,6 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	if (Np->Num->zero_start)
 		--Np->Num->zero_start;
 
-	if (IS_EEEE(Np->Num))
-	{
-		if (!Np->is_to_char)
-			ereport(ERROR,
-					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-					 errmsg("\"EEEE\" not supported for input")));
-		return strcpy(inout, number);
-	}
-
 	/*
 	 * Roman correction
 	 */
@@ -7439,24 +7430,59 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	}
 }
 
-Numeric ora_to_number_internal(text *value, text *fmt)
+/*
+ * NUMDesc counts digit positions, but does not retain literals or group
+ * separators.  Check the parsed nodes too, before using the plain numeric
+ * input path for a scientific model.
+ */
+static void
+ora_check_scientific_format(const FormatNode *node, const NUMDesc *num)
+{
+	for (; node->type == NODE_TYPE_ACTION; node++)
+	{
+		switch (node->key->id)
+		{
+			case NUM_0:
+			case NUM_9:
+			case NUM_DEC:
+			case NUM_D:
+				continue;
+			case NUM_E:
+				if (num->pre > 0 && node[1].type == NODE_TYPE_END)
+					return;
+				break;
+		}
+		break;
+	}
+
+	ereport(ERROR,
+			(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+			 errmsg("invalid number format model")));
+}
+
+Numeric
+ora_to_number_internal(text *value, text *fmt)
 {
 	NUMDesc		Num;
-	FormatNode *format;
+	FormatNode *format = NULL;
 	char	   *numstr;
-	bool		shouldFree;
+	bool		shouldFree = false;
 	int			len = 0;
 	Datum		result;
 	int			scale = 0,
 				precision = 0;
 
-	if(fmt)
+	if (fmt)
 	{
 		len = VARSIZE(fmt) - VARHDRSZ;
 		if (len <= 0 || len >= INT_MAX / NUM_MAX_ITEM_SIZ)
 			return NULL;
 
 		format = NUM_cache(len, &Num, fmt, &shouldFree);
+	}
+
+	if (fmt && !IS_EEEE(&Num))
+	{
 		numstr = (char *) palloc((len * NUM_MAX_ITEM_SIZ) + 1);
 
 		ora_NUM_processor(format, &Num, VARDATA(value), numstr,
@@ -7464,13 +7490,12 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 
 		scale = Num.post;
 		precision = Max(0, Num.pre) + scale;
-
-		if (shouldFree)
-			pfree(format);
 	}
 	else
 	{
-		const char *p;
+		char	   *p;
+		const char *radix = ".";
+		size_t		radix_len = 1;
 		int			int_digits = 0;
 		int			frac_digits = 0;
 		int64		exponent = 0;
@@ -7480,6 +7505,24 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 		bool		has_dot = false;
 		bool		has_digit = false;
 		bool		has_nonzero_digit = false;
+
+		/*
+		 * For EEEE the model describes the mantissa.  Derive precision and
+		 * scale after applying the exponent, just as without a model.
+		 */
+		if (fmt)
+		{
+			ora_check_scientific_format(format, &Num);
+			if (IS_LDECIMAL(&Num))
+			{
+				NUMProc		proc = {0};
+
+				proc.Num = &Num;
+				NUM_prepare_locale(&proc);
+				radix = proc.decimal;
+				radix_len = strlen(radix);
+			}
+		}
 
 		numstr = text_to_cstring(value);
 		p = numstr;
@@ -7510,14 +7553,24 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 					frac_digits++;
 				p++;
 			}
-			else if (*p == '.' && !has_dot)
+			else if (!has_dot && *p == *radix &&
+					 (radix_len == 1 || strncmp(p, radix, radix_len) == 0))
 			{
+				/* numeric_in expects a period even for a localized D. */
+				if (radix_len > 1)
+					memmove(p + 1, p + radix_len, strlen(p + radix_len) + 1);
+				*p = '.';
 				has_dot = true;
 				p++;
 			}
 			else
 				break;
 		}
+
+		if (fmt && (int_digits > Num.pre || frac_digits > Num.post ||
+					(has_dot && !IS_DECIMAL(&Num)) ||
+					(*p != 'e' && *p != 'E')))
+			goto invalid_number;
 
 		/*
 		 * Optional exponent (scientific notation), e.g. '1e3' or '-1.5E-2'.
@@ -7567,9 +7620,11 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 
 			/* An exponent must have at least one digit */
 			if (!has_exp_digit)
-				ereport(ERROR,
-						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-						 errmsg("invalid number format model")));
+				goto invalid_number;
+
+			/* Reject malformed EEEE input before reporting overflow. */
+			if (fmt && exp_overflow && p[strspn(p, " ")] != '\0')
+				goto invalid_number;
 
 			if (exp_overflow)
 			{
@@ -7596,15 +7651,8 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 		while (*p == ' ')
 			p++;
 
-		if (*p != '\0')
-			ereport(ERROR,
-					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-					 errmsg("invalid number format model")));
-
-		if (!has_digit)
-			ereport(ERROR,
-					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-					 errmsg("invalid number format model")));
+		if (*p != '\0' || !has_digit)
+			goto invalid_number;
 
 		/*
 		 * Derive the numeric typmod from the mantissa digits and the
@@ -7635,6 +7683,9 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 		}
 	}
 
+	if (shouldFree)
+		pfree(format);
+
 	result = DirectFunctionCall3(numeric_in,
 								 CStringGetDatum(numstr),
 								 ObjectIdGetDatum(InvalidOid),
@@ -7642,6 +7693,15 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 	pfree(numstr);
 
 	return DatumGetNumeric(result);
+
+invalid_number:
+	if (fmt)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+				 errmsg("invalid input for scientific number format")));
+	ereport(ERROR,
+			(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+			 errmsg("invalid number format model")));
 }
 
 static char *
