@@ -16,22 +16,16 @@
  * dbms_aq--1.0.sql
  *
  * Oracle-compatible DBMS_AQ package (Advanced Queuing runtime operations):
- * ENQUEUE, DEQUEUE, and PURGE_QUEUE with priority ordering, FIFO within
- * equal priority, visibility/transactional atomicity, delay/expiration,
- * correlation/consumer/msgid filtering, BROWSE / LOCKED / REMOVE /
- * REMOVE_NODATA dequeue modes, and FOR UPDATE SKIP LOCKED concurrency.
+ * ENQUEUE, DEQUEUE, and PURGE_QUEUE with both standard Oracle record-option
+ * overloads (aq_enqueue_options_t / aq_dequeue_options_t /
+ * aq_message_properties_t) and scalar convenience overloads, priority + FIFO
+ * ordering, lock-free BROWSE, FOR UPDATE SKIP LOCKED claiming, NEXT_MESSAGE
+ * cursor navigation, clock_timestamp() operation-time delay/expiration,
+ * and security-barrier user-scoped visibility.
  *
  * contrib/ivorysql_ora/src/builtin_packages/dbms_aq/dbms_aq--1.0.sql
  *
  *-------------------------------------------------------------------------
- */
-
-/*
- * Runtime AQ message storage and result record type.
- *
- * Base table carries no PUBLIC write privileges; callers inspect their own
- * queued messages via USER_AQ_MESSAGES and enqueue/dequeue exclusively
- * through DBMS_AQ.
  */
 
 CREATE SEQUENCE sys.aq_msg_seq;
@@ -48,22 +42,67 @@ CREATE TABLE sys.aq_messages (
 	correlation		text COLLATE "c",
 	consumer_name	text COLLATE "c",
 	state			int NOT NULL DEFAULT 0 CHECK (state IN (0, 1, 2, 3)),
-	enq_time		timestamptz NOT NULL DEFAULT now(),
-	available_at	timestamptz NOT NULL DEFAULT now(),
+	enq_time		timestamptz NOT NULL DEFAULT clock_timestamp(),
+	available_at	timestamptz NOT NULL DEFAULT clock_timestamp(),
 	expires_at		timestamptz,
 	deq_time		timestamptz
 );
 
 CREATE INDEX aq_messages_dequeue_idx
-	ON sys.aq_messages (owner, queue_name, state, priority, enq_time, msg_seq);
+	ON sys.aq_messages (owner, queue_name, state, priority, msg_seq);
 
-CREATE TYPE sys.ora_dbms_aq_dequeue_result AS (
-	msgid		text,
-	payload		text
+-- Register storage catalog and sequence for pg_dump preservation
+SELECT pg_catalog.pg_extension_config_dump('sys.aq_messages', '');
+SELECT pg_catalog.pg_extension_config_dump('sys.aq_msg_seq', '');
+
+-- Oracle-compatible AQ option and property record types
+CREATE TYPE sys.aq_enqueue_options_t AS (
+	visibility			integer,
+	relative_msgid		text,
+	sequence_deviation	integer,
+	transformation		text,
+	delivery_mode		integer
 );
 
--- Read-only user-scoped view of queued messages
-CREATE VIEW sys.user_aq_messages AS
+CREATE TYPE sys.aq_dequeue_options_t AS (
+	consumer_name		text,
+	dequeue_mode		integer,
+	navigation			integer,
+	visibility			integer,
+	wait				integer,
+	msgid				text,
+	correlation			text,
+	deq_condition		text,
+	transformation		text,
+	delivery_mode		integer
+);
+
+CREATE TYPE sys.aq_message_properties_t AS (
+	priority			integer,
+	delay				integer,
+	expiration			integer,
+	correlation			text,
+	attempts			integer,
+	exception_queue		text,
+	enqueue_time		timestamptz,
+	state				integer,
+	consumer_name		text
+);
+
+CREATE TYPE sys.ora_dbms_aq_dequeue_result AS (
+	msgid				text,
+	payload				text,
+	priority			integer,
+	delay				integer,
+	expiration			integer,
+	correlation			text,
+	enqueue_time		timestamptz,
+	state				integer,
+	consumer_name		text
+);
+
+-- Read-only security-barrier view scoped to session_user (matches mutation helpers)
+CREATE VIEW sys.user_aq_messages WITH (security_barrier = true) AS
 SELECT
 	msgid,
 	queue_name,
@@ -74,7 +113,8 @@ SELECT
 	correlation,
 	consumer_name,
 	CASE
-		WHEN state = 0 AND expires_at IS NOT NULL AND expires_at <= now() THEN 'EXPIRED'
+		WHEN state = 0 AND expires_at IS NOT NULL AND expires_at <= clock_timestamp() THEN 'EXPIRED'
+		WHEN state = 0 AND available_at > clock_timestamp() THEN 'WAITING'
 		WHEN state = 0 THEN 'READY'
 		WHEN state = 1 THEN 'WAITING'
 		WHEN state = 2 THEN 'PROCESSED'
@@ -83,11 +123,11 @@ SELECT
 	enq_time,
 	deq_time
 FROM sys.aq_messages
-WHERE owner = current_user;
+WHERE owner = session_user;
 
 GRANT SELECT ON sys.user_aq_messages TO PUBLIC;
 
--- Helper: normalize queue/consumer identifier
+-- Helper: normalize queue/consumer identifier with explicit C collation
 CREATE FUNCTION sys.ora_dbms_aq_normalize_name(raw_name text, label text)
 RETURNS text
 LANGUAGE plpgsql
@@ -127,11 +167,11 @@ BEGIN
 			USING ERRCODE = '22023';
 	END IF;
 
-	RETURN upper(trimmed);
+	RETURN pg_catalog.upper(trimmed COLLATE pg_catalog.U&"C");
 END;
 $func$;
 
--- ENQUEUE implementation
+-- ENQUEUE implementation (operation-time clock_timestamp())
 CREATE FUNCTION sys.ora_dbms_aq_enqueue(
 	p_queue_name text,
 	p_payload text,
@@ -155,7 +195,7 @@ DECLARE
 	v_expiration int := COALESCE(p_expiration, -1);
 	v_seq bigint;
 	v_msgid text;
-	v_now timestamptz := now();
+	v_now timestamptz := clock_timestamp();
 	v_avail timestamptz;
 	v_exp timestamptz := NULL;
 BEGIN
@@ -176,7 +216,7 @@ BEGIN
 	END IF;
 
 	v_seq := nextval('sys.aq_msg_seq');
-	v_msgid := upper(md5(v_owner || ':' || v_queue || ':' || v_seq::text || ':' || clock_timestamp()::text));
+	v_msgid := pg_catalog.upper(md5(v_owner || ':' || v_queue || ':' || v_seq::text || ':' || v_now::text) COLLATE pg_catalog.U&"C");
 	v_avail := v_now + make_interval(secs => v_delay);
 	IF v_expiration >= 0 THEN
 		v_exp := v_avail + make_interval(secs => v_expiration);
@@ -197,7 +237,12 @@ BEGIN
 END;
 $func$;
 
--- DEQUEUE implementation
+-- DEQUEUE implementation:
+--   - Uses clock_timestamp() for operation-time delay & expiry checks
+--   - Never runs blocking UPDATE before selection
+--   - Lock-free query in BROWSE mode; FOR UPDATE SKIP LOCKED in claim modes
+--   - Explicit target_msgid overrides delay (matching Oracle)
+--   - Tracks per-session (priority, msg_seq) cursor for NEXT_MESSAGE browsing
 CREATE FUNCTION sys.ora_dbms_aq_dequeue(
 	p_queue_name text,
 	p_dequeue_mode int,
@@ -216,9 +261,14 @@ DECLARE
 	v_queue text;
 	v_consumer text := NULL;
 	v_mode int := COALESCE(p_dequeue_mode, 3);
-	v_nav int := COALESCE(p_navigation, 1);
+	v_nav int := COALESCE(p_navigation, 3);
 	v_target_msgid text := NULL;
-	v_now timestamptz := now();
+	v_now timestamptz := clock_timestamp();
+	v_cursor_key text;
+	v_cursor_val text;
+	v_has_cursor boolean := false;
+	v_last_prio int := 0;
+	v_last_seq bigint := 0;
 	v_seq bigint;
 	v_res sys.ora_dbms_aq_dequeue_result;
 BEGIN
@@ -239,33 +289,61 @@ BEGIN
 	END IF;
 
 	IF p_target_msgid IS NOT NULL AND length(btrim(p_target_msgid)) > 0 THEN
-		v_target_msgid := upper(btrim(p_target_msgid));
+		v_target_msgid := pg_catalog.upper(btrim(p_target_msgid) COLLATE pg_catalog.U&"C");
 	END IF;
 
-	-- Mark expired ready messages before dequeue selection
-	UPDATE sys.aq_messages
-	SET state = 3
-	WHERE owner = v_owner
-		AND queue_name = v_queue
-		AND state = 0
-		AND expires_at IS NOT NULL
-		AND expires_at <= v_now;
+	v_cursor_key := 'ivorysql_ora.aq_cur_' || md5(v_owner || ':' || v_queue);
+	IF v_nav = 1 OR v_target_msgid IS NOT NULL THEN
+		PERFORM set_config(v_cursor_key, '', false);
+	ELSE
+		v_cursor_val := current_setting(v_cursor_key, true);
+		IF v_cursor_val IS NOT NULL AND position(':' IN v_cursor_val) > 0 THEN
+			v_last_prio := split_part(v_cursor_val, ':', 1)::int;
+			v_last_seq := split_part(v_cursor_val, ':', 2)::bigint;
+			v_has_cursor := true;
+		END IF;
+	END IF;
 
-	-- Select next eligible message (lower priority number = higher priority)
-	SELECT m.msg_seq, m.msgid, m.payload
-	INTO v_seq, v_res.msgid, v_res.payload
-	FROM sys.aq_messages m
-	WHERE m.owner = v_owner
-		AND m.queue_name = v_queue
-		AND m.state = 0
-		AND m.available_at <= v_now
-		AND (m.expires_at IS NULL OR m.expires_at > v_now)
-		AND (p_correlation IS NULL OR m.correlation LIKE p_correlation)
-		AND (v_consumer IS NULL OR m.consumer_name = v_consumer)
-		AND (v_target_msgid IS NULL OR m.msgid = v_target_msgid)
-	ORDER BY m.priority ASC, m.enq_time ASC, m.msg_seq ASC
-	FOR UPDATE SKIP LOCKED
-	LIMIT 1;
+	IF v_mode = 1 THEN
+		-- BROWSE: lock-free selection so other consumers are never blocked
+		SELECT m.msg_seq, m.msgid, m.payload, m.priority, m.delay,
+			   m.expiration, m.correlation, m.enq_time, m.state, m.consumer_name
+		INTO v_seq, v_res.msgid, v_res.payload, v_res.priority, v_res.delay,
+			 v_res.expiration, v_res.correlation, v_res.enqueue_time, v_res.state, v_res.consumer_name
+		FROM sys.aq_messages m
+		WHERE m.owner = v_owner
+			AND m.queue_name = v_queue
+			AND m.state = 0
+			AND (v_target_msgid IS NOT NULL OR m.available_at <= v_now)
+			AND (m.expires_at IS NULL OR m.expires_at > v_now)
+			AND (p_correlation IS NULL OR m.correlation LIKE p_correlation)
+			AND (v_consumer IS NULL OR m.consumer_name = v_consumer)
+			AND (v_target_msgid IS NULL OR m.msgid = v_target_msgid)
+			AND (NOT v_has_cursor OR m.priority > v_last_prio
+				 OR (m.priority = v_last_prio AND m.msg_seq > v_last_seq))
+		ORDER BY m.priority ASC, m.msg_seq ASC
+		LIMIT 1;
+	ELSE
+		-- LOCKED / REMOVE / REMOVE_NODATA: claim via FOR UPDATE SKIP LOCKED
+		SELECT m.msg_seq, m.msgid, m.payload, m.priority, m.delay,
+			   m.expiration, m.correlation, m.enq_time, m.state, m.consumer_name
+		INTO v_seq, v_res.msgid, v_res.payload, v_res.priority, v_res.delay,
+			 v_res.expiration, v_res.correlation, v_res.enqueue_time, v_res.state, v_res.consumer_name
+		FROM sys.aq_messages m
+		WHERE m.owner = v_owner
+			AND m.queue_name = v_queue
+			AND m.state = 0
+			AND (v_target_msgid IS NOT NULL OR m.available_at <= v_now)
+			AND (m.expires_at IS NULL OR m.expires_at > v_now)
+			AND (p_correlation IS NULL OR m.correlation LIKE p_correlation)
+			AND (v_consumer IS NULL OR m.consumer_name = v_consumer)
+			AND (v_target_msgid IS NULL OR m.msgid = v_target_msgid)
+			AND (NOT v_has_cursor OR m.priority > v_last_prio
+				 OR (m.priority = v_last_prio AND m.msg_seq > v_last_seq))
+		ORDER BY m.priority ASC, m.msg_seq ASC
+		FOR UPDATE SKIP LOCKED
+		LIMIT 1;
+	END IF;
 
 	IF NOT FOUND THEN
 		RAISE EXCEPTION 'ORA-25228: timeout or end-of-fetch during message dequeue from %',
@@ -274,18 +352,22 @@ BEGIN
 	END IF;
 
 	IF v_mode = 3 THEN
-		-- REMOVE: mark processed and return payload
 		UPDATE sys.aq_messages
 		SET state = 2, deq_time = v_now
 		WHERE msg_seq = v_seq;
+		v_res.state := 2;
+		PERFORM set_config(v_cursor_key, '', false);
 	ELSIF v_mode = 4 THEN
-		-- REMOVE_NODATA: mark processed without returning payload
 		UPDATE sys.aq_messages
 		SET state = 2, deq_time = v_now
 		WHERE msg_seq = v_seq;
+		v_res.state := 2;
 		v_res.payload := NULL;
+		PERFORM set_config(v_cursor_key, '', false);
+	ELSE
+		-- Advance browse/locked cursor for subsequent NEXT_MESSAGE calls
+		PERFORM set_config(v_cursor_key, v_res.priority::text || ':' || v_seq::text, false);
 	END IF;
-	-- BROWSE (1) and LOCKED (2) leave state = 0 (LOCKED retains the row lock until commit)
 
 	RETURN v_res;
 END;
@@ -308,6 +390,8 @@ BEGIN
 
 	DELETE FROM sys.aq_messages
 	WHERE owner = v_owner AND queue_name = v_queue;
+
+	PERFORM set_config('ivorysql_ora.aq_cur_' || md5(v_owner || ':' || v_queue), '', false);
 END;
 $func$;
 
@@ -344,6 +428,24 @@ CREATE OR REPLACE PACKAGE dbms_aq IS
 	PROCESSED			CONSTANT INTEGER := 2;
 	EXPIRED				CONSTANT INTEGER := 3;
 
+	-- Standard Oracle record-option overloads
+	PROCEDURE enqueue(
+		queue_name			IN VARCHAR2,
+		enqueue_options		IN sys.aq_enqueue_options_t,
+		message_properties	IN sys.aq_message_properties_t,
+		payload				IN VARCHAR2,
+		msgid				OUT VARCHAR2
+	);
+
+	PROCEDURE dequeue(
+		queue_name			IN VARCHAR2,
+		dequeue_options		IN sys.aq_dequeue_options_t,
+		message_properties	OUT sys.aq_message_properties_t,
+		payload				OUT VARCHAR2,
+		msgid				OUT VARCHAR2
+	);
+
+	-- Scalar convenience overloads
 	PROCEDURE enqueue(
 		queue_name		IN VARCHAR2,
 		payload			IN VARCHAR2,
@@ -360,7 +462,7 @@ CREATE OR REPLACE PACKAGE dbms_aq IS
 		payload			OUT VARCHAR2,
 		msgid			OUT VARCHAR2,
 		dequeue_mode	IN INTEGER DEFAULT 3,
-		navigation		IN INTEGER DEFAULT 1,
+		navigation		IN INTEGER DEFAULT 3,
 		correlation		IN VARCHAR2 DEFAULT NULL,
 		consumer_name	IN VARCHAR2 DEFAULT NULL,
 		target_msgid	IN VARCHAR2 DEFAULT NULL
@@ -373,6 +475,55 @@ CREATE OR REPLACE PACKAGE dbms_aq IS
 END dbms_aq;
 
 CREATE OR REPLACE PACKAGE BODY dbms_aq IS
+
+	PROCEDURE enqueue(
+		queue_name			IN VARCHAR2,
+		enqueue_options		IN sys.aq_enqueue_options_t,
+		message_properties	IN sys.aq_message_properties_t,
+		payload				IN VARCHAR2,
+		msgid				OUT VARCHAR2
+	) IS
+	BEGIN
+		msgid := sys.ora_dbms_aq_enqueue(
+			queue_name,
+			payload,
+			message_properties.priority,
+			message_properties.delay,
+			message_properties.expiration,
+			message_properties.correlation,
+			message_properties.consumer_name
+		);
+	END;
+
+	PROCEDURE dequeue(
+		queue_name			IN VARCHAR2,
+		dequeue_options		IN sys.aq_dequeue_options_t,
+		message_properties	OUT sys.aq_message_properties_t,
+		payload				OUT VARCHAR2,
+		msgid				OUT VARCHAR2
+	) IS
+		v_res sys.ora_dbms_aq_dequeue_result;
+	BEGIN
+		v_res := sys.ora_dbms_aq_dequeue(
+			queue_name,
+			dequeue_options.dequeue_mode,
+			dequeue_options.navigation,
+			dequeue_options.correlation,
+			dequeue_options.consumer_name,
+			dequeue_options.msgid
+		);
+		msgid := v_res.msgid;
+		payload := v_res.payload;
+		message_properties.priority := v_res.priority;
+		message_properties.delay := v_res.delay;
+		message_properties.expiration := v_res.expiration;
+		message_properties.correlation := v_res.correlation;
+		message_properties.attempts := 0;
+		message_properties.exception_queue := NULL;
+		message_properties.enqueue_time := v_res.enqueue_time;
+		message_properties.state := v_res.state;
+		message_properties.consumer_name := v_res.consumer_name;
+	END;
 
 	PROCEDURE enqueue(
 		queue_name		IN VARCHAR2,
@@ -396,7 +547,7 @@ CREATE OR REPLACE PACKAGE BODY dbms_aq IS
 		payload			OUT VARCHAR2,
 		msgid			OUT VARCHAR2,
 		dequeue_mode	IN INTEGER DEFAULT 3,
-		navigation		IN INTEGER DEFAULT 1,
+		navigation		IN INTEGER DEFAULT 3,
 		correlation		IN VARCHAR2 DEFAULT NULL,
 		consumer_name	IN VARCHAR2 DEFAULT NULL,
 		target_msgid	IN VARCHAR2 DEFAULT NULL
