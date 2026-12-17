@@ -12,6 +12,7 @@ OBJS = \
 	src/datatype/oravarcharbyte.o \
 	src/datatype/oradate.o \
 	src/datatype/oratimestamp.o \
+	src/builtin_functions/ora_stats_ftest.o \
 	src/datatype/oratimestamptz.o \
 	src/datatype/oratimestampltz.o \
 	src/datatype/yminterval.o \
@@ -77,6 +78,7 @@ ORA_REGRESS = \
 	ora_datetime \
 	ora_interval \
 	ora_number \
+	ora_stats_ftest \
 	ora_number_output \
 	ora_to_number_hex \
 	ora_binary_float \

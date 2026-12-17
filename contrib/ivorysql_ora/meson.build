@@ -10,6 +10,7 @@ ivorysql_ora_sources = files(
   'src/datatype/oravarcharbyte.c',
   'src/datatype/oradate.c',
   'src/datatype/oratimestamp.c',
+  'src/builtin_functions/ora_stats_ftest.c',
   'src/datatype/oratimestamptz.c',
   'src/datatype/oratimestampltz.c',
   'src/datatype/yminterval.c',
