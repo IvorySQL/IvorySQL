@@ -77,10 +77,10 @@ END [ <replaceable class="parameter">name</replaceable> ]
     <term><literal>NONEDITIONABLE</literal></term>
     <listitem>
      <para>
-      Specify the editionability expected by the package specification.  The
-      default is <literal>EDITIONABLE</literal>.  Use
-      <literal>NONEDITIONABLE</literal> explicitly for a noneditionable
-      specification.
+      Specify the editionability of the package body.  If omitted, the body
+      inherits <literal>EDITIONABLE</literal> or
+      <literal>NONEDITIONABLE</literal> from the package specification.  An
+      explicitly specified property must match the specification's property.
      </para>
     </listitem>
    </varlistentry>
