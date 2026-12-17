@@ -1027,7 +1027,6 @@ main(int argc, char **argv)
 	ConnectDatabaseAhx(fout, &dopt.cparams, false);
 	getDbCompatibleMode(((ArchiveHandle *) fout)->connection);
 	setup_connection(fout, dumpencoding, dumpsnapshot, use_role);
-	ExecuteSqlStatement(fout, "set ivorysql.identifier_case_switch = normal;");
 
 	/*
 	 * On hot standbys, never try to dump unlogged table data, since it will
@@ -1441,6 +1440,9 @@ setup_connection(Archive *AH, const char *dumpencoding,
 	PGconn	   *conn = GetConnection(AH);
 
 	PQclear(ExecuteSqlQueryForSingleRow(AH, ALWAYS_SECURE_SEARCH_PATH_SQL));
+
+	/* Leader and workers must resolve quoted catalog names identically. */
+	ExecuteSqlStatement(AH, "SET ivorysql.identifier_case_switch = normal");
 
 	/*
 	 * Set the client encoding if requested.
