@@ -276,7 +276,8 @@ timestamp2timestamptz(Timestamp timestamp)
  *	 USER I/O ROUTINES														 *
  *****************************************************************************/
 
-/* oratimestamp_in()
+/*
+ * oratimestamp_in()
  * Convert a string to internal form.
  */
 Datum
@@ -316,7 +317,8 @@ oratimestamp_in(PG_FUNCTION_ARGS)
 	}
 }
 
-/* oratimestamp_out()
+/*
+ * oratimestamp_out()
  * Convert a oradate to external form.
  */
 Datum
@@ -783,7 +785,8 @@ oratimestamp(PG_FUNCTION_ARGS)
 /*****************************************************************************
  *	 Cast Function															 *
  *****************************************************************************/
-/* oratimestamp_oradate()
+/*
+ * oratimestamp_oradate()
  * Convert oratimestamp to oradate
  */
 Datum
@@ -815,7 +818,8 @@ oratimestamp_oradate(PG_FUNCTION_ARGS)
 
 
 
-/* oratimestamp_oratimestamptz()
+/*
+ * oratimestamp_oratimestamptz()
  * Convert oratimestamp to oratimestamptz
  */
 Datum
@@ -826,7 +830,8 @@ oratimestamp_oratimestamptz(PG_FUNCTION_ARGS)
 	PG_RETURN_TIMESTAMPTZ(timestamp2timestamptz(timestamp));
 }
 
-/* oratimestamp_oratimestampltz()
+/*
+ * oratimestamp_oratimestampltz()
  * Convert oratimestamp to oratimestampltz
  */
 Datum
@@ -842,7 +847,8 @@ oratimestamp_oratimestampltz(PG_FUNCTION_ARGS)
  * Datetime/Interval Arithmetic
  *
  *****************************************************************************/
-/* oradate - oratimestampltz
+/*
+ * oradate - oratimestampltz
  * oradate - oratimestamptz
  * oratimestamp - oratimestampltz
  * oratimestamp - oratimestampltz
@@ -1083,7 +1089,8 @@ oradate_pl_interval(PG_FUNCTION_ARGS)
 						 errmsg("timestamp out of range")));
 		}
 
-		timestamp += span->time;
+		/* Discard the interval's fractional seconds before adding to DATE. */
+		timestamp += span->time - span->time % USECS_PER_SEC;
 		result = timestamp;
 	}
 
