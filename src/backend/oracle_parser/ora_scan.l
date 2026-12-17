@@ -147,6 +147,8 @@ static void addunicode(char32_t c, yyscan_t yyscanner);
 %option 8bit
 %option never-interactive
 %option nodefault
+%option noinput
+%option nounput
 %option noyywrap
 %option noyyalloc
 %option noyyrealloc
@@ -347,10 +349,13 @@ ident_cont		[A-Za-z\200-\377_0-9\$#]
 
 /*
  * Oracle allows # in identifiers (e.g., STATISTIC#).
- * The identifier action code uses lookahead to distinguish between
- * identifiers ending with # and JSON operators (#>, #>>, #-).
+ * When an identifier ending with # is immediately followed by > or -,
+ * the # starts a JSON path operator (#>, #>>, #-); ident_json_op
+ * matches that prefix so we can push back the # and operator char
+ * with yyless() instead of calling input()/unput().
  */
 identifier		{ident_start}{ident_cont}*
+ident_json_op	{ident_start}{ident_cont}*#[>-]
 
 /* Assorted special-case operators and operator-like tokens */
 typecast		"::"
@@ -1244,36 +1249,19 @@ other			.
 					yyerror("trailing junk after numeric literal");
 				}
 
+{ident_json_op}	|
 {identifier}	{
 					int			kwnum;
 					char	   *ident;
-					int			len = yyleng;
-					int			nextchar;
 
 					/*
-					 * Oracle mode: Check if identifier ends with # and is followed
-					 * by operator chars (>, -) which would make it a JSON path
-					 * operator (#>, #>>, #-). If so, push back the # so the operator
-					 * gets lexed as a whole.
-					 * This allows both "STATISTIC#" (identifier) and "json#>path"
-					 * to work without requiring spaces.
+					 * Oracle mode: If an identifier ending with # is
+					 * immediately followed by > or -, push back the # and
+					 * operator character so JSON path operators (#>, #>>, #-)
+					 * are lexed cleanly without requiring spaces.
 					 */
-					if (len >= 2 && yytext[len - 1] == '#')
-					{
-						/* Identifier ends with #. Peek at next character */
-						nextchar = input(yyscanner);
-						if (nextchar == '>' || nextchar == '-')
-						{
-							/* Followed by > or -, so this # starts an operator */
-							unput(nextchar);
-							yyless(len - 1);  /* Push back the # */
-						}
-						else if (nextchar != EOF)
-						{
-							/* Not an operator, keep the # as part of identifier */
-							unput(nextchar);
-						}
-					}
+					if (yytext[yyleng - 1] == '>' || yytext[yyleng - 1] == '-')
+						yyless(yyleng - 2);
 
 					SET_YYLLOC();
 
