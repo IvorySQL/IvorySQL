@@ -183,10 +183,85 @@ CALL dbms_aq.purge_queue('user_q');
 RESET SESSION AUTHORIZATION;
 DROP USER regress_aq_user;
 
+-- 6b. deq_condition filtering, unsupported condition rejection, and NEXT_MESSAGE snapshot isolation
+DECLARE
+	deq_opt sys.aq_dequeue_options_t;
+	deq_props sys.aq_message_properties_t;
+	id_a VARCHAR2(64);
+	id_b VARCHAR2(64);
+	id_c VARCHAR2(64);
+	out_payload VARCHAR2(200);
+	out_id VARCHAR2(64);
+BEGIN
+	dbms_aq.enqueue('cond_q', 'msg-prio-1', id_a, priority => 1);
+	dbms_aq.enqueue('cond_q', 'msg-prio-3', id_b, priority => 3);
+
+	-- FIRST_MESSAGE snapshots [A(1), B(3)]; inserting C(2) afterward must not cut ahead of B(3)
+	dbms_aq.dequeue('cond_q', out_payload, out_id, dequeue_mode => 1, navigation => 1);
+	RAISE NOTICE 'snap_first: %', out_payload;
+
+	dbms_aq.enqueue('cond_q', 'msg-prio-2-late', id_c, priority => 2);
+
+	dbms_aq.dequeue('cond_q', out_payload, out_id, dequeue_mode => 1, navigation => 3);
+	RAISE NOTICE 'snap_next: %', out_payload;
+
+	-- deq_condition selects only priority = 2 without consuming priority = 1
+	deq_opt.dequeue_mode := 3;
+	deq_opt.navigation := 1;
+	deq_opt.wait := 0;
+	deq_opt.deq_condition := 'priority = 2';
+	dbms_aq.dequeue('cond_q', deq_opt, deq_props, out_payload, out_id);
+	RAISE NOTICE 'cond_deq: % prio=%', out_payload, deq_props.priority;
+END;
+/
+
+\set VERBOSITY terse
+DECLARE
+	deq_opt sys.aq_dequeue_options_t;
+	deq_props sys.aq_message_properties_t;
+	out_payload VARCHAR2(200);
+	out_id VARCHAR2(64);
+BEGIN
+	deq_opt.dequeue_mode := 3;
+	deq_opt.navigation := 1;
+	deq_opt.wait := 0;
+	deq_opt.deq_condition := 'unsupported_expr(payload)';
+	dbms_aq.dequeue('cond_q', deq_opt, deq_props, out_payload, out_id);
+END;
+/
+
+DECLARE
+	deq_opt sys.aq_dequeue_options_t;
+	deq_props sys.aq_message_properties_t;
+	out_payload VARCHAR2(200);
+	out_id VARCHAR2(64);
+BEGIN
+	deq_opt.dequeue_mode := 3;
+	deq_opt.navigation := 1;
+	deq_opt.wait := -2;
+	dbms_aq.dequeue('cond_q', deq_opt, deq_props, out_payload, out_id);
+END;
+/
+
+DECLARE
+	enq_opt sys.aq_enqueue_options_t;
+	enq_props sys.aq_message_properties_t;
+	out_id VARCHAR2(64);
+BEGIN
+	enq_opt.visibility := 99;
+	dbms_aq.enqueue('cond_q', enq_opt, enq_props, 'bad-vis', out_id);
+END;
+/
+\set VERBOSITY default
+
+-- Verify unsupported deq_condition did NOT consume any remaining READY messages (still 2: prio 1 & prio 3)
+SELECT count(*) AS cond_q_ready_left FROM sys.user_aq_messages WHERE queue_name = 'COND_Q' AND msg_state = 'READY';
+
 -- 7. Clean up queues
 CALL dbms_aq.purge_queue('orders_q');
 CALL dbms_aq.purge_queue('events_q');
 CALL dbms_aq.purge_queue('delay_q');
 CALL dbms_aq.purge_queue('tx_q');
 CALL dbms_aq.purge_queue('exp_q');
+CALL dbms_aq.purge_queue('cond_q');
 SELECT count(*) AS final_remaining FROM sys.user_aq_messages;

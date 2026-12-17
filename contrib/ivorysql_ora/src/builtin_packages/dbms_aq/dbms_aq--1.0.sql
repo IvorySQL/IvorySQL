@@ -242,14 +242,18 @@ $func$;
 --   - Never runs blocking UPDATE before selection
 --   - Lock-free query in BROWSE mode; FOR UPDATE SKIP LOCKED in claim modes
 --   - Explicit target_msgid overrides delay (matching Oracle)
---   - Tracks per-session (priority, msg_seq) cursor for NEXT_MESSAGE browsing
+--   - Tracks per-session (priority, msg_seq) cursor + initial snapshot membership
+--     for NEXT_MESSAGE navigation so later arrivals do not cut ahead
+--   - Supports wait (NO_WAIT / numeric seconds / FOREVER) and safe deq_condition
 CREATE FUNCTION sys.ora_dbms_aq_dequeue(
 	p_queue_name text,
 	p_dequeue_mode int,
 	p_navigation int,
 	p_correlation text,
 	p_consumer_name text,
-	p_target_msgid text
+	p_target_msgid text,
+	p_wait int DEFAULT 0,
+	p_deq_condition text DEFAULT NULL
 )
 RETURNS sys.ora_dbms_aq_dequeue_result
 LANGUAGE plpgsql
@@ -262,10 +266,21 @@ DECLARE
 	v_consumer text := NULL;
 	v_mode int := COALESCE(p_dequeue_mode, 3);
 	v_nav int := COALESCE(p_navigation, 3);
+	v_wait int := COALESCE(p_wait, 0);
 	v_target_msgid text := NULL;
+	v_cond text := NULL;
+	v_cond_match text[];
+	v_cond_field text := NULL;
+	v_cond_op text := NULL;
+	v_cond_int int := NULL;
+	v_cond_str text := NULL;
 	v_now timestamptz := clock_timestamp();
+	v_deadline timestamptz := NULL;
 	v_cursor_key text;
 	v_cursor_val text;
+	v_snap_key text;
+	v_snap_val text;
+	v_snap_ids bigint[] := NULL;
 	v_has_cursor boolean := false;
 	v_last_prio int := 0;
 	v_last_seq bigint := 0;
@@ -284,6 +299,39 @@ BEGIN
 			USING ERRCODE = '22023';
 	END IF;
 
+	IF v_wait < -1 THEN
+		RAISE EXCEPTION 'ORA-25205: invalid wait value %, must be >= -1', v_wait
+			USING ERRCODE = '22023';
+	END IF;
+
+	IF p_deq_condition IS NOT NULL AND length(btrim(p_deq_condition)) > 0 THEN
+		v_cond := btrim(p_deq_condition);
+		v_cond_match := regexp_match(
+			v_cond,
+			'^(?:tab\.)?priority\s*(=|<>|!=|<=|>=|<|>)\s*(-?[0-9]+)$',
+			'i'
+		);
+		IF v_cond_match IS NOT NULL THEN
+			v_cond_field := 'priority';
+			v_cond_op := v_cond_match[1];
+			v_cond_int := v_cond_match[2]::int;
+		ELSE
+			v_cond_match := regexp_match(
+				v_cond,
+				'^(?:tab\.)?(?:corrid|correlation)\s*(=|<>|!=)\s*''([^'']*)''$',
+				'i'
+			);
+			IF v_cond_match IS NOT NULL THEN
+				v_cond_field := 'corrid';
+				v_cond_op := v_cond_match[1];
+				v_cond_str := v_cond_match[2];
+			ELSE
+				RAISE EXCEPTION 'ORA-25243: unsupported deq_condition: %', v_cond
+					USING ERRCODE = '0A000';
+			END IF;
+		END IF;
+	END IF;
+
 	IF p_consumer_name IS NOT NULL AND length(btrim(p_consumer_name)) > 0 THEN
 		v_consumer := sys.ora_dbms_aq_normalize_name(p_consumer_name, 'CONSUMER_NAME');
 	END IF;
@@ -293,63 +341,134 @@ BEGIN
 	END IF;
 
 	v_cursor_key := 'ivorysql_ora.aq_cur_' || md5(v_owner || ':' || v_queue);
+	v_snap_key := 'ivorysql_ora.aq_snap_' || md5(v_owner || ':' || v_queue);
 	IF v_nav = 1 OR v_target_msgid IS NOT NULL THEN
 		PERFORM set_config(v_cursor_key, '', false);
+		PERFORM set_config(v_snap_key, '', false);
 	ELSE
 		v_cursor_val := current_setting(v_cursor_key, true);
 		IF v_cursor_val IS NOT NULL AND position(':' IN v_cursor_val) > 0 THEN
 			v_last_prio := split_part(v_cursor_val, ':', 1)::int;
 			v_last_seq := split_part(v_cursor_val, ':', 2)::bigint;
 			v_has_cursor := true;
+			v_snap_val := current_setting(v_snap_key, true);
+			IF v_snap_val IS NOT NULL AND length(v_snap_val) > 0 THEN
+				v_snap_ids := string_to_array(v_snap_val, ',')::bigint[];
+			END IF;
 		END IF;
 	END IF;
 
-	IF v_mode = 1 THEN
-		-- BROWSE: lock-free selection so other consumers are never blocked
-		SELECT m.msg_seq, m.msgid, m.payload, m.priority, m.delay,
-			   m.expiration, m.correlation, m.enq_time, m.state, m.consumer_name
-		INTO v_seq, v_res.msgid, v_res.payload, v_res.priority, v_res.delay,
-			 v_res.expiration, v_res.correlation, v_res.enqueue_time, v_res.state, v_res.consumer_name
-		FROM sys.aq_messages m
-		WHERE m.owner = v_owner
-			AND m.queue_name = v_queue
-			AND m.state = 0
-			AND (v_target_msgid IS NOT NULL OR m.available_at <= v_now)
-			AND (m.expires_at IS NULL OR m.expires_at > v_now)
-			AND (p_correlation IS NULL OR m.correlation LIKE p_correlation)
-			AND (v_consumer IS NULL OR m.consumer_name = v_consumer)
-			AND (v_target_msgid IS NULL OR m.msgid = v_target_msgid)
-			AND (NOT v_has_cursor OR m.priority > v_last_prio
-				 OR (m.priority = v_last_prio AND m.msg_seq > v_last_seq))
-		ORDER BY m.priority ASC, m.msg_seq ASC
-		LIMIT 1;
-	ELSE
-		-- LOCKED / REMOVE / REMOVE_NODATA: claim via FOR UPDATE SKIP LOCKED
-		SELECT m.msg_seq, m.msgid, m.payload, m.priority, m.delay,
-			   m.expiration, m.correlation, m.enq_time, m.state, m.consumer_name
-		INTO v_seq, v_res.msgid, v_res.payload, v_res.priority, v_res.delay,
-			 v_res.expiration, v_res.correlation, v_res.enqueue_time, v_res.state, v_res.consumer_name
-		FROM sys.aq_messages m
-		WHERE m.owner = v_owner
-			AND m.queue_name = v_queue
-			AND m.state = 0
-			AND (v_target_msgid IS NOT NULL OR m.available_at <= v_now)
-			AND (m.expires_at IS NULL OR m.expires_at > v_now)
-			AND (p_correlation IS NULL OR m.correlation LIKE p_correlation)
-			AND (v_consumer IS NULL OR m.consumer_name = v_consumer)
-			AND (v_target_msgid IS NULL OR m.msgid = v_target_msgid)
-			AND (NOT v_has_cursor OR m.priority > v_last_prio
-				 OR (m.priority = v_last_prio AND m.msg_seq > v_last_seq))
-		ORDER BY m.priority ASC, m.msg_seq ASC
-		FOR UPDATE SKIP LOCKED
-		LIMIT 1;
+	IF v_wait > 0 THEN
+		v_deadline := v_now + make_interval(secs => v_wait);
 	END IF;
 
-	IF NOT FOUND THEN
-		RAISE EXCEPTION 'ORA-25228: timeout or end-of-fetch during message dequeue from %',
-			v_queue
-			USING ERRCODE = '02000';
-	END IF;
+	LOOP
+		v_now := clock_timestamp();
+
+		IF v_nav = 1 AND v_target_msgid IS NULL AND v_mode IN (1, 2) THEN
+			SELECT array_agg(m.msg_seq)
+			INTO v_snap_ids
+			FROM sys.aq_messages m
+			WHERE m.owner = v_owner
+				AND m.queue_name = v_queue
+				AND m.state = 0
+				AND m.available_at <= v_now
+				AND (m.expires_at IS NULL OR m.expires_at > v_now)
+				AND (p_correlation IS NULL OR m.correlation LIKE p_correlation)
+				AND (v_consumer IS NULL OR m.consumer_name = v_consumer)
+				AND (v_cond_field IS NULL
+					OR (v_cond_field = 'priority' AND (
+						(v_cond_op = '=' AND m.priority = v_cond_int) OR
+						(v_cond_op IN ('<>', '!=') AND m.priority <> v_cond_int) OR
+						(v_cond_op = '<' AND m.priority < v_cond_int) OR
+						(v_cond_op = '<=' AND m.priority <= v_cond_int) OR
+						(v_cond_op = '>' AND m.priority > v_cond_int) OR
+						(v_cond_op = '>=' AND m.priority >= v_cond_int)))
+					OR (v_cond_field = 'corrid' AND (
+						(v_cond_op = '=' AND m.correlation = v_cond_str) OR
+						(v_cond_op IN ('<>', '!=') AND m.correlation IS DISTINCT FROM v_cond_str))));
+		END IF;
+
+		IF v_mode = 1 THEN
+			-- BROWSE: lock-free selection so other consumers are never blocked
+			SELECT m.msg_seq, m.msgid, m.payload, m.priority, m.delay,
+				   m.expiration, m.correlation, m.enq_time, m.state, m.consumer_name
+			INTO v_seq, v_res.msgid, v_res.payload, v_res.priority, v_res.delay,
+				 v_res.expiration, v_res.correlation, v_res.enqueue_time, v_res.state, v_res.consumer_name
+			FROM sys.aq_messages m
+			WHERE m.owner = v_owner
+				AND m.queue_name = v_queue
+				AND m.state = 0
+				AND (v_target_msgid IS NOT NULL OR m.available_at <= v_now)
+				AND (m.expires_at IS NULL OR m.expires_at > v_now)
+				AND (p_correlation IS NULL OR m.correlation LIKE p_correlation)
+				AND (v_consumer IS NULL OR m.consumer_name = v_consumer)
+				AND (v_target_msgid IS NULL OR m.msgid = v_target_msgid)
+				AND (v_snap_ids IS NULL OR m.msg_seq = ANY(v_snap_ids))
+				AND (v_cond_field IS NULL
+					OR (v_cond_field = 'priority' AND (
+						(v_cond_op = '=' AND m.priority = v_cond_int) OR
+						(v_cond_op IN ('<>', '!=') AND m.priority <> v_cond_int) OR
+						(v_cond_op = '<' AND m.priority < v_cond_int) OR
+						(v_cond_op = '<=' AND m.priority <= v_cond_int) OR
+						(v_cond_op = '>' AND m.priority > v_cond_int) OR
+						(v_cond_op = '>=' AND m.priority >= v_cond_int)))
+					OR (v_cond_field = 'corrid' AND (
+						(v_cond_op = '=' AND m.correlation = v_cond_str) OR
+						(v_cond_op IN ('<>', '!=') AND m.correlation IS DISTINCT FROM v_cond_str))))
+				AND (NOT v_has_cursor OR m.priority > v_last_prio
+					 OR (m.priority = v_last_prio AND m.msg_seq > v_last_seq))
+			ORDER BY m.priority ASC, m.msg_seq ASC
+			LIMIT 1;
+		ELSE
+			-- LOCKED / REMOVE / REMOVE_NODATA: claim via FOR UPDATE SKIP LOCKED
+			SELECT m.msg_seq, m.msgid, m.payload, m.priority, m.delay,
+				   m.expiration, m.correlation, m.enq_time, m.state, m.consumer_name
+			INTO v_seq, v_res.msgid, v_res.payload, v_res.priority, v_res.delay,
+				 v_res.expiration, v_res.correlation, v_res.enqueue_time, v_res.state, v_res.consumer_name
+			FROM sys.aq_messages m
+			WHERE m.owner = v_owner
+				AND m.queue_name = v_queue
+				AND m.state = 0
+				AND (v_target_msgid IS NOT NULL OR m.available_at <= v_now)
+				AND (m.expires_at IS NULL OR m.expires_at > v_now)
+				AND (p_correlation IS NULL OR m.correlation LIKE p_correlation)
+				AND (v_consumer IS NULL OR m.consumer_name = v_consumer)
+				AND (v_target_msgid IS NULL OR m.msgid = v_target_msgid)
+				AND (v_snap_ids IS NULL OR m.msg_seq = ANY(v_snap_ids))
+				AND (v_cond_field IS NULL
+					OR (v_cond_field = 'priority' AND (
+						(v_cond_op = '=' AND m.priority = v_cond_int) OR
+						(v_cond_op IN ('<>', '!=') AND m.priority <> v_cond_int) OR
+						(v_cond_op = '<' AND m.priority < v_cond_int) OR
+						(v_cond_op = '<=' AND m.priority <= v_cond_int) OR
+						(v_cond_op = '>' AND m.priority > v_cond_int) OR
+						(v_cond_op = '>=' AND m.priority >= v_cond_int)))
+					OR (v_cond_field = 'corrid' AND (
+						(v_cond_op = '=' AND m.correlation = v_cond_str) OR
+						(v_cond_op IN ('<>', '!=') AND m.correlation IS DISTINCT FROM v_cond_str))))
+				AND (NOT v_has_cursor OR m.priority > v_last_prio
+					 OR (m.priority = v_last_prio AND m.msg_seq > v_last_seq))
+			ORDER BY m.priority ASC, m.msg_seq ASC
+			FOR UPDATE SKIP LOCKED
+			LIMIT 1;
+		END IF;
+
+		EXIT WHEN FOUND;
+
+		IF v_wait = 0 OR (v_wait > 0 AND clock_timestamp() >= v_deadline) THEN
+			RAISE EXCEPTION 'ORA-25228: timeout or end-of-fetch during message dequeue from %',
+				v_queue
+				USING ERRCODE = '02000';
+		END IF;
+
+		PERFORM pg_sleep(
+			CASE
+				WHEN v_wait = -1 THEN 0.1
+				ELSE LEAST(0.1, GREATEST(0.01, EXTRACT(EPOCH FROM (v_deadline - clock_timestamp()))))
+			END
+		);
+	END LOOP;
 
 	IF v_mode = 3 THEN
 		UPDATE sys.aq_messages
@@ -357,6 +476,7 @@ BEGIN
 		WHERE msg_seq = v_seq;
 		v_res.state := 2;
 		PERFORM set_config(v_cursor_key, '', false);
+		PERFORM set_config(v_snap_key, '', false);
 	ELSIF v_mode = 4 THEN
 		UPDATE sys.aq_messages
 		SET state = 2, deq_time = v_now
@@ -364,9 +484,13 @@ BEGIN
 		v_res.state := 2;
 		v_res.payload := NULL;
 		PERFORM set_config(v_cursor_key, '', false);
+		PERFORM set_config(v_snap_key, '', false);
 	ELSE
-		-- Advance browse/locked cursor for subsequent NEXT_MESSAGE calls
+		-- Advance browse/locked cursor and preserve snapshot membership for NEXT_MESSAGE
 		PERFORM set_config(v_cursor_key, v_res.priority::text || ':' || v_seq::text, false);
+		IF v_nav = 1 AND v_snap_ids IS NOT NULL THEN
+			PERFORM set_config(v_snap_key, array_to_string(v_snap_ids, ','), false);
+		END IF;
 	END IF;
 
 	RETURN v_res;
@@ -392,6 +516,7 @@ BEGIN
 	WHERE owner = v_owner AND queue_name = v_queue;
 
 	PERFORM set_config('ivorysql_ora.aq_cur_' || md5(v_owner || ':' || v_queue), '', false);
+	PERFORM set_config('ivorysql_ora.aq_snap_' || md5(v_owner || ':' || v_queue), '', false);
 END;
 $func$;
 
@@ -476,6 +601,42 @@ END dbms_aq;
 
 CREATE OR REPLACE PACKAGE BODY dbms_aq IS
 
+	FUNCTION enqueue_immediate(
+		p_queue_name	IN VARCHAR2,
+		p_payload		IN VARCHAR2,
+		p_priority		IN INTEGER,
+		p_delay			IN INTEGER,
+		p_expiration	IN INTEGER,
+		p_correlation	IN VARCHAR2,
+		p_consumer_name	IN VARCHAR2
+	) RETURN VARCHAR2 IS
+		PRAGMA AUTONOMOUS_TRANSACTION;
+	BEGIN
+		RETURN sys.ora_dbms_aq_enqueue(
+			p_queue_name, p_payload, p_priority, p_delay,
+			p_expiration, p_correlation, p_consumer_name
+		);
+	END;
+
+	FUNCTION dequeue_immediate(
+		p_queue_name	IN VARCHAR2,
+		p_dequeue_mode	IN INTEGER,
+		p_navigation	IN INTEGER,
+		p_correlation	IN VARCHAR2,
+		p_consumer_name	IN VARCHAR2,
+		p_target_msgid	IN VARCHAR2,
+		p_wait			IN INTEGER,
+		p_deq_condition	IN VARCHAR2
+	) RETURN sys.ora_dbms_aq_dequeue_result IS
+		PRAGMA AUTONOMOUS_TRANSACTION;
+	BEGIN
+		RETURN sys.ora_dbms_aq_dequeue(
+			p_queue_name, p_dequeue_mode, p_navigation,
+			p_correlation, p_consumer_name, p_target_msgid,
+			p_wait, p_deq_condition
+		);
+	END;
+
 	PROCEDURE enqueue(
 		queue_name			IN VARCHAR2,
 		enqueue_options		IN sys.aq_enqueue_options_t,
@@ -483,16 +644,34 @@ CREATE OR REPLACE PACKAGE BODY dbms_aq IS
 		payload				IN VARCHAR2,
 		msgid				OUT VARCHAR2
 	) IS
+		v_visibility INTEGER := COALESCE(enqueue_options.visibility, ON_COMMIT);
 	BEGIN
-		msgid := sys.ora_dbms_aq_enqueue(
-			queue_name,
-			payload,
-			message_properties.priority,
-			message_properties.delay,
-			message_properties.expiration,
-			message_properties.correlation,
-			message_properties.consumer_name
-		);
+		IF v_visibility NOT IN (IMMEDIATE, ON_COMMIT) THEN
+			RAISE EXCEPTION 'ORA-25205: invalid visibility value %', v_visibility
+				USING ERRCODE = '22023';
+		END IF;
+
+		IF v_visibility = IMMEDIATE THEN
+			msgid := enqueue_immediate(
+				queue_name,
+				payload,
+				message_properties.priority,
+				message_properties.delay,
+				message_properties.expiration,
+				message_properties.correlation,
+				message_properties.consumer_name
+			);
+		ELSE
+			msgid := sys.ora_dbms_aq_enqueue(
+				queue_name,
+				payload,
+				message_properties.priority,
+				message_properties.delay,
+				message_properties.expiration,
+				message_properties.correlation,
+				message_properties.consumer_name
+			);
+		END IF;
 	END;
 
 	PROCEDURE dequeue(
@@ -502,16 +681,38 @@ CREATE OR REPLACE PACKAGE BODY dbms_aq IS
 		payload				OUT VARCHAR2,
 		msgid				OUT VARCHAR2
 	) IS
+		v_visibility INTEGER := COALESCE(dequeue_options.visibility, ON_COMMIT);
+		v_wait INTEGER := COALESCE(dequeue_options.wait, FOREVER);
 		v_res sys.ora_dbms_aq_dequeue_result;
 	BEGIN
-		v_res := sys.ora_dbms_aq_dequeue(
-			queue_name,
-			dequeue_options.dequeue_mode,
-			dequeue_options.navigation,
-			dequeue_options.correlation,
-			dequeue_options.consumer_name,
-			dequeue_options.msgid
-		);
+		IF v_visibility NOT IN (IMMEDIATE, ON_COMMIT) THEN
+			RAISE EXCEPTION 'ORA-25205: invalid visibility value %', v_visibility
+				USING ERRCODE = '22023';
+		END IF;
+
+		IF v_visibility = IMMEDIATE THEN
+			v_res := dequeue_immediate(
+				queue_name,
+				dequeue_options.dequeue_mode,
+				dequeue_options.navigation,
+				dequeue_options.correlation,
+				dequeue_options.consumer_name,
+				dequeue_options.msgid,
+				v_wait,
+				dequeue_options.deq_condition
+			);
+		ELSE
+			v_res := sys.ora_dbms_aq_dequeue(
+				queue_name,
+				dequeue_options.dequeue_mode,
+				dequeue_options.navigation,
+				dequeue_options.correlation,
+				dequeue_options.consumer_name,
+				dequeue_options.msgid,
+				v_wait,
+				dequeue_options.deq_condition
+			);
+		END IF;
 		msgid := v_res.msgid;
 		payload := v_res.payload;
 		message_properties.priority := v_res.priority;
