@@ -152,6 +152,9 @@ option('readline', type: 'feature', value: 'auto',
 option('selinux', type: 'feature', value: 'auto',
   description: 'SELinux support')
 
+option('pg_track_settings', type: 'boolean', value: false,
+  description: 'Install pg_track_settings from locally supplied SQL files')
+
 option('ssl', type: 'combo', choices: ['auto', 'none', 'openssl'],
   value: 'auto',
   description: 'Use LIB for SSL/TLS support (openssl)')
