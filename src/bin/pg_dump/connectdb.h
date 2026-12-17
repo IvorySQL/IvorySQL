@@ -23,4 +23,6 @@ extern PGconn *ConnectDatabase(const char *dbname, const char *connection_string
 							   const char *progname, const char **connstr, int *server_version,
 							   char *password, char *override_dbname);
 extern PGresult *executeQuery(PGconn *conn, const char *query);
+extern bool parseConnectionPortMode(const char *mode);
+extern void applyConnectionPortMode(bool oracle_port, const char *explicit_port);
 #endif							/* CONNECTDB_H */
