@@ -113,7 +113,8 @@ static subprocFuncCandidateList plisql_func_select_candidate(int nargs,
 static List *plisql_expand_and_reorder_functionargs(ParseState *pstate,
 													PLiSQL_subproc_function * subprocfunc,
 													int funcnarg, List *fargs,
-													List *defaultnumber, List **argdefaults);
+													List *defaultnumber, List **argdefaults,
+													bool is_nested);
 static TypeFuncClass internal_get_subprocfunc_result_type(PLiSQL_subproc_function * subprocfunc,
 														  Node *call_expr,
 														  ReturnSetInfo *rsinfo,
@@ -125,7 +126,8 @@ static void plisql_subprocfunc_HashTableInsert(HTAB *hashp,
 											   PLiSQL_function * function,
 											   PLiSQL_func_hashkey * func_key);
 static Node *plisql_get_subprocfunc_argdefaults(ParseState *pstate,
-												PLiSQL_subproc_function * subprocfunc, int argno);
+												PLiSQL_subproc_function * subprocfunc, int argno,
+												bool is_nested);
 static void plisql_init_subprocfunc_compile(PLiSQL_subproc_function * subprocfunc);
 static bool plisql_object_method_has_self(ObjectTypeMethodKind method_kind);
 
@@ -1593,8 +1595,20 @@ plisql_get_subprocfunc_detail(ParseState *pstate,
 	{
 		PLiSQL_subproc_function *subprocfunc;
 		List	   *defaultnumber = NIL;
+		bool		is_nested = true;
 
 		subprocfunc = pfunc->subprocfuncs[best_candidate->fno];
+		if (pfunc->item != NULL)
+		{
+			PLiSQL_package *package = (PLiSQL_package *) pfunc->item->source;
+
+			/*
+			 * Unqualified package members also reach this path.  Nested
+			 * subprograms inherit the package's entries without renumbering.
+			 */
+			is_nested = subprocfunc->fno >= package->source.nsubprocfuncs ||
+				package->source.subprocfuncs[subprocfunc->fno] != subprocfunc;
+		}
 
 		*funcid = subprocfunc->fno;
 		*true_typeids = best_candidate->args;
@@ -1650,7 +1664,7 @@ plisql_get_subprocfunc_detail(ParseState *pstate,
 		if (fargnames != NIL || defaultnumber != NIL)
 		{
 			*fargs = plisql_expand_and_reorder_functionargs(pstate, subprocfunc, best_candidate->nargs,
-															*fargs, defaultnumber, argdefaults);
+															*fargs, defaultnumber, argdefaults, is_nested);
 
 			/*
 			 * After reordering fargs to declared order, we must also rebuild
@@ -2573,7 +2587,8 @@ plisql_func_select_candidate(int nargs,
 static List *
 plisql_expand_and_reorder_functionargs(ParseState *pstate, PLiSQL_subproc_function * subprocfunc,
 									   int funcnarg, List *fargs,
-									   List *defaultnumber, List **argdefaults)
+									   List *defaultnumber, List **argdefaults,
+									   bool is_nested)
 {
 	Node	   *argarray[FUNC_MAX_ARGS];
 	int			i;
@@ -2611,7 +2626,8 @@ plisql_expand_and_reorder_functionargs(ParseState *pstate, PLiSQL_subproc_functi
 
 			Assert(argarray[argno] == NULL);
 
-			argdefault = plisql_get_subprocfunc_argdefaults(pstate, subprocfunc, argno);
+			argdefault = plisql_get_subprocfunc_argdefaults(pstate, subprocfunc, argno,
+															is_nested);
 			argarray[argno] = (Node *) copyObject(argdefault);
 			if (argdefaults != NULL)
 				*argdefaults = lappend(*argdefaults, argdefault);
@@ -2931,17 +2947,60 @@ plisql_subprocfunc_HashTableInsert(HTAB *hashp, PLiSQL_function * function,
 }
 
 /*
+ * Bind a nested subprogram default in its declaration namespace, while
+ * retaining the caller's datum numbering and execution state.  An independent
+ * ParseState prevents names from resolving to the calling query's FROM list.
+ */
+static Node *
+plisql_transform_nested_default(ParseState *pstate, PLiSQL_expr *defexpr,
+								Node *raw_expr)
+{
+	PLiSQL_expr *caller_expr = (PLiSQL_expr *) pstate->p_ref_hook_state;
+	PLiSQL_expr *default_expr = palloc(sizeof(PLiSQL_expr));
+	ParseState *default_pstate = make_parsestate(NULL);
+	MemoryContext oldcontext = CurrentMemoryContext;
+	Node	   *result;
+
+	*default_expr = *caller_expr;
+	default_expr->ns = defexpr->ns;
+	default_expr->paramnos = NULL;
+	default_pstate->p_sourcetext = defexpr->query;
+	plisql_parser_setup(default_pstate, default_expr);
+
+	PG_TRY();
+	{
+		result = transformExpr(default_pstate, raw_expr, EXPR_KIND_FUNCTION_DEFAULT);
+
+		/* Parser hooks allocate paramnos in the function's permanent context. */
+		MemoryContextSwitchTo(caller_expr->func->fn_cxt);
+		caller_expr->paramnos = bms_add_members(caller_expr->paramnos,
+												default_expr->paramnos);
+	}
+	PG_FINALLY();
+	{
+		MemoryContextSwitchTo(oldcontext);
+		bms_free(default_expr->paramnos);
+		free_parsestate(default_pstate);
+		pfree(default_expr);
+	}
+	PG_END_TRY();
+
+	return result;
+}
+
+/*
  * Retrieve the default expression for a subproc function argument.
  */
 static Node *
-plisql_get_subprocfunc_argdefaults(ParseState *pstate, PLiSQL_subproc_function * subprocfunc, int argno)
+plisql_get_subprocfunc_argdefaults(ParseState *pstate, PLiSQL_subproc_function * subprocfunc, int argno,
+								   bool is_nested)
 {
 	Node	   *default_node;
 	PLiSQL_function_argitem *argitem = list_nth(subprocfunc->arg, argno);
 
 	Assert(argitem != NULL && argitem->defexpr != NULL);
 
-	if (argitem->default_sql_expr == NULL)
+	if (is_nested || argitem->default_sql_expr == NULL)
 	{
 		RawStmt    *rawnode;
 		List	   *rawlist;
@@ -2966,6 +3025,13 @@ plisql_get_subprocfunc_argdefaults(ParseState *pstate, PLiSQL_subproc_function *
 			elog(ERROR, "more than one target for argitem default expr '%s'", argitem->defexpr->query);
 
 		res = (ResTarget *) linitial(selectnode->targetList);
+
+		/*
+		 * Caller-bound Params and function references must not cross call
+		 * sites.
+		 */
+		if (is_nested)
+			return plisql_transform_nested_default(pstate, argitem->defexpr, res->val);
 
 		sql_expr = transformExpr(pstate, res->val, EXPR_KIND_FUNCTION_DEFAULT);
 		Assert(sql_expr != NULL);
