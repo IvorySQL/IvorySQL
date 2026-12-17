@@ -927,7 +927,7 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 	PLiSQL_function *function;
 	int			parse_rc;
 	PLiSQL_package *psource;
-	Oid 		define_useid = InvalidOid;
+	volatile Oid define_useid = InvalidOid;
 	Oid 		save_userid;
 	int 		save_sec_context;
 	Oid		current_user = GetUserId();
@@ -1176,7 +1176,7 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 	PackageCacheKey pkey;
 	PLiSQL_variable	*var;
 	PLiSQL_function *function;
-	Oid 		define_useid = InvalidOid;
+	volatile Oid define_useid = InvalidOid;
 	Oid 		save_userid;
 	int 		save_sec_context;
 	Oid			current_user = GetUserId();
@@ -1663,7 +1663,7 @@ plisql_exec_package_init(FunctionCallInfo fcinfo, PLiSQL_function *func)
 	PLiSQL_execstate *save_cur_estate;
 	ResourceOwner procedure_resowner;
 	int			rc;
-	Oid 		define_useid = InvalidOid;
+	volatile Oid define_useid = InvalidOid;
 	Oid 		save_userid;
 	int 		save_sec_context;
 	HeapTuple	pkgTup;
