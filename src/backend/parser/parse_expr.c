@@ -1868,6 +1868,18 @@ transformBoolExpr(ParseState *pstate, BoolExpr *a)
 	return (Node *) makeBoolExpr(a->boolop, args, a->location);
 }
 
+/* Only these Oracle EXTRACT fields use the UTC date and time. */
+static bool
+isOracleExtractField(const char *field)
+{
+	return pg_strcasecmp(field, "year") == 0 ||
+		pg_strcasecmp(field, "month") == 0 ||
+		pg_strcasecmp(field, "day") == 0 ||
+		pg_strcasecmp(field, "hour") == 0 ||
+		pg_strcasecmp(field, "minute") == 0 ||
+		pg_strcasecmp(field, "second") == 0;
+}
+
 static Node *
 transformFuncCall(ParseState *pstate, FuncCall *fn)
 {
@@ -1964,6 +1976,42 @@ transformFuncCall(ParseState *pstate, FuncCall *fn)
 		if (oracle_like_escape)
 			arg = relabelOracleLikeChar(arg);
 		targs = lappend(targs, arg);
+	}
+
+	/*
+	 * Both Oracle EXTRACT and PGEXTRACT use pg_catalog.extract.  For the six
+	 * Oracle datetime fields, normalize TIMESTAMP WITH TIME ZONE before the
+	 * implicit cast to PostgreSQL timestamptz loses the source type.  Leave
+	 * time zone fields and PostgreSQL extensions alone.
+	 */
+	if (compatible_db == ORA_PARSER && fn->funcformat == COERCE_SQL_SYNTAX &&
+		list_length(fn->funcname) == 2 &&
+		strcmp(strVal(lsecond(fn->funcname)), "extract") == 0)
+	{
+		FuncCall	call = *fn;
+		A_Const    *unit = linitial_node(A_Const, fn->args);
+		Node	   *arg = lsecond(targs);
+
+		call.funcname = list_make2(makeString("pg_catalog"), makeString("extract"));
+		if (getBaseType(exprType(arg)) == ORATIMESTAMPTZOID &&
+			isOracleExtractField(strVal(&unit->val)))
+		{
+			/* A stored PGEXTRACT must not deparse as Oracle EXTRACT. */
+			if (strcmp(strVal(linitial(fn->funcname)), "pg_catalog") == 0)
+				call.funcformat = COERCE_EXPLICIT_CALL;
+			else
+			{
+				List	   *name = list_make2(makeString("sys"),
+											  makeString("sys_extract_utc"));
+				FuncCall   *utc = makeFuncCall(name, list_make1(arg),
+											   COERCE_EXPLICIT_CALL, fn->location);
+
+				lsecond(targs) = ParseFuncOrColumn(pstate, name, utc->args,
+												   last_srf, utc, false, fn->location);
+			}
+		}
+		return ParseFuncOrColumn(pstate, call.funcname, targs, last_srf,
+								 &call, false, fn->location);
 	}
 
 	if (compatible_db == ORA_PARSER &&

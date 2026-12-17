@@ -19646,7 +19646,8 @@ func_expr_common_subexpr:
 				}
 			| EXTRACT '(' extract_list ')'
 				{
-					$$ = (Node *) makeFuncCall(SystemFuncName("extract"),
+					/* Distinguish EXTRACT from PGEXTRACT until the type is known. */
+					$$ = (Node *) makeFuncCall(OracleSystemFuncName("extract"),
 											   $3,
 											   COERCE_SQL_SYNTAX,
 											   @1);
