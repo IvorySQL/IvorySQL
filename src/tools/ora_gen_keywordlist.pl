@@ -6,7 +6,7 @@
 #
 # The input is a C header file containing a series of macro calls
 #	PG_KEYWORD("keyword", ...)
-# Lines not starting with PG_KEYWORD are ignored.  The keywords are
+# Ignore leading whitespace and comments before PG_KEYWORD.  Keywords are
 # implicitly numbered 0..N-1 in order of appearance in the header file.
 # Currently, the keywords are required to appear in ASCII order.
 #
@@ -94,14 +94,26 @@ printf $kwdef <<EOM, $base_filename, uc $base_filename, uc $base_filename;
 
 EOM
 
-# Parse input file for keyword names.
+# Join continued lines before identifying comments, as in C preprocessing.
+my $source = do { local $/; <$kif> };
+$source =~ s/\\\r?\n//g;
+
+# Preserve quoted literals ($1).  Blank out comment text ($2), keeping
+# newlines so a keyword after a multi-line comment still starts a line.
+# Capture the end of input ($3) only for an unterminated block comment.
+$source =~ s{
+	( "(?: [^"\\\n] | \\. )*" | '(?: [^'\\\n] | \\. )*' )
+	| ( // [^\n]* | /\* .*? (?: \*/ | (\z) ) )
+}{
+	die "Unterminated comment in $kw_input_file\n" if defined $3;
+	defined $1 ? $1 : $2 =~ s/[^\n]+/ /gr;
+}gsex;
+
+# A comment between tokens of one call can also span lines.
 my @keywords;
-while (<$kif>)
+while ($source =~ /^[ \t]*PG_KEYWORD\s*\(\s*"(\w+)"/gm)
 {
-	if (/^PG_KEYWORD\("(\w+)"/)
-	{
-		push @keywords, $1;
-	}
+	push @keywords, $1;
 }
 
 # When being case-insensitive, insist that the input be all-lower-case.
