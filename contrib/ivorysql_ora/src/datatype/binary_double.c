@@ -74,6 +74,20 @@ binary_double_in(PG_FUNCTION_ARGS)
 {
 	char	   *num = PG_GETARG_CSTRING(0);
 
+	if (fcinfo->context && IsA(fcinfo->context, ErrorSaveContext))
+	{
+		bool		failed;
+		double		value;
+
+		value = binary_double_in_internal_opt_error(num, NULL, "binary_double",
+													num, &failed);
+		if (failed)
+			ereturn(fcinfo->context, (Datum) 0,
+					(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+					 errmsg("invalid input syntax for type binary_double")));
+		PG_RETURN_FLOAT8(value);
+	}
+
 	PG_RETURN_FLOAT8(binary_double_in_internal(num, NULL, "binary_double", num));
 }
 

@@ -1002,3 +1002,53 @@ SELECT to_number('1e0') AS exp_zero;
 SELECT to_number('1e+0') AS exp_plus_zero;
 SELECT to_number('1e-0') AS exp_minus_zero;
 /* End - to_number scientific notation */
+
+-- DEFAULT applies only to conversion failures, not SQL NULL or source errors.
+\pset format unaligned
+SELECT to_number('bad' DEFAULT 12 ON CONVERSION ERROR) AS num,
+       to_binary_float('bad' DEFAULT '2.5' ON CONVERSION ERROR) = 2.5f AS bf,
+       to_binary_double('bad' DEFAULT '-1e2' ON CONVERSION ERROR) = -100d AS bd;
+SELECT sys.to_number(NULL DEFAULT 12 ON CONVERSION ERROR) IS NULL AS null_source,
+       to_binary_float('bad' DEFAULT NULL ON CONVERSION ERROR) IS NULL AS null_default,
+       to_binary_double('NaN' DEFAULT 0 ON CONVERSION ERROR) = 'NaN'::binary_double AS nan_ok;
+SELECT to_number('1.234567890123456789e18' DEFAULT 0 ON CONVERSION ERROR)
+       = 1234567890123456789 AS exact,
+       to_number('1e10000000000000000000' DEFAULT -1 ON CONVERSION ERROR) AS overflow;
+SELECT to_number('bad' DEFAULT '42' ON CONVERSION ERROR, '99') AS formatted,
+       to_number('ZZ' DEFAULT 'FF' ON CONVERSION ERROR, 'XX') AS hex_value,
+       to_binary_double('bad' DEFAULT '15' ON CONVERSION ERROR, '99') = 15d AS dbl;
+SELECT to_number('1' DEFAULT 1 / 0 ON CONVERSION ERROR) AS unused;
+SELECT to_number('bad' DEFAULT 'also bad' ON CONVERSION ERROR);
+SELECT to_number((1 / 0)::text DEFAULT '12' ON CONVERSION ERROR);
+SELECT to_number('bad' DEFAULT 1 / 0 ON CONVERSION ERROR);
+SELECT to_number('bad' DEFAULT '12' ON CONVERSION ERROR, '9.9.9');
+SELECT lower('bad' DEFAULT 'x' ON CONVERSION ERROR);
+SELECT to_number('12' DEFAULT NULL ON CONVERSION ERROR, '99G');
+SELECT to_number('12' DEFAULT NULL ON CONVERSION ERROR, '9MI9');
+SELECT to_number('12' DEFAULT NULL ON CONVERSION ERROR, '9S9');
+SELECT to_number('12' DEFAULT NULL ON CONVERSION ERROR, '9' || '9');
+SELECT to_number('1' DEFAULT (SELECT 1 / 0) ON CONVERSION ERROR);
+SELECT to_number('1' DEFAULT sum(1 / i) ON CONVERSION ERROR) FROM (VALUES (0)) t(i);
+SELECT to_number('1' DEFAULT row_number() OVER () ON CONVERSION ERROR);
+-- Check single evaluation and lazy defaults with observable side effects.
+CREATE TEMP SEQUENCE ora_conversion_calls;
+SELECT to_number(nextval('ora_conversion_calls')::text DEFAULT
+                 nextval('ora_conversion_calls') ON CONVERSION ERROR) AS valid;
+SELECT to_number('x' || nextval('ora_conversion_calls') DEFAULT
+                 nextval('ora_conversion_calls') ON CONVERSION ERROR) AS recovered;
+SELECT currval('ora_conversion_calls') AS calls;
+DROP SEQUENCE ora_conversion_calls;
+SET plan_cache_mode = force_generic_plan;
+SELECT to_number($1 DEFAULT $2 ON CONVERSION ERROR, $3) AS converted
+\parse ora_conversion
+\bind_named ora_conversion '12' 'invalid' '99' \g
+\bind_named ora_conversion 'bad' '34' '99' \g
+\close_prepared ora_conversion
+SELECT to_number($1 DEFAULT 'invalid' ON CONVERSION ERROR) AS converted
+\parse ora_lazy
+\bind_named ora_lazy '123' \g
+\bind_named ora_lazy 'bad' \g
+\bind_named ora_lazy '456' \g
+\close_prepared ora_lazy
+RESET plan_cache_mode;
+\pset format aligned
