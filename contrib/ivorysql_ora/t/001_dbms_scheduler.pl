@@ -151,6 +151,126 @@ is( $node->safe_psql(
 	'cancelled job is recorded as failed and did not run to completion');
 
 # ---------------------------------------------------------------------
+# Transaction boundaries inside a job apply to its work, independently
+# of the scheduler's run log.  Read back through the PG listener.
+# ---------------------------------------------------------------------
+sub check_batch_run
+{
+	my ($name, $expected) = @_;
+
+	# Wait for either outcome, so an unexpected failure reports its cause.
+	$node->poll_query_until($db, qq{
+		SELECT count(*) = 1 FROM sys.scheduler_job_run_details
+		WHERE job_name = '$name' AND status IN ('s', 'f')
+	}) or die "$name did not finish";
+	is( $node->safe_psql($db, qq{
+			SELECT status, state, enabled, run_count, failure_count, error_message
+			FROM sys.scheduler_jobs JOIN sys.scheduler_job_run_details
+			  USING (job_owner, job_name)
+			WHERE job_name = '$name'
+		}),
+		$expected, "$name records one terminal outcome");
+}
+
+is($node->safe_psql($db, 'SHOW ivorysql.compatible_mode'),
+	'pg', 'the control connection uses PostgreSQL mode');
+$node->safe_psql($db, q{
+	DO LANGUAGE plpgsql $$
+	BEGIN
+	  INSERT INTO sched_tap_t VALUES (10, 'pg');
+	  COMMIT;
+	  INSERT INTO sched_tap_t VALUES (11, 'pg');
+	  ROLLBACK;
+	  INSERT INTO sched_tap_t VALUES (12, 'pg');
+	END $$;
+});
+is($node->safe_psql($db, "SELECT id FROM sched_tap_t WHERE note = 'pg' ORDER BY id"),
+	"10\n12", 'top-level PG block commits and rolls back separate batches');
+
+ora_sql(q{
+BEGIN
+  dbms_scheduler.create_job(job_name => 'tap_batch', job_type => 'PLSQL_BLOCK',
+    job_action => 'BEGIN
+      INSERT INTO sched_tap_t VALUES (10, ''batch'');
+      COMMIT;
+      INSERT INTO sched_tap_t VALUES (11, ''batch'');
+      ROLLBACK;
+      INSERT INTO sched_tap_t VALUES (12, ''batch'');
+    END;', enabled => TRUE, auto_drop => FALSE);
+END;});
+check_batch_run('TAP_BATCH', 's|SUCCEEDED|f|1|0|');
+is($node->safe_psql($db, "SELECT id FROM sched_tap_t WHERE note = 'batch' ORDER BY id"),
+	"10\n12", 'the scheduled block retains the first and final batches');
+
+ora_sql(q{
+CREATE OR REPLACE PROCEDURE sched_batch_proc(x NUMBER, y VARCHAR2) IS
+BEGIN
+  INSERT INTO sched_tap_t VALUES (x, y);
+  ROLLBACK;
+  INSERT INTO sched_tap_t VALUES (x + 1, y);
+  COMMIT;
+END;});
+ora_sql(q{
+BEGIN
+  dbms_scheduler.create_program('tap_batch_prog', 'STORED_PROCEDURE', 'sched_batch_proc', 2);
+  dbms_scheduler.define_program_argument(program_name => 'tap_batch_prog',
+      argument_position => 1, argument_name => 'x', argument_type => 'NUMBER');
+  dbms_scheduler.define_program_argument(program_name => 'tap_batch_prog',
+      argument_position => 2, argument_name => 'y', argument_type => 'VARCHAR2',
+      default_value => 'procedure');
+  dbms_scheduler.enable('tap_batch_prog');
+  dbms_scheduler.create_schedule('tap_batch_sched',
+      start_date => TIMESTAMP '2000-01-01 00:00:00 +00:00');
+  dbms_scheduler.create_job(job_name => 'tap_batch_call', program_name => 'tap_batch_prog',
+      schedule_name => 'tap_batch_sched', auto_drop => FALSE);
+  dbms_scheduler.set_job_argument_value('tap_batch_call', 1, '20');
+  dbms_scheduler.enable('tap_batch_call');
+END;});
+check_batch_run('TAP_BATCH_CALL', 's|SUCCEEDED|f|1|0|');
+is($node->safe_psql($db, "SELECT id FROM sched_tap_t WHERE note = 'procedure'"),
+	'21', 'typed procedure arguments survive rollback and a final commit');
+
+ora_sql(q{
+BEGIN
+  dbms_scheduler.create_job(job_name => 'tap_batch_fail', job_type => 'PLSQL_BLOCK',
+    job_action => 'DECLARE v NUMBER; BEGIN
+      INSERT INTO sched_tap_t VALUES (30, ''failure'');
+      COMMIT;
+      INSERT INTO sched_tap_t VALUES (31, ''failure'');
+      v := 1/0;
+    END;', enabled => TRUE, auto_drop => FALSE);
+END;});
+check_batch_run('TAP_BATCH_FAIL', 'f|FAILED|f|1|1|division by zero');
+is($node->safe_psql($db, "SELECT id FROM sched_tap_t WHERE note = 'failure'"),
+	'30', 'a later exception only aborts the unfinished batch');
+
+ora_sql(q{
+BEGIN
+  dbms_scheduler.create_job(job_name => 'tap_batch_timeout', job_type => 'PLSQL_BLOCK',
+    job_action => 'DECLARE v NUMBER; BEGIN
+      INSERT INTO sched_tap_t VALUES (40, ''timeout'');
+      COMMIT;
+      INSERT INTO sched_tap_t VALUES (41, ''timeout'');
+      SELECT count(*) INTO v FROM (SELECT pg_sleep(10)) s;
+    END;', enabled => TRUE, auto_drop => FALSE);
+END;});
+check_batch_run('TAP_BATCH_TIMEOUT', 'f|FAILED|f|1|1|canceling statement due to statement timeout');
+is($node->safe_psql($db, "SELECT id FROM sched_tap_t WHERE note = 'timeout'"),
+	'40', 'the worker timeout remains active after commit');
+
+# PLSQL_BLOCK has historically accepted plain SQL scripts, too.
+ora_sql(q{
+BEGIN
+  dbms_scheduler.create_job(job_name => 'tap_batch_sql', job_type => 'PLSQL_BLOCK',
+    job_action => 'INSERT INTO sched_tap_t VALUES (50, ''script'');
+                   UPDATE sched_tap_t SET id = 51 WHERE note = ''script'';',
+    enabled => TRUE, auto_drop => FALSE);
+END;});
+check_batch_run('TAP_BATCH_SQL', 's|SUCCEEDED|f|1|0|');
+is($node->safe_psql($db, "SELECT id FROM sched_tap_t WHERE note = 'script'"),
+	'51', 'a plain SQL script sees changes from its previous statement');
+
+# ---------------------------------------------------------------------
 # a repeating job is disabled once it hits scheduler_max_failures
 # ---------------------------------------------------------------------
 ora_sql(q{
