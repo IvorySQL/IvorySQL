@@ -97,24 +97,26 @@ installdirs-tests: installdirs
 
 EXTRA_INSTALL = contrib/amcheck
 
-ORACLE_REGRESS_OPTS = --dlpath=. --max-concurrent-tests=20 \
-	$(EXTRA_REGRESS_OPTS)
+ORACLE_REGRESS_OPTS = --dlpath=. --max-concurrent-tests=20
+# Makefile.global passes EXTRA_REGRESS_OPTS to each driver.  Put the suite
+# defaults first so that caller-supplied options can override them.
+override EXTRA_REGRESS_OPTS := $(ORACLE_REGRESS_OPTS) $(EXTRA_REGRESS_OPTS)
 
 oracle-check: all
-	$(oracle_regress_check) $(ORACLE_REGRESS_OPTS) --schedule=$(srcdir)/parallel_schedule $(MAXCONNOPT) $(EXTRA_TESTS)
+	$(oracle_regress_check) --schedule=$(srcdir)/parallel_schedule $(MAXCONNOPT) $(EXTRA_TESTS)
 
 oracle-check-tests: all | oracle-temp-install
-	$(oracle_regress_check) $(ORACLE_REGRESS_OPTS) $(MAXCONNOPT) $(TESTS) $(EXTRA_TESTS)
+	$(oracle_regress_check) $(MAXCONNOPT) $(TESTS) $(EXTRA_TESTS)
 
 oracle-installcheck: all
-	$(oracle_regress_installcheck) $(ORACLE_REGRESS_OPTS) --schedule=$(srcdir)/serial_schedule --port 1521 --max-connections=1 $(EXTRA_TESTS)
-	$(oracle_regress_installcheck) $(ORACLE_REGRESS_OPTS) --schedule=$(srcdir)/parallel_schedule --port 1521 --max-connections=1 $(EXTRA_TESTS)
+	$(oracle_regress_installcheck) --schedule=$(srcdir)/serial_schedule --port 1521 --max-connections=1 $(EXTRA_TESTS)
+	$(oracle_regress_installcheck) --schedule=$(srcdir)/parallel_schedule --port 1521 --max-connections=1 $(EXTRA_TESTS)
 
 oracle-installcheck-parallel: all
-	$(oracle_regress_installcheck) $(ORACLE_REGRESS_OPTS) --schedule=$(srcdir)/parallel_schedule $(MAXCONNOPT) $(EXTRA_TESTS)
+	$(oracle_regress_installcheck) --schedule=$(srcdir)/parallel_schedule $(MAXCONNOPT) $(EXTRA_TESTS)
 
 oracle-installcheck-tests: all
-	$(oracle_regress_installcheck) $(ORACLE_REGRESS_OPTS) $(TESTS) $(EXTRA_TESTS)
+	$(oracle_regress_installcheck) $(TESTS) $(EXTRA_TESTS)
 
 # old interfaces follow...
 
@@ -123,11 +125,11 @@ runtest: oracle-installcheck
 runtest-parallel: installcheck-parallel oracle-installcheck-parallel
 
 bigtest: all
-	$(oracle_regress_installcheck) $(ORACLE_REGRESS_OPTS) --schedule=$(srcdir)/serial_schedule --max-connections=1 numeric_big
-	$(oracle_regress_installcheck) $(ORACLE_REGRESS_OPTS) --schedule=$(srcdir)/parallel_schedule --max-connections=1 numeric_big
+	$(oracle_regress_installcheck) --schedule=$(srcdir)/serial_schedule --max-connections=1 numeric_big
+	$(oracle_regress_installcheck) --schedule=$(srcdir)/parallel_schedule --max-connections=1 numeric_big
 
 bigcheck: all | oracle-temp-install
-	$(oracle_regress_check) $(ORACLE_REGRESS_OPTS) --schedule=$(srcdir)/parallel_schedule $(MAXCONNOPT) numeric_big
+	$(oracle_regress_check) --schedule=$(srcdir)/parallel_schedule $(MAXCONNOPT) numeric_big
 
 
 ##
