@@ -92,6 +92,24 @@ fi
 PATH=$bindir:$PATH
 export PATH
 
+# Read the roster once, before starting a server.  An error from cat in
+# a pipeline can look like an empty, successful test run.  A here-document
+# also terminates the last test name when the file lacks a final newline.
+tests=$(cat regression.txt)
+set --
+while IFS= read -r line
+do
+	if [ -n "$line" ]; then
+		set -- "$@" "$line"
+	fi
+done <<EOF
+$tests
+EOF
+if [ "$#" -eq 0 ]; then
+	echo "no Ivy tests listed in regression.txt" >&2
+	exit 1
+fi
+
 BASE_PGDATA=$temp_root/oracle_data
 rm -rf "$BASE_PGDATA"
 
@@ -169,20 +187,20 @@ pg_ctl start -l "$logdir/postmaster1.log" -o "$POSTMASTER_OPTS" -w
 if [ ! -d results ] ; then
 	mkdir results
 fi
-cat regression.txt|while read line
+for line
 do
- ./$line >results/$line.out
+	"./$line" >"results/$line.out"
 done
 pg_ctl -m fast stop
 
 #get result
-cat regression.txt|while read line
+for line
 do
-if diff expected/$line.out results/$line.out >$line.diffs; then
-	echo "$line passed"
-else
-	echo "$line failed see details about $line.diffs"
-	exit 1
-fi
+	if diff "expected/$line.out" "results/$line.out" >"$line.diffs"; then
+		echo "$line passed"
+	else
+		echo "$line failed see details about $line.diffs"
+		exit 1
+	fi
 done
 exit 0
