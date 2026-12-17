@@ -47,7 +47,7 @@ OBJS = \
 EXTENSION = ivorysql_ora
 
 # SQL(s) which need to be generated only if which is specified here.
-DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql ivorysql_ora--1.1--1.2.sql
+DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql ivorysql_ora--1.1--1.2.sql ivorysql_ora--1.2--1.3.sql
 
 install: install-data
 
@@ -91,6 +91,7 @@ ORA_REGRESS = \
 	ora_minmax \
 	ora_substr \
 	ora_datetime_datatype_functions \
+	ora_tochar_fmt_matrix \
 	ora_misc_functions \
 	ora_vsize \
 	ora_merge \
