@@ -71,6 +71,35 @@ drop table test_193;
 drop view v1;
 drop view v2;
 
+-- RESTRICT must leave views intact if a foreign key blocks the drop.
+\pset format unaligned
+CREATE TABLE force_view_parent (id int PRIMARY KEY);
+CREATE TABLE force_view_child (
+  id int CONSTRAINT force_view_child_parent_fk REFERENCES force_view_parent(id)
+);
+INSERT INTO force_view_parent VALUES (7);
+INSERT INTO force_view_child VALUES (7);
+CREATE VIEW force_view_mixed AS SELECT id FROM force_view_parent;
+
+DROP TABLE force_view_parent RESTRICT; -- error
+SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_force_view
+               WHERE fvoid = 'force_view_mixed'::regclass) AS is_force_view;
+SELECT id FROM force_view_mixed;
+
+-- After removing the foreign key, the default drop retains the view.
+ALTER TABLE force_view_child DROP CONSTRAINT force_view_child_parent_fk;
+DROP TABLE force_view_parent;
+SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_force_view
+               WHERE fvoid = 'force_view_mixed'::regclass) AS is_force_view;
+CREATE TABLE force_view_parent (id int);
+INSERT INTO force_view_parent VALUES (8);
+SELECT id FROM force_view_mixed;
+SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_force_view
+               WHERE fvoid = 'force_view_mixed'::regclass) AS is_force_view;
+DROP VIEW force_view_mixed;
+DROP TABLE force_view_child, force_view_parent;
+\pset format aligned
+
 -- circular dependency
 create force view v1 as select * from v2;
 create force view v2 as select * from v1;
