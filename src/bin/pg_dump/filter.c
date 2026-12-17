@@ -99,6 +99,8 @@ filter_object_type_name(FilterObjectType fot)
 			return "function";
 		case FILTER_OBJECT_TYPE_INDEX:
 			return "index";
+		case FILTER_OBJECT_TYPE_PACKAGE:
+			return "package";
 		case FILTER_OBJECT_TYPE_SCHEMA:
 			return "schema";
 		case FILTER_OBJECT_TYPE_TABLE:
@@ -135,6 +137,8 @@ get_object_type(const char *keyword, int size, FilterObjectType *objtype)
 		*objtype = FILTER_OBJECT_TYPE_FUNCTION;
 	else if (is_keyword_str("index", keyword, size))
 		*objtype = FILTER_OBJECT_TYPE_INDEX;
+	else if (is_keyword_str("package", keyword, size))
+		*objtype = FILTER_OBJECT_TYPE_PACKAGE;
 	else if (is_keyword_str("schema", keyword, size))
 		*objtype = FILTER_OBJECT_TYPE_SCHEMA;
 	else if (is_keyword_str("table", keyword, size))
