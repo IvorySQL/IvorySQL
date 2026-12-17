@@ -192,3 +192,195 @@ WHERE p.pkgowner = current_user::pg_catalog.regrole
 	$view$, varchar2_type);
 END
 $$ LANGUAGE plpgsql;
+
+DO $$
+DECLARE
+	varchar2_type text;
+BEGIN
+	/* Keep the view's existing VARCHAR2 byte or character semantics. */
+	SELECT pg_catalog.format('%I.%I', n.nspname, t.typname) INTO STRICT varchar2_type
+	FROM pg_catalog.pg_attribute a
+	JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+	JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+	WHERE a.attrelid = 'sys.all_procedures'::pg_catalog.regclass
+	  AND a.attname = 'owner';
+
+	EXECUTE pg_catalog.format($view$
+CREATE OR REPLACE VIEW sys.dba_procedures AS
+SELECT
+	sys.ora_case_trans(n.nspname::%1$s)::%1$s(128) AS owner,
+	sys.ora_case_trans(p.proname::%1$s)::%1$s(128) AS object_name,
+	NULL::%1$s(128) AS procedure_name,
+	p.oid::%1$s(10)::sys.number AS object_id,
+	1::sys.number AS subprogram_id,
+	NULL::%1$s(40) AS overload,
+	CASE
+		WHEN p.prokind = 'p'
+			THEN 'PROCEDURE'
+		WHEN p.prokind = 'f'
+			THEN 'FUNCTION'
+		ELSE NULL
+	END::%1$s(13) AS object_type,
+	CASE
+		WHEN p.prokind = 'a'
+			THEN 'YES'
+		ELSE 'NO'
+	END::%1$s(3) AS aggregate,
+	'NO'::%1$s(3) AS pipelined,
+	NULL::%1$s(128) AS impltypowner,
+	NULL::%1$s(128) AS impltypname,
+	CASE
+		WHEN p.proparallel = 'u'
+			THEN 'NO'
+		ELSE 'YES'
+	END::%1$s(3) AS parallel,
+	'NO'::%1$s(3) AS interface,
+	CASE
+		WHEN p.provolatile = 'i'
+			THEN 'YES'
+		ELSE 'NO'
+	END::%1$s(3) AS deterministic,
+	CASE
+		WHEN p.prosecdef = 't'
+			THEN 'DEFINER'
+		ELSE 'CURRENT_USER'
+	END::%1$s(12) AS authid,
+	'NO'::%1$s(3) AS result_cache,
+	0::%1$s(256) AS origin_con_id,
+	'NULL'::%1$s(5) AS polymorphic,
+	'NULL'::%1$s(6) AS sql_macro,
+	NULL::%1$s(3) AS blockchain,
+	NULL::%1$s(4000) AS blockchain_mandatory_votes
+FROM pg_catalog.pg_proc AS p
+JOIN pg_catalog.pg_namespace AS n
+	ON p.pronamespace = n.oid
+LEFT JOIN pg_catalog.pg_trigger AS t
+	ON p.oid = t.tgfoid
+WHERE t.oid IS NULL
+  AND p.pronamespace != 'PG_CATALOG'::pg_catalog.regnamespace::oid
+  AND p.pronamespace != 'PG_TOAST'::pg_catalog.regnamespace::oid
+  AND p.pronamespace != 'INFORMATION_SCHEMA'::pg_catalog.regnamespace::oid
+UNION ALL
+SELECT
+	sys.ora_case_trans(pg_catalog.pg_get_userbyid(p.proowner)::%1$s)::%1$s(128) AS owner,
+	sys.ora_case_trans(t.tgname::%1$s)::%1$s(128) AS object_name,
+	NULL::%1$s(128) AS procedure_name,
+	t.oid::%1$s(10)::sys.number AS object_id,
+	1::sys.number AS subprogram_id,
+	NULL::%1$s(40) AS overload,
+	'TRIGGER'::%1$s(13) AS object_type,
+	'NO'::%1$s(3) AS aggregate,
+	'NO'::%1$s(3) AS pipelined,
+	NULL::%1$s(128) AS impltypowner,
+	NULL::%1$s(128) AS impltypname,
+	'NO'::%1$s(3) AS parallel,
+	'NO'::%1$s(3) AS interface,
+	'NO'::%1$s(3) AS deterministic,
+	'DEFINER'::%1$s(12) AS authid,
+	'NO'::%1$s(3) AS result_cache,
+	0::%1$s(256) AS origin_con_id,
+	NULL::%1$s(5) AS polymorphic,
+	NULL::%1$s(6) AS sql_macro,
+	NULL::%1$s(3) AS blockchain,
+	NULL::%1$s(4000) AS blockchain_mandatory_votes
+FROM pg_catalog.pg_trigger AS t
+LEFT JOIN pg_catalog.pg_proc AS p
+	ON t.tgfoid = p.oid
+WHERE p.pronamespace != 'PG_CATALOG'::pg_catalog.regnamespace::oid
+  AND p.pronamespace != 'PG_TOAST'::pg_catalog.regnamespace::oid
+  AND p.pronamespace != 'INFORMATION_SCHEMA'::pg_catalog.regnamespace::oid
+ORDER BY owner, object_id
+	$view$, varchar2_type);
+
+	EXECUTE pg_catalog.format($view$
+CREATE OR REPLACE VIEW sys.all_procedures AS
+SELECT
+	sys.ora_case_trans(n.nspname::%1$s)::%1$s(128) AS owner,
+	sys.ora_case_trans(p.proname::%1$s)::%1$s(128) AS object_name,
+	NULL::%1$s(128) AS procedure_name,
+	p.oid::%1$s(10)::sys.number AS object_id,
+	1::sys.number AS subprogram_id,
+	NULL::%1$s(40) AS overload,
+	CASE
+		WHEN p.prokind = 'p'
+			THEN 'PROCEDURE'
+		WHEN p.prokind = 'f'
+			THEN 'FUNCTION'
+		ELSE NULL
+	END::%1$s(13) AS object_type,
+	CASE
+		WHEN p.prokind = 'a'
+			THEN 'YES'
+		ELSE 'NO'
+	END::%1$s(3) AS aggregate,
+	'NO'::%1$s(3) AS pipelined,
+	NULL::%1$s(128) AS impltypowner,
+	NULL::%1$s(128) AS impltypname,
+	CASE
+		WHEN p.proparallel = 'u'
+			THEN 'NO'
+		ELSE 'YES'
+	END::%1$s(3) AS parallel,
+	'NO'::%1$s(3) AS interface,
+	CASE
+		WHEN p.provolatile = 'i'
+			THEN 'YES'
+		ELSE 'NO'
+	END::%1$s(3) AS deterministic,
+	CASE
+		WHEN p.prosecdef = 't'
+			THEN 'DEFINER'
+		ELSE 'CURRENT_USER'
+	END::%1$s(12) AS authid,
+	'NO'::%1$s(3) AS result_cache,
+	0::%1$s(256) AS origin_con_id,
+	'NULL'::%1$s(5) AS polymorphic,
+	'NULL'::%1$s(6) AS sql_macro,
+	NULL::%1$s(3) AS blockchain,
+	NULL::%1$s(4000) AS blockchain_mandatory_votes
+FROM pg_catalog.pg_proc AS p
+JOIN pg_catalog.pg_namespace AS n
+	ON p.pronamespace = n.oid
+LEFT JOIN pg_catalog.pg_trigger AS t
+	ON p.oid = t.tgfoid
+WHERE t.oid IS NULL
+  AND p.pronamespace != 'PG_CATALOG'::pg_catalog.regnamespace::oid
+  AND p.pronamespace != 'PG_TOAST'::pg_catalog.regnamespace::oid
+  AND p.pronamespace != 'INFORMATION_SCHEMA'::pg_catalog.regnamespace::oid
+  AND pg_catalog.has_schema_privilege(p.pronamespace, 'USAGE')
+  AND pg_catalog.has_function_privilege(p.oid, 'EXECUTE')
+UNION ALL
+SELECT
+	sys.ora_case_trans(pg_catalog.pg_get_userbyid(p.proowner)::%1$s)::%1$s(128) AS owner,
+	sys.ora_case_trans(t.tgname::%1$s)::%1$s(128) AS object_name,
+	NULL::%1$s(128) AS procedure_name,
+	t.oid::%1$s(10)::sys.number AS object_id,
+	1::sys.number AS subprogram_id,
+	NULL::%1$s(40) AS overload,
+	'TRIGGER'::%1$s(13) AS object_type,
+	'NO'::%1$s(3) AS aggregate,
+	'NO'::%1$s(3) AS pipelined,
+	NULL::%1$s(128) AS impltypowner,
+	NULL::%1$s(128) AS impltypname,
+	'NO'::%1$s(3) AS parallel,
+	'NO'::%1$s(3) AS interface,
+	'NO'::%1$s(3) AS deterministic,
+	'DEFINER'::%1$s(12) AS authid,
+	'NO'::%1$s(3) AS result_cache,
+	0::%1$s(256) AS origin_con_id,
+	NULL::%1$s(5) AS polymorphic,
+	NULL::%1$s(6) AS sql_macro,
+	NULL::%1$s(3) AS blockchain,
+	NULL::%1$s(4000) AS blockchain_mandatory_votes
+FROM pg_catalog.pg_trigger AS t
+LEFT JOIN pg_catalog.pg_proc AS p
+	ON t.tgfoid = p.oid
+WHERE p.pronamespace != 'PG_CATALOG'::pg_catalog.regnamespace::oid
+  AND p.pronamespace != 'PG_TOAST'::pg_catalog.regnamespace::oid
+  AND p.pronamespace != 'INFORMATION_SCHEMA'::pg_catalog.regnamespace::oid
+  AND pg_catalog.has_schema_privilege(p.pronamespace, 'USAGE')
+  AND pg_catalog.has_function_privilege(t.tgfoid, 'EXECUTE')
+ORDER BY owner, object_id
+	$view$, varchar2_type);
+END
+$$ LANGUAGE plpgsql;
