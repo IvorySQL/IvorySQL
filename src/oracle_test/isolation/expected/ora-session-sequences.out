@@ -1,0 +1,33 @@
+Parsed test spec with 2 sessions
+
+starting permutation: a1 b1 b2 a2 a3
+step a1: SELECT per_session.nextval, shared_counter.nextval FROM dual;
+nextval|nextval
+-------+-------
+     10|     10
+(1 row)
+
+step b1: SELECT per_session.nextval, shared_counter.nextval FROM dual;
+nextval|nextval
+-------+-------
+     10|     13
+(1 row)
+
+step b2: SELECT per_session.nextval, shared_counter.nextval FROM dual;
+nextval|nextval
+-------+-------
+     13|     16
+(1 row)
+
+step a2: SELECT per_session.currval, shared_counter.currval FROM dual;
+currval|currval
+-------+-------
+     10|     10
+(1 row)
+
+step a3: SELECT per_session.nextval, shared_counter.nextval FROM dual;
+nextval|nextval
+-------+-------
+     13|     19
+(1 row)
+
