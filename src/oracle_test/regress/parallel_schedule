@@ -27,6 +27,9 @@ test: ora_to_char_datetime
 # ----------
 test: ora_to_char_number
 
+# Oracle TO_CHAR(number) TM element
+test: ora_to_char_tm
+
 # ----------
 # The first group of parallel tests
 # ----------
