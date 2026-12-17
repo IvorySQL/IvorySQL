@@ -273,6 +273,8 @@ binary_oper_exact(List *opname, Oid arg1, Oid arg2)
 {
 	Oid			result;
 	bool		was_unknown = false;
+	Oid			orig_arg1 = arg1;
+	Oid			orig_arg2 = arg2;
 
 	/* Unspecified type for one of the arguments? then use the other */
 	if ((arg1 == UNKNOWNOID) && (arg2 != InvalidOid))
@@ -286,17 +288,49 @@ binary_oper_exact(List *opname, Oid arg1, Oid arg2)
 		was_unknown = true;
 	}
 
+	/*
+	 * In Oracle compatibility mode, when an operand is an untyped string
+	 * literal (UNKNOWN), consult the Oracle datatype precedence hook with the
+	 * original operand types before assuming the UNKNOWN operand has the same
+	 * type as the other operand.  Otherwise rules such as datetime +/- char
+	 * -> datetime +/- NUMBER are bypassed and e.g. DATE - '5' resolves as
+	 * DATE - DATE.
+	 */
+	if (was_unknown && oracle_datatype_precedence_hook &&
+		ORA_PARSER == compatible_db)
+	{
+		bool		rewrite_args;
+		char	   *schemaname;
+		char	   *opername;
+		Oid			result_arg1;
+		Oid			result_arg2;
+
+		DeconstructQualifiedName(opname, &schemaname, &opername);
+
+		rewrite_args = (*oracle_datatype_precedence_hook) (orig_arg1, orig_arg2,
+														   opername,
+														   &result_arg1,
+														   &result_arg2);
+		if (rewrite_args)
+		{
+			result = OpernameGetOprid(opname, result_arg1, result_arg2);
+			if (OidIsValid(result))
+				return result;
+		}
+	}
+
 	result = OpernameGetOprid(opname, arg1, arg2);
 	if (OidIsValid(result))
 		return result;
 
-	if (oracle_datatype_precedence_hook && ORA_PARSER == compatible_db)
+	if (!was_unknown && oracle_datatype_precedence_hook &&
+		ORA_PARSER == compatible_db)
 	{
-		bool	rewrite_args = false;
-		char	*schemaname;
-		char	*opername;
-		Oid		result_arg1;
-		Oid		result_arg2;
+		bool		rewrite_args = false;
+		char	   *schemaname;
+		char	   *opername;
+		Oid			result_arg1;
+		Oid			result_arg2;
 
 		/* Get operator name */
 		DeconstructQualifiedName(opname, &schemaname, &opername);

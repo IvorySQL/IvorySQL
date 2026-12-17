@@ -97,6 +97,20 @@ get_precedence(Oid datatype)
 	return result;
 }
 
+/*
+ * is_oracle_datetime()
+ * Return true if datatype is an Oracle datetime type (DATE or TIMESTAMP family,
+ * excluding INTERVAL types).
+ */
+static bool
+is_oracle_datetime(Oid datatype)
+{
+	return (datatype == ORADATEOID ||
+			datatype == ORATIMESTAMPOID ||
+			datatype == ORATIMESTAMPTZOID ||
+			datatype == ORATIMESTAMPLTZOID);
+}
+
 
 /*
  * pg_compatible_oracle_precedence
@@ -113,20 +127,29 @@ pg_compatible_oracle_precedence(Oid arg1, Oid arg2, char *opname_p, Oid *result_
 	int		arg1_precedence = 0;
 	int		arg2_precedence = 0;
 
-	/* 
-	 * Compatible Oracle text literals properties.
-	 * In Postgresql text literals 'abc' is UNKNOWN data type.
-	 * In Oracle text literals 'abc' is CHAR data type , except
-	 * that maximum length is 4000 bytes.
-	 */
-	if (arg1 == UNKNOWNOID)
-		arg1 = ORACHARCHAROID;
-	if (arg2 == UNKNOWNOID)
-		arg2 = ORACHARCHAROID;
-
 	/* If arg1 or arg2 is a domain, reduce them to their base types */
 	arg1 = getBaseType(arg1);
 	arg2 = getBaseType(arg2);
+
+	/*
+	 * Compatible Oracle text literals properties.
+	 * In Postgresql text literals 'abc' is UNKNOWN data type.
+	 * In Oracle text literals 'abc' is CHAR data type, except
+	 * that maximum length is 4000 bytes.
+	 *
+	 * Map UNKNOWN to Oracle CHAR only when both operands are UNKNOWN or the
+	 * other operand is already an Oracle data type, so PostgreSQL-typed
+	 * expressions with string literals keep standard PostgreSQL resolution.
+	 */
+	if (arg1 == UNKNOWNOID && arg2 == UNKNOWNOID)
+	{
+		arg1 = ORACHARCHAROID;
+		arg2 = ORACHARCHAROID;
+	}
+	else if (arg1 == UNKNOWNOID && parameter_in_priorityarray(arg2))
+		arg1 = (arg2 == ORACHARBYTEOID) ? ORACHARBYTEOID : ORACHARCHAROID;
+	else if (arg2 == UNKNOWNOID && parameter_in_priorityarray(arg1))
+		arg2 = (arg1 == ORACHARBYTEOID) ? ORACHARBYTEOID : ORACHARCHAROID;
 
 	arg1_is_oracle = parameter_in_priorityarray(arg1);
 	arg2_is_oracle = parameter_in_priorityarray(arg2);
@@ -321,7 +344,33 @@ pg_compatible_oracle_precedence(Oid arg1, Oid arg2, char *opname_p, Oid *result_
 				
 				PG_RETURN_BOOL(true);
 			}
-		}		
+		}
+
+		/*
+		 * Compatible Oracle implicit conversion:
+		 * In datetime arithmetic (+ and -), Oracle implicitly converts
+		 * CHAR/VARCHAR2 operands (including untyped string literals) to
+		 * NUMBER rather than promoting them to a datetime type.
+		 */
+		if (is_oracle_datetime(arg1) &&
+			(arg2_precedence == 1 || arg2_precedence == 2) &&
+			(strcmp(opname_p, "+") == 0 ||
+			 strcmp(opname_p, "-") == 0))
+		{
+			*result_arg1 = arg1;
+			*result_arg2 = NUMBEROID;
+
+			PG_RETURN_BOOL(true);
+		}
+		else if ((arg1_precedence == 1 || arg1_precedence == 2) &&
+				 is_oracle_datetime(arg2) &&
+				 strcmp(opname_p, "+") == 0)
+		{
+			*result_arg1 = NUMBEROID;
+			*result_arg2 = arg2;
+
+			PG_RETURN_BOOL(true);
+		}
 
 		if (arg1_precedence == arg2_precedence)
 		{

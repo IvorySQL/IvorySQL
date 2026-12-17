@@ -621,3 +621,62 @@ SELECT 123.456 * interval'365 11:11:11' day(3) to second;
 -- The operator "<=" supports a comparison between the "number" type and the "varchar2" type.
 SET NLS_DATE_FORMAT = 'YYYY-MM-DD';
 select 25::number <= to_char('1990-01-01'::oradate, 'yyyy');
+
+--
+-- Datetime arithmetic with character / string literal operands
+-- (Oracle implicitly converts CHAR/VARCHAR2/string literals to NUMBER)
+--
+SET NLS_DATE_FORMAT = 'YYYY-MM-DD HH24:MI:SS';
+SET timezone = 'UTC';
+
+-- DATE +/- string literal
+SELECT date'2024-01-01' + '5' AS add_lit,
+       '5' + date'2024-01-01' AS lit_add,
+       date'2024-01-01' - '5' AS sub_lit;
+SELECT date'2024-01-01' + '0.5' AS add_frac,
+       date'2024-01-01' - '0.5' AS sub_frac;
+
+-- DATE +/- VARCHAR2 and CHAR
+SELECT date'2024-01-01' + CAST('5' AS VARCHAR2(10)) AS add_vc2,
+       CAST('5' AS VARCHAR2(10)) + date'2024-01-01' AS vc2_add,
+       date'2024-01-01' - CAST('5' AS VARCHAR2(10)) AS sub_vc2;
+SELECT date'2024-01-01' + CAST('5' AS CHAR(10)) AS add_ch,
+       CAST('5' AS CHAR(10)) + date'2024-01-01' AS ch_add,
+       date'2024-01-01' - CAST('5' AS CHAR(10)) AS sub_ch;
+
+-- TIMESTAMP +/- string literal and VARCHAR2
+SELECT timestamp'2024-01-01 00:00:00' + '5' AS ts_add_lit,
+       '5' + timestamp'2024-01-01 00:00:00' AS lit_add_ts,
+       timestamp'2024-01-01 00:00:00' - '5' AS ts_sub_lit;
+SELECT timestamp'2024-01-01 00:00:00' + CAST('5' AS VARCHAR2(10)) AS ts_add_vc2,
+       timestamp'2024-01-01 00:00:00' - CAST('5' AS VARCHAR2(10)) AS ts_sub_vc2;
+
+-- TIMESTAMP WITH TIME ZONE +/- string literal and VARCHAR2
+SELECT timestamp'2024-01-01 00:00:00 +00:00' + '5' AS tstz_add_lit,
+       '5' + timestamp'2024-01-01 00:00:00 +00:00' AS lit_add_tstz,
+       timestamp'2024-01-01 00:00:00 +00:00' - '5' AS tstz_sub_lit;
+SELECT timestamp'2024-01-01 00:00:00 +00:00' + CAST('5' AS VARCHAR2(10)) AS tstz_add_vc2,
+       timestamp'2024-01-01 00:00:00 +00:00' - CAST('5' AS VARCHAR2(10)) AS tstz_sub_vc2;
+
+-- TIMESTAMP WITH LOCAL TIME ZONE +/- string literal and VARCHAR2
+SELECT timestamp'2024-01-01 00:00:00'::timestamp with local time zone + '5' AS tsltz_add_lit,
+       '5' + timestamp'2024-01-01 00:00:00'::timestamp with local time zone AS lit_add_tsltz,
+       timestamp'2024-01-01 00:00:00'::timestamp with local time zone - '5' AS tsltz_sub_lit;
+SELECT timestamp'2024-01-01 00:00:00'::timestamp with local time zone + CAST('5' AS VARCHAR2(10)) AS tsltz_add_vc2,
+       timestamp'2024-01-01 00:00:00'::timestamp with local time zone - CAST('5' AS VARCHAR2(10)) AS tsltz_sub_vc2;
+
+-- Non-numeric string operands raise a numeric conversion error
+SELECT date'2024-01-01' + 'abc';
+SELECT date'2024-01-01' - 'abc';
+SELECT date'2024-01-01' - CAST('2023-12-31' AS VARCHAR2(20));
+
+-- NULL arithmetic preserves DATE result type
+SELECT date'2024-01-01' + NULL AS add_null,
+       pg_typeof(date'2024-01-01' + NULL) AS add_null_type,
+       pg_typeof(date'2024-01-01' - NULL) AS sub_null_type;
+
+-- Non-arithmetic comparisons and concatenation remain unaffected
+SELECT date'2024-01-01' = '2024-01-01 00:00:00' AS eq_lit,
+       date'2024-01-01' || 'x' AS concat_lit;
+
+RESET timezone;

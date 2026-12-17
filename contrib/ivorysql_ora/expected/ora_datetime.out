@@ -1260,3 +1260,119 @@ select 25::number <= to_char('1990-01-01'::oradate, 'yyyy');
  t
 (1 row)
 
+--
+-- Datetime arithmetic with character / string literal operands
+-- (Oracle implicitly converts CHAR/VARCHAR2/string literals to NUMBER)
+--
+SET NLS_DATE_FORMAT = 'YYYY-MM-DD HH24:MI:SS';
+SET timezone = 'UTC';
+-- DATE +/- string literal
+SELECT date'2024-01-01' + '5' AS add_lit,
+       '5' + date'2024-01-01' AS lit_add,
+       date'2024-01-01' - '5' AS sub_lit;
+       add_lit       |       lit_add       |       sub_lit       
+---------------------+---------------------+---------------------
+ 2024-01-06 00:00:00 | 2024-01-06 00:00:00 | 2023-12-27 00:00:00
+(1 row)
+
+SELECT date'2024-01-01' + '0.5' AS add_frac,
+       date'2024-01-01' - '0.5' AS sub_frac;
+      add_frac       |      sub_frac       
+---------------------+---------------------
+ 2024-01-01 12:00:00 | 2023-12-31 12:00:00
+(1 row)
+
+-- DATE +/- VARCHAR2 and CHAR
+SELECT date'2024-01-01' + CAST('5' AS VARCHAR2(10)) AS add_vc2,
+       CAST('5' AS VARCHAR2(10)) + date'2024-01-01' AS vc2_add,
+       date'2024-01-01' - CAST('5' AS VARCHAR2(10)) AS sub_vc2;
+       add_vc2       |       vc2_add       |       sub_vc2       
+---------------------+---------------------+---------------------
+ 2024-01-06 00:00:00 | 2024-01-06 00:00:00 | 2023-12-27 00:00:00
+(1 row)
+
+SELECT date'2024-01-01' + CAST('5' AS CHAR(10)) AS add_ch,
+       CAST('5' AS CHAR(10)) + date'2024-01-01' AS ch_add,
+       date'2024-01-01' - CAST('5' AS CHAR(10)) AS sub_ch;
+       add_ch        |       ch_add        |       sub_ch        
+---------------------+---------------------+---------------------
+ 2024-01-06 00:00:00 | 2024-01-06 00:00:00 | 2023-12-27 00:00:00
+(1 row)
+
+-- TIMESTAMP +/- string literal and VARCHAR2
+SELECT timestamp'2024-01-01 00:00:00' + '5' AS ts_add_lit,
+       '5' + timestamp'2024-01-01 00:00:00' AS lit_add_ts,
+       timestamp'2024-01-01 00:00:00' - '5' AS ts_sub_lit;
+     ts_add_lit      |     lit_add_ts      |     ts_sub_lit      
+---------------------+---------------------+---------------------
+ 2024-01-06 00:00:00 | 2024-01-06 00:00:00 | 2023-12-27 00:00:00
+(1 row)
+
+SELECT timestamp'2024-01-01 00:00:00' + CAST('5' AS VARCHAR2(10)) AS ts_add_vc2,
+       timestamp'2024-01-01 00:00:00' - CAST('5' AS VARCHAR2(10)) AS ts_sub_vc2;
+     ts_add_vc2      |     ts_sub_vc2      
+---------------------+---------------------
+ 2024-01-06 00:00:00 | 2023-12-27 00:00:00
+(1 row)
+
+-- TIMESTAMP WITH TIME ZONE +/- string literal and VARCHAR2
+SELECT timestamp'2024-01-01 00:00:00 +00:00' + '5' AS tstz_add_lit,
+       '5' + timestamp'2024-01-01 00:00:00 +00:00' AS lit_add_tstz,
+       timestamp'2024-01-01 00:00:00 +00:00' - '5' AS tstz_sub_lit;
+    tstz_add_lit     |    lit_add_tstz     |    tstz_sub_lit     
+---------------------+---------------------+---------------------
+ 2024-01-06 00:00:00 | 2024-01-06 00:00:00 | 2023-12-27 00:00:00
+(1 row)
+
+SELECT timestamp'2024-01-01 00:00:00 +00:00' + CAST('5' AS VARCHAR2(10)) AS tstz_add_vc2,
+       timestamp'2024-01-01 00:00:00 +00:00' - CAST('5' AS VARCHAR2(10)) AS tstz_sub_vc2;
+    tstz_add_vc2     |    tstz_sub_vc2     
+---------------------+---------------------
+ 2024-01-06 00:00:00 | 2023-12-27 00:00:00
+(1 row)
+
+-- TIMESTAMP WITH LOCAL TIME ZONE +/- string literal and VARCHAR2
+SELECT timestamp'2024-01-01 00:00:00'::timestamp with local time zone + '5' AS tsltz_add_lit,
+       '5' + timestamp'2024-01-01 00:00:00'::timestamp with local time zone AS lit_add_tsltz,
+       timestamp'2024-01-01 00:00:00'::timestamp with local time zone - '5' AS tsltz_sub_lit;
+    tsltz_add_lit    |    lit_add_tsltz    |    tsltz_sub_lit    
+---------------------+---------------------+---------------------
+ 2024-01-06 00:00:00 | 2024-01-06 00:00:00 | 2023-12-27 00:00:00
+(1 row)
+
+SELECT timestamp'2024-01-01 00:00:00'::timestamp with local time zone + CAST('5' AS VARCHAR2(10)) AS tsltz_add_vc2,
+       timestamp'2024-01-01 00:00:00'::timestamp with local time zone - CAST('5' AS VARCHAR2(10)) AS tsltz_sub_vc2;
+    tsltz_add_vc2    |    tsltz_sub_vc2    
+---------------------+---------------------
+ 2024-01-06 00:00:00 | 2023-12-27 00:00:00
+(1 row)
+
+-- Non-numeric string operands raise a numeric conversion error
+SELECT date'2024-01-01' + 'abc';
+ERROR:  invalid input syntax for type numeric: "abc"
+LINE 1: SELECT date'2024-01-01' + 'abc';
+                                  ^
+SELECT date'2024-01-01' - 'abc';
+ERROR:  invalid input syntax for type numeric: "abc"
+LINE 1: SELECT date'2024-01-01' - 'abc';
+                                  ^
+SELECT date'2024-01-01' - CAST('2023-12-31' AS VARCHAR2(20));
+ERROR:  invalid input syntax for type numeric: "2023-12-31"
+-- NULL arithmetic preserves DATE result type
+SELECT date'2024-01-01' + NULL AS add_null,
+       pg_typeof(date'2024-01-01' + NULL) AS add_null_type,
+       pg_typeof(date'2024-01-01' - NULL) AS sub_null_type;
+ add_null | add_null_type | sub_null_type 
+----------+---------------+---------------
+          | date          | date
+(1 row)
+
+-- Non-arithmetic comparisons and concatenation remain unaffected
+SELECT date'2024-01-01' = '2024-01-01 00:00:00' AS eq_lit,
+       date'2024-01-01' || 'x' AS concat_lit;
+ eq_lit |      concat_lit      
+--------+----------------------
+ t      | 2024-01-01 00:00:00x
+(1 row)
+
+RESET timezone;
