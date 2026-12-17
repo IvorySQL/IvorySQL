@@ -83,6 +83,7 @@ ORA_REGRESS = \
 	ora_binary_double \
 	ora_nanvl \
 	ora_binary_float_format \
+	ora_math_functions \
 	ora_raw_long \
 	ora_character_datatype_functions \
 	ora_regexp_like \
