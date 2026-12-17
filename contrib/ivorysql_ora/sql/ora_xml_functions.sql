@@ -418,4 +418,45 @@ select insertxmlafter(XMLtype('<a>A<b>B</b></a>'), '/', XMLType('<c>C</c>'));
 
 select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>'));
 
+-- Reject any XPath expression selecting the document node in DELETEXML
+SELECT deletexml(XMLType('<a><b/></a>'), '/');
+SELECT deletexml(XMLType('<a><b/></a>'), ' / ');
+SELECT deletexml(XMLType('<a><b/></a>'), 'self::node()');
+SELECT deletexml(XMLType('<a><b/></a>'), '/.');
+SELECT deletexml(XMLType('<a><b/></a>'), '/a/..');
+SELECT deletexml(XMLType('<a><b/></a>'), '(/)');
+SELECT deletexml(XMLType('<a><b/></a>'), '/ | /a');
+SELECT deletexml(XMLType('<a><b/></a>'), '/a | /');
+SELECT deletexml(XMLType('<a><b/></a>'), '//b/ancestor::node()');
+
+-- Namespace-aware DELETEXML (3-arg) must also reject document-node targets
+SELECT deletexml(XMLType('<p:a xmlns:p="urn:test"><p:b/></p:a>'),
+                 ' / ', 'xmlns:p="urn:test"');
+SELECT deletexml(XMLType('<p:a xmlns:p="urn:test"><p:b/></p:a>'),
+                 '/p:a/..', 'xmlns:p="urn:test"');
+SELECT deletexml(XMLType('<p:a xmlns:p="urn:test"><p:b/></p:a>'),
+                 '/ | /p:a', 'xmlns:p="urn:test"');
+
+-- Valid DELETEXML operations remain unaffected
+SELECT deletexml(XMLType('<a id="1"><b/><c/></a>'), '/a/b');
+SELECT deletexml(XMLType('<a id="1"><b/><c/></a>'), '/a/@id');
+SELECT deletexml(XMLType('<a xmlns:p="urn:test"><p:b/><c/></a>'), '/a/namespace::p');
+SELECT deletexml(XMLType('<a><b/></a>'), '/a/missing');
+SELECT deletexml(XMLType('<a><b/></a>'), 'count(/a)');
+SELECT deletexml(XMLType('<p:a xmlns:p="urn:test"><p:b/><p:c/></p:a>'),
+                 '/p:a/p:b', 'xmlns:p="urn:test"');
+
+-- Sibling APPENDCHILDXML and INSERTXMLAFTER must also reject document-node targets
+SELECT appendchildxml(XMLType('<a>A</a>'), ' / ', XMLType('<b>B</b>'));
+SELECT appendchildxml(XMLType('<a>A</a>'), 'self::node()', XMLType('<b>B</b>'));
+SELECT appendchildxml(XMLType('<a>A</a>'), '/ | /a', XMLType('<b>B</b>'));
+SELECT appendchildxml(XMLType('<p:a xmlns:p="urn:test"/>'), '/p:a/..',
+                      XMLType('<p:b xmlns:p="urn:test"/>'), 'xmlns:p="urn:test"');
+SELECT insertxmlafter(XMLType('<a>A</a>'), ' / ', XMLType('<c>C</c>'));
+SELECT insertxmlafter(XMLType('<a>A</a>'), '/a/..', XMLType('<c>C</c>'));
+SELECT insertxmlafter(XMLType('<a>A</a>'), '/ | /a', XMLType('<c>C</c>'));
+SELECT insertxmlafter(XMLType('<p:a xmlns:p="urn:test"/>'), '/p:a/..',
+                      XMLType('<p:c xmlns:p="urn:test"/>'), 'xmlns:p="urn:test"');
+
+
 
