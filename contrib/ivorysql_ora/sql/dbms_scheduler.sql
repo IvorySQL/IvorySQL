@@ -818,11 +818,13 @@ DROP ROLE regress_dbms_scheduler;
 SET timezone = 'UTC';
 
 -- Extreme timestamp bounds must report overflow instead of wrapping.
+SET nls_timestamp_tz_format = 'pg';
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=SECONDLY', '1999-01-01 00:00:00+00', 'infinity');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=HOURLY;INTERVAL=24', '294276-12-31 23:59:59.999999+00',
   '294276-12-31 23:59:59.999999+00');
+RESET nls_timestamp_tz_format;
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=DAILY;BYHOUR=9', '2000-01-01 08:00:00+00',
   '2000-01-01 08:00:00+00') AS ordinary_after_start;
