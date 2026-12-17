@@ -98,20 +98,20 @@ EOM
 my $source = do { local $/; <$kif> };
 $source =~ s/\\\r?\n//g;
 
-# Replace comments with a space, preserving quoted literals ($1) verbatim.
-# Only capture the end of input ($2) if a block comment has no terminator.
+# Preserve quoted literals ($1).  Blank out comment text ($2), keeping
+# newlines so a keyword after a multi-line comment still starts a line.
+# Capture the end of input ($3) only for an unterminated block comment.
 $source =~ s{
 	( "(?: [^"\\\n] | \\. )*" | '(?: [^'\\\n] | \\. )*' )
-	| // [^\n]*
-	| /\* .*? (?: \*/ | (\z) )
+	| ( // [^\n]* | /\* .*? (?: \*/ | (\z) ) )
 }{
-	die "Unterminated comment in $kw_input_file\n" if defined $2;
-	defined $1 ? $1 : ' ';
+	die "Unterminated comment in $kw_input_file\n" if defined $3;
+	defined $1 ? $1 : $2 =~ s/[^\n]+/ /gr;
 }gsex;
 
-# Match one entry per logical line, allowing horizontal whitespace.
+# A comment between tokens of one call can also span lines.
 my @keywords;
-while ($source =~ /^[ \t]*PG_KEYWORD[ \t]*\([ \t]*"(\w+)"/gm)
+while ($source =~ /^[ \t]*PG_KEYWORD\s*\(\s*"(\w+)"/gm)
 {
 	push @keywords, $1;
 }

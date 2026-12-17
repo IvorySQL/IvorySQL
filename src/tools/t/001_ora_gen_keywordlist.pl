@@ -63,4 +63,16 @@ $alpha
 $beta
 END_INPUT
 
+my $gamma = 'PG_KEYWORD("gamma", GAMMA, UNRESERVED_KEYWORD, BARE_LABEL)';
+is(generate_header("$alpha /* note\n*/ $beta\n$gamma\n"),
+	generate_header("$alpha\n$beta\n$gamma\n"),
+	'a block comment between entries preserves the next keyword index');
+
+is(generate_header(<<END_INPUT), $expected, 'block comment inside a call');
+PG_KEYWORD /* first
+*/ ( /* second
+*/ "alpha", ALPHA, UNRESERVED_KEYWORD, BARE_LABEL)
+$beta
+END_INPUT
+
 done_testing();
