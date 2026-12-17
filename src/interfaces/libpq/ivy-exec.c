@@ -2427,6 +2427,18 @@ IvyStmtExecute(Ivyconn *tconn,
 		const char *raw_pos = PQparameterStatus(conn, "ivorysql.out_parameter_positions");
 		char	   *out_positions = raw_pos ? strdup(raw_pos) : NULL;
 
+		/* Only a server without position metadata may use legacy writeback. */
+		if (raw_pos != NULL && out_positions == NULL)
+		{
+			PGSemaphoreUnlock(&tconn->self_lock);
+			PGSemaphoreUnlock(&stmtHandle->lock);
+			PQclear(presult);
+			free(tresult);
+			tresult = NULL;
+			snprintf(errhp->error_msg, errhp->err_buf_size, "failed to allocate memory");
+			goto ERROR_HANDLE;
+		}
+
 		PGSemaphoreUnlock(&tconn->self_lock);
 		tresult->result = presult;
 		tresult->off = get_result_off(presult);
@@ -2711,6 +2723,18 @@ IvyStmtExecute2(Ivyconn *tconn,
 	{
 		const char *raw_pos = PQparameterStatus(conn, "ivorysql.out_parameter_positions");
 		char	   *out_positions = raw_pos ? strdup(raw_pos) : NULL;
+
+		/* Only a server without position metadata may use legacy writeback. */
+		if (raw_pos != NULL && out_positions == NULL)
+		{
+			PGSemaphoreUnlock(&tconn->self_lock);
+			PGSemaphoreUnlock(&stmtHandle->lock);
+			PQclear(presult);
+			free(tresult);
+			tresult = NULL;
+			snprintf(errhp->error_msg, errhp->err_buf_size, "failed to allocate memory");
+			goto ERROR_HANDLE;
+		}
 
 		PGSemaphoreUnlock(&tconn->self_lock);
 		tresult->result = presult;
