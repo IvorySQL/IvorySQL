@@ -22,21 +22,34 @@ STABLE;
  * The pre-existing VARCHAR2 signature depends on the length semantics used
  * when the extension was installed.  Preserve its identity while allowing a
  * NULL match_param to mean the default options.
+ *
+ * Name the argument types by their schema-qualified type names: the text
+ * form of regprocedure prints both VARCHAR2 types as "varchar2", which
+ * resolves to the type of the current nls_length_semantics and so misses
+ * the function when the update runs with other semantics than the install.
  */
 DO $$
 DECLARE
-    func regprocedure;
+    args text;
 BEGIN
-    FOR func IN
-        SELECT p.oid::regprocedure
+    FOR args IN
+        SELECT pg_catalog.string_agg(
+                   pg_catalog.format('%I.%I', n.nspname, t.typname),
+                   ', ' ORDER BY a.ord)
         FROM pg_catalog.pg_proc p
+        CROSS JOIN LATERAL pg_catalog.unnest(p.proargtypes::pg_catalog.oid[])
+            WITH ORDINALITY AS a(typid, ord)
+        JOIN pg_catalog.pg_type t ON t.oid = a.typid
+        JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
         WHERE p.pronamespace = 'sys'::regnamespace
           AND p.proname = 'regexp_like'
           AND p.pronargs = 3
           AND p.prosrc = 'ora_regexp_like'
           AND p.proisstrict
+        GROUP BY p.oid
     LOOP
-        EXECUTE pg_catalog.format('ALTER FUNCTION %s CALLED ON NULL INPUT', func);
+        EXECUTE pg_catalog.format('ALTER FUNCTION sys.regexp_like(%s) CALLED ON NULL INPUT',
+                                  args);
     END LOOP;
 END;
 $$;
