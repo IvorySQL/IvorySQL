@@ -7188,7 +7188,7 @@ plisql_param_fetch(ParamListInfo params,
 		ok = false;
 
 	/* maybe come from a package var */
-	if (datum->dtype == PLISQL_DTYPE_PACKAGE_DATUM)
+	if (ok && datum->dtype == PLISQL_DTYPE_PACKAGE_DATUM)
 	{
 		PLiSQL_pkg_datum *pkgdatum = (PLiSQL_pkg_datum *) datum;
 
@@ -7200,7 +7200,7 @@ plisql_param_fetch(ParamListInfo params,
 	 * If the access is speculative, we prefer to return no data rather than
 	 * to fail in exec_eval_datum().  Check the likely failure cases.
 	 */
-	else if (speculative)
+	if (ok && speculative)
 	{
 		switch (datum->dtype)
 		{
@@ -7319,6 +7319,40 @@ plisql_param_compile(ParamListInfo params, Param *param,
 	/* paramid's are 1-based, but dnos are 0-based */
 	dno = param->paramid - 1;
 	Assert(dno >= 0 && dno < estate->ndatums);
+
+	/*
+	 * Package datum references must always evaluate via the caller's
+	 * PLiSQL_pkg_datum slot (pkgoid = InvalidOid, paramid = param->paramid)
+	 * through plisql_param_eval_generic[_ro], so that repeated executions of
+	 * a cached simple expression (e.g. inside a loop) always validate package
+	 * status via plisql_get_datum() instead of reading a stale (pkgoid, dno)
+	 * directly.
+	 */
+	if (estate->datums[dno]->dtype == PLISQL_DTYPE_PACKAGE_DATUM)
+	{
+		datum = plisql_get_datum(estate, estate->datums[dno]);
+
+		scratch.opcode = EEOP_PARAM_CALLBACK;
+		scratch.resvalue = resv;
+		scratch.resnull = resnull;
+
+		if ((datum->dtype == PLISQL_DTYPE_VAR ||
+			 datum->dtype == PLISQL_DTYPE_PROMISE) &&
+			((PLiSQL_var *) datum)->datatype->typlen == -1)
+			scratch.d.cparam.paramfunc = plisql_param_eval_generic_ro;
+		else if (datum->dtype == PLISQL_DTYPE_REC)
+			scratch.d.cparam.paramfunc = plisql_param_eval_generic_ro;
+		else
+			scratch.d.cparam.paramfunc = plisql_param_eval_generic;
+
+		scratch.d.cparam.paramarg = expr;
+		scratch.d.cparam.paramarg2 = param;
+		scratch.d.cparam.paramtype = param->paramtype;
+		scratch.d.cparam.pkgoid = InvalidOid;
+		scratch.d.cparam.paramid = param->paramid;
+		ExprEvalPushStep(state, &scratch);
+		return;
+	}
 
 	/* now we can access the target datum */
 	datum = plisql_get_datum(estate, estate->datums[dno]);
@@ -7849,10 +7883,26 @@ plisql_param_eval_generic_ro(ExprState *state, ExprEvalStep *op,
 						format_type_be(datumtype),
 						format_type_be(op->d.cparam.paramtype))));
 
-	/* force the value to read-only */
-	*op->resvalue = MakeExpandedObjectReadOnly(*op->resvalue,
-											   *op->resnull,
-											   -1);
+	/*
+	 * Copy non-expanded varlena values into eval_mcontext (matching
+	 * plisql_param_eval_var_ro) so concurrent mutations of package or parent
+	 * variables during expression evaluation cannot free our result; force
+	 * expanded objects to read-only.
+	 */
+	if (!*op->resnull &&
+		!VARATT_IS_EXTERNAL_EXPANDED(DatumGetPointer(*op->resvalue)))
+	{
+		MemoryContext oldcxt = MemoryContextSwitchTo(get_eval_mcontext(estate));
+
+		*op->resvalue = datumCopy(*op->resvalue, false, -1);
+		MemoryContextSwitchTo(oldcxt);
+	}
+	else
+	{
+		*op->resvalue = MakeExpandedObjectReadOnly(*op->resvalue,
+												   *op->resnull,
+												   -1);
+	}
 }
 
 
@@ -9580,7 +9630,7 @@ exec_check_rw_parameter(PLiSQL_expr * expr, int paramid)
 static void
 exec_check_packagedatum_assignable(PLiSQL_pkg_datum * pkg_datum, PLiSQL_execstate * estate)
 {
-	PLiSQL_datum *datum = pkg_datum->pkgvar;
+	PLiSQL_datum *datum = plisql_get_datum(estate, (PLiSQL_datum *) pkg_datum);
 
 	switch (datum->dtype)
 	{
@@ -9605,7 +9655,24 @@ exec_check_packagedatum_assignable(PLiSQL_pkg_datum * pkg_datum, PLiSQL_execstat
 			break;
 		case PLISQL_DTYPE_RECFIELD:
 			/* assignable if parent record is */
-			exec_check_assignable(estate, ((PLiSQL_recfield *) datum)->recparentno);
+			{
+				PLiSQL_recfield *recfield = (PLiSQL_recfield *) datum;
+
+				if (OidIsValid(recfield->pkgoid))
+				{
+					PLiSQL_rec *rec = (PLiSQL_rec *) get_package_datum_bydno(estate,
+																			 recfield->pkgoid,
+																			 recfield->recparentno);
+
+					if (rec->isconst)
+						ereport(ERROR,
+								(errcode(ERRCODE_ERROR_IN_ASSIGNMENT),
+								 errmsg("variable \"%s\" is declared CONSTANT",
+										rec->refname)));
+				}
+				else
+					exec_check_assignable(estate, recfield->recparentno);
+			}
 			break;
 		case PLISQL_DTYPE_EXCEPTION:
 
