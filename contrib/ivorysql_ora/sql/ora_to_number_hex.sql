@@ -31,6 +31,12 @@ FROM ora_number_hex ORDER BY id;
 DROP TABLE ora_number_hex;
 SELECT to_number('  f  ', 'XX') AS surrounding_blanks;
 
+-- Exercise the 15-digit int64 fast path and its boundary with numeric_in.
+SELECT to_number('fffffffffffffff', 'XXXXXXXXXXXXXXX') AS max_15_digits,
+       to_number('aBcDeF012345678', 'XXXXXXXXXXXXXXX') AS mixed_15_digits,
+       to_number('0fffffffffffffff', 'XXXXXXXXXXXXXXXX') AS leading_zero_16,
+       to_number('1000000000000000', 'XXXXXXXXXXXXXXXX') AS min_16_digits;
+
 -- Preserve precision for numbers larger than signed or unsigned int64.
 SELECT to_number('7fffffffffffffff', 'XXXXXXXXXXXXXXXX') AS signed_max,
        to_number('ffffffffffffffff', 'XXXXXXXXXXXXXXXX') AS unsigned_max,
@@ -53,6 +59,8 @@ SELECT to_number('f f', 'XXX');
 SELECT to_number('Ｆ', 'XX');
 SELECT to_number('fff', 'XX');
 SELECT to_number(' ', 'XX');
+SELECT to_number('1234567890abcdg', 'XXXXXXXXXXXXXXX');
+SELECT to_number('1234567890abcdefg', 'XXXXXXXXXXXXXXXXX');
 
 -- Prepared calls exercise nonconstant values and format models as well.
 PREPARE ora_hex_number(text, text) AS SELECT to_number($1, $2) AS result;
