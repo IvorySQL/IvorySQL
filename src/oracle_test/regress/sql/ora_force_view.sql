@@ -161,3 +161,22 @@ DROP VIEW noforce_plain, noforce_view;
 DROP TABLE noforce;
 DROP ROLE regress_noforce_reader;
 \pset format aligned
+
+-- A transaction may repair an invalid view provisionally.  Rolling back
+-- must leave the stored query available for a later, permanent repair.
+\pset format unaligned
+CREATE FORCE VIEW delivery_view AS SELECT route FROM delivery_source;
+BEGIN;
+CREATE TABLE delivery_source (route int);
+INSERT INTO delivery_source VALUES (10);
+ALTER VIEW delivery_view COMPILE;
+SELECT route AS provisional_route FROM delivery_view;
+ROLLBACK;
+SELECT to_regclass('delivery_source') IS NULL AS repair_rolled_back;
+CREATE TABLE delivery_source (route int);
+INSERT INTO delivery_source VALUES (20);
+ALTER VIEW delivery_view COMPILE;
+SELECT route AS committed_route FROM delivery_view;
+DROP VIEW delivery_view;
+DROP TABLE delivery_source;
+\pset format aligned
