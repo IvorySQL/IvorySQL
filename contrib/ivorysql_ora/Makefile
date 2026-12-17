@@ -81,6 +81,7 @@ ORA_REGRESS = \
 	ora_to_number_hex \
 	ora_binary_float \
 	ora_binary_double \
+	ora_nls_charset_functions \
 	ora_nanvl \
 	ora_binary_float_format \
 	ora_raw_long \
