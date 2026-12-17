@@ -841,3 +841,31 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- Oracle EXTRACT uses UTC even when the session is in another calendar year.
+CREATE TEMP TABLE extract_tz (v TIMESTAMP WITH TIME ZONE);
+INSERT INTO extract_tz VALUES
+  (TO_TIMESTAMP_TZ('2025-01-01 02:15:12.345 +05:45',
+                   'YYYY-MM-DD HH24:MI:SS.FF3 TZH:TZM'));
+CREATE TEMP VIEW extract_fields AS
+  SELECT EXTRACT(YEAR FROM v) AS yr, EXTRACT(MONTH FROM v) AS mon,
+         EXTRACT(DAY FROM v) AS dy, EXTRACT(HOUR FROM v) AS hr,
+         EXTRACT(MINUTE FROM v) AS mi, EXTRACT(SECOND FROM v) AS sec,
+         PGEXTRACT(HOUR FROM v) AS pg_hr, date_part('hour', v) AS part_hr,
+         EXTRACT(TIMEZONE_HOUR FROM v) AS tz_hr
+  FROM extract_tz;
+\pset format unaligned
+SET TIME ZONE 'UTC';
+SELECT * FROM extract_fields;
+SET TIME ZONE 'Asia/Kathmandu';
+SELECT * FROM extract_fields;
+SET TIME ZONE 'America/New_York';
+SELECT * FROM extract_fields;
+SELECT EXTRACT(HOUR FROM TIMESTAMP '2025-01-01 02:15:12') AS plain_hr;
+SET ivorysql.compatible_mode = pg;
+SELECT EXTRACT(HOUR FROM v) AS pg_hr FROM extract_tz;
+RESET ivorysql.compatible_mode;
+RESET TIME ZONE;
+\pset format aligned
+DROP VIEW extract_fields;
+DROP TABLE extract_tz;
