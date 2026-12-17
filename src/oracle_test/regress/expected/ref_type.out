@@ -86,3 +86,27 @@ DROP TABLE ref_reg_people;
 DROP TABLE ref_reg_others;
 DROP TYPE ref_reg_person;
 DROP TYPE ref_reg_other;
+-- A stored REF identifies its target independently of its physical heap and
+-- name.  Rewriting a typed table must keep existing references meaningful.
+\pset format unaligned
+CREATE TYPE shipment AS OBJECT (tracking varchar2(20));
+CREATE TABLE shipments OF shipment;
+CREATE TABLE tracking_refs (target REF shipment);
+INSERT INTO shipments VALUES ('original');
+INSERT INTO tracking_refs SELECT REF(s) FROM shipments s;
+CREATE INDEX shipments_by_tracking ON shipments (tracking);
+CLUSTER shipments USING shipments_by_tracking;
+ALTER TABLE shipments RENAME TO archived_shipments;
+UPDATE archived_shipments SET tracking = 'delivered';
+SELECT (DEREF(target)).tracking AS after_rewrite FROM tracking_refs;
+after_rewrite
+delivered
+(1 row)
+DELETE FROM archived_shipments;
+SELECT DEREF(target) IS NULL AS dangling FROM tracking_refs;
+dangling
+t
+(1 row)
+DROP TABLE tracking_refs, archived_shipments;
+DROP TYPE shipment;
+\pset format aligned
