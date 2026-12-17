@@ -1,0 +1,58 @@
+-- Test Oracle-compatible UTL_SMTP package and CLOSE_DATA (#1058)
+\pset format unaligned
+-- 1. RFC 5321 dot-stuffing and CLOSE_DATA (<CRLF>.<CRLF>) framing verification
+SELECT encode(convert_to(sys.ora_utl_smtp_format_data_frame('Hello SMTP', true), 'UTF8'), 'hex') AS frame_simple_no_trailing_crlf;
+frame_simple_no_trailing_crlf
+48656c6c6f20534d54500d0a2e0d0a
+(1 row)
+SELECT encode(convert_to(sys.ora_utl_smtp_format_data_frame(E'Hello\r\n.dotline\nplain\r\n', true), 'UTF8'), 'hex') AS frame_dot_stuffed;
+frame_dot_stuffed
+48656c6c6f0d0a2e2e646f746c696e650d0a706c61696e0d0a2e0d0a
+(1 row)
+SELECT encode(convert_to(sys.ora_utl_smtp_format_data_frame(NULL, true), 'UTF8'), 'hex') AS frame_empty_close;
+frame_empty_close
+2e0d0a
+(1 row)
+-- 2. Validation and invalid-handle state-machine checks (offline, deterministic)
+\set VERBOSITY terse
+-- NULL / empty host rejected
+SELECT utl_smtp.open_connection(NULL, 25);
+ERROR:  ORA-29278: SMTP transient error: host must not be NULL or empty
+SELECT utl_smtp.open_connection('', 25);
+ERROR:  ORA-29278: SMTP transient error: host must not be NULL or empty
+-- Out-of-range port and negative timeout rejected
+SELECT utl_smtp.open_connection('127.0.0.1', 0);
+ERROR:  ORA-29277: invalid SMTP operation: invalid port 0
+SELECT utl_smtp.open_connection('127.0.0.1', 70000);
+ERROR:  ORA-29277: invalid SMTP operation: invalid port 70000
+SELECT utl_smtp.open_connection('127.0.0.1', 25, -1);
+ERROR:  ORA-29277: invalid SMTP operation: invalid tx_timeout -1
+-- Unresolvable host raises ORA-29278
+SELECT utl_smtp.open_connection('invalid.smtp.ivorysql.invalid', 25, 1);
+ERROR:  ORA-29278: SMTP transient error: could not resolve host invalid.smtp.ivorysql.invalid
+-- Calling CLOSE_DATA / WRITE_DATA / OPEN_DATA / HELO / QUIT on invalid handle raises ORA-29277
+SELECT utl_smtp.close_data(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection);
+ERROR:  ORA-29277: invalid SMTP operation
+CALL utl_smtp.write_data(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection, 'body');
+ERROR:  ORA-29277: invalid SMTP operation
+SELECT utl_smtp.open_data(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection);
+ERROR:  ORA-29277: invalid SMTP operation
+SELECT utl_smtp.helo(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection, 'example.com');
+ERROR:  ORA-29277: invalid SMTP operation
+SELECT utl_smtp.quit(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection);
+ERROR:  ORA-29277: invalid SMTP operation
+CALL utl_smtp.close_connection(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection);
+ERROR:  ORA-29277: invalid SMTP operation
+-- CRLF injection in SMTP command argument rejected with ORA-29277
+SELECT utl_smtp.helo(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection, E'evil.com\r\nQUIT');
+ERROR:  ORA-29277: invalid SMTP operation: argument must not contain CR or LF
+\set VERBOSITY default
+-- 3. Non-superuser role can invoke UTL_SMTP (GRANT EXECUTE TO PUBLIC)
+CREATE USER regress_utl_smtp_user;
+SET SESSION AUTHORIZATION regress_utl_smtp_user;
+SELECT encode(convert_to(sys.ora_utl_smtp_format_data_frame('.leading', true), 'UTF8'), 'hex') AS public_frame_ok;
+public_frame_ok
+2e2e6c656164696e670d0a2e0d0a
+(1 row)
+RESET SESSION AUTHORIZATION;
+DROP USER regress_utl_smtp_user;
