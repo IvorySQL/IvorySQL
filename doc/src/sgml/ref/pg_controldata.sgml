@@ -44,6 +44,28 @@ PostgreSQL documentation
   </para>
 
   <para>
+   On an <productname>IvorySQL</productname> cluster the output also
+   identifies the modes stored by <command>initdb</command>.  These
+   fields can be inspected while the server is stopped.  For example,
+   a cluster initialized with <option>--dbmode=oracle</option> and
+   <option>--case-conversion-mode=lowercase</option> reports:
+  </para>
+<screen>
+database mode:                        1 (oracle)
+case conversion mode:                 2 (lowercase)
+</screen>
+  <para>
+   For <literal>database mode</literal>, <literal>0</literal> means
+   <literal>pg</literal> and <literal>1</literal> means
+   <literal>oracle</literal>.  For <literal>case conversion mode</literal>,
+   <literal>0</literal> means <literal>normal</literal>,
+   <literal>1</literal> means <literal>interchange</literal>, and
+   <literal>2</literal> means <literal>lowercase</literal>.  A
+   session's current SQL compatibility mode can be inspected separately
+   with <command>SHOW ivorysql.compatible_mode</command>.
+  </para>
+
+  <para>
    This utility can only be run by the user who initialized the cluster because
    it requires read access to the data directory.
    You can specify the data directory on the command line, or use
