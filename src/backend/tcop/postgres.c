@@ -208,6 +208,8 @@ static void log_disconnections(int code, Datum arg);
 static void enable_statement_timeout(void);
 static void disable_statement_timeout(void);
 static void InitIvorysql(void);
+static int tle_function_out_bind_pos(Query *query, TargetEntry *tle, int depth);
+static bool tle_resname_is_shadowed(Query *query, TargetEntry *tle, const char *name);
 static void send_out_parameter_positions(CachedPlanSource *psrc);
 
 
@@ -2328,36 +2330,55 @@ exec_bind_message(StringInfo input_message)
 }
 
 /*
+ * tle_resname_is_shadowed
+ *
+ * Return true if an earlier non-resjunk TargetEntry in query->targetList
+ * already carries the exact column name `name` (libpq matches by first name).
+ */
+static bool
+tle_resname_is_shadowed(Query *query, TargetEntry *tle, const char *name)
+{
+	ListCell   *lc;
+
+	foreach(lc, query->targetList)
+	{
+		TargetEntry *prev_tle = lfirst_node(TargetEntry, lc);
+
+		if (prev_tle == tle)
+			break;
+		if (!prev_tle->resjunk &&
+			prev_tle->resname != NULL &&
+			strcmp(prev_tle->resname, name) == 0)
+			return true;
+	}
+
+	return false;
+}
+
+/*
  * tle_function_out_bind_pos
  *
- * If tle is a direct, unshadowed reference to a function OUT/IN OUT column
- * whose name matches "_column_<pos>" and whose corresponding function argument
- * is Param(<pos>), return that 1-based bind position; otherwise return 0.
+ * If tle is a direct, unshadowed reference (including through a simple
+ * passthrough subquery) to a function OUT/IN OUT column whose name matches
+ * "_column_<pos>" and whose corresponding function argument is Param(<pos>),
+ * return that 1-based bind position; otherwise return 0.
  */
 static int
-tle_function_out_bind_pos(Query *query, TargetEntry *tle)
+tle_function_out_bind_pos(Query *query, TargetEntry *tle, int depth)
 {
 	Var		   *var;
 	RangeTblEntry *rte;
 	RangeTblFunction *matched_rtfunc = NULL;
 	FuncExpr   *fexpr;
-	HeapTuple	procTup;
-	Form_pg_proc procStruct;
-	Oid		   *argtypes = NULL;
-	char	  **argnames = NULL;
-	char	   *argmodes = NULL;
-	int			numargs;
 	int			relattno = 0;
 	int			atts_done = 0;
-	int			out_idx = 0;
 	int			matched_arg = -1;
-	int			i;
-	bool		is_plisql_func;
+	int			bind_pos = 0;
 	char		expected[32];
-	Node	   *arg;
+	Node	   *arg = NULL;
 	ListCell   *lc;
 
-	if (tle->resjunk || tle->resname == NULL || !IsA(tle->expr, Var))
+	if (depth > 8 || tle->resjunk || tle->resname == NULL || !IsA(tle->expr, Var))
 		return 0;
 
 	var = (Var *) tle->expr;
@@ -2367,6 +2388,29 @@ tle_function_out_bind_pos(Query *query, TargetEntry *tle)
 		return 0;
 
 	rte = rt_fetch(var->varno, query->rtable);
+	if (rte->rtekind == RTE_SUBQUERY)
+	{
+		Query	   *subquery = rte->subquery;
+		TargetEntry *sub_tle;
+
+		if (subquery == NULL ||
+			subquery->commandType != CMD_SELECT ||
+			subquery->setOperations != NULL ||
+			subquery->distinctClause != NIL ||
+			subquery->groupClause != NIL ||
+			subquery->hasAggs ||
+			subquery->hasWindowFuncs)
+			return 0;
+
+		sub_tle = get_tle_by_resno(subquery->targetList, var->varattno);
+		if (sub_tle == NULL || sub_tle->resjunk || sub_tle->resname == NULL ||
+			strcmp(sub_tle->resname, tle->resname) != 0 ||
+			tle_resname_is_shadowed(query, tle, tle->resname))
+			return 0;
+
+		return tle_function_out_bind_pos(subquery, sub_tle, depth + 1);
+	}
+
 	if (rte->rtekind != RTE_FUNCTION)
 		return 0;
 
@@ -2390,72 +2434,97 @@ tle_function_out_bind_pos(Query *query, TargetEntry *tle)
 		return 0;
 
 	fexpr = (FuncExpr *) matched_rtfunc->funcexpr;
+	if (fexpr->function_from == FUNC_FROM_PACKAGE)
+	{
+		List	   *outargs;
+
+		if (fexpr->parent_func == NULL)
+		{
+			if (fexpr->function_name == NULL)
+				return 0;
+			set_pkginfo_from_funcexpr(fexpr);
+		}
+		outargs = get_internal_function_outargs(fexpr);
+		if (relattno < 1 || relattno > list_length(outargs))
+			return 0;
+
+		arg = ParseParamVariable((Node *) list_nth(outargs, relattno - 1));
+		if (!IsA(arg, Param) || ((Param *) arg)->paramid <= 0)
+			return 0;
+
+		bind_pos = ((Param *) arg)->paramid;
+		snprintf(expected, sizeof(expected), "_column_%d", bind_pos);
+		if (strcmp(tle->resname, expected) != 0 ||
+			tle_resname_is_shadowed(query, tle, expected))
+			return 0;
+
+		return bind_pos;
+	}
+
 	if (!FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
 		return 0;
 
-	procTup = SearchSysCache1(PROCOID, ObjectIdGetDatum(fexpr->funcid));
-	if (!HeapTupleIsValid(procTup))
-		return 0;
-
-	procStruct = (Form_pg_proc) GETSTRUCT(procTup);
-	numargs = get_func_arg_info_raw(procTup, &argtypes, &argnames, &argmodes);
-	if (argmodes == NULL || numargs <= 0)
 	{
-		ReleaseSysCache(procTup);
-		return 0;
-	}
+		HeapTuple	procTup;
+		Form_pg_proc procStruct;
+		Oid		   *argtypes = NULL;
+		char	  **argnames = NULL;
+		char	   *argmodes = NULL;
+		int			numargs;
+		int			out_idx = 0;
+		int			i;
+		bool		is_plisql_func;
 
-	is_plisql_func = (compatible_db == ORA_PARSER &&
-					  procStruct->prolang == LANG_PLISQL_OID &&
-					  procStruct->prokind == PROKIND_FUNCTION);
-
-	for (i = 0; i < numargs; i++)
-	{
-		if (argmodes[i] == PROARGMODE_IN ||
-			argmodes[i] == PROARGMODE_VARIADIC)
-			continue;
-		out_idx++;
-		if (out_idx == relattno)
-			matched_arg = i;
-	}
-
-	if (matched_arg < 0 ||
-		(is_plisql_func ? (out_idx < 1) :
-		 (procStruct->prorettype != RECORDOID ||
-		  (out_idx < 2 && procStruct->prokind != PROKIND_PROCEDURE))) ||
-		(argmodes[matched_arg] != PROARGMODE_OUT &&
-		 argmodes[matched_arg] != PROARGMODE_INOUT))
-	{
-		ReleaseSysCache(procTup);
-		return 0;
-	}
-
-	ReleaseSysCache(procTup);
-
-	snprintf(expected, sizeof(expected), "_column_%d", matched_arg + 1);
-	if (strcmp(tle->resname, expected) != 0 ||
-		matched_arg >= list_length(fexpr->args))
-		return 0;
-
-	/*
-	 * Reject if an earlier non-resjunk result column already carries the same
-	 * "_column_N" name, since libpq matches the first column with that name.
-	 */
-	foreach(lc, query->targetList)
-	{
-		TargetEntry *prev_tle = lfirst_node(TargetEntry, lc);
-
-		if (prev_tle == tle)
-			break;
-		if (!prev_tle->resjunk &&
-			prev_tle->resname != NULL &&
-			strcmp(prev_tle->resname, expected) == 0)
+		procTup = SearchSysCache1(PROCOID, ObjectIdGetDatum(fexpr->funcid));
+		if (!HeapTupleIsValid(procTup))
 			return 0;
+
+		procStruct = (Form_pg_proc) GETSTRUCT(procTup);
+		numargs = get_func_arg_info_raw(procTup, &argtypes, &argnames, &argmodes);
+		if (argmodes == NULL || numargs <= 0)
+		{
+			ReleaseSysCache(procTup);
+			return 0;
+		}
+
+		is_plisql_func = (compatible_db == ORA_PARSER &&
+						  procStruct->prolang == LANG_PLISQL_OID &&
+						  procStruct->prokind == PROKIND_FUNCTION);
+
+		for (i = 0; i < numargs; i++)
+		{
+			if (argmodes[i] == PROARGMODE_IN ||
+				argmodes[i] == PROARGMODE_VARIADIC)
+				continue;
+			out_idx++;
+			if (out_idx == relattno)
+				matched_arg = i;
+		}
+
+		if (matched_arg < 0 ||
+			(is_plisql_func ? (out_idx < 1) :
+			 (procStruct->prorettype != RECORDOID ||
+			  (out_idx < 2 && procStruct->prokind != PROKIND_PROCEDURE))) ||
+			(argmodes[matched_arg] != PROARGMODE_OUT &&
+			 argmodes[matched_arg] != PROARGMODE_INOUT))
+		{
+			ReleaseSysCache(procTup);
+			return 0;
+		}
+
+		ReleaseSysCache(procTup);
 	}
+
+	bind_pos = matched_arg + 1;
+	snprintf(expected, sizeof(expected), "_column_%d", bind_pos);
+	if (strcmp(tle->resname, expected) != 0 ||
+		matched_arg >= list_length(fexpr->args) ||
+		tle_resname_is_shadowed(query, tle, expected))
+		return 0;
 
 	arg = ParseParamVariable((Node *) list_nth(fexpr->args, matched_arg));
-	if (IsA(arg, Param) && ((Param *) arg)->paramid == matched_arg + 1)
-		return matched_arg + 1;
+	if (IsA(arg, Param) && ((Param *) arg)->paramid == bind_pos)
+		return bind_pos;
 
 	return 0;
 }
@@ -2488,7 +2557,7 @@ send_out_parameter_positions(CachedPlanSource *psrc)
 			foreach(lc, query->targetList)
 			{
 				TargetEntry *tle = lfirst_node(TargetEntry, lc);
-				int			pos = tle_function_out_bind_pos(query, tle);
+				int			pos = tle_function_out_bind_pos(query, tle, 0);
 
 				if (pos > 0)
 				{

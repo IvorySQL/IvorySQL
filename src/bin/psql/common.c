@@ -4308,8 +4308,13 @@ psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 
 		if (!hv->isdostmt && !hv->iscallstmt)
 		{
-			if (res->result == NULL ||
-				PQntuples(res->result) <= 0 ||
+			if (res->result == NULL || PQntuples(res->result) <= 0)
+				continue;
+			/*
+			 * When the server emits ivorysql.out_parameter_positions, treat it
+			 * as authoritative; only older pre-patch servers leave it NULL.
+			 */
+			if (out_positions != NULL &&
 				!bind_pos_in_out_list(out_positions, hv->hostvars[i].position))
 				continue;
 		}

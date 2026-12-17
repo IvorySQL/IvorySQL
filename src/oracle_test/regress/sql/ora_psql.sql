@@ -666,6 +666,8 @@ select :p_inout is null as inout_null, :p_out is null as out_null from dual;
 drop procedure p_null_bind_test;
 
 -- Plain SELECT result aliases like _column_1 / _retval_ must not clear or overwrite input binds
+SET ivorysql.enable_case_switch = true;
+SET ivorysql.identifier_case_switch = interchange;
 var keep_in number = 10
 select null as _column_1 from dual where :keep_in = 10;
 print keep_in
@@ -702,8 +704,35 @@ print f_out1
 print f_out2
 var f_out1 number = 20
 var f_out2 varchar2(10) = 'stale'
+select * from (select * from f_null_out_test(:f_in, :f_out1, :f_out2)) sub;
+print f_in
+print f_out1
+print f_out2
+var f_out1 number = 20
+var f_out2 varchar2(10) = 'stale'
 select * from f_null_out_test(:f_in, :f_out1, :f_out2) where 1 = 0;
 print f_in
 print f_out1
 print f_out2
 drop function f_null_out_test;
+
+CREATE OR REPLACE PACKAGE pkg_null_out_test AS
+    FUNCTION f(b OUT NUMBER, a IN NUMBER) RETURN INT;
+END;
+/
+CREATE OR REPLACE PACKAGE BODY pkg_null_out_test AS
+    FUNCTION f(b OUT NUMBER, a IN NUMBER) RETURN INT IS
+    BEGIN
+        b := NULL;
+        RETURN a + 1;
+    END;
+END;
+/
+var pkg_out number = 77
+var pkg_in number = 10
+select * from pkg_null_out_test.f(:pkg_out, :pkg_in);
+print pkg_out
+print pkg_in
+drop package pkg_null_out_test;
+RESET ivorysql.identifier_case_switch;
+RESET ivorysql.enable_case_switch;

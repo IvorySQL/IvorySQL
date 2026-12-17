@@ -60,7 +60,7 @@ typedef enum IVY_VALUE_TYPE
 	IVY_VALUE_BYTE
 } ivy_value_type;
 
-static void IvyassignOutParameters2(PGconn *conn,
+static void IvyassignOutParameters2(const char *out_positions,
 					const Ivyresult *res,
 					IvyBindOutInfo *outbind);
 static bool ivy_pos_in_out_list(const char *out_positions, int pos);
@@ -2423,24 +2423,32 @@ IvyStmtExecute(Ivyconn *tconn,
 		tresult = NULL;
 		goto ERROR_HANDLE;
 	}
-	PGSemaphoreUnlock(&tconn->self_lock);
-	tresult->result = presult;
-	tresult->off = get_result_off(presult);
-	if (tresult->off == -1)
 	{
-		PQclear(presult);
-		free(tresult);
-		tresult = NULL;
-		snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		goto ERROR_HANDLE;
-	}
+		const char *raw_pos = PQparameterStatus(conn, "ivorysql.out_parameter_positions");
+		char	   *out_positions = raw_pos ? strdup(raw_pos) : NULL;
 
-	/* assign out parameters */
-	if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
-		IvyassignOutParameters2(conn, tresult, stmtHandle->outbind);
-	else
-		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
+		PGSemaphoreUnlock(&tconn->self_lock);
+		tresult->result = presult;
+		tresult->off = get_result_off(presult);
+		if (tresult->off == -1)
+		{
+			free(out_positions);
+			PQclear(presult);
+			free(tresult);
+			tresult = NULL;
+			snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
+			PGSemaphoreUnlock(&stmtHandle->lock);
+			goto ERROR_HANDLE;
+		}
+
+		/* assign out parameters */
+		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
+			IvyassignOutParameters2(out_positions, tresult, stmtHandle->outbind);
+		else
+			IvyAssignPLISQLOutParameter(tresult, stmtHandle);
+
+		free(out_positions);
+	}
 
 	PGSemaphoreUnlock(&stmtHandle->lock);
 
@@ -2700,26 +2708,34 @@ IvyStmtExecute2(Ivyconn *tconn,
 		goto ERROR_HANDLE;
 	}
 
-	PGSemaphoreUnlock(&tconn->self_lock);
-	tresult->result = presult;
-	tresult->off = get_result_off(presult);
-
-	if (tresult->off == -1)
 	{
-		PQclear(presult);
-		free(tresult);
-		tresult = NULL;
-		snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
-		PGSemaphoreUnlock(&stmtHandle->lock);
+		const char *raw_pos = PQparameterStatus(conn, "ivorysql.out_parameter_positions");
+		char	   *out_positions = raw_pos ? strdup(raw_pos) : NULL;
 
-		goto ERROR_HANDLE;
+		PGSemaphoreUnlock(&tconn->self_lock);
+		tresult->result = presult;
+		tresult->off = get_result_off(presult);
+
+		if (tresult->off == -1)
+		{
+			free(out_positions);
+			PQclear(presult);
+			free(tresult);
+			tresult = NULL;
+			snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
+			PGSemaphoreUnlock(&stmtHandle->lock);
+
+			goto ERROR_HANDLE;
+		}
+
+		/* assign OUT parameters */
+		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
+			IvyassignOutParameters2(out_positions, tresult, stmtHandle->outbind);
+		else
+			IvyAssignPLISQLOutParameter(tresult, stmtHandle);
+
+		free(out_positions);
 	}
-
-	/* assign OUT parameters */
-	if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
-		IvyassignOutParameters2(conn, tresult, stmtHandle->outbind);
-	else
-		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 
 	PGSemaphoreUnlock(&stmtHandle->lock);
 
@@ -3236,12 +3252,11 @@ ivy_pos_in_out_list(const char *out_positions, int pos)
  * like IvyassignOutParameters, assign by _column_%d
  */
 static void
-IvyassignOutParameters2(PGconn *conn, const Ivyresult *tres, IvyBindOutInfo *outbind)
+IvyassignOutParameters2(const char *out_positions, const Ivyresult *tres, IvyBindOutInfo *outbind)
 {
 	IvyBindOutInfo *serbind;
 	PGresult	*res;
 	PQExpBuffer	column_buf;
-	const char	*out_positions;
 
 	if (outbind == NULL)
 		return;
@@ -3251,7 +3266,6 @@ IvyassignOutParameters2(PGconn *conn, const Ivyresult *tres, IvyBindOutInfo *out
 		return;
 
 	res = tres->result;
-	out_positions = conn ? PQparameterStatus(conn, "ivorysql.out_parameter_positions") : NULL;
 	column_buf = createPQExpBuffer();
 
 	for (serbind = outbind; serbind != NULL; serbind = serbind->next)
