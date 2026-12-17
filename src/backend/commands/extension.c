@@ -1318,6 +1318,19 @@ extension_owner_identifier(const char *sql, int location)
 		sql[location + len] == '"')
 		return false;
 	match = strstr(scriptSQL, sql);
+	/* A single-quoted body has already had its doubled quotes decoded. */
+	if (!match && strchr(sql, '\''))
+	{
+		const char *body = sql;
+		int			end = location;
+
+		sql = quote_literal_cstr(body);
+		match = strstr(scriptSQL, sql);
+		location += sql[0] == ESCAPE_STRING_SYNTAX ? 2 : 1;
+		for (int i = 0; i < end; i++)
+			if (SQL_STR_DOUBLE(body[i], true))
+				location++;
+	}
 	if (!match)
 	{
 		/* A computed command has no offset. Only use unambiguous names. */

@@ -65,6 +65,10 @@ append_to_file("$dir/extension/owner_probe--1.0.sql", q{
 		ALTER TABLE sql_owner OWNER TO @extowner@;
 	$$;
 	SELECT set_owner();
+	CREATE TABLE quoted_owner(i int);
+	CREATE FUNCTION set_quoted_owner() RETURNS void LANGUAGE sql AS
+		'SELECT ''before''; ALTER TABLE quoted_owner OWNER TO @extowner@;';
+	SELECT set_quoted_owner();
 	CREATE TABLE dynamic_owner(i int);
 	DO LANGUAGE plpgsql $$ BEGIN
 		EXECUTE 'ALTER TABLE dynamic_owner OWNER TO @extowner@';
@@ -97,8 +101,8 @@ my $result = $node->safe_psql(
 		SELECT pg_get_userbyid(relowner) = current_user
 			AND (SELECT who = quote_ident(current_user) FROM direct_owner)
 		FROM pg_class WHERE oid = 'direct_owner'::regclass;
-		SELECT count(*) = 2 AND bool_and(pg_get_userbyid(relowner) = current_user)
-		FROM pg_class WHERE relname IN ('sql_owner', 'dynamic_owner');
+		SELECT count(*) = 3 AND bool_and(pg_get_userbyid(relowner) = current_user)
+		FROM pg_class WHERE relname IN ('sql_owner', 'quoted_owner', 'dynamic_owner');
 		SELECT pg_has_role('keep_member', current_user, 'MEMBER')
 			AND NOT pg_has_role('keep_member', 'CI-RUNNER', 'MEMBER')
 			AND pg_has_role('literal_member', 'CI-RUNNER', 'MEMBER')
