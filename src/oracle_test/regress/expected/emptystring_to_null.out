@@ -116,3 +116,17 @@ SELECT length('') FROM dual;
        
 (1 row)
 
+-- A zero-length protocol parameter reaches Bind without an SQL literal.
+\pset format unaligned
+\pset tuples_only on
+SELECT $1::text IS NULL, $2::text = 'value' \bind '' 'value' \g
+t|t
+SET ivorysql.enable_emptystring_to_NULL = off;
+SELECT $1::text IS NULL, octet_length($1::text) \bind '' \g
+f|0
+SET ivorysql.enable_emptystring_to_NULL = on;
+SET ivorysql.compatible_mode = pg;
+SELECT $1::text IS NULL, octet_length($1::text) \bind '' \g
+f|0
+SET ivorysql.compatible_mode = oracle;
+RESET ivorysql.enable_emptystring_to_NULL;

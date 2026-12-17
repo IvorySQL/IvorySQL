@@ -45,3 +45,15 @@ SELECT 1%'';
 set temp_tablespaces to '';
 reset temp_tablespaces;
 SELECT length('') FROM dual;
+
+-- A zero-length protocol parameter reaches Bind without an SQL literal.
+\pset format unaligned
+\pset tuples_only on
+SELECT $1::text IS NULL, $2::text = 'value' \bind '' 'value' \g
+SET ivorysql.enable_emptystring_to_NULL = off;
+SELECT $1::text IS NULL, octet_length($1::text) \bind '' \g
+SET ivorysql.enable_emptystring_to_NULL = on;
+SET ivorysql.compatible_mode = pg;
+SELECT $1::text IS NULL, octet_length($1::text) \bind '' \g
+SET ivorysql.compatible_mode = oracle;
+RESET ivorysql.enable_emptystring_to_NULL;
