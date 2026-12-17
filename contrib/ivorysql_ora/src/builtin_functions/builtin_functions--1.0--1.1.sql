@@ -92,3 +92,8 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+CREATE FUNCTION sys.to_utc_timestamp_tz(text)
+RETURNS sys.oratimestamptz
+AS 'MODULE_PATHNAME', 'ora_to_utc_timestamp_tz'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
