@@ -2558,38 +2558,26 @@ regression_main(int argc, char *argv[],
 			else
 				break;
 		}
-		
-		/* BEGIN - SQL oracle_test */
-		oraPort = port + 1;
 
+		/*
+		 * Check the Oracle listener separately. Start with the port after the
+		 * PostgreSQL listener and wrap into the private range if needed.
+		 */
+		oraPort = port;
 		for (i = 0; i < 16; i++)
 		{
+			oraPort = (oraPort < 65535) ? oraPort + 1 : 49152;
+			snprintf(portstr, sizeof(portstr), "%d", oraPort);
 			rv = PQpingParams(keywords, values, 1);
 
-			if (rv == PQPING_OK)
-			{
-				if (i == 15)
-				{
-					fprintf(stderr, _("port %d apparently in use in oracle compatible mode\n"), oraPort);
-					fprintf(stderr, _("Specify an unused port using the --port option or shut down any conflicting PostgreSQL servers.\n"));
-					exit(2);
-				}
-
-				fprintf(stderr, _("port %d apparently in use, trying %d in oracle compatible mode\n"), oraPort, oraPort + 1);
-				oraPort++;
-				sprintf(portstr, "%d", oraPort);
-				setenv("PGPORT", portstr, 1);
-			}
-			else
-			{
-				char		s[16];
-
-				sprintf(s, "%d", oraPort);
-				setenv("PGPORT", s, 1);
+			if (rv != PQPING_OK && rv != PQPING_REJECT)
 				break;
-			}
+
+			note("Oracle port %d apparently in use", oraPort);
 		}
-		/* END - SQL oracle_test */
+		if (i == 16)
+			bail("could not determine an available Oracle port. Specify an unused port using the --port option or shut down any conflicting PostgreSQL servers.");
+		setenv("PGPORT", portstr, 1);
 
 		/*
 		 * Start the temp postmaster
