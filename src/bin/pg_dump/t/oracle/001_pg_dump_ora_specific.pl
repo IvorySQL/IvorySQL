@@ -232,6 +232,7 @@ my %tests = (
 		create_sql => 'CREATE SEQUENCE public.test_integer_sequence AS integer',
 		regexp => qr/^CREATE SEQUENCE public\.test_integer_sequence\n    AS integer$/m,
 		like => { %full_runs, },
+	},
 
 	'CREATE TABLE ora_identity_on_null' => {
 		create_order => 7,
