@@ -26,14 +26,18 @@ select dbms_random.random() as r1_replayed,
  1776835382  | 1002646612
 (1 row)
 
--- text seeds are hashed
+-- The text seed hash depends on byte order. Repeating the seed must replay
+-- the same stream on each architecture.
 call dbms_random.seed('hello world');
-select dbms_random.random() as from_text_seed;
- from_text_seed 
-----------------
- -1232974089
+select dbms_random.random() as first_draw, dbms_random.random() as second_draw \gset
+call dbms_random.seed('hello world');
+\pset format unaligned
+select dbms_random.random() = :first_draw as first_replayed,
+       dbms_random.random() = :second_draw as second_replayed;
+first_replayed|second_replayed
+t|t
 (1 row)
-
+\pset format aligned
 --
 -- VALUE: [0, 1)
 --
