@@ -36,6 +36,7 @@
 #include "access/hash.h"
 #include "access/xact.h"
 #include "catalog/pg_type.h"
+#include "common/int.h"
 #include "funcapi.h"
 #include "libpq/pqformat.h"
 #include "miscadmin.h"
@@ -1089,7 +1090,24 @@ oradate_pl_interval(PG_FUNCTION_ARGS)
 						 errmsg("timestamp out of range")));
 		}
 
-		timestamp += span->time;
+		if (span->time != 0)
+		{
+			TimeOffset	rem = span->time % USECS_PER_SEC;
+			TimeOffset	time = span->time - rem;
+
+			/*
+			 * Floor the interval's time component to whole seconds before
+			 * adding to DATE, matching Oracle's treatment of fractional
+			 * seconds.
+			 */
+			if (pg_add_s64_overflow(timestamp, time, &timestamp) ||
+				(rem < 0 &&
+				 pg_sub_s64_overflow(timestamp, USECS_PER_SEC, &timestamp)) ||
+				!IS_VALID_TIMESTAMP(timestamp))
+				ereport(ERROR,
+						(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+						 errmsg("timestamp out of range")));
+		}
 		result = timestamp;
 	}
 

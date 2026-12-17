@@ -440,6 +440,50 @@ SELECT date'2016-11-26' + interval'10-11' year to month;
 -- oradate + interval day to second 
 SELECT date'2016-11-26' + interval'365 11:11:11' day(3) to second;
 
+-- Floor the signed interval's time component to whole seconds for DATE.
+-- Compare values directly since the DATE format hides fractional seconds.
+SELECT DATE '2024-01-01' + INTERVAL '-0 00:00:00.5' DAY TO SECOND;
+SELECT DATE '2024-01-01' - INTERVAL '0 00:00:00.5' DAY TO SECOND;
+WITH t AS (
+    SELECT date '1999-12-31' AS d,
+           interval '0 00:00:00.5' day to second AS i,
+           interval '-0 00:00:00.5' day to second AS neg_i FROM dual
+)
+SELECT d + i = d AS add_ok,
+       i + d = d AS reverse_ok,
+       d - i = to_date('1999-12-30 23:59:59', 'YYYY-MM-DD HH24:MI:SS') AS sub_ok,
+       d + neg_i = to_date('1999-12-30 23:59:59', 'YYYY-MM-DD HH24:MI:SS') AS neg_add_ok,
+       neg_i + d = to_date('1999-12-30 23:59:59', 'YYYY-MM-DD HH24:MI:SS') AS neg_rev_ok,
+       d - neg_i = d AS neg_sub_ok
+FROM t;
+WITH t AS (
+    SELECT date '2024-01-01' AS d,
+           interval '0 00:00:01.9' day to second AS i,
+           interval '-0 00:00:01.9' day to second AS neg_i,
+           interval '-0 00:00:01' day to second AS neg_whole,
+           interval '0 00:00:01' day to second AS pos_whole FROM dual
+)
+SELECT d + i = to_date('2024-01-01 00:00:01', 'YYYY-MM-DD HH24:MI:SS') AS plus_ok,
+       d - i = to_date('2023-12-31 23:59:58', 'YYYY-MM-DD HH24:MI:SS') AS minus_ok,
+       d + neg_i = to_date('2023-12-31 23:59:58', 'YYYY-MM-DD HH24:MI:SS') AS neg_plus_ok,
+       d + interval '-0 00:00:00.5' day to second
+           = to_date('2023-12-31 23:59:59', 'YYYY-MM-DD HH24:MI:SS') AS neg_half_ok,
+       d - interval '0 00:00:00.5' day to second
+           = to_date('2023-12-31 23:59:59', 'YYYY-MM-DD HH24:MI:SS') AS sub_half_ok,
+       d + neg_whole = to_date('2023-12-31 23:59:59', 'YYYY-MM-DD HH24:MI:SS') AS neg_whole_ok,
+       d - pos_whole = to_date('2023-12-31 23:59:59', 'YYYY-MM-DD HH24:MI:SS') AS sub_whole_ok
+FROM t;
+-- Supply a fractional DATE independently of the interval operators.
+SELECT round(date '2024-01-01' + CAST(0.001 AS NUMBER), 'DD')
+       = date '2024-01-01' AS round_ok FROM dual;
+-- TIMESTAMP retains fractional seconds.
+SELECT timestamp '2024-01-01 00:00:00' + interval '0 00:00:00.5' day to second
+       = timestamp '2024-01-01 00:00:00.5' AS ts_ok FROM dual;
+SET ivorysql.compatible_mode = pg;
+SELECT date '2024-01-01' + interval '0.5 seconds'
+       = timestamp '2024-01-01 00:00:00.5' AS pg_ok;
+SET ivorysql.compatible_mode = oracle;
+
 -- oradate + number
 SELECT date'2016-11-26' + 11.11;
 
