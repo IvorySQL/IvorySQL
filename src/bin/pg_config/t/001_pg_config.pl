@@ -17,5 +17,10 @@ command_like([ 'pg_config', '--libdir', '--bindir' ],
 	qr/lib.*\n.*bin/, 'pg_config two options different order');
 command_like(['pg_config'], qr/.*\n.*\n.*/,
 	'pg_config without options prints many lines');
+command_like([ 'pg_config', '--version', '--ivorysql-version' ],
+	qr/^PostgreSQL [^\n]+\nIvorySQL \d+\.\d+/,
+	'can request both core and distribution versions in order');
+command_like(['pg_config'], qr/^IVORYSQL_VERSION = IvorySQL \d+\.\d+/m,
+	'configuration listing includes the IvorySQL release');
 
 done_testing();
