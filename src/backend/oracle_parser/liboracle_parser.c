@@ -471,6 +471,22 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 		}
 	}
 
+	/*
+	 * Keep comments after IS or AS while excluding leading whitespace.
+	 * Anonymous blocks use their own start location.
+	 */
+	if (yyextra->body_start >= 0 &&
+		(yyextra->body_style == OraBody_FUNC ||
+		 yyextra->body_style == OraBody_PACKAGE ||
+		 yyextra->body_style == OraBody_PACKAGEBODY))
+	{
+		const char *scanbuf = yyextra->core_yy_extra.scanbuf;
+
+		while (yyextra->body_start < *llocp &&
+			   scanner_isspace(scanbuf[yyextra->body_start]))
+			yyextra->body_start++;
+	}
+
 	if ((yyextra->body_style == OraBody_FUNC && cur_token != SCONST) ||
 		(yyextra->body_style == OraBody_ANONYMOUS_BLOCK))
 	{
@@ -479,19 +495,6 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 		bool found_begin = false;
 		bool found_foreign_begin = false;
 		int subproc_define_level = 0;
-
-		/*
-		 * Stored routine bodies start after IS or AS.  Skip whitespace
-		 * up to the first comment or token, which keeps leading comments
-		 * without changing the stored source of comment-free bodies.
-		 */
-		if (yyextra->body_style == OraBody_FUNC && beginpos >= 0)
-		{
-			const char *scanbuf = yyextra->core_yy_extra.scanbuf;
-
-			while (beginpos < *llocp && scanner_isspace(scanbuf[beginpos]))
-				beginpos++;
-		}
 
 		if (blocklevel > 0)
 		{
