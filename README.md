@@ -52,15 +52,30 @@ docker compose exec dev bash
 make -j$(nproc)
 make install
 
-# Initialize database in Oracle mode
-/home/ivorysql/ivorysql/bin/initdb -D data_ora -m oracle
-
-# Start the server
-/home/ivorysql/ivorysql/bin/pg_ctl -D data_ora start
-
-# Run tests
+# Run the regression tests. They start their own temporary instance.
 make oracle-check
 ```
+
+To try Oracle mode manually, run the following in the same container shell.
+Compose mounts the host checkout as the working directory. Keep the demo
+cluster outside that mount so a fresh run never reuses an existing data
+directory.
+
+```bash
+cluster_dir=$(mktemp -d "$HOME/ivorysql-demo.XXXXXXXX") || exit 1
+printf 'Demo cluster: %s\n' "$cluster_dir"
+/home/ivorysql/ivorysql/bin/initdb -D "$cluster_dir" -m oracle
+/home/ivorysql/ivorysql/bin/pg_ctl -D "$cluster_dir" -l "$cluster_dir/server.log" start
+```
+
+When you finish, stop the demo cluster from the same shell.
+
+```bash
+/home/ivorysql/ivorysql/bin/pg_ctl -D "$cluster_dir" stop
+```
+
+Save the printed path to reuse the cluster in another shell. Removing the
+container removes this demo data. Use a separate volume for persistent data.
 
 ### Meson Build (Alternative)
 
