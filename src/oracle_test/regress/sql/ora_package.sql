@@ -6319,6 +6319,209 @@ END victim_pkg;
 /
 
 RESET ROLE;
+
+--
+-- Schema-qualified and database-qualified package resolution when an
+-- unqualified package in search_path shares the schema or database name,
+-- plus object member method calls when a table alias matches a package name.
+--
+CREATE SCHEMA pkg_qual_ns;
+SET search_path = pkg_qual_ns, public;
+
+CREATE PACKAGE pkg_qual_ns IS
+  g_val integer := 42;
+  emp_pkg integer := -999;
+  TYPE my_rec IS RECORD (a integer, b integer);
+  g_rec my_rec;
+  FUNCTION get_num RETURN integer;
+END pkg_qual_ns;
+/
+CREATE PACKAGE BODY pkg_qual_ns IS
+  FUNCTION get_num RETURN integer IS
+  BEGIN
+    RETURN 100;
+  END;
+END pkg_qual_ns;
+/
+
+-- Competing package with the same name as record variable g_rec in pkg_qual_ns
+CREATE PACKAGE g_rec IS
+  a integer := 99;
+END g_rec;
+/
+
+CREATE PACKAGE emp_pkg IS
+  g_emp integer := 7;
+  TYPE emp_rec IS RECORD (id integer);
+  FUNCTION get_emp RETURN integer;
+END emp_pkg;
+/
+CREATE PACKAGE BODY emp_pkg IS
+  FUNCTION get_emp RETURN integer IS
+  BEGIN
+    RETURN 200;
+  END;
+END emp_pkg;
+/
+
+-- Functions: unqualified and schema-qualified (both same-named and sibling package)
+SELECT pkg_qual_ns.get_num() AS u1,
+       emp_pkg.get_emp() AS u2,
+       pkg_qual_ns.pkg_qual_ns.get_num() AS s1,
+       pkg_qual_ns.emp_pkg.get_emp() AS s2
+FROM dual;
+
+-- Variables, record fields (taking precedence over competing package g_rec),
+-- and scalar-collision fallthrough (pkg_qual_ns.emp_pkg scalar -> schema.pkg)
+DECLARE
+  v1 pkg_qual_ns.pkg_qual_ns.my_rec;
+  v2 pkg_qual_ns.emp_pkg.emp_rec;
+  v3 pkg_qual_ns.g_rec.a%TYPE;
+  v4 pkg_qual_ns.emp_pkg.g_emp%TYPE;
+  n1 integer;
+  n2 integer;
+  n3 integer;
+BEGIN
+  pkg_qual_ns.g_rec.a := 55;
+  n1 := pkg_qual_ns.pkg_qual_ns.g_val;
+  n2 := pkg_qual_ns.emp_pkg.g_emp;
+  n3 := g_rec.a;
+  v3 := pkg_qual_ns.g_rec.a;
+  v4 := n2 + 1;
+  v1.a := n1;
+  v2.id := n2;
+  RAISE NOTICE 'n1=%, n2=%, n3=%, v3=%, v4=%, v1.a=%, v2.id=%',
+    n1, n2, n3, v3, v4, v1.a, v2.id;
+END;
+/
+
+-- Scalar-field lookup with no matching qualified package still raises scalar error
+DECLARE
+  x integer;
+BEGIN
+  x := pkg_qual_ns.g_val.bogus;
+END;
+/
+
+-- Database-qualified package call isolated in a separate schema (safe under any --dbname)
+CREATE SCHEMA pkg_qual_db_ns;
+DO $$
+DECLARE
+  dbname text := current_database();
+  res1 integer;
+  res2 integer;
+  res3 integer;
+BEGIN
+  EXECUTE format('CREATE PACKAGE pkg_qual_db_ns.%I IS FUNCTION dummy RETURN integer; END;', dbname);
+  EXECUTE format('CREATE PACKAGE BODY pkg_qual_db_ns.%I IS FUNCTION dummy RETURN integer IS BEGIN RETURN -1; END; END;', dbname);
+  PERFORM set_config('search_path', 'pkg_qual_db_ns, pkg_qual_ns, public', false);
+  EXECUTE format('SELECT %I.dummy() FROM dual', dbname) INTO res1;
+  EXECUTE format('SELECT %I.pkg_qual_ns.emp_pkg.get_emp() FROM dual', dbname) INTO res2;
+  EXECUTE format('SELECT %I.pkg_qual_ns.pkg_qual_ns.get_num() FROM dual', dbname) INTO res3;
+  RAISE NOTICE 'db_qual: res1=%, res2=%, res3=%', res1, res2, res3;
+  PERFORM set_config('search_path', 'pkg_qual_ns, public', false);
+  EXECUTE format('DROP PACKAGE pkg_qual_db_ns.%I', dbname);
+END;
+$$;
+DROP SCHEMA pkg_qual_db_ns;
+
+-- Permission checks:
+-- 1) Lacking USAGE on an unrelated schema of the same name must not break p.r.f
+-- 2) Revoking EXECUTE on preferred package p must fail rather than rebinding p.r.f
+CREATE SCHEMA pkg_priv_p;
+CREATE SCHEMA pkg_priv_only;
+CREATE ROLE role_pkg_qual LOGIN;
+
+CREATE PACKAGE public.pkg_priv_p IS
+  TYPE r_t IS RECORD (f integer);
+  r r_t;
+END pkg_priv_p;
+/
+CREATE PACKAGE pkg_priv_p.r IS
+  f integer := 999;
+END r;
+/
+CREATE PACKAGE pkg_priv_only.secret_pkg IS
+  x integer := 1;
+END secret_pkg;
+/
+
+REVOKE USAGE ON SCHEMA pkg_priv_p FROM PUBLIC;
+REVOKE USAGE ON SCHEMA pkg_priv_only FROM PUBLIC;
+GRANT EXECUTE ON PACKAGE public.pkg_priv_p TO role_pkg_qual;
+
+SET search_path = public;
+SET ROLE role_pkg_qual;
+
+-- Allowed: reads/writes public.pkg_priv_p.r.f without touching schema pkg_priv_p
+DECLARE
+  v integer;
+BEGIN
+  pkg_priv_p.r.f := 77;
+  v := pkg_priv_p.r.f;
+  RAISE NOTICE 'priv_rec_ok=%', v;
+END;
+/
+
+-- Denied: schema USAGE is still enforced when referencing a restricted schema
+DECLARE
+  v integer;
+BEGIN
+  v := pkg_priv_only.secret_pkg.x;
+END;
+/
+
+RESET ROLE;
+-- Now grant access to pkg_priv_p.r, but revoke EXECUTE on preferred public.pkg_priv_p
+GRANT USAGE ON SCHEMA pkg_priv_p TO role_pkg_qual;
+GRANT EXECUTE ON PACKAGE pkg_priv_p.r TO role_pkg_qual;
+REVOKE EXECUTE ON PACKAGE public.pkg_priv_p FROM PUBLIC, role_pkg_qual;
+
+SET ROLE role_pkg_qual;
+-- Must fail on revoked public.pkg_priv_p rather than mutating pkg_priv_p.r.f
+BEGIN
+  pkg_priv_p.r.f := 123;
+END;
+/
+RESET ROLE;
+
+-- Confirm pkg_priv_p.r.f (999) was not mutated
+SET search_path = pkg_priv_p;
+DECLARE
+  v integer;
+BEGIN
+  v := r.f;
+  RAISE NOTICE 'schema_pkg_priv_p_r_f_after=%', v;
+END;
+/
+
+DROP PACKAGE public.pkg_priv_p;
+DROP SCHEMA pkg_priv_p CASCADE;
+DROP SCHEMA pkg_priv_only CASCADE;
+DROP ROLE role_pkg_qual;
+SET search_path = pkg_qual_ns, public;
+
+-- Object member method calls must not be hijacked by a package matching the table alias or schema
+CREATE TYPE pkg_qual_box AS OBJECT (
+  w integer,
+  MEMBER FUNCTION get_w RETURN integer
+);
+/
+CREATE TYPE BODY pkg_qual_box AS
+  MEMBER FUNCTION get_w RETURN integer IS
+  BEGIN
+    RETURN SELF.w;
+  END;
+END;
+/
+CREATE TABLE pkg_qual_boxes (b pkg_qual_box);
+INSERT INTO pkg_qual_boxes VALUES (pkg_qual_box(88));
+SELECT pkg_qual_ns.b.get_w() AS alias_method FROM pkg_qual_boxes pkg_qual_ns;
+SELECT pkg_qual_ns.pkg_qual_boxes.b.get_w() AS schema_table_method FROM pkg_qual_ns.pkg_qual_boxes;
+
+SET search_path = public;
+DROP SCHEMA pkg_qual_ns CASCADE;
+
 --clean data
 RESET ivorysql.allow_out_parameter_const;
 DROP FUNCTION test_event_trigger;
