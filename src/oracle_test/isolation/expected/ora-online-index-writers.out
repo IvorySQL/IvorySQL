@@ -1,0 +1,23 @@
+Parsed test spec with 3 sessions
+
+starting permutation: begin_write build_index insert_new end_write check_index check_rows
+step begin_write: BEGIN; INSERT INTO online_orders VALUES (1);
+step build_index: CREATE UNIQUE INDEX online_orders_idx ON online_orders (id) ONLINE; <waiting ...>
+step insert_new: INSERT INTO online_orders VALUES (2);
+step end_write: COMMIT;
+step build_index: <... completed>
+step check_index: 
+  SELECT indisvalid FROM pg_index WHERE indexrelid = 'online_orders_idx'::regclass;
+
+indisvalid
+----------
+t         
+(1 row)
+
+step check_rows: SELECT id FROM online_orders ORDER BY id;
+id
+--
+ 1
+ 2
+(2 rows)
+
