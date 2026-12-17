@@ -4115,13 +4115,14 @@ static Ivyresult *
 psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 {
 	IvyPreparedStatement *stmthandle = NULL;
-	Ivyconn		*conn;
-	Ivyresult	*res;
-	IvyError	*errhp = NULL;
-	char		**var = NULL;
-	IvyBindInfo	**bindinfo = NULL;
-	int			*indp = NULL;
-	int			*var_sz = NULL;
+	Ivyconn	   *conn;
+	Ivyresult  *res = NULL;
+	IvyError   *errhp = NULL;
+	char	  **var = NULL;
+	IvyBindInfo **bindinfo = NULL;
+	int		   *indp = NULL;
+	int		   *var_sz = NULL;
+	int		   *bindpos = NULL;
 	int			i;
 
 	if (!sql || !hv || !bindvar)
@@ -4138,7 +4139,7 @@ psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 		return NULL;
 	}
 
-	if (!IvyHandleAlloc(NULL, (void **) &stmthandle,IVY_HANDLE_STMT,4, NULL))
+	if (!IvyHandleAlloc(NULL, (void **) &stmthandle, IVY_HANDLE_STMT, 4, NULL))
 	{
 		pg_log_error("IvyHandleAlloc alloc stmt handle failed");
 		Ivyfinish2(conn);
@@ -4167,38 +4168,26 @@ psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 	bindinfo = (IvyBindInfo **) pg_malloc0(hv->length * sizeof(IvyBindInfo *));
 	indp = pg_malloc0(hv->length * sizeof(int));
 	var_sz = pg_malloc0(hv->length * sizeof(int));
+	bindpos = pg_malloc0(hv->length * sizeof(int));
 
 	for (i = 0; i < hv->length; i++)
 	{
+		size_t		val_len = bindvar[i]->value ? strlen(bindvar[i]->value) : 0;
+
 		switch (bindvar[i]->typoid)
 		{
 			case NUMBEROID:
-				var_sz[i] = 256;
-				var[i] = (char *) pg_malloc0(var_sz[i]);
-				break;
 			case BINARY_FLOATOID:
-				var_sz[i] = 256;
-				var[i] = (char *) pg_malloc0(var_sz[i]);
-				break;
 			case BINARY_DOUBLEOID:
 				var_sz[i] = 256;
-				var[i] = (char *) pg_malloc0(var_sz[i]);
 				break;
 			case ORACHARCHAROID:
-				var_sz[i] = (bindvar[i]->typmod - VARHDRSZ) * pg_encoding_max_length(pset.encoding) + 1;
-				var[i] = (char *) pg_malloc0(var_sz[i]);
-				break;
-			case ORACHARBYTEOID:
-				var_sz[i] = bindvar[i]->typmod - VARHDRSZ + 1;
-				var[i] = (char *) pg_malloc0(var_sz[i]);
-				break;
 			case ORAVARCHARCHAROID:
 				var_sz[i] = (bindvar[i]->typmod - VARHDRSZ) * pg_encoding_max_length(pset.encoding) + 1;
-				var[i] = (char *) pg_malloc0(var_sz[i]);
 				break;
+			case ORACHARBYTEOID:
 			case ORAVARCHARBYTEOID:
 				var_sz[i] = bindvar[i]->typmod - VARHDRSZ + 1;
-				var[i] = (char *) pg_malloc0(var_sz[i]);
 				break;
 			/* TODO */
 			//case REFCURSOR:
@@ -4212,12 +4201,22 @@ psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 					IvyFreeHandle(stmthandle, IVY_HANDLE_STMT);
 					IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
 					Ivyfinish2(conn);
-					return NULL;
+					res = NULL;
+					goto pbe_failure;
 				}
 		}
 
+		if (var_sz[i] < (int) (val_len + 1))
+			var_sz[i] = (int) (val_len + 1);
+
+		/*
+		 * Allocate one extra byte beyond var_sz[i] so var[i] remains
+		 * NUL-terminated even if libpq writes up to var_sz[i] bytes on output.
+		 */
+		var[i] = (char *) pg_malloc0(var_sz[i] + 1);
+
 		if (bindvar[i]->value)
-			strcpy(var[i], bindvar[i]->value);
+			memcpy(var[i], bindvar[i]->value, val_len);
 
 		bindinfo[i] = NULL;
 		indp[i] = 0;
@@ -4227,18 +4226,18 @@ psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 	for (i = 0; i < hv->length; i++)
 	{
 		IvyBindByPos(stmthandle,
-					&bindinfo[i],
-					errhp,
-					hv->hostvars[i].position,
-					var[i],
-					var_sz[i],
-					bindvar[i]->typoid | 0x60000000  /* inout */,
-					&indp[i],
-					NULL,
-					NULL,
-					256,
-					NULL,
-					0);
+					 &bindinfo[i],
+					 errhp,
+					 hv->hostvars[i].position,
+					 var[i],
+					 var_sz[i],
+					 bindvar[i]->typoid | 0x60000000 /* inout */ ,
+					 &indp[i],
+					 NULL,
+					 NULL,
+					 256,
+					 NULL,
+					 0);
 	}
 
 	/* EXECUTE */
@@ -4248,23 +4247,58 @@ psql_exec_pbe(const char *sql, HostVariable *hv, struct _variable **bindvar)
 		IvyresultStatus(res) != PGRES_COMMAND_OK)
 	{
 		pg_log_error("%s", errhp->error_msg);
+		SetResultVariables(res ? res->result : NULL, false);
 		IvyFreeHandle(stmthandle, IVY_HANDLE_STMT);
 		IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
 		Ivyclear(res);
+		res = NULL;
 		Ivyfinish2(conn);
 		goto pbe_failure;
 	}
 
+	/*
+	 * Save each bind's final position before freeing stmthandle, since
+	 * Ivyreplacenamebindtoposition3() may reorder bindinfo positions for
+	 * CALL ... INTO statements without modifying hv->hostvars.
+	 */
+	for (i = 0; i < hv->length; i++)
+		bindpos[i] = bindinfo[i] ? bindinfo[i]->position : hv->hostvars[i].position;
+
 	IvyFreeHandle(stmthandle, IVY_HANDLE_STMT);
 	IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
+	Ivyfinish2(conn);
 
 	/* update host variable */
 	for (i = 0; i < hv->length; i++)
 	{
-		char	*p = hv->hostvars[i].name;
+		char	   *p = hv->hostvars[i].name;
+		const char *val = var[i];
 
-		if (var[i])
-			AssignBindVariable(pset.vars, ++p, var[i]);
+		/*
+		 * If the server returned a value larger than the pre-allocated bind
+		 * buffer (e.g. a wide NUMBER), read the full NUL-terminated text
+		 * directly from the underlying PGresult to avoid silent truncation.
+		 * PL/iSQL DO/CALL statements name OUT columns "$N", whereas ordinary
+		 * statements use "_column_N" (see IvyStmtExecute2).
+		 */
+		if ((indp[i] > 0 || indp[i] == -2) &&
+			res && res->result && PQntuples(res->result) > 0)
+		{
+			char		colname[64];
+			int			fnum;
+
+			if (hv->isdostmt || hv->iscallstmt)
+				snprintf(colname, sizeof(colname), "$%d", bindpos[i]);
+			else
+				snprintf(colname, sizeof(colname), "_column_%d", bindpos[i]);
+
+			fnum = PQfnumber(res->result, colname);
+			if (fnum >= 0 && !PQgetisnull(res->result, 0, fnum))
+				val = PQgetvalue(res->result, 0, fnum);
+		}
+
+		if (val)
+			AssignBindVariable(pset.vars, ++p, val);
 	}
 
 pbe_failure:
@@ -4277,6 +4311,7 @@ pbe_failure:
 	pg_free(bindinfo);
 	pg_free(indp);
 	pg_free(var_sz);
+	pg_free(bindpos);
 
 	return res;
 }
