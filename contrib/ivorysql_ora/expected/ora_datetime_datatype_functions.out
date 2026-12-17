@@ -2152,6 +2152,18 @@ CREATE TEMP VIEW extract_fields AS
          PGEXTRACT(HOUR FROM v) AS pg_hr, date_part('hour', v) AS part_hr,
          EXTRACT(TIMEZONE_HOUR FROM v) AS tz_hr
   FROM extract_tz;
+SELECT 'CREATE TEMP VIEW extract_replay AS ' ||
+       pg_get_viewdef('extract_fields'::regclass) \gexec
+CREATE TEMP VIEW extract_replay AS  SELECT EXTRACT(year FROM sys_extract_utc(v)) AS yr,
+    EXTRACT(month FROM sys_extract_utc(v)) AS mon,
+    EXTRACT(day FROM sys_extract_utc(v)) AS dy,
+    EXTRACT(hour FROM sys_extract_utc(v)) AS hr,
+    EXTRACT(minute FROM sys_extract_utc(v)) AS mi,
+    EXTRACT(second FROM sys_extract_utc(v)) AS sec,
+    "extract"('hour'::text, (v)::pg_catalog.timestamptz) AS pg_hr,
+    date_part('hour'::text, (v)::pg_catalog.timestamptz) AS part_hr,
+    EXTRACT(timezone_hour FROM v) AS tz_hr
+   FROM extract_tz;
 \pset format unaligned
 SET TIME ZONE 'UTC';
 SELECT * FROM extract_fields;
@@ -2163,10 +2175,18 @@ SELECT * FROM extract_fields;
 yr|mon|dy|hr|mi|sec|pg_hr|part_hr|tz_hr
 2024|12|31|20|30|12.345000|2|2|5
 (1 row)
+SELECT hr, pg_hr FROM extract_replay;
+hr|pg_hr
+20|2
+(1 row)
 SET TIME ZONE 'America/New_York';
 SELECT * FROM extract_fields;
 yr|mon|dy|hr|mi|sec|pg_hr|part_hr|tz_hr
 2024|12|31|20|30|12.345000|15|15|-5
+(1 row)
+SELECT hr, pg_hr FROM extract_replay;
+hr|pg_hr
+20|15
 (1 row)
 SELECT EXTRACT(HOUR FROM TIMESTAMP '2025-01-01 02:15:12') AS plain_hr;
 plain_hr
@@ -2180,5 +2200,6 @@ pg_hr
 RESET ivorysql.compatible_mode;
 RESET TIME ZONE;
 \pset format aligned
+DROP VIEW extract_replay;
 DROP VIEW extract_fields;
 DROP TABLE extract_tz;

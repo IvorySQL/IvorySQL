@@ -854,18 +854,23 @@ CREATE TEMP VIEW extract_fields AS
          PGEXTRACT(HOUR FROM v) AS pg_hr, date_part('hour', v) AS part_hr,
          EXTRACT(TIMEZONE_HOUR FROM v) AS tz_hr
   FROM extract_tz;
+SELECT 'CREATE TEMP VIEW extract_replay AS ' ||
+       pg_get_viewdef('extract_fields'::regclass) \gexec
 \pset format unaligned
 SET TIME ZONE 'UTC';
 SELECT * FROM extract_fields;
 SET TIME ZONE 'Asia/Kathmandu';
 SELECT * FROM extract_fields;
+SELECT hr, pg_hr FROM extract_replay;
 SET TIME ZONE 'America/New_York';
 SELECT * FROM extract_fields;
+SELECT hr, pg_hr FROM extract_replay;
 SELECT EXTRACT(HOUR FROM TIMESTAMP '2025-01-01 02:15:12') AS plain_hr;
 SET ivorysql.compatible_mode = pg;
 SELECT EXTRACT(HOUR FROM v) AS pg_hr FROM extract_tz;
 RESET ivorysql.compatible_mode;
 RESET TIME ZONE;
 \pset format aligned
+DROP VIEW extract_replay;
 DROP VIEW extract_fields;
 DROP TABLE extract_tz;
