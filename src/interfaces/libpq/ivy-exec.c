@@ -2236,7 +2236,8 @@ IvyStmtExecute(Ivyconn *tconn,
 	}
 
 	/* process dostmt */
-	if (stmtHandle->stmttype == IVY_STMT_DO &&
+	if ((stmtHandle->stmttype == IVY_STMT_DO ||
+		 stmtHandle->stmttype == IVY_STMT_DOFROMCALL) &&
 		!IvyHandleDostmt(tconn, stmtHandle, true, errhp->error_msg, errhp->err_buf_size))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
