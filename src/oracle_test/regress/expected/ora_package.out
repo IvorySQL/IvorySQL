@@ -6514,6 +6514,7 @@ CREATE SCHEMA pkg_qual_ns;
 SET search_path = pkg_qual_ns, public;
 CREATE PACKAGE pkg_qual_ns IS
   g_val integer := 42;
+  emp_pkg integer := -999;
   TYPE my_rec IS RECORD (a integer, b integer);
   g_rec my_rec;
   FUNCTION get_num RETURN integer;
@@ -6525,6 +6526,11 @@ CREATE PACKAGE BODY pkg_qual_ns IS
     RETURN 100;
   END;
 END pkg_qual_ns;
+/
+-- Competing package with the same name as record variable g_rec in pkg_qual_ns
+CREATE PACKAGE g_rec IS
+  a integer := 99;
+END g_rec;
 /
 CREATE PACKAGE emp_pkg IS
   g_emp integer := 7;
@@ -6550,25 +6556,41 @@ FROM dual;
  100 | 200 | 100 | 200
 (1 row)
 
--- Variables, record fields, and types with schema qualification
+-- Variables, record fields (taking precedence over competing package g_rec),
+-- and scalar-collision fallthrough (pkg_qual_ns.emp_pkg scalar -> schema.pkg)
 DECLARE
   v1 pkg_qual_ns.pkg_qual_ns.my_rec;
   v2 pkg_qual_ns.emp_pkg.emp_rec;
   v3 pkg_qual_ns.g_rec.a%TYPE;
+  v4 pkg_qual_ns.emp_pkg.g_emp%TYPE;
   n1 integer;
   n2 integer;
+  n3 integer;
 BEGIN
   pkg_qual_ns.g_rec.a := 55;
   n1 := pkg_qual_ns.pkg_qual_ns.g_val;
   n2 := pkg_qual_ns.emp_pkg.g_emp;
+  n3 := g_rec.a;
   v3 := pkg_qual_ns.g_rec.a;
+  v4 := n2 + 1;
   v1.a := n1;
   v2.id := n2;
-  RAISE NOTICE 'n1=%, n2=%, v3=%, v1.a=%, v2.id=%', n1, n2, v3, v1.a, v2.id;
+  RAISE NOTICE 'n1=%, n2=%, n3=%, v3=%, v4=%, v1.a=%, v2.id=%',
+    n1, n2, n3, v3, v4, v1.a, v2.id;
 END;
 /
-NOTICE:  n1=42, n2=7, v3=55, v1.a=42, v2.id=7
--- Database-qualified package call when a package shares the database name
+NOTICE:  n1=42, n2=7, n3=99, v3=55, v4=8, v1.a=42, v2.id=7
+-- Scalar-field lookup with no matching qualified package still raises scalar error
+DECLARE
+  x integer;
+BEGIN
+  x := pkg_qual_ns.g_val.bogus;
+END;
+/
+ERROR:  "g_val" is scalar variable
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 4
+-- Database-qualified package call isolated in a separate schema (safe under any --dbname)
+CREATE SCHEMA pkg_qual_db_ns;
 DO $$
 DECLARE
   dbname text := current_database();
@@ -6576,16 +6598,93 @@ DECLARE
   res2 integer;
   res3 integer;
 BEGIN
-  EXECUTE format('CREATE PACKAGE %I IS FUNCTION dummy RETURN integer; END;', dbname);
-  EXECUTE format('CREATE PACKAGE BODY %I IS FUNCTION dummy RETURN integer IS BEGIN RETURN -1; END; END;', dbname);
+  EXECUTE format('CREATE PACKAGE pkg_qual_db_ns.%I IS FUNCTION dummy RETURN integer; END;', dbname);
+  EXECUTE format('CREATE PACKAGE BODY pkg_qual_db_ns.%I IS FUNCTION dummy RETURN integer IS BEGIN RETURN -1; END; END;', dbname);
+  PERFORM set_config('search_path', 'pkg_qual_db_ns, pkg_qual_ns, public', false);
   EXECUTE format('SELECT %I.dummy() FROM dual', dbname) INTO res1;
   EXECUTE format('SELECT %I.pkg_qual_ns.emp_pkg.get_emp() FROM dual', dbname) INTO res2;
   EXECUTE format('SELECT %I.pkg_qual_ns.pkg_qual_ns.get_num() FROM dual', dbname) INTO res3;
   RAISE NOTICE 'db_qual: res1=%, res2=%, res3=%', res1, res2, res3;
-  EXECUTE format('DROP PACKAGE %I', dbname);
+  PERFORM set_config('search_path', 'pkg_qual_ns, public', false);
+  EXECUTE format('DROP PACKAGE pkg_qual_db_ns.%I', dbname);
 END;
 $$;
 NOTICE:  db_qual: res1=-1, res2=200, res3=100
+DROP SCHEMA pkg_qual_db_ns;
+-- Permission checks:
+-- 1) Lacking USAGE on an unrelated schema of the same name must not break p.r.f
+-- 2) Revoking EXECUTE on preferred package p must fail rather than rebinding p.r.f
+CREATE SCHEMA pkg_priv_p;
+CREATE SCHEMA pkg_priv_only;
+CREATE ROLE role_pkg_qual LOGIN;
+CREATE PACKAGE public.pkg_priv_p IS
+  TYPE r_t IS RECORD (f integer);
+  r r_t;
+END pkg_priv_p;
+/
+CREATE PACKAGE pkg_priv_p.r IS
+  f integer := 999;
+END r;
+/
+CREATE PACKAGE pkg_priv_only.secret_pkg IS
+  x integer := 1;
+END secret_pkg;
+/
+REVOKE USAGE ON SCHEMA pkg_priv_p FROM PUBLIC;
+REVOKE USAGE ON SCHEMA pkg_priv_only FROM PUBLIC;
+GRANT EXECUTE ON PACKAGE public.pkg_priv_p TO role_pkg_qual;
+SET search_path = public;
+SET ROLE role_pkg_qual;
+-- Allowed: reads/writes public.pkg_priv_p.r.f without touching schema pkg_priv_p
+DECLARE
+  v integer;
+BEGIN
+  pkg_priv_p.r.f := 77;
+  v := pkg_priv_p.r.f;
+  RAISE NOTICE 'priv_rec_ok=%', v;
+END;
+/
+NOTICE:  priv_rec_ok=77
+-- Denied: schema USAGE is still enforced when referencing a restricted schema
+DECLARE
+  v integer;
+BEGIN
+  v := pkg_priv_only.secret_pkg.x;
+END;
+/
+ERROR:  permission denied for schema pkg_priv_only
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 4
+RESET ROLE;
+-- Now grant access to pkg_priv_p.r, but revoke EXECUTE on preferred public.pkg_priv_p
+GRANT USAGE ON SCHEMA pkg_priv_p TO role_pkg_qual;
+GRANT EXECUTE ON PACKAGE pkg_priv_p.r TO role_pkg_qual;
+REVOKE EXECUTE ON PACKAGE public.pkg_priv_p FROM PUBLIC, role_pkg_qual;
+SET ROLE role_pkg_qual;
+-- Must fail on revoked public.pkg_priv_p rather than mutating pkg_priv_p.r.f
+BEGIN
+  pkg_priv_p.r.f := 123;
+END;
+/
+ERROR:  permission denied for package pkg_priv_p
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 1
+RESET ROLE;
+-- Confirm pkg_priv_p.r.f (999) was not mutated
+SET search_path = pkg_priv_p;
+DECLARE
+  v integer;
+BEGIN
+  v := r.f;
+  RAISE NOTICE 'schema_pkg_priv_p_r_f_after=%', v;
+END;
+/
+NOTICE:  schema_pkg_priv_p_r_f_after=999
+DROP PACKAGE public.pkg_priv_p;
+DROP SCHEMA pkg_priv_p CASCADE;
+NOTICE:  drop cascades to package pkg_priv_p.r
+DROP SCHEMA pkg_priv_only CASCADE;
+NOTICE:  drop cascades to package pkg_priv_only.secret_pkg
+DROP ROLE role_pkg_qual;
+SET search_path = pkg_qual_ns, public;
 -- Object member method calls must not be hijacked by a package matching the table alias or schema
 CREATE TYPE pkg_qual_box AS OBJECT (
   w integer,
@@ -6615,8 +6714,9 @@ SELECT pkg_qual_ns.pkg_qual_boxes.b.get_w() AS schema_table_method FROM pkg_qual
 
 SET search_path = public;
 DROP SCHEMA pkg_qual_ns CASCADE;
-NOTICE:  drop cascades to 4 other objects
+NOTICE:  drop cascades to 5 other objects
 DETAIL:  drop cascades to package pkg_qual_ns.pkg_qual_ns
+drop cascades to package pkg_qual_ns.g_rec
 drop cascades to package pkg_qual_ns.emp_pkg
 drop cascades to type pkg_qual_ns.pkg_qual_box
 drop cascades to table pkg_qual_ns.pkg_qual_boxes

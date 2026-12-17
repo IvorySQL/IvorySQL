@@ -37,23 +37,23 @@
 #include "utils/ora_compatible.h"
 #include "utils/syscache.h"
 #include "catalog/namespace.h"
+#include "catalog/pg_namespace.h"
 #include "catalog/pg_package.h"
 #include "catalog/pg_type.h"
 #include "commands/packagecmds.h"
 #include "commands/dbcommands.h"
 #include "miscadmin.h"
 
-typedef struct PackageResolveCandidate
-{
-	PackageCacheKey pkey;
-	int			startloc;
-} PackageResolveCandidate;
-
 /* useful functions */
+static Oid	lookup_package_in_schema(const char *schemaname,
+									 const char *pkgname,
+									 Oid *denied_nspoid);
+static bool first_name_is_current_db(List *names);
+static bool package_resolve_stage(List *names, int stage,
+								  PackageCacheKey *pkey,
+								  int *startloc, Oid *denied_nspoid);
 static bool package_resolve_names(List *names, PackageCacheKey *pkey,
 								  int *pkgname_startloc, bool exact_member);
-static int	package_resolve_candidates(List *names,
-									   PackageResolveCandidate candidates[3]);
 static PkgType *parse_package_type(List *names, PackageCacheKey *pkey,
 				 int typename_startloc, bool missing_ok);
 static PkgVar *parse_package_var(List *names, PackageCacheKey *pkey,
@@ -81,83 +81,115 @@ static FuncDetailCode parse_package_func(ParseState *pstate, PackageCacheKey *pk
 
 
 /*
- * Collect all candidate package resolutions for a qualified name list, ordered
- * from least-qualified to most-qualified:
- *   1. package.xxx...                            (startloc = 1, list_size >= 2)
- *   2. schema.package.xxx...                     (startloc = 2, list_size >= 3)
- *   3. database.schema.package.xxx...            (startloc = 3, list_size >= 4)
- *
- * Callers that allow multi-part member paths (e.g. pkg.rec_var.field) try
- * candidates in order with missing_ok = true until one resolves a member,
- * falling back to the remaining candidates before reporting an error.  This
- * preserves Oracle's preference for pkg.rec_var.field when pkg is in scope
- * while still resolving schema.pkg.member and database.schema.pkg.member when
- * an unqualified package happens to share the schema or database name.
+ * Look up a package in a named schema without immediately raising on denied
+ * schema USAGE.  If the schema exists and the caller lacks USAGE, record its
+ * OID in *denied_nspoid (if not already set) and return InvalidOid so an
+ * alternate interpretation or deferred permission error can be handled by the
+ * caller.
  */
-static int
-package_resolve_candidates(List *names, PackageResolveCandidate candidates[3])
+static Oid
+lookup_package_in_schema(const char *schemaname, const char *pkgname,
+						 Oid *denied_nspoid)
 {
-	char	   *first_name;
-	int			list_size;
-	int			ncandidates = 0;
-	Oid			pkgoid;
-	List	   *tmp;
+	Oid			nspoid;
+	AclResult	aclresult;
 
-	list_size = list_length(names);
-	if (list_size < 2)
-		return 0;
+	nspoid = get_namespace_oid(schemaname, true);
+	if (!OidIsValid(nspoid))
+		return InvalidOid;
 
-	first_name = strVal(linitial(names));
-
-	/* 1. Unqualified package.xxx... */
-	pkgoid = PkgnameGetPkgid(first_name);
-	if (OidIsValid(pkgoid))
+	aclresult = object_aclcheck(NamespaceRelationId, nspoid,
+								GetUserId(), ACL_USAGE);
+	if (aclresult != ACLCHECK_OK)
 	{
-		candidates[ncandidates].pkey = pkgoid;
-		candidates[ncandidates].startloc = 1;
-		ncandidates++;
+		if (denied_nspoid != NULL && !OidIsValid(*denied_nspoid))
+			*denied_nspoid = nspoid;
+		return InvalidOid;
 	}
 
-	/* 2. Schema-qualified schema.package.xxx... */
-	if (list_size >= 3)
+	return get_package_pkgid(pkgname, nspoid);
+}
+
+/*
+ * Check whether the first component of names matches the current database name.
+ */
+static bool
+first_name_is_current_db(List *names)
+{
+	char	   *dbname = get_database_name(MyDatabaseId);
+	bool		match;
+
+	if (dbname == NULL)
+		return false;
+
+	match = (strcmp(strVal(linitial(names)), dbname) == 0);
+	pfree(dbname);
+	return match;
+}
+
+/*
+ * Lazily resolve a single qualification stage for a package reference:
+ *   stage 0: unqualified package.xxx...            (startloc = 1, list_size >= 2)
+ *   stage 1: schema.package.xxx...                 (startloc = 2, list_size >= 3)
+ *   stage 2: database.schema.package.xxx...        (startloc = 3, list_size >= 4)
+ *
+ * Probing one stage at a time ensures a valid unqualified match (e.g. p.r.f)
+ * never speculatively checks USAGE on an unrelated schema of the same name.
+ */
+static bool
+package_resolve_stage(List *names, int stage, PackageCacheKey *pkey,
+					  int *startloc, Oid *denied_nspoid)
+{
+	int			list_size = list_length(names);
+	Oid			pkgoid = InvalidOid;
+
+	switch (stage)
 	{
-		tmp = list_make2(linitial(names), lsecond(names));
-		pkgoid = LookupPackageByNames(tmp, true);
-		list_free(tmp);
-		if (OidIsValid(pkgoid))
-		{
-			candidates[ncandidates].pkey = pkgoid;
-			candidates[ncandidates].startloc = 2;
-			ncandidates++;
-		}
-	}
-
-	/* 3. Database- and schema-qualified database.schema.package.xxx... */
-	if (list_size >= 4)
-	{
-		char	   *dbname = get_database_name(MyDatabaseId);
-
-		if (dbname != NULL)
-		{
-			bool		db_match = (strcmp(first_name, dbname) == 0);
-
-			pfree(dbname);
-			if (db_match)
+		case 0:
+			if (list_size >= 2)
 			{
-				tmp = list_make2(lsecond(names), lthird(names));
-				pkgoid = LookupPackageByNames(tmp, true);
-				list_free(tmp);
+				pkgoid = PkgnameGetPkgid(strVal(linitial(names)));
 				if (OidIsValid(pkgoid))
 				{
-					candidates[ncandidates].pkey = pkgoid;
-					candidates[ncandidates].startloc = 3;
-					ncandidates++;
+					*pkey = pkgoid;
+					*startloc = 1;
+					return true;
 				}
 			}
-		}
+			break;
+
+		case 1:
+			if (list_size >= 3)
+			{
+				pkgoid = lookup_package_in_schema(strVal(linitial(names)),
+												  strVal(lsecond(names)),
+												  denied_nspoid);
+				if (OidIsValid(pkgoid))
+				{
+					*pkey = pkgoid;
+					*startloc = 2;
+					return true;
+				}
+			}
+			break;
+
+		case 2:
+			if (list_size >= 4 && first_name_is_current_db(names))
+			{
+				pkgoid = lookup_package_in_schema(strVal(lsecond(names)),
+												  strVal(lthird(names)),
+												  denied_nspoid);
+				if (OidIsValid(pkgoid))
+				{
+					*pkey = pkgoid;
+					*startloc = 3;
+					return true;
+				}
+			}
+			break;
 	}
 
-	return ncandidates;
+	return false;
 }
 
 /*
@@ -174,26 +206,39 @@ static bool
 package_resolve_names(List *names, PackageCacheKey *pkey,
 					  int *pkgname_startloc, bool exact_member)
 {
-	PackageResolveCandidate candidates[3];
-	int			ncandidates;
-	int			list_size;
+	int			list_size = list_length(names);
+	Oid			denied_nspoid = InvalidOid;
 
 	Assert(pkey != NULL);
 
-	ncandidates = package_resolve_candidates(names, candidates);
-	if (ncandidates == 0)
-		return false;
-
-	list_size = list_length(names);
-	for (int i = 0; i < ncandidates; i++)
+	if (exact_member)
 	{
-		if (!exact_member || candidates[i].startloc == list_size - 1)
-		{
-			*pkey = candidates[i].pkey;
-			*pkgname_startloc = candidates[i].startloc;
+		int			stage = list_size - 2;
+
+		if (stage < 0 || stage > 2)
+			return false;
+
+		if (package_resolve_stage(names, stage, pkey, pkgname_startloc,
+								  &denied_nspoid))
 			return true;
-		}
+
+		if (OidIsValid(denied_nspoid))
+			aclcheck_error(ACLCHECK_NO_PRIV, OBJECT_SCHEMA,
+						   get_namespace_name(denied_nspoid));
+
+		return false;
 	}
+
+	for (int stage = 0; stage < 3; stage++)
+	{
+		if (package_resolve_stage(names, stage, pkey, pkgname_startloc,
+								  &denied_nspoid))
+			return true;
+	}
+
+	if (OidIsValid(denied_nspoid))
+		aclcheck_error(ACLCHECK_NO_PRIV, OBJECT_SCHEMA,
+					   get_namespace_name(denied_nspoid));
 
 	return false;
 }
@@ -394,47 +439,72 @@ parse_package_func(ParseState *pstate, PackageCacheKey *pkey,
 PkgType *
 LookupPkgTypeByTypename(const List *names, bool missing_ok)
 {
-	PackageResolveCandidate candidates[3];
-	int			ncandidates;
-	AclResult	denied_acl = ACLCHECK_OK;
-	Oid			denied_pkgoid = InvalidOid;
+	int			list_size;
+	Oid			denied_nspoid = InvalidOid;
+	PackageCacheKey fallback_pkey = InvalidOid;
+	int			fallback_startloc = 0;
 
 	if (ORA_PARSER != compatible_db)
 		return NULL;
 
-	ncandidates = package_resolve_candidates((List *) names, candidates);
-	for (int i = 0; i < ncandidates; i++)
+	list_size = list_length(names);
+	if (list_size < 2)
+		return NULL;
+
+	for (int stage = 0; stage < 3; stage++)
 	{
-		bool		is_last = (i == ncandidates - 1);
+		PackageCacheKey pkey;
+		int			startloc;
 		AclResult	aclresult;
+		bool		may_have_later;
 		PkgType    *pkgtype;
 
-		/* check package usage */
-		aclresult = pg_package_aclcheck(candidates[i].pkey, GetUserId(), ACL_EXECUTE);
-		if (aclresult != ACLCHECK_OK)
-		{
-			if (!OidIsValid(denied_pkgoid))
-			{
-				denied_acl = aclresult;
-				denied_pkgoid = candidates[i].pkey;
-			}
-			if (is_last)
-				aclcheck_error(denied_acl, OBJECT_PACKAGE, get_package_name(denied_pkgoid));
+		if (!package_resolve_stage((List *) names, stage, &pkey, &startloc,
+								   &denied_nspoid))
 			continue;
-		}
 
-		pkgtype = parse_package_type((List *) names, &candidates[i].pkey,
-									 candidates[i].startloc,
-									 is_last ? missing_ok : true);
+		/*
+		 * Enforce EXECUTE on the resolved package immediately; a revoked
+		 * preferred binding must fail rather than falling through to another
+		 * package.
+		 */
+		aclresult = pg_package_aclcheck(pkey, GetUserId(), ACL_EXECUTE);
+		if (aclresult != ACLCHECK_OK)
+			aclcheck_error(aclresult, OBJECT_PACKAGE, get_package_name(pkey));
+
+		may_have_later = (stage == 0 && list_size >= 3) ||
+			(stage == 1 && list_size >= 4);
+
+		pkgtype = parse_package_type((List *) names, &pkey, startloc,
+									 may_have_later ? true : missing_ok);
 		if (pkgtype != NULL)
 		{
-			pkgtype->pkgname_startloc = candidates[i].startloc;
+			pkgtype->pkgname_startloc = startloc;
 			return pkgtype;
 		}
+
+		fallback_pkey = pkey;
+		fallback_startloc = startloc;
 	}
 
-	if (OidIsValid(denied_pkgoid))
-		aclcheck_error(denied_acl, OBJECT_PACKAGE, get_package_name(denied_pkgoid));
+	if (OidIsValid(fallback_pkey))
+	{
+		if (!missing_ok)
+		{
+			PkgType    *pkgtype = parse_package_type((List *) names,
+													 &fallback_pkey,
+													 fallback_startloc, false);
+
+			if (pkgtype != NULL)
+				pkgtype->pkgname_startloc = fallback_startloc;
+			return pkgtype;
+		}
+		return NULL;
+	}
+
+	if (OidIsValid(denied_nspoid))
+		aclcheck_error(ACLCHECK_NO_PRIV, OBJECT_SCHEMA,
+					   get_namespace_name(denied_nspoid));
 
 	return NULL;
 }
@@ -446,44 +516,57 @@ LookupPkgTypeByTypename(const List *names, bool missing_ok)
 PkgVar *
 LookupPkgVarByvarnames(const List *names, bool missing_ok)
 {
-	PackageResolveCandidate candidates[3];
-	int			ncandidates;
-	AclResult	denied_acl = ACLCHECK_OK;
-	Oid			denied_pkgoid = InvalidOid;
+	int			list_size;
+	Oid			denied_nspoid = InvalidOid;
+	PackageCacheKey fallback_pkey = InvalidOid;
+	int			fallback_startloc = 0;
 
 	if (ORA_PARSER != compatible_db)
 		return NULL;
 
-	ncandidates = package_resolve_candidates((List *) names, candidates);
-	for (int i = 0; i < ncandidates; i++)
+	list_size = list_length(names);
+	if (list_size < 2)
+		return NULL;
+
+	for (int stage = 0; stage < 3; stage++)
 	{
-		bool		is_last = (i == ncandidates - 1);
+		PackageCacheKey pkey;
+		int			startloc;
 		AclResult	aclresult;
+		bool		may_have_later;
 		PkgVar	   *pkgvar;
 
-		/* check package usage */
-		aclresult = pg_package_aclcheck(candidates[i].pkey, GetUserId(), ACL_EXECUTE);
-		if (aclresult != ACLCHECK_OK)
-		{
-			if (!OidIsValid(denied_pkgoid))
-			{
-				denied_acl = aclresult;
-				denied_pkgoid = candidates[i].pkey;
-			}
-			if (is_last)
-				aclcheck_error(denied_acl, OBJECT_PACKAGE, get_package_name(denied_pkgoid));
+		if (!package_resolve_stage((List *) names, stage, &pkey, &startloc,
+								   &denied_nspoid))
 			continue;
-		}
 
-		pkgvar = parse_package_var((List *) names, &candidates[i].pkey,
-								   candidates[i].startloc,
-								   is_last ? missing_ok : true);
+		aclresult = pg_package_aclcheck(pkey, GetUserId(), ACL_EXECUTE);
+		if (aclresult != ACLCHECK_OK)
+			aclcheck_error(aclresult, OBJECT_PACKAGE, get_package_name(pkey));
+
+		may_have_later = (stage == 0 && list_size >= 3) ||
+			(stage == 1 && list_size >= 4);
+
+		pkgvar = parse_package_var((List *) names, &pkey, startloc,
+								   may_have_later ? true : missing_ok);
 		if (pkgvar != NULL)
 			return pkgvar;
+
+		fallback_pkey = pkey;
+		fallback_startloc = startloc;
 	}
 
-	if (OidIsValid(denied_pkgoid))
-		aclcheck_error(denied_acl, OBJECT_PACKAGE, get_package_name(denied_pkgoid));
+	if (OidIsValid(fallback_pkey))
+	{
+		if (!missing_ok)
+			return parse_package_var((List *) names, &fallback_pkey,
+									 fallback_startloc, false);
+		return NULL;
+	}
+
+	if (OidIsValid(denied_nspoid))
+		aclcheck_error(ACLCHECK_NO_PRIV, OBJECT_SCHEMA,
+					   get_namespace_name(denied_nspoid));
 
 	return NULL;
 }
@@ -499,44 +582,57 @@ LookupPkgVarByvarnames(const List *names, bool missing_ok)
 PkgEntry *
 LookupPkgEntryByTypename(const List *names, bool missing_ok)
 {
-	PackageResolveCandidate candidates[3];
-	int			ncandidates;
-	AclResult	denied_acl = ACLCHECK_OK;
-	Oid			denied_pkgoid = InvalidOid;
+	int			list_size;
+	Oid			denied_nspoid = InvalidOid;
+	PackageCacheKey fallback_pkey = InvalidOid;
+	int			fallback_startloc = 0;
 
 	if (ORA_PARSER != compatible_db)
 		return NULL;
 
-	ncandidates = package_resolve_candidates((List *) names, candidates);
-	for (int i = 0; i < ncandidates; i++)
+	list_size = list_length(names);
+	if (list_size < 2)
+		return NULL;
+
+	for (int stage = 0; stage < 3; stage++)
 	{
-		bool		is_last = (i == ncandidates - 1);
+		PackageCacheKey pkey;
+		int			startloc;
 		AclResult	aclresult;
+		bool		may_have_later;
 		PkgEntry   *pkgentry;
 
-		/* check package usage */
-		aclresult = pg_package_aclcheck(candidates[i].pkey, GetUserId(), ACL_EXECUTE);
-		if (aclresult != ACLCHECK_OK)
-		{
-			if (!OidIsValid(denied_pkgoid))
-			{
-				denied_acl = aclresult;
-				denied_pkgoid = candidates[i].pkey;
-			}
-			if (is_last)
-				aclcheck_error(denied_acl, OBJECT_PACKAGE, get_package_name(denied_pkgoid));
+		if (!package_resolve_stage((List *) names, stage, &pkey, &startloc,
+								   &denied_nspoid))
 			continue;
-		}
 
-		pkgentry = parse_package_entry((List *) names, &candidates[i].pkey,
-									   candidates[i].startloc,
-									   is_last ? missing_ok : true);
+		aclresult = pg_package_aclcheck(pkey, GetUserId(), ACL_EXECUTE);
+		if (aclresult != ACLCHECK_OK)
+			aclcheck_error(aclresult, OBJECT_PACKAGE, get_package_name(pkey));
+
+		may_have_later = (stage == 0 && list_size >= 3) ||
+			(stage == 1 && list_size >= 4);
+
+		pkgentry = parse_package_entry((List *) names, &pkey, startloc,
+									   may_have_later ? true : missing_ok);
 		if (pkgentry != NULL)
 			return pkgentry;
+
+		fallback_pkey = pkey;
+		fallback_startloc = startloc;
 	}
 
-	if (OidIsValid(denied_pkgoid))
-		aclcheck_error(denied_acl, OBJECT_PACKAGE, get_package_name(denied_pkgoid));
+	if (OidIsValid(fallback_pkey))
+	{
+		if (!missing_ok)
+			return parse_package_entry((List *) names, &fallback_pkey,
+									   fallback_startloc, false);
+		return NULL;
+	}
+
+	if (OidIsValid(denied_nspoid))
+		aclcheck_error(ACLCHECK_NO_PRIV, OBJECT_SCHEMA,
+					   get_namespace_name(denied_nspoid));
 
 	return NULL;
 }
