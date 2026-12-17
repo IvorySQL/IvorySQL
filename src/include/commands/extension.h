@@ -32,7 +32,7 @@ extern PGDLLIMPORT char *Extension_control_path;
 extern PGDLLIMPORT bool creating_extension;
 extern PGDLLIMPORT Oid CurrentExtensionObject;
 
-extern const char *extension_script_role(const char *sql, int location);
+extern bool extension_owner_identifier(const char *sql, int location);
 
 /*
  * IvorySQL: true while the install script of a core-allow-listed PG-dialect

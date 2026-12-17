@@ -81,8 +81,10 @@ char	   *Extension_control_path;
 /* Globally visible state variables */
 bool		creating_extension = false;
 Oid			CurrentExtensionObject = InvalidOid;
-static const char *scriptOwner = NULL;
-static const char *ownerTemplate = NULL;
+/* Expanded SQL and its byte-aligned copy marking quoted @extowner@ sites. */
+static const char *scriptSQL;
+static const char *ownerMap;
+static const char *quotedOwner;
 
 /*
  * IvorySQL: true while an extension script for a PG-dialect extension (see the
@@ -1277,49 +1279,61 @@ extension_is_trusted(ExtensionControlFile *control)
 }
 
 /*
- * A quoted @extowner@ already has catalog spelling.  Only the Oracle
- * grammar needs this, and only when it is parsing a role name.
+ * Keep the owner map aligned through schema and module substitutions.
+ * The map is never parsed or executed.
  */
-const char *
-extension_script_role(const char *sql, int location)
+static Datum
+replace_script_text(Datum sql, const char *token, const char *value, Datum *map)
 {
-	const char *token;
+	Datum		from = CStringGetTextDatum(token);
+	Datum		to = CStringGetTextDatum(value);
+	Datum		result;
+
+	result = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, sql, from, to);
+	if (*map && result != sql)
+		*map = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, *map, from, to);
+	return result;
+}
+
+/*
+ * Check the actual token before Oracle folds quoted identifiers.  This
+ * covers both operands of role grants, even where the grammar cannot yet
+ * distinguish a role from a privilege.
+ */
+bool
+extension_owner_identifier(const char *sql, int location)
+{
+	const char *match;
+	bool		owner;
 	Size		len;
 
-	if (!scriptOwner || location < 0)
-		return NULL;
-	token = sql + location;
-	len = strlen(scriptOwner);
-	if (*token != '"' || strncmp(token + 1, scriptOwner, len) != 0 ||
-		token[len + 1] != '"' || token[len + 2] == '"')
-		return NULL;
+	if (!ownerMap)
+		return false;
+	if (sql == scriptSQL)
+		return ownerMap[location] != '"';
 
-	/*
-	 * If the script also names this role explicitly, don't reinterpret
-	 * that reference. Match the expansion site in the original template,
-	 * accounting for the length change at each previous substitution.
-	 */
-	if (ownerTemplate)
+	/* A function body can be parsed separately during installation. */
+	len = strlen(quotedOwner);
+	if (strncmp(sql + location, quotedOwner, len) != 0 ||
+		sql[location + len] == '"')
+		return false;
+	match = strstr(scriptSQL, sql);
+	if (!match)
 	{
-		const char *src = ownerTemplate;
-		const char *dst = sql;
-		const char *site;
-
-		while ((site = strstr(src, "@extowner@")) != NULL)
-		{
-			if (site - src > token - dst || memcmp(src, dst, site - src))
-				break;
-			dst += site - src;
-			if (dst == token)
-				return scriptOwner;
-			if (token - dst < len + 2)
-				break;
-			dst += len + 2;
-			src = site + strlen("@extowner@");
-		}
-		return NULL;
+		/* A computed command has no offset. Only use unambiguous names. */
+		return strstr(ownerMap, quotedOwner) == NULL;
 	}
-	return scriptOwner;
+
+	owner = ownerMap[match - scriptSQL + location] != '"';
+	while ((match = strstr(match + 1, sql)) != NULL)
+	{
+		if (owner != (ownerMap[match - scriptSQL + location] != '"'))
+			ereport(ERROR,
+					(errcode(ERRCODE_AMBIGUOUS_ALIAS),
+					 errmsg("ambiguous extension owner reference %s", quotedOwner),
+					 errhint("Use distinct SQL text for literal and substituted roles.")));
+	}
+	return owner;
 }
 
 /*
@@ -1484,6 +1498,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 	{
 		char	   *c_sql = read_extension_script_file(control, filename);
 		Datum		t_sql;
+		Datum		map = 0;
 
 		/*
 		 * We filter each substitution through quote_identifier().  When the
@@ -1519,8 +1534,21 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			const char *userName = GetUserNameFromId(uid, false);
 			const char *qUserName = quote_identifier(userName);
 
-			if (qUserName[0] == '"' && strstr(c_sql, qUserName))
-				ownerTemplate = TextDatumGetCString(t_sql);
+			/*
+			 * Mark just the opening quote of each expansion in a separate
+			 * copy.  Literal mentions of the very same name retain both
+			 * quotes.  No special characters ever enter the SQL itself.
+			 */
+			if (DB_ORACLE == database_mode && qUserName[0] == '"')
+			{
+				char	   *marked = pstrdup(qUserName);
+
+				quotedOwner = qUserName;
+				marked[0] = ' ';
+				map = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID,
+											 t_sql, CStringGetTextDatum("@extowner@"),
+											 CStringGetTextDatum(marked));
+			}
 
 			t_sql = DirectFunctionCall3Coll(replace_text,
 											C_COLLATION_OID,
@@ -1532,10 +1560,6 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
 						 errmsg("invalid character in extension owner: must not contain any of \"%s\"",
 								quoting_relevant_chars)));
-
-			/* Keep the caller's spelling even for a trusted extension. */
-			if (qUserName[0] == '"')
-				scriptOwner = userName;
 		}
 
 		/*
@@ -1550,11 +1574,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			Datum		old = t_sql;
 			const char *qSchemaName = quote_identifier(schemaName);
 
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum("@extschema@"),
-											CStringGetTextDatum(qSchemaName));
+			t_sql = replace_script_text(t_sql, "@extschema@", qSchemaName, &map);
 			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1577,11 +1597,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			char	   *repltoken;
 
 			repltoken = psprintf("@extschema:%s@", reqextname);
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum(repltoken),
-											CStringGetTextDatum(qSchemaName));
+			t_sql = replace_script_text(t_sql, repltoken, qSchemaName, &map);
 			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1595,15 +1611,18 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 		 */
 		if (control->module_pathname)
 		{
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum("MODULE_PATHNAME"),
-											CStringGetTextDatum(control->module_pathname));
+			t_sql = replace_script_text(t_sql, "MODULE_PATHNAME", control->module_pathname, &map);
 		}
 
 		/* And now back to C string */
 		c_sql = text_to_cstring(DatumGetTextPP(t_sql));
+
+		if (map)
+		{
+			scriptSQL = c_sql;
+			ownerMap = TextDatumGetCString(map);
+			Assert(strlen(ownerMap) == strlen(scriptSQL));
+		}
 
 		execute_sql_string(c_sql, filename);
 	}
@@ -1611,7 +1630,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 	{
 		creating_extension = false;
 		CurrentExtensionObject = InvalidOid;
-		scriptOwner = ownerTemplate = NULL;
+		scriptSQL = ownerMap = quotedOwner = NULL;
 		extension_script_pg_dialect = false;	/* IvorySQL */
 	}
 	PG_END_TRY();

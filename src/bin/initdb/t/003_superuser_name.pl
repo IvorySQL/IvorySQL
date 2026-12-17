@@ -54,10 +54,12 @@ $node->start;
 my $dir = PostgreSQL::Test::Utils::tempdir();
 mkdir "$dir/extension" or die "mkdir: $!";
 append_to_file("$dir/extension/owner_probe.control",
-	"default_version = '1.0'\nrelocatable = true\n");
+	"default_version = '1.0'\nrequires = 'plpgsql'\nmodule_pathname = 'probe'\n");
 append_to_file("$dir/extension/owner_probe--1.0.sql", q{
-	CREATE TABLE direct_owner AS SELECT '@extowner@'::text AS who;
-	ALTER TABLE direct_owner OWNER TO @extowner@;
+	-- "ci-runner" is also present literally. Other substitutions change offsets.
+	SELECT 'MODULE_PATHNAME', '@extschema:plpgsql@';
+	CREATE TABLE @extschema@.direct_owner AS SELECT '@extowner@'::text AS who;
+	ALTER TABLE @extschema@.direct_owner OWNER TO @extowner@;
 	CREATE TABLE sql_owner(i int);
 	CREATE FUNCTION set_owner() RETURNS void LANGUAGE sql AS $$
 		ALTER TABLE sql_owner OWNER TO @extowner@;
@@ -67,6 +69,10 @@ append_to_file("$dir/extension/owner_probe--1.0.sql", q{
 	DO LANGUAGE plpgsql $$ BEGIN
 		EXECUTE 'ALTER TABLE dynamic_owner OWNER TO @extowner@';
 	END $$;
+	GRANT @extowner@ TO keep_member;
+	GRANT U&"ci-runner" TO drop_member;
+	REVOKE @extowner@ FROM drop_member;
+	GRANT "ci-runner" TO literal_member;
 });
 append_to_file("$dir/extension/owner_explicit.control",
 	"default_version = '1.0'\nrelocatable = true\n");
@@ -83,16 +89,30 @@ my $result = $node->safe_psql(
 		SET extension_control_path = :'dir';
 		CREATE ROLE U&"ci-runner" SUPERUSER;
 		CREATE ROLE U&"CI-RUNNER";
+		CREATE ROLE keep_member;
+		CREATE ROLE drop_member;
+		CREATE ROLE literal_member;
 		SET ROLE U&"ci-runner";
 		CREATE EXTENSION owner_probe;
-		SELECT count(*) = 3 AND bool_and(pg_get_userbyid(relowner) = current_user)
+		SELECT pg_get_userbyid(relowner) = current_user
 			AND (SELECT who = quote_ident(current_user) FROM direct_owner)
-		FROM pg_class WHERE relname IN ('direct_owner', 'sql_owner', 'dynamic_owner');
+		FROM pg_class WHERE oid = 'direct_owner'::regclass;
+		SELECT count(*) = 2 AND bool_and(pg_get_userbyid(relowner) = current_user)
+		FROM pg_class WHERE relname IN ('sql_owner', 'dynamic_owner');
+		SELECT pg_has_role('keep_member', current_user, 'MEMBER')
+			AND NOT pg_has_role('keep_member', 'CI-RUNNER', 'MEMBER')
+			AND pg_has_role('literal_member', 'CI-RUNNER', 'MEMBER')
+			AND NOT pg_has_role('literal_member', current_user, 'MEMBER');
+		SELECT NOT pg_has_role('drop_member', current_user, 'MEMBER')
+			AND NOT pg_has_role('drop_member', 'CI-RUNNER', 'MEMBER');
 	},
 	connstr => 'postgres',
 	extra_params => [ '-p', $port, '--set', "dir=$dir" ]);
-$result =~ s/\r\z// if $windows_os;
-is($result, 't', 'preserve the extension owner in role names and literal data');
+my @checks = split /\r?\n/, $result;
+is($checks[0], 't', 'owner and literal data after schema and module substitutions');
+is($checks[1], 't', 'owner in SQL functions and DO blocks despite a same-name comment');
+is($checks[2], 't', 'grant the substituted role and the explicit role separately');
+is($checks[3], 't', 'revoke membership of the substituted role');
 
 # An explicit quoted role must still follow the session's case rules.
 $result = $node->safe_psql(
