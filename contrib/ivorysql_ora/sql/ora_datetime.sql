@@ -440,6 +440,32 @@ SELECT date'2016-11-26' + interval'10-11' year to month;
 -- oradate + interval day to second 
 SELECT date'2016-11-26' + interval'365 11:11:11' day(3) to second;
 
+-- Discard the signed interval's fraction before applying it to DATE.
+-- Compare values directly since the DATE format hides fractional seconds.
+WITH t AS (
+    SELECT date '1999-12-31' AS d,
+           interval '0 00:00:00.5' day to second AS i FROM dual
+)
+SELECT d + i = d AS add_ok, i + d = d AS reverse_ok, d - i = d AS sub_ok
+FROM t;
+WITH t AS (
+    SELECT date '2024-01-01' AS d,
+           interval '0 00:00:01.9' day to second AS i FROM dual
+)
+SELECT d + i = to_date('2024-01-01 00:00:01', 'YYYY-MM-DD HH24:MI:SS') AS plus_ok,
+       d - i = to_date('2023-12-31 23:59:59', 'YYYY-MM-DD HH24:MI:SS') AS minus_ok
+FROM t;
+-- Supply a fractional DATE independently of the interval operators.
+SELECT round(date '2024-01-01' + CAST(0.001 AS NUMBER), 'DD')
+       = date '2024-01-01' AS round_ok FROM dual;
+-- TIMESTAMP retains fractional seconds.
+SELECT timestamp '2024-01-01 00:00:00' + interval '0 00:00:00.5' day to second
+       = timestamp '2024-01-01 00:00:00.5' AS ts_ok FROM dual;
+SET ivorysql.compatible_mode = pg;
+SELECT date '2024-01-01' + interval '0.5 seconds'
+       = timestamp '2024-01-01 00:00:00.5' AS pg_ok;
+SET ivorysql.compatible_mode = oracle;
+
 -- oradate + number
 SELECT date'2016-11-26' + 11.11;
 

@@ -1089,7 +1089,8 @@ oradate_pl_interval(PG_FUNCTION_ARGS)
 						 errmsg("timestamp out of range")));
 		}
 
-		timestamp += span->time;
+		/* Discard the interval's fractional seconds before adding to DATE. */
+		timestamp += span->time - span->time % USECS_PER_SEC;
 		result = timestamp;
 	}
 
