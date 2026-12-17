@@ -828,3 +828,98 @@ NOTICE:  Test 13.1 - DISCARD ALL cleared buffer: PASSED (status=1, buffer is NUL
 -- =============================================================================
 DROP PROCEDURE test_output_proc;
 DROP FUNCTION test_output_func;
+SET ivorysql.compatible_mode = pg;
+-- GET_LINES array layout and consumption checks. Run in PostgreSQL compatibility
+-- mode with ivorysql_ora installed, or append to ora_dbms_output.sql.
+DO $$
+DECLARE
+    n integer;
+    i integer;
+    mode integer;
+    expected text[];
+    value text;
+    got record;
+BEGIN
+    -- Exercise each bitmap boundary with no NULLs, mixed NULLs, and all NULLs.
+    FOREACH n IN ARRAY ARRAY[7, 8, 9, 15, 16, 17] LOOP
+        FOR mode IN 0..2 LOOP
+            PERFORM sys.ora_dbms_output_disable();
+            PERFORM sys.ora_dbms_output_enable(NULL::integer);
+            expected := ARRAY[]::text[];
+            FOR i IN 1..n LOOP
+                IF mode = 2 OR (mode = 1 AND i % 3 = 0) THEN
+                    value := NULL;
+                    PERFORM sys.ora_dbms_output_put_line(NULL::text);
+                ELSIF i % 5 = 0 THEN
+                    value := ''::text;
+                    PERFORM sys.ora_dbms_output_new_line();
+                ELSE
+                    value := repeat('x', i % 4 + 1) || i::text;
+                    PERFORM sys.ora_dbms_output_put_line(value);
+                END IF;
+                expected := array_append(expected, value);
+            END LOOP;
+            SELECT * INTO got FROM sys.ora_dbms_output_get_lines(n + 1);
+            IF got.numlines <> n OR got.lines IS DISTINCT FROM expected
+               OR array_ndims(got.lines) <> 1 OR array_lower(got.lines, 1) <> 1 THEN
+                RAISE EXCEPTION 'GET_LINES mismatch for count %, mode %', n, mode;
+            END IF;
+            SELECT * INTO got FROM sys.ora_dbms_output_get_lines(1);
+            IF got.numlines <> 0 OR got.lines IS DISTINCT FROM ARRAY[]::text[] THEN
+                RAISE EXCEPTION 'GET_LINES did not drain buffer';
+            END IF;
+        END LOOP;
+    END LOOP;
+    PERFORM sys.ora_dbms_output_disable();
+    RAISE NOTICE 'GET_LINES bitmap boundaries: passed';
+END;
+$$;
+NOTICE:  GET_LINES bitmap boundaries: passed
+DO $$
+DECLARE
+    got record;
+    expected text[] := ARRAY['a', 'bb', 'ccc', 'dddd', '', NULL,
+                             U&'\4E2D\6587', repeat('z', 32767)]::text[];
+    value text;
+BEGIN
+    PERFORM sys.ora_dbms_output_disable();
+    PERFORM sys.ora_dbms_output_enable(NULL::integer);
+    FOREACH value IN ARRAY expected LOOP
+        IF value = ''::text THEN
+            PERFORM sys.ora_dbms_output_new_line();
+        ELSE
+            PERFORM sys.ora_dbms_output_put_line(value);
+        END IF;
+    END LOOP;
+    SELECT * INTO got FROM sys.ora_dbms_output_get_lines(0);
+    IF got.numlines <> 0 OR got.lines IS DISTINCT FROM ARRAY[]::text[] THEN
+        RAISE EXCEPTION 'GET_LINES zero request mismatch';
+    END IF;
+    SELECT * INTO got FROM sys.ora_dbms_output_get_lines(-1);
+    IF got.numlines <> 0 OR got.lines IS DISTINCT FROM ARRAY[]::text[] THEN
+        RAISE EXCEPTION 'GET_LINES negative request mismatch';
+    END IF;
+    SELECT * INTO got FROM sys.ora_dbms_output_get_lines(3);
+    IF got.numlines <> 3 OR got.lines IS DISTINCT FROM expected[1:3] THEN
+        RAISE EXCEPTION 'GET_LINES first prefix mismatch';
+    END IF;
+    SELECT * INTO got FROM sys.ora_dbms_output_get_lines(2147483647);
+    IF got.numlines <> 5 OR got.lines IS DISTINCT FROM expected[4:8] THEN
+        RAISE EXCEPTION 'GET_LINES residual prefix mismatch';
+    END IF;
+    -- A new write after draining verifies that the list tail was cleared.
+    PERFORM sys.ora_dbms_output_put_line('again'::text);
+    SELECT * INTO got FROM sys.ora_dbms_output_get_lines(1);
+    IF got.numlines <> 1 OR got.lines IS DISTINCT FROM ARRAY['again']::text[] THEN
+        RAISE EXCEPTION 'GET_LINES write after drain mismatch';
+    END IF;
+    PERFORM sys.ora_dbms_output_disable();
+    SELECT * INTO got FROM sys.ora_dbms_output_get_lines(5);
+    IF got.numlines <> 0 OR got.lines IS DISTINCT FROM ARRAY[]::text[] THEN
+        RAISE EXCEPTION 'GET_LINES disabled buffer mismatch';
+    END IF;
+    RAISE NOTICE 'GET_LINES alignment, long lines and partial reads: passed';
+END;
+$$;
+NOTICE:  GET_LINES alignment, long lines and partial reads: passed
+RESET ivorysql.compatible_mode;
