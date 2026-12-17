@@ -27,6 +27,9 @@ test: ora_to_char_datetime
 # ----------
 test: ora_to_char_number
 
+# Oracle TIMESTAMP literal without a time part
+test: ora_timestamp_literal
+
 # ----------
 # The first group of parallel tests
 # ----------
