@@ -81,6 +81,10 @@ char	   *Extension_control_path;
 /* Globally visible state variables */
 bool		creating_extension = false;
 Oid			CurrentExtensionObject = InvalidOid;
+/* Expanded SQL and its byte-aligned copy marking quoted @extowner@ sites. */
+static const char *scriptSQL;
+static const char *ownerMap;
+static const char *quotedOwner;
 
 /*
  * IvorySQL: true while an extension script for a PG-dialect extension (see the
@@ -1275,6 +1279,77 @@ extension_is_trusted(ExtensionControlFile *control)
 }
 
 /*
+ * Keep the owner map aligned through schema and module substitutions.
+ * The map is never parsed or executed.
+ */
+static Datum
+replace_script_text(Datum sql, const char *token, const char *value, Datum *map)
+{
+	Datum		from = CStringGetTextDatum(token);
+	Datum		to = CStringGetTextDatum(value);
+	Datum		result;
+
+	result = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, sql, from, to);
+	if (*map && result != sql)
+		*map = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, *map, from, to);
+	return result;
+}
+
+/*
+ * Check the actual token before Oracle folds quoted identifiers.  This
+ * covers both operands of role grants, even where the grammar cannot yet
+ * distinguish a role from a privilege.
+ */
+bool
+extension_owner_identifier(const char *sql, int location)
+{
+	const char *match;
+	bool		owner;
+	Size		len;
+
+	if (!ownerMap)
+		return false;
+	if (sql == scriptSQL)
+		return ownerMap[location] != '"';
+
+	/* A function body can be parsed separately during installation. */
+	len = strlen(quotedOwner);
+	if (strncmp(sql + location, quotedOwner, len) != 0 ||
+		sql[location + len] == '"')
+		return false;
+	match = strstr(scriptSQL, sql);
+	/* A single-quoted body has already had its doubled quotes decoded. */
+	if (!match && strchr(sql, '\''))
+	{
+		const char *body = sql;
+		int			end = location;
+
+		sql = quote_literal_cstr(body);
+		match = strstr(scriptSQL, sql);
+		location += sql[0] == ESCAPE_STRING_SYNTAX ? 2 : 1;
+		for (int i = 0; i < end; i++)
+			if (SQL_STR_DOUBLE(body[i], true))
+				location++;
+	}
+	if (!match)
+	{
+		/* A computed command has no offset. Only use unambiguous names. */
+		return strstr(ownerMap, quotedOwner) == NULL;
+	}
+
+	owner = ownerMap[match - scriptSQL + location] != '"';
+	while ((match = strstr(match + 1, sql)) != NULL)
+	{
+		if (owner != (ownerMap[match - scriptSQL + location] != '"'))
+			ereport(ERROR,
+					(errcode(ERRCODE_AMBIGUOUS_ALIAS),
+					 errmsg("ambiguous extension owner reference %s", quotedOwner),
+					 errhint("Use distinct SQL text for literal and substituted roles.")));
+	}
+	return owner;
+}
+
+/*
  * Execute the appropriate script file for installing or updating the extension
  *
  * If from_version isn't NULL, it's an update
@@ -1436,6 +1511,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 	{
 		char	   *c_sql = read_extension_script_file(control, filename);
 		Datum		t_sql;
+		Datum		map = 0;
 
 		/*
 		 * We filter each substitution through quote_identifier().  When the
@@ -1471,6 +1547,22 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			const char *userName = GetUserNameFromId(uid, false);
 			const char *qUserName = quote_identifier(userName);
 
+			/*
+			 * Mark just the opening quote of each expansion in a separate
+			 * copy.  Literal mentions of the very same name retain both
+			 * quotes.  No special characters ever enter the SQL itself.
+			 */
+			if (DB_ORACLE == database_mode && qUserName[0] == '"')
+			{
+				char	   *marked = pstrdup(qUserName);
+
+				quotedOwner = qUserName;
+				marked[0] = ' ';
+				map = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID,
+											 t_sql, CStringGetTextDatum("@extowner@"),
+											 CStringGetTextDatum(marked));
+			}
+
 			t_sql = DirectFunctionCall3Coll(replace_text,
 											C_COLLATION_OID,
 											t_sql,
@@ -1495,11 +1587,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			Datum		old = t_sql;
 			const char *qSchemaName = quote_identifier(schemaName);
 
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum("@extschema@"),
-											CStringGetTextDatum(qSchemaName));
+			t_sql = replace_script_text(t_sql, "@extschema@", qSchemaName, &map);
 			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1522,11 +1610,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			char	   *repltoken;
 
 			repltoken = psprintf("@extschema:%s@", reqextname);
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum(repltoken),
-											CStringGetTextDatum(qSchemaName));
+			t_sql = replace_script_text(t_sql, repltoken, qSchemaName, &map);
 			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1540,15 +1624,18 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 		 */
 		if (control->module_pathname)
 		{
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum("MODULE_PATHNAME"),
-											CStringGetTextDatum(control->module_pathname));
+			t_sql = replace_script_text(t_sql, "MODULE_PATHNAME", control->module_pathname, &map);
 		}
 
 		/* And now back to C string */
 		c_sql = text_to_cstring(DatumGetTextPP(t_sql));
+
+		if (map)
+		{
+			scriptSQL = c_sql;
+			ownerMap = TextDatumGetCString(map);
+			Assert(strlen(ownerMap) == strlen(scriptSQL));
+		}
 
 		execute_sql_string(c_sql, filename);
 	}
@@ -1556,6 +1643,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 	{
 		creating_extension = false;
 		CurrentExtensionObject = InvalidOid;
+		scriptSQL = ownerMap = quotedOwner = NULL;
 		extension_script_pg_dialect = false;	/* IvorySQL */
 	}
 	PG_END_TRY();

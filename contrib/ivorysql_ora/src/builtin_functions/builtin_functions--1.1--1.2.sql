@@ -9,7 +9,12 @@ DECLARE
     new_acl pg_catalog.aclitem[];
     permission record;
     grantee_sql text;
+    saved_case_switch text := pg_catalog.current_setting('ivorysql.enable_case_switch');
 BEGIN
+    /* Catalog names are already in their stored case. Re-parsing the
+     * quoted owner or grantee must not select a different role. */
+    PERFORM pg_catalog.set_config('ivorysql.enable_case_switch', 'off', true);
+
     FOR old_func IN
         SELECT p.proowner,
                COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner)) AS acl,
@@ -64,6 +69,8 @@ BEGIN
             END LOOP;
         END IF;
     END LOOP;
+
+    PERFORM pg_catalog.set_config('ivorysql.enable_case_switch', saved_case_switch, true);
 END;
 $upgrade$;
 

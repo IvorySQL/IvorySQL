@@ -72,6 +72,7 @@ typedef struct ora_core_yy_extra_type
 	 */
 	char	   *scanbuf;
 	Size		scanbuflen;
+	const char *scanorig;		/* unmodified scanner input */
 
 	/*
 	 * The keyword list to use, and the associated grammar token codes.

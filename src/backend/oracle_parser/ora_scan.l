@@ -37,6 +37,7 @@
 #include <ctype.h>
 #include <unistd.h>
 
+#include "commands/extension.h"
 #include "common/string.h"
 #include "ora_gramparse.h"
 #include "nodes/miscnodes.h"
@@ -928,7 +929,10 @@ other			.
 					 */
 					if (compatible_db == ORA_PARSER && enable_case_switch
 						&& identifier_case_switch != NORMAL
-						&& !identifier_case_from_pg_dump)
+						&& !identifier_case_from_pg_dump
+						/* The catalog spelling of @extowner@ is already final. */
+						&& !(creating_extension &&
+							 extension_owner_identifier(yyextra->scanorig, *yylloc)))
 					{
 						if (identifier_case_switch == LOWERCASE
 							 && is_all_upper(ident, strlen(ident)))
@@ -1471,6 +1475,7 @@ ora_scanner_init(const char *str,
 	 */
 	yyext->scanbuf = (char *) palloc(slen + 2);
 	yyext->scanbuflen = slen;
+	yyext->scanorig = str;
 	memcpy(yyext->scanbuf, str, slen);
 	yyext->scanbuf[slen] = yyext->scanbuf[slen + 1] = YY_END_OF_BUFFER_CHAR;
 	yy_scan_buffer(yyext->scanbuf, slen + 2, scanner);
