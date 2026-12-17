@@ -112,3 +112,35 @@ begin
 end
 $$;
 commit;
+
+-- REQUEST holds a session lock across COMMIT and ROLLBACK.
+declare
+  lock_handle text;
+begin
+  dbms_lock.allocate_unique('LOCK_TX_BOUNDARIES', lock_handle);
+  insert into handle values (lock_handle);
+end;
+/
+
+\pset format unaligned
+-- Request an exclusive lock (mode 6) without waiting.
+begin;
+select dbms_lock.request(h, 6, 0) as request_code from handle;
+commit;
+select count(*) as held_locks from pg_locks
+where locktype = 'advisory' and pid = pg_backend_pid() and granted;
+select dbms_lock.release(h) as release_code from handle;
+select count(*) as held_locks from pg_locks
+where locktype = 'advisory' and pid = pg_backend_pid() and granted;
+
+begin;
+select dbms_lock.request(h, 6, 0) as request_code from handle;
+rollback;
+select count(*) as held_locks from pg_locks
+where locktype = 'advisory' and pid = pg_backend_pid() and granted;
+select dbms_lock.release(h) as release_code from handle;
+select count(*) as held_locks from pg_locks
+where locktype = 'advisory' and pid = pg_backend_pid() and granted;
+\pset format aligned
+
+drop table handle;
