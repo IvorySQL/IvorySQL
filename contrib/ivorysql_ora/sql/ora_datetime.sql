@@ -679,4 +679,44 @@ SELECT date'2024-01-01' + NULL AS add_null,
 SELECT date'2024-01-01' = '2024-01-01 00:00:00' AS eq_lit,
        date'2024-01-01' || 'x' AS concat_lit;
 
+-- Out-of-range day offsets raise an error instead of overflowing Timestamp
+SELECT date'2024-01-01' - '100000000000000000000';
+SELECT date'2024-01-01' + '100000000000000000000';
+SELECT timestamp'2024-01-01 00:00:00' - '100000000000000000000';
+SELECT timestamp'2024-01-01 00:00:00 +00:00' + '100000000000000000000';
+
+-- Controls: PostgreSQL-typed operands with string literals in both orders
+SELECT 1 + '5' AS pg_int_add_lit,
+       pg_typeof(1 + '5') AS pg_int_add_lit_type,
+       '5' + 1 AS lit_add_pg_int,
+       pg_typeof('5' + 1) AS lit_add_pg_int_type;
+SELECT pg_catalog.date '2024-01-01' - '5';
+
+-- Controls: sys.oracharbyte equality with string literal in both orders
+SELECT CAST('abc' AS CHAR(5 BYTE)) = 'abc' AS cb_eq_lit,
+       'abc' = CAST('abc' AS CHAR(5 BYTE)) AS lit_eq_cb,
+       CAST('10' AS CHAR(5 BYTE)) + '5' AS cb_add_lit,
+       pg_typeof(CAST('10' AS CHAR(5 BYTE)) + '5') AS cb_add_lit_type;
+
+-- Controls: custom comparison operator on domain over Oracle DATE still wins
+CREATE DOMAIN oradate_dom AS sys.oradate;
+CREATE FUNCTION oradate_dom_eq(oradate_dom, oradate_dom) RETURNS boolean
+  LANGUAGE sql IMMUTABLE AS 'SELECT false';
+/
+CREATE OPERATOR = (LEFTARG = oradate_dom, RIGHTARG = oradate_dom, FUNCTION = oradate_dom_eq);
+SELECT CAST(date'2024-01-01' AS oradate_dom) = '2024-01-01 00:00:00' AS dom_eq_lit,
+       '2024-01-01 00:00:00' = CAST(date'2024-01-01' AS oradate_dom) AS lit_eq_dom;
+DROP OPERATOR = (oradate_dom, oradate_dom);
+DROP FUNCTION oradate_dom_eq(oradate_dom, oradate_dom);
+DROP DOMAIN oradate_dom;
+
+-- Controls: switching compatible_mode within a session does not reuse stale cached operator
+SET ivorysql.compatible_mode = pg;
+SELECT sys.oradate '2024-01-01 00:00:00' - '2023-12-31 00:00:00' AS pg_mode_diff;
+SET ivorysql.compatible_mode = oracle;
+SELECT date'2024-01-01' - '5' AS ora_mode_sub_days;
+SET ivorysql.compatible_mode = pg;
+SELECT sys.oradate '2024-01-01 00:00:00' - '2023-12-31 00:00:00' AS pg_mode_diff_again;
+SET ivorysql.compatible_mode = oracle;
+
 RESET timezone;
