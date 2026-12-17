@@ -59,10 +59,6 @@ static int plisql_global_proper_alloc = 0;
 
 static PLiSQL_datum *plisql_parse_recvar(PLiSQL_function *func, PLiSQL_rec *rec,
 										List *names, int match_start_loc);
-static PLiSQL_type * plisql_get_package_datum_rowtype(const char *typename,
-														PLiSQL_function *func,
-														PLiSQL_datum *datum, int localno,
-														parse_pkgtype_flag flag);
 static void plisql_remove_function_references(PLiSQL_function *func,
 														PackageCacheItem *item);
 static void plisql_addfunction_references(PLiSQL_function *func,
@@ -162,16 +158,24 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 	/* support cursor%isopen notfound found rowcount */
 	if (nse->itemtype == PLISQL_NSTYPE_VAR && list_size != name_start + 1)
 	{
-		PLiSQL_var *var = (PLiSQL_var *) psource->source.datums[nse->itemno];
-		char *lastname = strVal(list_nth(names, list_size - 1));
+		PLiSQL_datum *datum = psource->source.datums[nse->itemno];
+		char	   *lastname = strVal(list_nth(names, list_size - 1));
+
+		if (datum->dtype == PLISQL_DTYPE_EXCEPTION)
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("\"%s\" is an exception and cannot be qualified further",
+							parse_first_name)));
 
 		if (flags == PACKAGE_PARSE_VAR && list_size == name_start + 2 &&
-			(var->datatype->typoid == REFCURSOROID) &&
+			(datum->dtype == PLISQL_DTYPE_VAR ||
+			 datum->dtype == PLISQL_DTYPE_PROMISE) &&
+			(((PLiSQL_var *) datum)->datatype->typoid == REFCURSOROID) &&
 			(strcmp(lastname, "isopen") == 0 ||
-			strcmp(lastname, "found") == 0 ||
-			strcmp(lastname, "notfound") == 0 ||
-			strcmp(lastname, "rowcount") == 0))
-			return var;
+			 strcmp(lastname, "found") == 0 ||
+			 strcmp(lastname, "notfound") == 0 ||
+			 strcmp(lastname, "rowcount") == 0))
+			return datum;
 
 		elog(ERROR, "\"%s\" is scalar variable", parse_first_name);
 	}
@@ -217,10 +221,12 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 	{
 		case PLISQL_NSTYPE_VAR:
 			{
-				PLiSQL_var *var = (PLiSQL_var *) psource->source.datums[nse->itemno];
+				PLiSQL_datum *datum = psource->source.datums[nse->itemno];
 
 				if (flags == PACKAGE_PARSE_TYPE)
 				{
+					PLiSQL_type *dtype;
+
 					/*
 					 * A package variable is only a datatype when explicitly
 					 * referenced as such (for example by legacy pkg.var type
@@ -229,19 +235,39 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 					 */
 					if (missing_ok && is_standard_package)
 						return NULL;
+					if (datum->dtype == PLISQL_DTYPE_EXCEPTION)
+					{
+						if (missing_ok)
+							return NULL;
+						ereport(ERROR,
+								(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+								 errmsg("\"%s\" is an exception, not a type",
+										parse_first_name)));
+					}
+					if (datum->dtype != PLISQL_DTYPE_VAR &&
+						datum->dtype != PLISQL_DTYPE_PROMISE)
+					{
+						if (missing_ok)
+							return NULL;
+						ereport(ERROR,
+								(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+								 errmsg("\"%s\" is not a valid type",
+										parse_first_name)));
+					}
+					dtype = ((PLiSQL_var *) datum)->datatype;
 					if (basetypeid != NULL)
-						*basetypeid = var->datatype->typoid;
+						*basetypeid = dtype->typoid;
 
 					if (basetypmod != NULL)
-						*basetypmod = var->datatype->atttypmod;
+						*basetypmod = dtype->atttypmod;
 
-					value = (void *) var->datatype;
+					value = (void *) dtype;
 				}
 				else if (flags == PACKAGE_PARSE_VAR)
-					value = (void *) var;
+					value = (void *) datum;
 				else if (flags == PACKAGE_PARSE_ENTRY)
 				{
-					value = (void *) var;
+					value = (void *) datum;
 					*entry_type = PKG_VAR;
 				}
 			}
@@ -421,14 +447,15 @@ plisql_parse_recvar(PLiSQL_function *func,
 /*
  * find type of a package'var
  */
-static PLiSQL_type *
+PLiSQL_type *
 plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function *func,
-											PLiSQL_datum *datum, int localvarno,
-											parse_pkgtype_flag flag)
+								 PLiSQL_datum *datum, int localvarno,
+								 parse_pkgtype_flag flag)
 {
 	switch (datum->dtype)
 	{
 		case PLISQL_DTYPE_VAR:
+		case PLISQL_DTYPE_PROMISE:
 			{
 				PLiSQL_var *var = (PLiSQL_var *) datum;
 
@@ -510,6 +537,13 @@ plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function *func,
 				elog(ERROR, "record \"%s\" has no filed \"%s\"",
 							rec->refname, recfield->fieldname);
 			}
+			break;
+		case PLISQL_DTYPE_EXCEPTION:
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("cannot use %s on exception \"%s\"",
+							(flag == parse_by_var_rowtype) ? "%ROWTYPE" : "%TYPE",
+							typename)));
 			break;
 		default:
 			elog(ERROR, "unrecognized data type: %d", datum->dtype);
