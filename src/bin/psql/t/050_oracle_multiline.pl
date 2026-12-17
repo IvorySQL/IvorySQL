@@ -35,6 +35,12 @@ $h->set_query_timer_restart();
 $h->query_safe('SET ivorysql.compatible_mode = oracle;');
 $h->query_safe('SET client_min_messages = notice;');
 
+# Complete the SQL*Plus command and both forms of its value syntax.
+like($h->query_until(qr/colinvisible ON/, "SET COLI\tON\t;\r"),
+	qr/SET COLINVISIBLE ON /, 'complete the COLINVISIBLE command and ON');
+like($h->query_until(qr/colinvisible OFF/, "SET COLINVISIBLE = OF\t;\r"),
+	qr/SET COLINVISIBLE = OFF /, 'complete OFF after an equals sign');
+
 my $block = <<'SQL';
 DECLARE
     i INTEGER := 10;
