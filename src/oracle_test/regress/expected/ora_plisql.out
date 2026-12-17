@@ -1935,3 +1935,124 @@ DROP PROCEDURE p_nout_caller(number);
 DROP PROCEDURE p_nout(number, number);
 DROP ROLE regress_proc_out_exec;
 \pset format aligned
+-- CASE ... END expressions in PL/iSQL declarations and adjacent END END in nested CASE
+CREATE OR REPLACE PACKAGE pkg_case_scan AS
+  v_spec INT := CASE WHEN 1 = 1 THEN CASE WHEN 2 = 2 THEN 5 ELSE 0 END END;
+  FUNCTION f(p INT) RETURN INT;
+  FUNCTION g RETURN INT;
+END pkg_case_scan;
+/
+CREATE OR REPLACE PACKAGE BODY pkg_case_scan AS
+  v_body INT := CASE WHEN 1 = 1 THEN 10 ELSE 20 END;
+  FUNCTION f(p INT) RETURN INT IS
+    v_loc INT := CASE WHEN 1 = 1 THEN CASE WHEN 2 = 2 THEN v_body ELSE 0 END END;
+    res INT := 0;
+  BEGIN
+    CASE p
+      WHEN 1 THEN
+        BEGIN
+          res := v_loc + v_spec;
+        END;
+      ELSE
+        res := CASE WHEN p = 2 THEN CASE WHEN 1 = 1 THEN v_loc + 2 END ELSE v_loc END;
+    END CASE;
+    RETURN res;
+  END;
+  FUNCTION g RETURN INT IS
+  BEGIN
+    RETURN v_body;
+  END;
+BEGIN
+  v_body := CASE WHEN v_body = 10 THEN CASE WHEN 1 = 1 THEN 100 END ELSE 0 END;
+END pkg_case_scan;
+/
+SELECT pkg_case_scan.f(1), pkg_case_scan.f(2), pkg_case_scan.g() FROM dual;
+  f  |  f  |  g  
+-----+-----+-----
+ 105 | 102 | 100
+(1 row)
+
+DROP PACKAGE pkg_case_scan;
+CREATE OR REPLACE TYPE typ_case_scan AS OBJECT (
+  a INT,
+  MEMBER FUNCTION f RETURN INT,
+  MEMBER FUNCTION g RETURN INT
+);
+/
+CREATE OR REPLACE TYPE BODY typ_case_scan AS
+  MEMBER FUNCTION f RETURN INT IS
+    v INT := CASE WHEN 1 = 1 THEN 10 ELSE 20 END;
+  BEGIN
+    RETURN v;
+  END;
+  MEMBER FUNCTION g RETURN INT IS
+  BEGIN
+    RETURN 20;
+  END;
+END;
+/
+DECLARE
+  o typ_case_scan := typ_case_scan(1);
+BEGIN
+  RAISE NOTICE 'typ_case_scan: f=%, g=%', o.f(), o.g();
+END;
+/
+NOTICE:  typ_case_scan: f=10, g=20
+DROP TYPE typ_case_scan;
+CREATE OR REPLACE FUNCTION fn_subproc_case_scan RETURN INT IS
+  FUNCTION f1 RETURN INT IS
+  BEGIN
+    RETURN 1;
+  END;
+  FUNCTION f2 RETURN INT IS
+    v INT := CASE WHEN 1 = 1 THEN 2 ELSE 3 END;
+  BEGIN
+    RETURN v;
+  END;
+BEGIN
+  RETURN f1() + f2();
+END;
+/
+SELECT fn_subproc_case_scan() FROM dual;
+ fn_subproc_case_scan 
+----------------------
+                    3
+(1 row)
+
+DROP FUNCTION fn_subproc_case_scan;
+-- Adjacent END END in nested CASE must not swallow the following statement
+CREATE OR REPLACE FUNCTION fn_nested_case_multi RETURN INT IS
+  x INT;
+BEGIN
+  x := CASE WHEN 1 = 1 THEN CASE WHEN 2 = 2 THEN CASE WHEN 3 = 3 THEN 42 END END END;
+  RETURN x;
+END;
+SELECT fn_nested_case_multi() FROM dual;
+/
+ fn_nested_case_multi 
+----------------------
+                   42
+(1 row)
+
+DROP FUNCTION fn_nested_case_multi;
+-- Adjacent END END inside a package body method must not swallow the following statement
+CREATE OR REPLACE PACKAGE pkg_nested_case_multi AS
+  FUNCTION f RETURN INT;
+END pkg_nested_case_multi;
+/
+CREATE OR REPLACE PACKAGE BODY pkg_nested_case_multi AS
+  FUNCTION f RETURN INT IS
+    x INT;
+  BEGIN
+    x := CASE WHEN 1 = 1 THEN CASE WHEN 2 = 2 THEN CASE WHEN 3 = 3 THEN 42 END END END;
+    RETURN x;
+  END;
+END pkg_nested_case_multi;
+SELECT pkg_nested_case_multi.f() FROM dual;
+/
+ f  
+----
+ 42
+(1 row)
+
+DROP PACKAGE pkg_nested_case_multi;
