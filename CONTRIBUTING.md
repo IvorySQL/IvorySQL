@@ -20,7 +20,7 @@ Your chances of getting feedback and seeing your code merged into the project gr
 
 When it comes to C and C++ parts of IvorySQL, we try to follow PostgreSQL Coding Conventions. In addition to that:
 
-For **C** and **Perl** code, please run pgindent if necessary. We recommend using **git diff --color** when reviewing your changes so that you don't have any spurious whitespace issues in the code that you submit.
+When formatting is needed, use `pgindent` for **C** and `pgperltidy` for **Perl**. See the [formatting instructions](src/tools/pgindent/README) for setup and usage. Review your changes with `git diff --color` to catch unintended whitespace changes.
 
 Formatting hooks and CI:
 - A pre-commit formatting hook is provided at `.githooks/pre-commit`. Enable it with `git config core.hooksPath .githooks`, or run `make enable-git-hooks` (equivalently `bash tools/enable-git-hooks.sh`).
