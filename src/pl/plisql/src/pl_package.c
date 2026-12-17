@@ -3293,20 +3293,23 @@ plisql_compile_package_error_callback(void *arg)
 
 
 /*
- * like SPI_datumTransfer, but handle special
+ * Like SPI_datumTransfer, except that a read-write expanded object owned by a
+ * package must not have its ownership transferred to the caller's memory
+ * context, nor be returned as a read-only pointer aliasing the package's
+ * mutable object.  Convert any R/W expanded pointer to R/O and fall through
+ * to SPI_datumTransfer() so datumCopy() flattens an independent copy into
+ * _SPI_current->savedcxt while the package retains its ExpandedObjectHeader.
  */
 Datum
 package_datumTransfer(Datum value, bool typByVal,
-						int typLen, bool isnull)
+					  int typLen, bool isnull)
 {
-	/*
-	 * special for expand object we should record its read only
-	 * so that, it doesn't been assigned to others use its origin
-	 * value
-	 */
+	if (isnull)
+		return value;
+
 	if (!typByVal && typLen == -1 &&
 		VARATT_IS_EXTERNAL_EXPANDED_RW(DatumGetPointer(value)))
-		return MakeExpandedObjectReadOnly(value, isnull, typLen);
+		value = MakeExpandedObjectReadOnly(value, false, typLen);
 
 	return SPI_datumTransfer(value, typByVal, typLen);
 }
