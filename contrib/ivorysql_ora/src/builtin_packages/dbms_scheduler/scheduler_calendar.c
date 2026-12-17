@@ -17,7 +17,7 @@
  *
  * Oracle DBMS_SCHEDULER calendaring syntax engine (core subset):
  *
- *   FREQ=YEARLY|MONTHLY|WEEKLY|DAILY|HOURLY|MINUTELY|SECONDLY   (mandatory)
+ *   FREQ=YEARLY|MONTHLY|WEEKLY|DAILY|HOURLY|MINUTELY|SECONDLY   (mandatory, first clause)
  *   INTERVAL=1..99
  *   BYMONTH=JAN..DEC | 1..12          (comma separated)
  *   BYMONTHDAY=-31..-1 | 1..31        (negative counts from month end)
@@ -399,6 +399,7 @@ parse_calendar(const char *calendar, CalendarRule *rule)
 	char	   *norm;
 	char	   *clause;
 	bool		has_freq = false;
+	bool		seen_clause = false;
 	bool		seen[9] = {false};
 
 	if (calendar == NULL || *calendar == '\0')
@@ -437,6 +438,8 @@ parse_calendar(const char *calendar, CalendarRule *rule)
 		{
 			if (seen[0])
 				calendar_error(calendar, "duplicate FREQ clause.");
+			if (seen_clause)
+				calendar_error(calendar, "FREQ clause must be the first clause.");
 			seen[0] = true;
 			has_freq = true;
 			if (strcmp(value, "YEARLY") == 0)
@@ -524,6 +527,7 @@ parse_calendar(const char *calendar, CalendarRule *rule)
 					 errmsg("invalid calendar string \"%s\"", calendar),
 					 errdetail("Clause \"%s\" is not supported.", clause)));
 
+		seen_clause = true;
 		clause = semi ? semi + 1 : NULL;
 	}
 
