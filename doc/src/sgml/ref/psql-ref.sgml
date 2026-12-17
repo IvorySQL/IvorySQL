@@ -1882,6 +1882,21 @@ SELECT $1 \parse stmt1
       </varlistentry>
 
 
+      <varlistentry id="app-psql-meta-command-dk">
+        <term><literal>\dk[Sx+] [ <link linkend="app-psql-patterns"><replaceable class="parameter">pattern</replaceable></link> ]</literal></term>
+        <listitem>
+        <para>
+        Lists packages with their schema and owner.  With no pattern,
+        system schemas are excluded unless <literal>S</literal> is
+        specified.  A schema-qualified pattern such as
+        <literal>\dk sys.dbms_*</literal> lists matching packages in that
+        schema.  Append <literal>+</literal> to display the security mode,
+        editionability, collation, specification, and body, if present.
+        Append <literal>x</literal> for expanded display.
+        </para>
+        </listitem>
+      </varlistentry>
+
       <varlistentry id="app-psql-meta-command-dl-lc">
         <term><literal>\dl[x+]</literal></term>
         <listitem>
