@@ -232,7 +232,7 @@ SELECT wf_scope_test(1) FROM dual;
 -- Separate statement: same name should now fail because the WITH-clause
 -- definition went out of scope when the previous statement completed.
 SELECT wf_scope_test(1) FROM dual;
-ERROR:  function wf_scope_test(pg_catalog.int4) does not exist
+ERROR:  function wf_scope_test(integer) does not exist
 LINE 1: SELECT wf_scope_test(1) FROM dual;
                ^
 DETAIL:  There is no function of that name.
@@ -759,7 +759,7 @@ SET search_path = pg_catalog;
 SELECT pg_get_viewdef('wf_dep_ns.wf_dep_unused_def'::regclass, true) AS viewdef;
                                                                                     viewdef                                                                                    
 -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
- ( WITH FUNCTION dep_unused(n pg_catalog.int4 DEFAULT wf_dep_ns.def_only_fn(((41)::wf_dep_ns.def_only_dom)::pg_catalog.int4)) RETURN pg_catalog.int4 IS 'BEGIN RETURN n; END';+
+ ( WITH FUNCTION dep_unused(n integer DEFAULT wf_dep_ns.def_only_fn(((41)::wf_dep_ns.def_only_dom)::integer)) RETURN integer IS 'BEGIN RETURN n; END';+
   SELECT 1 AS v                                                                                                                                                               +
     FROM dual);
 (1 row)
@@ -1030,7 +1030,7 @@ SELECT count(*), sum(pf(id)) FROM wf_par_test;
 -------------------------------------------------------------
  Aggregate
    ->  Seq Scan on wf_par_test
- WITH Function: pf(n pg_catalog.int4) RETURN pg_catalog.int4
+ WITH Function: pf(n integer) RETURN integer
 (3 rows)
 
 WITH FUNCTION pf(n INT) RETURN INT IS
