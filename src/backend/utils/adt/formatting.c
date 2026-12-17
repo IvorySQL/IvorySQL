@@ -1126,7 +1126,7 @@ static char *NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 						   int sign, bool is_to_char, Oid collid);
 static char *ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 		   char *number, int from_char_input_len, int to_char_out_pre_spaces,
-			  int sign, bool is_to_char, Oid collid);
+							   int sign, bool is_to_char, Node *escontext, Oid collid);
 static DCHCacheEntry *DCH_cache_getnew(const char *str, bool std);
 static DCHCacheEntry *DCH_cache_search(const char *str, bool std);
 static DCHCacheEntry *DCH_cache_fetch(const char *str, bool std);
@@ -6874,7 +6874,7 @@ NUM_eat_non_data_chars(NUMProc *Np, int n, size_t input_len)
 static char *
 ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 		   char *number, int from_char_input_len, int to_char_out_pre_spaces,
-			  int sign, bool is_to_char, Oid collid)
+				  int sign, bool is_to_char, Node *escontext, Oid collid)
 {
 	FormatNode *n, *ntem;
 	NUMProc		_Np,
@@ -7050,8 +7050,29 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	/** isrigth  if  marking to the right of the decimal point */
 	isrigth = true;
 
+	/* Validate the whole model before a data mismatch can select DEFAULT. */
 	for (; ntem->type != NODE_TYPE_END; ntem++)
-		;
+	{
+		if (escontext != NULL)
+		{
+			bool		first = ntem == node;
+			bool		last = ntem[1].type == NODE_TYPE_END;
+			int			id = ntem->type == NODE_TYPE_ACTION ? ntem->key->id : -1;
+
+			if (id < 0 || (id == NUM_G && (first || last)) ||
+				((id == NUM_MI || id == NUM_PR) && !last) ||
+				(id == NUM_FM && !first) ||
+				(id == NUM_S && !first && !last))
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+						 errmsg("invalid number format model")));
+		}
+	}
+
+	if (escontext && (ntem == node || from_char_input_len == 0))
+		ereturn(escontext, NULL,
+				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+				 errmsg("invalid number")));
 
 	do
 	{
@@ -7074,11 +7095,13 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 				{
 					if (*input_tem == '.' && isrigth == true)
 					{
-						while ((ntem - 1)->key->id == NUM_9 && (ntem - 1) != node)
+						while (ntem > node + 1 && (ntem - 1)->type == NODE_TYPE_ACTION &&
+							   (ntem - 1)->key->id == NUM_9)
 						{
 							ntem--;
 						}
-						if ((ntem - 1)->key->id != NUM_9)
+						if (ntem > node && (ntem - 1)->type == NODE_TYPE_ACTION &&
+							(ntem - 1)->key->id != NUM_9)
 						{
 							input_tem++;
 							break;
@@ -7088,7 +7111,7 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 					if ((*input_tem == '-' || *input_tem == '+') && input_tem == Np->inout)
 						break;
 
-					ereport(ERROR,
+					ereturn(escontext, NULL,
 						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 							 errmsg("invalid number")));
 				}
@@ -7098,7 +7121,7 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			case NUM_D:
 				if (*input_tem != '.' || isrigth == false)
 				{
-					ereport(ERROR,
+					ereturn(escontext, NULL,
 						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 							errmsg("invalid number format model")));
 				}
@@ -7112,7 +7135,7 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			case NUM_G:
 				if (*input_tem != ',')
 				{
-					ereport(ERROR,
+					ereturn(escontext, NULL,
 						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 							errmsg("invalid number format model")));
 				}
@@ -7135,7 +7158,7 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 				if (isdigit((unsigned char) *input_tem))
 					input_tem++;
 				else if (*input_tem != '>')
-					ereport(ERROR,
+					ereturn(escontext, NULL,
 							(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 								 errmsg("invalid number format model")));
 				break;
@@ -7143,7 +7166,7 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			case NUM_MI:
 				if (*input_tem != '-' && *input_tem != '+' && *input_tem != ' ')
 				{
-					ereport(ERROR,
+					ereturn(escontext, NULL,
 							(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 								 errmsg("invalid number format model")));
 				}
@@ -7171,7 +7194,7 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 				 */
 			case NUM_S:
 				if (*input_tem != '-' && *input_tem != '+')
-					ereport(ERROR,
+					ereturn(escontext, NULL,
 							(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 								 errmsg("invalid number format model")));
 
@@ -7189,7 +7212,7 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	if (ntem == node && input_tem > Np->inout)
 	{
 		if ( isdigit((unsigned char) *(input_tem - 1)) || *(input_tem - 1) == '.' || *(input_tem - 1) == ',' )
-			ereport(ERROR,
+			ereturn(escontext, NULL,
 				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 					errmsg("invalid number format model")));
 	}
@@ -7439,7 +7462,15 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	}
 }
 
-Numeric ora_to_number_internal(text *value, text *fmt)
+Numeric
+ora_to_number_internal(text *value, text *fmt)
+{
+	return ora_to_number_safe(value, fmt, NULL);
+}
+
+/* Save conversion failures only. Invalid format models still raise errors. */
+Numeric
+ora_to_number_safe(text *value, text *fmt, Node *escontext)
 {
 	NUMDesc		Num;
 	FormatNode *format;
@@ -7450,7 +7481,7 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 	int			scale = 0,
 				precision = 0;
 
-	if(fmt)
+	if (fmt)
 	{
 		len = VARSIZE(fmt) - VARHDRSZ;
 		if (len <= 0 || len >= INT_MAX / NUM_MAX_ITEM_SIZ)
@@ -7459,8 +7490,10 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 		format = NUM_cache(len, &Num, fmt, &shouldFree);
 		numstr = (char *) palloc((len * NUM_MAX_ITEM_SIZ) + 1);
 
-		ora_NUM_processor(format, &Num, VARDATA(value), numstr,
-			VARSIZE(value) - VARHDRSZ, 0, 0, false, 0);
+		if (!ora_NUM_processor(format, &Num, VARDATA(value), numstr,
+							   VARSIZE(value) - VARHDRSZ, 0, 0, false,
+							   escontext, InvalidOid))
+			return NULL;
 
 		scale = Num.post;
 		precision = Max(0, Num.pre) + scale;
@@ -7567,14 +7600,14 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 
 			/* An exponent must have at least one digit */
 			if (!has_exp_digit)
-				ereport(ERROR,
+				ereturn(escontext, NULL,
 						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 						 errmsg("invalid number format model")));
 
 			if (exp_overflow)
 			{
 				if (exp_sign > 0 && has_nonzero_digit)
-					ereport(ERROR,
+					ereturn(escontext, NULL,
 							(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
 							 errmsg("value overflows numeric format")));
 
@@ -7597,12 +7630,12 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 			p++;
 
 		if (*p != '\0')
-			ereport(ERROR,
+			ereturn(escontext, NULL,
 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 					 errmsg("invalid number format model")));
 
 		if (!has_digit)
-			ereport(ERROR,
+			ereturn(escontext, NULL,
 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 					 errmsg("invalid number format model")));
 
@@ -7635,10 +7668,10 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 		}
 	}
 
-	result = DirectFunctionCall3(numeric_in,
-								 CStringGetDatum(numstr),
-								 ObjectIdGetDatum(InvalidOid),
-					  Int32GetDatum(((precision << 16) | scale) + VARHDRSZ));
+	if (!DirectInputFunctionCallSafe(numeric_in, numstr, InvalidOid,
+									 ((precision << 16) | scale) + VARHDRSZ,
+									 escontext, &result))
+		return NULL;
 	pfree(numstr);
 
 	return DatumGetNumeric(result);

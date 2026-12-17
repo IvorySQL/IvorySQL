@@ -26,6 +26,7 @@
 #include "catalog/pg_inherits.h"
 #include "catalog/pg_language.h"
 #include "catalog/pg_operator.h"
+#include "catalog/pg_namespace_d.h"
 #include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
 #include "executor/executor.h"
@@ -76,7 +77,7 @@ typedef struct
 	List	   *active_fns;
 	Node	   *case_val;
 	bool		estimate;
-	bool		defer_evaluation;	/* later arguments of an Oracle MinMaxExpr */
+	bool		defer_evaluation;	/* defer Oracle arguments */
 } eval_const_expressions_context;
 
 typedef struct
@@ -2722,6 +2723,45 @@ estimate_expression_value(PlannerInfo *root, Node *node)
 							exprTypmod((Node *) (node)), \
 							exprCollation((Node *) (node))))
 
+/* Aggregates, windows and subplans can execute outside COALESCE. */
+static bool
+numeric_default_requires_plan(Node *node, void *context)
+{
+	if (node == NULL)
+		return false;
+	if (IsA(node, Aggref) || IsA(node, WindowFunc) ||
+		IsA(node, SubLink) || IsA(node, SubPlan))
+		return true;
+	return expression_tree_walker(node, numeric_default_requires_plan, context);
+}
+
+/*
+ * DEFAULT ON CONVERSION ERROR is represented by a COALESCE over a
+ * nullable singleton array.  Recognize it also in stored expressions,
+ * without changing folding for ordinary COALESCE calls.
+ */
+static bool
+is_numeric_conversion_default(const CoalesceExpr *expr)
+{
+	FuncExpr   *attempt;
+	char	   *name;
+
+	if (expr->coalescetype != NUMBERARRAYOID &&
+		expr->coalescetype != BINARY_FLOATARRAYOID &&
+		expr->coalescetype != BINARY_DOUBLEARRAYOID)
+		return false;
+	if (list_length(expr->args) != 2 || !IsA(linitial(expr->args), FuncExpr))
+		return false;
+
+	attempt = linitial_node(FuncExpr, expr->args);
+	if (get_func_namespace(attempt->funcid) != PG_SYS_NAMESPACE)
+		return false;
+	name = get_func_name(attempt->funcid);
+	return name && (strcmp(name, "ora_try_to_number") == 0 ||
+					strcmp(name, "ora_try_to_binary_float") == 0 ||
+					strcmp(name, "ora_try_to_binary_double") == 0);
+}
+
 /*
  * Recursive guts of eval_const_expressions/estimate_expression_value
  */
@@ -3898,14 +3938,26 @@ eval_const_expressions_mutator(Node *node,
 				CoalesceExpr *newcoalesce;
 				List	   *newargs;
 				ListCell   *arg;
+				bool		saved_defer = context->defer_evaluation;
+				bool		defer_default = is_numeric_conversion_default(coalesceexpr);
+
+				if (defer_default &&
+					numeric_default_requires_plan(lsecond(coalesceexpr->args), NULL))
+					ereport(ERROR,
+							(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+							 errmsg("conversion default cannot contain aggregates, window functions or subqueries")));
 
 				newargs = NIL;
 				foreach(arg, coalesceexpr->args)
 				{
 					Node	   *e;
 
+					/* The default may itself raise an error. */
+					if (defer_default && newargs != NIL)
+						context->defer_evaluation = true;
 					e = eval_const_expressions_mutator((Node *) lfirst(arg),
 													   context);
+					context->defer_evaluation = saved_defer;
 
 					/*
 					 * We can remove null constants from the list.  For a

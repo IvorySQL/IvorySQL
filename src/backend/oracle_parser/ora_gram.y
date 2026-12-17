@@ -187,6 +187,8 @@ static void doNegateFloat(Float *v);
 static Node *makeAndExpr(Node *lexpr, Node *rexpr, int location);
 static Node *makeOrExpr(Node *lexpr, Node *rexpr, int location);
 static Node *makeNotExpr(Node *expr, int location);
+static Node *makeNumericDefault(List *name, Node *value, Node *fallback,
+								Node *format, int location, ora_core_yyscan_t yyscanner);
 static Node *makeAArrayExpr(List *elements, int location, int location_end);
 static Node *makeSQLValueFunction(SQLValueFunctionOp op, int32 typmod,
 								  int location);
@@ -19521,6 +19523,10 @@ func_expr_common_subexpr:
 											   COERCE_SQL_SYNTAX,
 											   @1);
 				}
+			| func_name '(' a_expr DEFAULT a_expr ON CONVERSION_P ERROR_P ')'
+				{ $$ = makeNumericDefault($1, $3, $5, NULL, @1, yyscanner); }
+			| func_name '(' a_expr DEFAULT a_expr ON CONVERSION_P ERROR_P ',' a_expr ')'
+				{ $$ = makeNumericDefault($1, $3, $5, $10, @1, yyscanner); }
 			| SYSDATE
 				{
 					if (ORA_PARSER == compatible_db)
@@ -23835,6 +23841,61 @@ makeAArrayExpr(List *elements, int location, int location_end)
 	n->list_start = location;
 	n->list_end = location_end;
 	return (Node *) n;
+}
+
+/*
+ * COALESCE evaluates the source once and calls the ordinary (throwing)
+ * converter only on failure.  Wrap both results in a one-element array
+ * so a successful SQL NULL is distinct from conversion failure.
+ */
+static Node *
+makeNumericDefault(List *name, Node *value, Node *fallback, Node *format,
+				   int location, ora_core_yyscan_t yyscanner)
+{
+	char	   *fn = strVal(llast(name));
+	List	   *args;
+	List	   *defaults;
+	FuncCall   *attempt;
+	FuncCall   *retry;
+	CoalesceExpr *choice = makeNode(CoalesceExpr);
+	A_Indirection *result = makeNode(A_Indirection);
+	A_Indices  *index = makeNode(A_Indices);
+
+	if (list_length(name) > 2 ||
+		(list_length(name) == 2 && strcmp(strVal(linitial(name)), "sys") != 0) ||
+		(strcmp(fn, "to_number") != 0 && strcmp(fn, "to_binary_float") != 0 &&
+		 strcmp(fn, "to_binary_double") != 0))
+		ereport(ERROR,
+				(errcode(ERRCODE_SYNTAX_ERROR),
+				 errmsg("unsupported function for DEFAULT ON CONVERSION ERROR"),
+				 parser_errposition(location)));
+
+	args = list_make1(makeTypeCast(value, SystemTypeName("text"), location));
+	defaults = list_make1(makeTypeCast(fallback, SystemTypeName("text"), location));
+	if (format)
+	{
+		/* Both branches use the model. Never duplicate a computed expression. */
+		if (!IsA(format, A_Const) && !IsA(format, ParamRef) &&
+			!IsA(format, OraParamRef))
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("DEFAULT ON CONVERSION ERROR requires a literal or parameter format model"),
+					 parser_errposition(location)));
+		format = makeTypeCast(format, SystemTypeName("text"), location);
+		args = lappend(args, format);
+		defaults = lappend(defaults, copyObject(format));
+	}
+	attempt = makeFuncCall(OracleSystemFuncName(psprintf("ora_try_%s", fn)),
+						   args, COERCE_EXPLICIT_CALL, location);
+	retry = makeFuncCall(OracleSystemFuncName(fn), defaults,
+						 COERCE_EXPLICIT_CALL, location);
+	choice->args = list_make2(attempt,
+							 makeAArrayExpr(list_make1(retry), location, location));
+	choice->location = location;
+	index->uidx = makeIntConst(1, location);
+	result->arg = (Node *) choice;
+	result->indirection = list_make1(index);
+	return (Node *) result;
 }
 
 static Node *

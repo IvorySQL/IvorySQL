@@ -31,6 +31,10 @@
 #include <math.h>
 #include "fmgr.h"
 #include "varatt.h"
+#include "catalog/pg_type_d.h"
+#include "nodes/miscnodes.h"
+#include "utils/array.h"
+#include "utils/lsyscache.h"
 #include "utils/builtins.h"
 #include "utils/formatting.h"
 #include "utils/numeric.h"
@@ -43,6 +47,7 @@ extern Datum number_binary_double(PG_FUNCTION_ARGS);
 
 PG_FUNCTION_INFO_V1(number_bitand);
 PG_FUNCTION_INFO_V1(ora_to_number);
+PG_FUNCTION_INFO_V1(ora_try_numeric);
 PG_FUNCTION_INFO_V1(number_nanvl);
 PG_FUNCTION_INFO_V1(binary_float_nanvl);
 PG_FUNCTION_INFO_V1(binary_double_nanvl);
@@ -50,7 +55,7 @@ PG_FUNCTION_INFO_V1(ora_to_binary_float);
 PG_FUNCTION_INFO_V1(ora_to_binary_double);
 
 static int ora_to_number_hex_width(text *fmt);
-static Numeric ora_to_number_hex(text *value, int width);
+static Numeric ora_to_number_hex(text *value, int width, Node *escontext);
 
 /*
  * Recognize the hexadecimal number format separately from the shared decimal
@@ -85,7 +90,7 @@ ora_to_number_hex_width(text *fmt)
 }
 
 static Numeric
-ora_to_number_hex(text *value, int width)
+ora_to_number_hex(text *value, int width, Node *escontext)
 {
 	const char *start = VARDATA_ANY(value);
 	const char *end = start + VARSIZE_ANY_EXHDR(value);
@@ -102,7 +107,7 @@ ora_to_number_hex(text *value, int width)
 	len = end - start;
 
 	if (len == 0 || len > width)
-		ereport(ERROR,
+		ereturn(escontext, NULL,
 				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
 				 errmsg("invalid number")));
 
@@ -114,7 +119,7 @@ ora_to_number_hex(text *value, int width)
 		if (!((c >= '0' && c <= '9') ||
 			  (c >= 'A' && c <= 'F') ||
 			  (c >= 'a' && c <= 'f')))
-			ereport(ERROR,
+			ereturn(escontext, NULL,
 					(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
 					 errmsg("invalid number")));
 	}
@@ -164,7 +169,7 @@ ora_to_number(PG_FUNCTION_ARGS)
 	}
 
 	if (hex_width > 0)
-		result = ora_to_number_hex(value, hex_width);
+		result = ora_to_number_hex(value, hex_width, NULL);
 	else
 		result = ora_to_number_internal(value, fmt);
 
@@ -392,4 +397,66 @@ ora_to_binary_double(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 
 	PG_RETURN_FLOAT8(result);
+}
+
+/*
+ * Called by the Oracle DEFAULT ON CONVERSION ERROR expansion.  Source and
+ * format expressions have already run, outside the soft-error context.
+ */
+Datum
+ora_try_numeric(PG_FUNCTION_ARGS)
+{
+	ErrorSaveContext error = {T_ErrorSaveContext};
+	Node	   *context = (Node *) &error;
+	Oid			type = get_element_type(get_fn_expr_rettype(fcinfo->flinfo));
+	bool		isnull = PG_ARGISNULL(0) || (PG_NARGS() == 2 && PG_ARGISNULL(1));
+	Datum		result = (Datum) 0;
+	int			dim = 1;
+	int			lb = 1;
+	int16		len;
+	bool		byval;
+	char		align;
+
+	if (type != NUMBEROID && type != BINARY_FLOATOID && type != BINARY_DOUBLEOID)
+		elog(ERROR, "unexpected numeric conversion type %u", type);
+
+	if (!isnull)
+	{
+		text	   *value = PG_GETARG_TEXT_P(0);
+		text	   *fmt = PG_NARGS() == 2 ? PG_GETARG_TEXT_P(1) : NULL;
+
+		if (type != NUMBEROID && fmt == NULL)
+		{
+			PGFunction	input = type == BINARY_FLOATOID ? binary_float_in : binary_double_in;
+
+			if (!DirectInputFunctionCallSafe(input, text_to_cstring(value),
+											 InvalidOid, -1, context, &result))
+				PG_RETURN_NULL();
+		}
+		else
+		{
+			int			width = type == NUMBEROID && fmt ? ora_to_number_hex_width(fmt) : 0;
+			Numeric		num;
+
+			if (width > 0)
+				num = ora_to_number_hex(value, width, context);
+			else
+				num = ora_to_number_safe(value, fmt, context);
+			if (error.error_occurred)
+				PG_RETURN_NULL();
+			isnull = num == NULL;
+			if (!isnull)
+			{
+				result = NumericGetDatum(num);
+				if (type == BINARY_FLOATOID)
+					result = DirectFunctionCall1(number_binary_float, result);
+				else if (type == BINARY_DOUBLEOID)
+					result = DirectFunctionCall1(number_binary_double, result);
+			}
+		}
+	}
+
+	get_typlenbyvalalign(type, &len, &byval, &align);
+	PG_RETURN_ARRAYTYPE_P(construct_md_array(&result, &isnull, 1, &dim, &lb,
+											 type, len, byval, align));
 }

@@ -99,6 +99,7 @@ extern void
 ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 				struct pg_tm *tm, fsec_t *fsec, int *fprec,
 				uint32 *flags, Node *escontext, bool is_conv_func);
+extern Numeric ora_to_number_safe(text *value, text *fmt, Node *escontext);
 extern Numeric ora_to_number_internal(text *value, text *fmt);
 
 #endif
