@@ -34,7 +34,7 @@ OBJS = \
 EXTENSION = ivorysql_ora
 
 # SQL(s) which need to be generated only if which is specified here.
-DATA = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql ivorysql_ora--1.1--1.2.sql
+DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql ivorysql_ora--1.1--1.2.sql
 
 all: gensql
 
@@ -44,7 +44,10 @@ clean: cleansql
 
 # SQL(s) merge using perl
 gensql: gensql.pl
-	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %, $(DATA))
+	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %, $(DATA_built))
+
+# gensql runs on every build and writes in the build directory.
+$(DATA_built): gensql ;
 
 # Preload the compatible oracle misc sql script
 install-data:
@@ -52,7 +55,7 @@ install-data:
 
 # Clean the generated SQL(s).
 cleansql:
-	rm -f $(DATA)
+	rm -f $(DATA_built)
 
 # REGRESS_OPTS mainly used for installcheck or debug.
 #REGRESS_OPTS = --port=1521
