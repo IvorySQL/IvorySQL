@@ -59,7 +59,10 @@ make oracle-check
 To try Oracle mode manually, run the following in the same container shell.
 Compose mounts the host checkout as the working directory. Keep the demo
 cluster outside that mount so a fresh run never reuses an existing data
-directory.
+directory. A new directory still uses the same default ports (5432 for
+PostgreSQL and 1521 for Oracle) and socket paths. If a previous demo is
+still running in this container, stop it with its own data directory
+before starting another one.
 
 ```bash
 cluster_dir=$(mktemp -d "$HOME/ivorysql-demo.XXXXXXXX") || exit 1
