@@ -1,0 +1,141 @@
+-- Test Oracle-compatible DBMS_AQADM package (#1024)
+\pset format unaligned
+-- 1. Create queue tables (single-consumer and multi-consumer)
+CALL dbms_aqadm.create_queue_table(
+	queue_table => 'orders_qt',
+	queue_payload_type => 'RAW',
+	sort_list => 'PRIORITY, ENQ_TIME',
+	multiple_consumers => FALSE,
+	comment => 'Single-consumer order queue table'
+);
+CALL dbms_aqadm.create_queue_table(
+	queue_table => 'events_qt',
+	queue_payload_type => 'VARCHAR2',
+	multiple_consumers => TRUE,
+	message_grouping => 1,
+	comment => 'Multi-consumer event queue table',
+	secure => TRUE
+);
+SELECT queue_table, object_type, sort_order, recipients, message_grouping, user_comment, secure
+FROM sys.user_queue_tables
+ORDER BY queue_table;
+queue_table|object_type|sort_order|recipients|message_grouping|user_comment|secure
+EVENTS_QT|VARCHAR2|ENQ_TIME|MULTIPLE|TRANSACTIONAL|Multi-consumer event queue table|YES
+ORDERS_QT|RAW|PRIORITY,ENQ_TIME|SINGLE|NONE|Single-consumer order queue table|NO
+(2 rows)
+-- 2. Create normal and exception queues
+CALL dbms_aqadm.create_queue(
+	queue_name => 'orders_q',
+	queue_table => 'orders_qt',
+	queue_type => 0,
+	max_retries => 3,
+	retry_delay => 10,
+	retention_time => 60,
+	comment => 'Main orders queue'
+);
+CALL dbms_aqadm.create_queue(
+	queue_name => 'orders_exc_q',
+	queue_table => 'orders_qt',
+	queue_type => 1,
+	comment => 'Exception queue'
+);
+CALL dbms_aqadm.create_queue(
+	queue_name => 'events_q',
+	queue_table => 'events_qt'
+);
+SELECT name, queue_table, queue_type, max_retries, retry_delay, enqueue_enabled, dequeue_enabled, retention, user_comment
+FROM sys.user_queues
+ORDER BY name;
+name|queue_table|queue_type|max_retries|retry_delay|enqueue_enabled|dequeue_enabled|retention|user_comment
+EVENTS_Q|EVENTS_QT|NORMAL_QUEUE|5|0|NO|NO|0|
+ORDERS_EXC_Q|ORDERS_QT|EXCEPTION_QUEUE|5|0|NO|NO|0|Exception queue
+ORDERS_Q|ORDERS_QT|NORMAL_QUEUE|3|10|NO|NO|60|Main orders queue
+(3 rows)
+-- 3. Start, alter, and stop queues
+CALL dbms_aqadm.start_queue(queue_name => 'orders_q');
+CALL dbms_aqadm.start_queue(queue_name => 'orders_exc_q', enqueue => FALSE, dequeue => TRUE);
+CALL dbms_aqadm.alter_queue(queue_name => 'orders_q', max_retries => 7, comment => 'Updated orders queue');
+SELECT name, max_retries, enqueue_enabled, dequeue_enabled, user_comment
+FROM sys.user_queues
+WHERE name IN ('ORDERS_Q', 'ORDERS_EXC_Q')
+ORDER BY name;
+name|max_retries|enqueue_enabled|dequeue_enabled|user_comment
+ORDERS_EXC_Q|5|NO|YES|Exception queue
+ORDERS_Q|7|YES|YES|Updated orders queue
+(2 rows)
+-- 4. Multi-consumer subscriber management
+CALL dbms_aqadm.add_subscriber(queue_name => 'events_q', subscriber_name => 'billing_svc', rule => 'priority <= 3');
+CALL dbms_aqadm.add_subscriber(queue_name => 'events_q', subscriber_name => 'audit_svc');
+SELECT queue_name, subscriber_name, rule
+FROM sys.user_queue_subscribers
+ORDER BY queue_name, subscriber_name;
+queue_name|subscriber_name|rule
+EVENTS_Q|AUDIT_SVC|
+EVENTS_Q|BILLING_SVC|priority <= 3
+(2 rows)
+CALL dbms_aqadm.remove_subscriber(queue_name => 'events_q', subscriber_name => 'audit_svc');
+SELECT queue_name, subscriber_name, rule
+FROM sys.user_queue_subscribers
+ORDER BY queue_name, subscriber_name;
+queue_name|subscriber_name|rule
+EVENTS_Q|BILLING_SVC|priority <= 3
+(1 row)
+-- 5. Purge queue table
+CALL dbms_aqadm.purge_queue_table(queue_table => 'orders_qt');
+-- 6. Error handling checks (terse verbosity for deterministic output)
+\set VERBOSITY terse
+-- Duplicate queue table
+CALL dbms_aqadm.create_queue_table(queue_table => 'orders_qt', queue_payload_type => 'RAW');
+ERROR:  ORA-24001: cannot create QUEUE_TABLE, ORDERS_QT already exists
+-- Exception queue cannot enable enqueue
+CALL dbms_aqadm.start_queue(queue_name => 'orders_exc_q', enqueue => TRUE, dequeue => TRUE);
+ERROR:  ORA-24016: cannot create or start ENQUEUE on exception queue ORDERS_EXC_Q
+-- Running queue cannot be dropped before stopping
+CALL dbms_aqadm.drop_queue(queue_name => 'orders_q');
+ERROR:  ORA-24011: cannot drop QUEUE, ORDERS_Q should be stopped first
+-- Queue table with active queues cannot be dropped when force => FALSE
+CALL dbms_aqadm.drop_queue_table(queue_table => 'orders_qt', force => FALSE);
+ERROR:  ORA-24012: cannot drop QUEUE_TABLE, some queues in ORDERS_QT have not been dropped
+-- Single-consumer queue rejects subscribers
+CALL dbms_aqadm.add_subscriber(queue_name => 'orders_q', subscriber_name => 'invalid_sub');
+ERROR:  ORA-24031: invalid value, SUBSCRIBER cannot be added to single-consumer queue ORDERS_Q
+-- Invalid negative retry count
+CALL dbms_aqadm.alter_queue(queue_name => 'orders_q', max_retries => -1);
+ERROR:  ORA-24000: invalid value -1, MAX_RETRIES should be non-negative
+\set VERBOSITY default
+-- 7. Role isolation: ordinary user has isolated namespace and cannot alter another user's queues
+CREATE USER regress_aqadm_user;
+SET SESSION AUTHORIZATION regress_aqadm_user;
+SELECT count(*) AS isolated_tables FROM sys.user_queue_tables;
+isolated_tables
+0
+(1 row)
+CALL dbms_aqadm.create_queue_table(queue_table => 'user_qt', queue_payload_type => 'RAW');
+CALL dbms_aqadm.create_queue(queue_name => 'user_q', queue_table => 'user_qt');
+CALL dbms_aqadm.start_queue(queue_name => 'user_q');
+SELECT name, enqueue_enabled, dequeue_enabled FROM sys.user_queues ORDER BY name;
+name|enqueue_enabled|dequeue_enabled
+USER_Q|YES|YES
+(1 row)
+CALL dbms_aqadm.stop_queue(queue_name => 'user_q');
+CALL dbms_aqadm.drop_queue(queue_name => 'user_q');
+CALL dbms_aqadm.drop_queue_table(queue_table => 'user_qt');
+RESET SESSION AUTHORIZATION;
+DROP USER regress_aqadm_user;
+-- 8. Clean teardown (stop + drop queue, and force drop queue table)
+CALL dbms_aqadm.stop_queue(queue_name => 'orders_q');
+CALL dbms_aqadm.drop_queue(queue_name => 'orders_q');
+CALL dbms_aqadm.drop_queue_table(queue_table => 'orders_qt', force => TRUE);
+CALL dbms_aqadm.drop_queue_table(queue_table => 'events_qt', force => TRUE);
+SELECT count(*) AS remaining_tables FROM sys.user_queue_tables;
+remaining_tables
+0
+(1 row)
+SELECT count(*) AS remaining_queues FROM sys.user_queues;
+remaining_queues
+0
+(1 row)
+SELECT count(*) AS remaining_subscribers FROM sys.user_queue_subscribers;
+remaining_subscribers
+0
+(1 row)

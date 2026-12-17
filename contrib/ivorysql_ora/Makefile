@@ -115,7 +115,8 @@ ORA_REGRESS = \
 	dbms_transaction \
 	dbms_random \
 	utl_match \
-	dbms_scheduler
+	dbms_scheduler \
+	dbms_aqadm
 
 TAP_TESTS = 1
 
