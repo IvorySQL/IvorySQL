@@ -35,18 +35,12 @@ $node->start;
 
 my $h = $node->interactive_psql('postgres');
 
-# interactive_psql drains the startup banner, so a prompt is only observed in
-# the output captured for a *later* command.  To reliably capture the prompt
-# that is printed between two commands, send a primer command followed by a
-# real command, and match the real command's result on its own line (so the
-# pump reads well past the primer and its trailing prompt).  Note that pty
-# output uses CR/LF line endings.
+# Wait for the harness to report command completion. The PTY can put a prompt
+# and a query result on the same line, especially without Readline.
 
 # Default prompt ('%o%/%R%x%# '): %o must be recognized and expand to nothing,
 # so the prompt still reads "postgres=# " with no literal "%o".
-my $out = $h->query_until(
-	qr/^res1\r?$/m,
-	"select 'primer' as p;\nselect 'res1' as r;\n");
+my $out = $h->query_safe('select 1;');
 like(
 	$out,
 	qr/postgres/,
@@ -58,20 +52,17 @@ unlike(
 
 # Isolate %o with recognizable markers.  In pg mode it must expand to nothing,
 # so the rendered prompt becomes "BEFORE[]AFTER".
-$h->query_until(
-	qr/^ok1\r?$/m,
-	"\\set PROMPT1 'BEFORE[%o]AFTER'\nselect 'p2' as p;\nselect 'ok1' as r;\n");
-$out = $h->query_until(
-	qr/^res2\r?$/m,
-	"select 'p3' as p;\nselect 'res2' as r;\n");
+$h->query_safe("\\set PROMPT1 'BEFORE[%o]AFTER'");
+$out = $h->query_safe('select 2;');
 like(
 	$out,
 	qr/BEFORE\[\]AFTER/,
 	"%o expands to nothing when compatible_mode is pg");
 
 # Confirm the value %o keys off of.
-my $mode = $h->query_until(qr/^pg\r?$/m, "show ivorysql.compatible_mode;\n");
-like($mode, qr/^pg\r?$/m, "compatible_mode is pg in a pg-mode cluster");
+my $mode = $h->query_safe('show ivorysql.compatible_mode;');
+like($mode, qr/^(?:BEFORE\[\]AFTER)?pg\r?$/m,
+	"compatible_mode is pg in a pg-mode cluster");
 
 # send psql an explicit \q to shut it down, else pty won't close properly
 $h->quit or die "psql returned $?";
@@ -97,22 +88,17 @@ my $h = $node->interactive_psql('postgres');
 # Switch the session to oracle compatibility, then isolate %o with markers.
 # After the SET, the server reports compatible_mode = oracle, so the rendered
 # prompt must become "BEFORE[ORA]AFTER".
-$h->query_until(
-	qr/^ok2\r?$/m,
-	"SET ivorysql.compatible_mode = oracle;\n"
-	  . "\\set PROMPT1 'BEFORE%oAFTER'\n"
-	  . "select 'p4' as p;\nselect 'ok2' as r;\n");
-my $out = $h->query_until(
-	qr/^res3\r?$/m,
-	"select 'p5' as p;\nselect 'res3' as r;\n");
+$h->query_safe('SET ivorysql.compatible_mode = oracle;');
+$h->query_safe("\\set PROMPT1 'BEFORE%oAFTER'");
+my $out = $h->query_safe('select 1;');
 like(
 	$out,
 	qr/BEFORE\[ORA\]AFTER/,
 	"%o expands to [ORA] when compatible_mode is oracle");
 
 # Confirm the value %o keys off of.
-my $mode = $h->query_until(qr/^oracle\r?$/m, "show ivorysql.compatible_mode;\n");
-like($mode, qr/^oracle\r?$/m,
+my $mode = $h->query_safe('show ivorysql.compatible_mode;');
+like($mode, qr/^(?:BEFORE\[ORA\]AFTER)?oracle\r?$/m,
 	"compatible_mode is oracle in an oracle-mode session");
 
 $h->quit or die "psql returned $?";
