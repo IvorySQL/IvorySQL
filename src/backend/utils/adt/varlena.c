@@ -4034,21 +4034,26 @@ ora_substr_text_regexp(text *src_text, text *pattern_arg,
 											substr,false);
 }
 
+/* Keep the text result for older versions of the Oracle extension library. */
 bool
-ora_instr_text_regexp(text *src_text,text *pattern_arg,
-					  text *match_para,Oid collation,
-					  int start_posn, int occur_posn,
-					  int ret_opt,int subexpr_pos, Datum * substr)
+ora_instr_text_regexp(text *src_text, text *pattern_arg, text *match_para,
+					 Oid collation, int start_posn, int occur_posn,
+					 int ret_opt, int subexpr_pos, Datum *substr)
 {
-	regex_t    *re;
-	pg_re_flags flags;
+	int32		position;
+	char		buffer[12];
 
-	ora_parse_re_flags(&flags, match_para);
-	re = ora_re_compile_and_cache(pattern_arg, flags.cflags, collation);
-	return ora_setup_regexp_instr_matches(src_text,re,flags,start_posn,
-										  occur_posn,ret_opt,subexpr_pos,
-										  substr,false);
+	position = ora_regexp_instr_position(src_text, pattern_arg, match_para,
+										 collation, start_posn, occur_posn,
+										 ret_opt, subexpr_pos);
+	if (position == 0)
+		return false;
+
+	pg_ltoa(position, buffer);
+	*substr = PointerGetDatum(cstring_to_text(buffer));
+	return true;
 }
+
 
 
 /*
