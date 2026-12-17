@@ -570,27 +570,90 @@ DROP TABLE test2;
 
 --
 -- INTERSECT and EXCEPT with ROWNUM
--- NOTE: Oracle resets ROWNUM for each side of INTERSECT/EXCEPT independently.
--- Current IvorySQL implementation shares ROWNUM counter across both sides,
--- which produces different results than Oracle.
+-- Oracle resets ROWNUM for each side of INTERSECT/EXCEPT independently, so each
+-- branch starts counting at 1.  IvorySQL follows that behaviour.
 --
 
 -- INTERSECT with ROWNUM
--- Oracle: Each side produces (1,1), (2,2), (3,3) independently, intersection = 3 rows
--- IvorySQL: Left side produces (1,1), (2,2), (3,3), right side produces (4,1), (5,2), (6,3)
---           No intersection because ROWNUM values differ
+-- Each side produces (1,1), (2,2), (3,3) independently, intersection = 3 rows
 SELECT ROWNUM as rn, id FROM (SELECT 1 as id FROM dual UNION ALL SELECT 2 FROM dual UNION ALL SELECT 3 FROM dual)
 INTERSECT
 SELECT ROWNUM as rn, id FROM (SELECT 1 as id FROM dual UNION ALL SELECT 2 FROM dual UNION ALL SELECT 3 FROM dual)
 ORDER BY rn;
 
 -- EXCEPT with ROWNUM
--- Oracle: Left (1,1),(2,2),(3,3) EXCEPT Right (1,2) = (1,1),(2,2),(3,3) (no match on rn)
--- IvorySQL: Left (1,1),(2,2),(3,3) EXCEPT Right (4,2) = (1,1),(2,2),(3,3)
+-- Left (1,1),(2,2),(3,3) EXCEPT Right (1,2) = (1,1),(2,2),(3,3) (no match on rn)
 SELECT ROWNUM as rn, id FROM (SELECT 1 as id FROM dual UNION ALL SELECT 2 FROM dual UNION ALL SELECT 3 FROM dual)
 EXCEPT
 SELECT ROWNUM as rn, id FROM (SELECT 2 as id FROM dual)
 ORDER BY rn;
+
+-- EXCEPT where the right side's ROWNUM does collide with the left side's
+-- Left (1,1),(2,2),(3,3) EXCEPT Right (1,1) = (2,2),(3,3)
+-- (if the counter were shared, the right side would produce (4,1) and nothing
+-- would be removed)
+SELECT ROWNUM as rn, id FROM (SELECT 1 as id FROM dual UNION ALL SELECT 2 FROM dual UNION ALL SELECT 3 FROM dual)
+EXCEPT
+SELECT ROWNUM as rn, id FROM (SELECT 1 as id FROM dual)
+ORDER BY rn;
+
+-- Exercise both sorted and hashed SetOp execution strategies.  INTERSECT ALL
+-- and EXCEPT ALL take the output-multiplicity paths rather than the distinct
+-- SetOp paths used above.
+CREATE TABLE setop_test (id int);
+INSERT INTO setop_test VALUES (1), (2), (3);
+
+SET enable_hashagg = off;
+EXPLAIN (COSTS OFF)
+SELECT ROWNUM as rn, id FROM setop_test
+INTERSECT ALL
+SELECT ROWNUM as rn, id FROM setop_test;
+SELECT ROWNUM as rn, id FROM setop_test
+INTERSECT ALL
+SELECT ROWNUM as rn, id FROM setop_test
+ORDER BY rn;
+
+EXPLAIN (COSTS OFF)
+SELECT ROWNUM as rn, id FROM setop_test
+EXCEPT ALL
+SELECT ROWNUM as rn, id FROM setop_test WHERE id = 1;
+SELECT ROWNUM as rn, id FROM setop_test
+EXCEPT ALL
+SELECT ROWNUM as rn, id FROM setop_test WHERE id = 1
+ORDER BY rn;
+RESET enable_hashagg;
+
+SET enable_sort = off;
+EXPLAIN (COSTS OFF)
+SELECT ROWNUM as rn, id FROM setop_test
+INTERSECT ALL
+SELECT ROWNUM as rn, id FROM setop_test;
+SELECT ROWNUM as rn, id FROM setop_test
+INTERSECT ALL
+SELECT ROWNUM as rn, id FROM setop_test
+ORDER BY rn;
+
+EXPLAIN (COSTS OFF)
+SELECT ROWNUM as rn, id FROM setop_test
+EXCEPT ALL
+SELECT ROWNUM as rn, id FROM setop_test WHERE id = 1;
+SELECT ROWNUM as rn, id FROM setop_test
+EXCEPT ALL
+SELECT ROWNUM as rn, id FROM setop_test WHERE id = 1
+ORDER BY rn;
+RESET enable_sort;
+
+-- Rescanning a SetOp for each outer row must reset both branch counters.
+SELECT o.id as outer_id, s.rn
+FROM setop_test o,
+LATERAL (
+    SELECT ROWNUM as rn, id FROM setop_test i WHERE i.id <= o.id
+    INTERSECT ALL
+    SELECT ROWNUM as rn, id FROM setop_test i WHERE i.id <= o.id
+) s
+ORDER BY o.id, s.rn;
+
+DROP TABLE setop_test;
 
 --
 -- LATERAL join with ROWNUM
