@@ -1,6 +1,7 @@
 -- Test Oracle-compatible DBMS_AQADM package (#1024)
 \pset format unaligned
--- 1. Create queue tables (single-consumer and multi-consumer)
+-- 1. Create queue tables (single-consumer RAW and multi-consumer object type)
+CREATE TYPE aqadm_event_t AS (topic varchar2(64), body varchar2(200));
 CALL dbms_aqadm.create_queue_table(
 	queue_table => 'orders_qt',
 	queue_payload_type => 'RAW',
@@ -10,7 +11,7 @@ CALL dbms_aqadm.create_queue_table(
 );
 CALL dbms_aqadm.create_queue_table(
 	queue_table => 'events_qt',
-	queue_payload_type => 'VARCHAR2',
+	queue_payload_type => 'aqadm_event_t',
 	multiple_consumers => TRUE,
 	message_grouping => 1,
 	comment => 'Multi-consumer event queue table',
@@ -20,17 +21,17 @@ SELECT queue_table, object_type, sort_order, recipients, message_grouping, user_
 FROM sys.user_queue_tables
 ORDER BY queue_table;
 queue_table|object_type|sort_order|recipients|message_grouping|user_comment|secure
-EVENTS_QT|VARCHAR2|ENQ_TIME|MULTIPLE|TRANSACTIONAL|Multi-consumer event queue table|YES
+EVENTS_QT|AQADM_EVENT_T|ENQ_TIME|MULTIPLE|TRANSACTIONAL|Multi-consumer event queue table|YES
 ORDERS_QT|RAW|PRIORITY,ENQ_TIME|SINGLE|NONE|Single-consumer order queue table|NO
 (2 rows)
--- 2. Create normal and exception queues
+-- 2. Create normal (with INFINITE = -1 retention) and exception queues
 CALL dbms_aqadm.create_queue(
 	queue_name => 'orders_q',
 	queue_table => 'orders_qt',
 	queue_type => 0,
 	max_retries => 3,
 	retry_delay => 10,
-	retention_time => 60,
+	retention_time => -1,
 	comment => 'Main orders queue'
 );
 CALL dbms_aqadm.create_queue(
@@ -49,36 +50,43 @@ ORDER BY name;
 name|queue_table|queue_type|max_retries|retry_delay|enqueue_enabled|dequeue_enabled|retention|user_comment
 EVENTS_Q|EVENTS_QT|NORMAL_QUEUE|5|0|NO|NO|0|
 ORDERS_EXC_Q|ORDERS_QT|EXCEPTION_QUEUE|5|0|NO|NO|0|Exception queue
-ORDERS_Q|ORDERS_QT|NORMAL_QUEUE|3|10|NO|NO|60|Main orders queue
+ORDERS_Q|ORDERS_QT|NORMAL_QUEUE|3|10|NO|NO|-1|Main orders queue
 (3 rows)
--- 3. Start, alter, and stop queues
+-- 3. Start, alter (including INFINITE retention), and stop queues
 CALL dbms_aqadm.start_queue(queue_name => 'orders_q');
 CALL dbms_aqadm.start_queue(queue_name => 'orders_exc_q', enqueue => FALSE, dequeue => TRUE);
-CALL dbms_aqadm.alter_queue(queue_name => 'orders_q', max_retries => 7, comment => 'Updated orders queue');
-SELECT name, max_retries, enqueue_enabled, dequeue_enabled, user_comment
+CALL dbms_aqadm.alter_queue(queue_name => 'orders_q', max_retries => 7, retention_time => -1, comment => 'Updated orders queue');
+SELECT name, max_retries, enqueue_enabled, dequeue_enabled, retention, user_comment
 FROM sys.user_queues
 WHERE name IN ('ORDERS_Q', 'ORDERS_EXC_Q')
 ORDER BY name;
-name|max_retries|enqueue_enabled|dequeue_enabled|user_comment
-ORDERS_EXC_Q|5|NO|YES|Exception queue
-ORDERS_Q|7|YES|YES|Updated orders queue
+name|max_retries|enqueue_enabled|dequeue_enabled|retention|user_comment
+ORDERS_EXC_Q|5|NO|YES|0|Exception queue
+ORDERS_Q|7|YES|YES|-1|Updated orders queue
 (2 rows)
--- 4. Multi-consumer subscriber management
-CALL dbms_aqadm.add_subscriber(queue_name => 'events_q', subscriber_name => 'billing_svc', rule => 'priority <= 3');
+-- 4. Multi-consumer subscriber management (both SYS.AQ$_AGENT and scalar overloads)
+CALL dbms_aqadm.add_subscriber(
+	queue_name => 'events_q',
+	subscriber => ROW('billing_svc', 'billing.internal', 0)::sys.aq$_agent,
+	rule => 'priority <= 3'
+);
 CALL dbms_aqadm.add_subscriber(queue_name => 'events_q', subscriber_name => 'audit_svc');
-SELECT queue_name, subscriber_name, rule
+SELECT queue_name, subscriber_name, address, protocol, rule
 FROM sys.user_queue_subscribers
 ORDER BY queue_name, subscriber_name;
-queue_name|subscriber_name|rule
-EVENTS_Q|AUDIT_SVC|
-EVENTS_Q|BILLING_SVC|priority <= 3
+queue_name|subscriber_name|address|protocol|rule
+EVENTS_Q|AUDIT_SVC||0|
+EVENTS_Q|BILLING_SVC|billing.internal|0|priority <= 3
 (2 rows)
-CALL dbms_aqadm.remove_subscriber(queue_name => 'events_q', subscriber_name => 'audit_svc');
-SELECT queue_name, subscriber_name, rule
+CALL dbms_aqadm.remove_subscriber(
+	queue_name => 'events_q',
+	subscriber => ROW('audit_svc', NULL, 0)::sys.aq$_agent
+);
+SELECT queue_name, subscriber_name, address, protocol, rule
 FROM sys.user_queue_subscribers
 ORDER BY queue_name, subscriber_name;
-queue_name|subscriber_name|rule
-EVENTS_Q|BILLING_SVC|priority <= 3
+queue_name|subscriber_name|address|protocol|rule
+EVENTS_Q|BILLING_SVC|billing.internal|0|priority <= 3
 (1 row)
 -- 5. Purge queue table
 CALL dbms_aqadm.purge_queue_table(queue_table => 'orders_qt');
@@ -87,6 +95,9 @@ CALL dbms_aqadm.purge_queue_table(queue_table => 'orders_qt');
 -- Duplicate queue table
 CALL dbms_aqadm.create_queue_table(queue_table => 'orders_qt', queue_payload_type => 'RAW');
 ERROR:  ORA-24001: cannot create QUEUE_TABLE, ORDERS_QT already exists
+-- Non-existent payload type rejected
+CALL dbms_aqadm.create_queue_table(queue_table => 'bad_type_qt', queue_payload_type => 'no_such_payload_type');
+ERROR:  ORA-24000: invalid value NO_SUCH_PAYLOAD_TYPE, QUEUE_PAYLOAD_TYPE does not exist
 -- Exception queue cannot enable enqueue
 CALL dbms_aqadm.start_queue(queue_name => 'orders_exc_q', enqueue => TRUE, dequeue => TRUE);
 ERROR:  ORA-24016: cannot create or start ENQUEUE on exception queue ORDERS_EXC_Q
@@ -99,9 +110,11 @@ ERROR:  ORA-24012: cannot drop QUEUE_TABLE, some queues in ORDERS_QT have not be
 -- Single-consumer queue rejects subscribers
 CALL dbms_aqadm.add_subscriber(queue_name => 'orders_q', subscriber_name => 'invalid_sub');
 ERROR:  ORA-24031: invalid value, SUBSCRIBER cannot be added to single-consumer queue ORDERS_Q
--- Invalid negative retry count
+-- Invalid negative retry count and retention < -1
 CALL dbms_aqadm.alter_queue(queue_name => 'orders_q', max_retries => -1);
 ERROR:  ORA-24000: invalid value -1, MAX_RETRIES should be non-negative
+CALL dbms_aqadm.alter_queue(queue_name => 'orders_q', retention_time => -2);
+ERROR:  ORA-24000: invalid value -2, RETENTION_TIME should be >= -1
 \set VERBOSITY default
 -- 7. Role isolation: ordinary user has isolated namespace and cannot alter another user's queues
 CREATE USER regress_aqadm_user;
@@ -110,6 +123,10 @@ SELECT count(*) AS isolated_tables FROM sys.user_queue_tables;
 isolated_tables
 0
 (1 row)
+\set VERBOSITY terse
+CALL dbms_aqadm.stop_queue(queue_name => 'orders_q');
+ERROR:  ORA-24010: QUEUE ORDERS_Q does not exist
+\set VERBOSITY default
 CALL dbms_aqadm.create_queue_table(queue_table => 'user_qt', queue_payload_type => 'RAW');
 CALL dbms_aqadm.create_queue(queue_name => 'user_q', queue_table => 'user_qt');
 CALL dbms_aqadm.start_queue(queue_name => 'user_q');
@@ -122,11 +139,17 @@ CALL dbms_aqadm.drop_queue(queue_name => 'user_q');
 CALL dbms_aqadm.drop_queue_table(queue_table => 'user_qt');
 RESET SESSION AUTHORIZATION;
 DROP USER regress_aqadm_user;
+-- Confirm original owner's queue was untouched by cross-owner attempt
+SELECT name, enqueue_enabled, dequeue_enabled FROM sys.user_queues WHERE name = 'ORDERS_Q';
+name|enqueue_enabled|dequeue_enabled
+ORDERS_Q|YES|YES
+(1 row)
 -- 8. Clean teardown (stop + drop queue, and force drop queue table)
 CALL dbms_aqadm.stop_queue(queue_name => 'orders_q');
 CALL dbms_aqadm.drop_queue(queue_name => 'orders_q');
 CALL dbms_aqadm.drop_queue_table(queue_table => 'orders_qt', force => TRUE);
 CALL dbms_aqadm.drop_queue_table(queue_table => 'events_qt', force => TRUE);
+DROP TYPE aqadm_event_t;
 SELECT count(*) AS remaining_tables FROM sys.user_queue_tables;
 remaining_tables
 0

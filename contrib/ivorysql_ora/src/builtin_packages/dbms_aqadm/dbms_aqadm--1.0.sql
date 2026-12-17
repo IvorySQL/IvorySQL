@@ -63,7 +63,7 @@ CREATE TABLE sys.aqadm_queues (
 	retry_delay			int NOT NULL DEFAULT 0
 		CHECK (retry_delay >= 0),
 	retention_time		int NOT NULL DEFAULT 0
-		CHECK (retention_time >= 0),
+		CHECK (retention_time >= -1),
 	dependency_tracking	boolean NOT NULL DEFAULT false,
 	enqueue_enabled		boolean NOT NULL DEFAULT false,
 	dequeue_enabled		boolean NOT NULL DEFAULT false,
@@ -80,6 +80,8 @@ CREATE TABLE sys.aqadm_subscribers (
 	owner				name NOT NULL,
 	queue_name			text COLLATE "c" NOT NULL,
 	subscriber_name		text COLLATE "c" NOT NULL,
+	address				text COLLATE "c",
+	protocol			int NOT NULL DEFAULT 0,
 	rule				text COLLATE "c",
 	created_at			timestamptz NOT NULL DEFAULT now(),
 	CONSTRAINT aqadm_subscribers_pkey PRIMARY KEY (owner, queue_name, subscriber_name),
@@ -89,8 +91,20 @@ CREATE TABLE sys.aqadm_subscribers (
 		ON DELETE CASCADE
 );
 
--- Read-only user-scoped dictionary views
-CREATE VIEW sys.user_queue_tables AS
+-- Register catalog tables so pg_dump preserves queue definitions across upgrades
+SELECT pg_catalog.pg_extension_config_dump('sys.aqadm_queue_tables', '');
+SELECT pg_catalog.pg_extension_config_dump('sys.aqadm_queues', '');
+SELECT pg_catalog.pg_extension_config_dump('sys.aqadm_subscribers', '');
+
+-- Oracle-compatible subscriber agent composite type
+CREATE TYPE sys.aq$_agent AS (
+	name		text,
+	address		text,
+	protocol	integer
+);
+
+-- Read-only user-scoped dictionary views (security_barrier + session_user parity)
+CREATE VIEW sys.user_queue_tables WITH (security_barrier = true) AS
 SELECT
 	queue_table,
 	payload_type AS object_type,
@@ -101,9 +115,9 @@ SELECT
 	user_comment,
 	CASE WHEN secure THEN 'YES' ELSE 'NO' END AS secure
 FROM sys.aqadm_queue_tables
-WHERE owner = current_user;
+WHERE owner = session_user;
 
-CREATE VIEW sys.user_queues AS
+CREATE VIEW sys.user_queues WITH (security_barrier = true) AS
 SELECT
 	queue_name AS name,
 	queue_table,
@@ -119,15 +133,17 @@ SELECT
 	retention_time AS retention,
 	user_comment
 FROM sys.aqadm_queues
-WHERE owner = current_user;
+WHERE owner = session_user;
 
-CREATE VIEW sys.user_queue_subscribers AS
+CREATE VIEW sys.user_queue_subscribers WITH (security_barrier = true) AS
 SELECT
 	queue_name,
 	subscriber_name,
+	address,
+	protocol,
 	rule
 FROM sys.aqadm_subscribers
-WHERE owner = current_user;
+WHERE owner = session_user;
 
 GRANT SELECT ON sys.user_queue_tables TO PUBLIC;
 GRANT SELECT ON sys.user_queues TO PUBLIC;
@@ -173,7 +189,7 @@ BEGIN
 			USING ERRCODE = '22023';
 	END IF;
 
-	RETURN upper(trimmed);
+	RETURN pg_catalog.upper(trimmed COLLATE pg_catalog.U&"C");
 END;
 $func$;
 
@@ -205,10 +221,25 @@ BEGIN
 	v_table := sys.ora_dbms_aqadm_normalize_name(p_queue_table, 'QUEUE_TABLE');
 	v_payload := sys.ora_dbms_aqadm_normalize_name(p_payload_type, 'QUEUE_PAYLOAD_TYPE');
 
+	-- Validate payload type: allow RAW or any resolvable database object/composite type
+	IF v_payload <> 'RAW' THEN
+		IF pg_catalog.to_regtype(btrim(p_payload_type)) IS NULL
+			AND NOT EXISTS (
+				SELECT 1
+				FROM pg_catalog.pg_type t
+				WHERE t.typname = pg_catalog.lower(v_payload COLLATE pg_catalog.U&"C")
+					AND t.typtype IN ('c', 'b', 'd', 'e')
+			) THEN
+			RAISE EXCEPTION 'ORA-24000: invalid value %, QUEUE_PAYLOAD_TYPE does not exist',
+				v_payload
+				USING ERRCODE = '22023';
+		END IF;
+	END IF;
+
 	IF p_sort_list IS NULL OR length(btrim(p_sort_list)) = 0 THEN
 		v_sort := 'ENQ_TIME';
 	ELSE
-		v_sort := upper(regexp_replace(btrim(p_sort_list), '\s+', '', 'g'));
+		v_sort := pg_catalog.upper(regexp_replace(btrim(p_sort_list), '\s+', '', 'g') COLLATE pg_catalog.U&"C");
 		IF v_sort NOT IN ('ENQ_TIME', 'PRIORITY', 'PRIORITY,ENQ_TIME', 'ENQ_TIME,PRIORITY', 'COMMIT_TIME') THEN
 			RAISE EXCEPTION 'ORA-24005: invalid SORT_LIST %', p_sort_list
 				USING ERRCODE = '22023';
@@ -344,8 +375,8 @@ BEGIN
 			USING ERRCODE = '22023';
 	END IF;
 
-	IF v_retention < 0 THEN
-		RAISE EXCEPTION 'ORA-24000: invalid value %, RETENTION_TIME should be non-negative',
+	IF v_retention < -1 THEN
+		RAISE EXCEPTION 'ORA-24000: invalid value %, RETENTION_TIME should be >= -1',
 			v_retention
 			USING ERRCODE = '22023';
 	END IF;
@@ -401,7 +432,8 @@ BEGIN
 
 	SELECT queue_type INTO v_qtype
 	FROM sys.aqadm_queues
-	WHERE owner = v_owner AND queue_name = v_queue;
+	WHERE owner = v_owner AND queue_name = v_queue
+	FOR UPDATE;
 
 	IF NOT FOUND THEN
 		RAISE EXCEPTION 'ORA-24010: QUEUE % does not exist',
@@ -485,8 +517,8 @@ BEGIN
 			USING ERRCODE = '22023';
 	END IF;
 
-	IF p_retention_time IS NOT NULL AND p_retention_time < 0 THEN
-		RAISE EXCEPTION 'ORA-24000: invalid value %, RETENTION_TIME should be non-negative',
+	IF p_retention_time IS NOT NULL AND p_retention_time < -1 THEN
+		RAISE EXCEPTION 'ORA-24000: invalid value %, RETENTION_TIME should be >= -1',
 			p_retention_time
 			USING ERRCODE = '22023';
 	END IF;
@@ -525,7 +557,8 @@ BEGIN
 
 	SELECT enqueue_enabled, dequeue_enabled INTO v_enq, v_deq
 	FROM sys.aqadm_queues
-	WHERE owner = v_owner AND queue_name = v_queue;
+	WHERE owner = v_owner AND queue_name = v_queue
+	FOR UPDATE;
 
 	IF NOT FOUND THEN
 		RAISE EXCEPTION 'ORA-24010: QUEUE % does not exist',
@@ -548,6 +581,8 @@ $func$;
 CREATE FUNCTION sys.ora_dbms_aqadm_add_subscriber(
 	p_queue_name text,
 	p_subscriber_name text,
+	p_address text,
+	p_protocol int,
 	p_rule text
 )
 RETURNS void
@@ -591,8 +626,12 @@ BEGIN
 			USING ERRCODE = '23505';
 	END IF;
 
-	INSERT INTO sys.aqadm_subscribers (owner, queue_name, subscriber_name, rule)
-	VALUES (v_owner, v_queue, v_sub, p_rule);
+	INSERT INTO sys.aqadm_subscribers (
+		owner, queue_name, subscriber_name, address, protocol, rule
+	)
+	VALUES (
+		v_owner, v_queue, v_sub, p_address, COALESCE(p_protocol, 0), p_rule
+	);
 END;
 $func$;
 
@@ -745,8 +784,19 @@ CREATE OR REPLACE PACKAGE dbms_aqadm IS
 
 	PROCEDURE add_subscriber(
 		queue_name			IN VARCHAR2,
+		subscriber			IN sys.aq$_agent,
+		rule				IN VARCHAR2 DEFAULT NULL
+	);
+
+	PROCEDURE add_subscriber(
+		queue_name			IN VARCHAR2,
 		subscriber_name		IN VARCHAR2,
 		rule				IN VARCHAR2 DEFAULT NULL
+	);
+
+	PROCEDURE remove_subscriber(
+		queue_name			IN VARCHAR2,
+		subscriber			IN sys.aq$_agent
 	);
 
 	PROCEDURE remove_subscriber(
@@ -855,11 +905,32 @@ CREATE OR REPLACE PACKAGE BODY dbms_aqadm IS
 
 	PROCEDURE add_subscriber(
 		queue_name			IN VARCHAR2,
+		subscriber			IN sys.aq$_agent,
+		rule				IN VARCHAR2 DEFAULT NULL
+	) IS
+	BEGIN
+		PERFORM sys.ora_dbms_aqadm_add_subscriber(
+			queue_name, subscriber.name, subscriber.address, subscriber.protocol, rule
+		);
+	END;
+
+	PROCEDURE add_subscriber(
+		queue_name			IN VARCHAR2,
 		subscriber_name		IN VARCHAR2,
 		rule				IN VARCHAR2 DEFAULT NULL
 	) IS
 	BEGIN
-		PERFORM sys.ora_dbms_aqadm_add_subscriber(queue_name, subscriber_name, rule);
+		PERFORM sys.ora_dbms_aqadm_add_subscriber(
+			queue_name, subscriber_name, NULL, 0, rule
+		);
+	END;
+
+	PROCEDURE remove_subscriber(
+		queue_name			IN VARCHAR2,
+		subscriber			IN sys.aq$_agent
+	) IS
+	BEGIN
+		PERFORM sys.ora_dbms_aqadm_remove_subscriber(queue_name, subscriber.name);
 	END;
 
 	PROCEDURE remove_subscriber(
