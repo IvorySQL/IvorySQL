@@ -35,6 +35,55 @@ IvorySQL 项目采用 Apache 2.0 许可协议发布，并鼓励各种形式的�
 - [RPM 安装](https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/installation_guide#rpm安装)
 - [源代码安装](https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/installation_guide#源码安装)
 
+## 使用 Docker 进行开发
+
+为提供一致的开发环境，我们提供了基于 Docker 的开发环境，其中包含全部构建依赖。
+
+### 快速开始
+
+```bash
+# Start the development containers
+docker compose up -d
+
+# Enter the development container
+docker compose exec dev bash
+
+# Configure and build IvorySQL
+./configure --prefix=/home/ivorysql/ivorysql \
+    --enable-debug --enable-cassert \
+    --with-uuid=e2fs --with-libxml
+
+make -j$(nproc)
+make install
+
+# Initialize database in Oracle mode
+/home/ivorysql/ivorysql/bin/initdb -D data_ora -m oracle
+
+# Start the server
+/home/ivorysql/ivorysql/bin/pg_ctl -D data_ora start
+
+# Run tests
+make oracle-check
+```
+
+### Meson 构建（备选）
+
+```bash
+# Enter the development container
+docker compose exec dev bash
+
+# Configure with meson
+meson setup build -Dcassert=true -Dbuildtype=debug
+
+# Build with ninja
+ninja -C build
+
+# Run from build directory
+./build/src/backend/postgres --version
+```
+
+注意：Meson 要求源码树保持干净。如果此前运行过 `./configure`，请先运行 `make distclean`。
+
 ## 为IvorySQL做贡献
 有许多方式可以为 IvorySQL 做出贡献。您可以通过更新文档或提供文档翻译来贡献。如果您具备设计技能，还可以参与 IvorySQL 官网项目的建设。
 
