@@ -19,8 +19,9 @@
  * OPEN_CONNECTION, HELO, EHLO, MAIL, RCPT, OPEN_DATA, WRITE_DATA,
  * CLOSE_DATA (#1058), RSET, NOOP, QUIT, and CLOSE_CONNECTION.
  *
- * Uses PostgreSQL's portable pgsocket / pg_getaddrinfo_all / closesocket
- * abstractions so the module builds cleanly on both POSIX and Windows.
+ * Uses PostgreSQL's non-blocking pgsocket + WaitLatchOrSocket +
+ * CHECK_FOR_INTERRUPTS() loop so timeouts, explicit zero-timeout probes,
+ * query cancellation, and POSIX/Windows socket waits all behave uniformly.
  *
  * contrib/ivorysql_ora/src/builtin_packages/utl_smtp/utl_smtp.c
  *
@@ -29,29 +30,41 @@
 #include "postgres.h"
 
 #include <ctype.h>
+#include <errno.h>
 
 #include "access/htup_details.h"
 #include "common/ip.h"
 #include "fmgr.h"
 #include "funcapi.h"
 #include "lib/stringinfo.h"
+#include "miscadmin.h"
 #include "storage/ipc.h"
+#include "storage/latch.h"
 #include "utils/builtins.h"
+#include "utils/timestamp.h"
+#include "utils/wait_classes.h"
 
 #define UTL_SMTP_MAX_CONNS		32
 #define UTL_SMTP_DEFAULT_PORT	25
 #define UTL_SMTP_MAX_LINE		2048
+#define UTL_SMTP_SLOT_MASK		0x3F
+#define UTL_SMTP_GEN_SHIFT		6
 
 typedef struct UtlSmtpSlot
 {
 	bool		in_use;
+	int32		generation;
+	Oid			owner_role;
 	pgsocket	sock;
+	bool		has_timeout;
+	int32		tx_timeout;
 	bool		in_data;
 	bool		at_line_start;
 	bool		last_was_cr;
 } UtlSmtpSlot;
 
 static UtlSmtpSlot smtp_slots[UTL_SMTP_MAX_CONNS];
+static int32 smtp_next_generation = 1;
 static bool smtp_exit_registered = false;
 
 PG_FUNCTION_INFO_V1(ora_utl_smtp_open_connection);
@@ -61,6 +74,24 @@ PG_FUNCTION_INFO_V1(ora_utl_smtp_write_data);
 PG_FUNCTION_INFO_V1(ora_utl_smtp_close_data);
 PG_FUNCTION_INFO_V1(ora_utl_smtp_close_connection);
 PG_FUNCTION_INFO_V1(ora_utl_smtp_format_data_frame);
+
+static void
+utl_smtp_invalidate_slot(UtlSmtpSlot *slot)
+{
+	if (slot == NULL)
+		return;
+	if (slot->sock != PGINVALID_SOCKET)
+		closesocket(slot->sock);
+	slot->in_use = false;
+	slot->generation = 0;
+	slot->owner_role = InvalidOid;
+	slot->sock = PGINVALID_SOCKET;
+	slot->has_timeout = false;
+	slot->tx_timeout = 0;
+	slot->in_data = false;
+	slot->at_line_start = true;
+	slot->last_was_cr = false;
+}
 
 /*
  * Close all open SMTP sockets on backend exit to avoid descriptor leaks.
@@ -73,13 +104,7 @@ utl_smtp_on_proc_exit(int code, Datum arg)
 	for (i = 0; i < UTL_SMTP_MAX_CONNS; i++)
 	{
 		if (smtp_slots[i].in_use)
-		{
-			if (smtp_slots[i].sock != PGINVALID_SOCKET)
-				closesocket(smtp_slots[i].sock);
-			smtp_slots[i].in_use = false;
-			smtp_slots[i].sock = PGINVALID_SOCKET;
-			smtp_slots[i].in_data = false;
-		}
+			utl_smtp_invalidate_slot(&smtp_slots[i]);
 	}
 }
 
@@ -93,80 +118,173 @@ utl_smtp_ensure_exit_hook(void)
 	}
 }
 
-static void
-utl_smtp_set_timeout(pgsocket fd, int timeout_sec)
+static bool
+utl_smtp_is_wouldblock(void)
 {
-	if (timeout_sec <= 0)
-		return;
-
 #ifdef WIN32
-	{
-		DWORD		ms = (DWORD) timeout_sec * 1000;
+	int			err = WSAGetLastError();
 
-		(void) setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
-						  (const char *) &ms, sizeof(ms));
-		(void) setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO,
-						  (const char *) &ms, sizeof(ms));
-	}
+	return (err == WSAEWOULDBLOCK || err == WSAEINPROGRESS || err == WSAEINTR);
 #else
-	{
-		struct timeval tv;
-
-		tv.tv_sec = timeout_sec;
-		tv.tv_usec = 0;
-		(void) setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO,
-						  (const void *) &tv, sizeof(tv));
-		(void) setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO,
-						  (const void *) &tv, sizeof(tv));
-	}
+	return (errno == EAGAIN || errno == EWOULDBLOCK ||
+			errno == EINPROGRESS || errno == EINTR);
 #endif
 }
 
-static UtlSmtpSlot *
-utl_smtp_get_slot(int sd)
+/*
+ * Interruptible socket wait compatible with both POSIX and Windows.
+ *
+ * - has_timeout == false (NULL tx_timeout): waits indefinitely while still
+ *   honoring query cancellation and postmaster death.
+ * - has_timeout == true && timeout_sec == 0: performs an immediate non-blocking
+ *   readiness probe (0ms) and fails with ORA-29278 if not immediately ready.
+ * - has_timeout == true && timeout_sec > 0: waits up to the remaining deadline.
+ */
+static bool
+utl_smtp_wait_socket(pgsocket fd, int io_flag, bool has_timeout,
+					 TimestampTz deadline)
 {
-	if (sd < 1 || sd > UTL_SMTP_MAX_CONNS)
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("ORA-29277: invalid SMTP operation")));
+	for (;;)
+	{
+		int			events = WL_LATCH_SET | WL_EXIT_ON_PM_DEATH | io_flag;
+		long		wait_ms = -1L;
+		int			rc;
 
-	if (!smtp_slots[sd - 1].in_use ||
-		smtp_slots[sd - 1].sock == PGINVALID_SOCKET)
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("ORA-29277: invalid SMTP operation")));
+		CHECK_FOR_INTERRUPTS();
 
-	return &smtp_slots[sd - 1];
+		if (has_timeout)
+		{
+			TimestampTz now = GetCurrentTimestamp();
+			int64		rem_us = deadline - now;
+
+			if (rem_us <= 0)
+				wait_ms = 0L;
+			else
+			{
+				int64		rem_ms = (rem_us + 999) / 1000;
+
+				wait_ms = (rem_ms > (int64) LONG_MAX) ? LONG_MAX : (long) rem_ms;
+			}
+			events |= WL_TIMEOUT;
+		}
+
+		rc = WaitLatchOrSocket(MyLatch, events, fd, wait_ms, PG_WAIT_EXTENSION);
+
+		if (rc & WL_LATCH_SET)
+		{
+			ResetLatch(MyLatch);
+			CHECK_FOR_INTERRUPTS();
+		}
+
+		if (rc & io_flag)
+			return true;
+
+		if (has_timeout && (rc & WL_TIMEOUT))
+			return false;
+	}
 }
 
+static TimestampTz
+utl_smtp_make_deadline(bool has_timeout, int32 timeout_sec)
+{
+	if (!has_timeout)
+		return 0;
+	if (timeout_sec <= 0)
+		return GetCurrentTimestamp();
+	return TimestampTzPlusMilliseconds(GetCurrentTimestamp(),
+									   (int64) timeout_sec * 1000);
+}
+
+static UtlSmtpSlot *
+utl_smtp_get_slot(int32 handle)
+{
+	int			slot_idx;
+	int32		gen;
+	UtlSmtpSlot *slot;
+
+	if (handle <= 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("ORA-29277: invalid SMTP operation")));
+
+	slot_idx = (handle & UTL_SMTP_SLOT_MASK) - 1;
+	gen = handle >> UTL_SMTP_GEN_SHIFT;
+
+	if (slot_idx < 0 || slot_idx >= UTL_SMTP_MAX_CONNS || gen <= 0)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("ORA-29277: invalid SMTP operation")));
+
+	slot = &smtp_slots[slot_idx];
+	if (!slot->in_use ||
+		slot->sock == PGINVALID_SOCKET ||
+		slot->generation != gen ||
+		slot->owner_role != GetUserId())
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("ORA-29277: invalid SMTP operation")));
+
+	return slot;
+}
+
+/*
+ * Send all bytes over a non-blocking socket with interruptible timeout handling.
+ * On uncertain transport failure, invalidates the slot so subsequent calls
+ * cannot reuse a desynchronized stream.
+ */
 static void
-utl_smtp_send_all(pgsocket fd, const char *buf, size_t len)
+utl_smtp_send_all(UtlSmtpSlot *slot, const char *buf, size_t len)
 {
 	size_t		sent = 0;
+	TimestampTz deadline = utl_smtp_make_deadline(slot->has_timeout,
+												  slot->tx_timeout);
 
 	while (sent < len)
 	{
 		int			chunk = (len - sent > (size_t) INT_MAX) ? INT_MAX : (int) (len - sent);
-		int			n = (int) send(fd, buf + sent, chunk, 0);
+		int			n;
 
-		if (n <= 0)
-			ereport(ERROR,
-					(errcode(ERRCODE_CONNECTION_FAILURE),
-					 errmsg("ORA-29278: SMTP transient error: failed to send data")));
+		CHECK_FOR_INTERRUPTS();
+		n = (int) send(slot->sock, buf + sent, chunk, 0);
 
-		sent += (size_t) n;
+		if (n > 0)
+		{
+			sent += (size_t) n;
+			continue;
+		}
+
+		if (n < 0 && utl_smtp_is_wouldblock())
+		{
+			if (!utl_smtp_wait_socket(slot->sock, WL_SOCKET_WRITEABLE,
+									  slot->has_timeout, deadline))
+			{
+				utl_smtp_invalidate_slot(slot);
+				ereport(ERROR,
+						(errcode(ERRCODE_CONNECTION_FAILURE),
+						 errmsg("ORA-29278: SMTP transient error: timed out sending data")));
+			}
+			continue;
+		}
+
+		utl_smtp_invalidate_slot(slot);
+		ereport(ERROR,
+				(errcode(ERRCODE_CONNECTION_FAILURE),
+				 errmsg("ORA-29278: SMTP transient error: failed to send data")));
 	}
 }
 
 /*
- * Read a single or multi-line SMTP reply from the server (RFC 5321 section 4.2).
- * Populates *code_out and appends the reply text to text_buf.
+ * Read a single or multi-line SMTP reply from the server (RFC 5321 section 4.2)
+ * using interruptible non-blocking waits. Invalidates the slot on transport
+ * or framing failure so partial/delayed responses cannot bleed into future commands.
  */
 static void
-utl_smtp_read_reply(pgsocket fd, int *code_out, StringInfo text_buf)
+utl_smtp_read_reply_fd(pgsocket fd, UtlSmtpSlot *slot, bool has_timeout,
+					   int32 timeout_sec, int *code_out, StringInfo text_buf)
 {
 	char		line[UTL_SMTP_MAX_LINE];
 	int			reply_code = 0;
+	TimestampTz deadline = utl_smtp_make_deadline(has_timeout, timeout_sec);
 
 	for (;;)
 	{
@@ -176,35 +294,61 @@ utl_smtp_read_reply(pgsocket fd, int *code_out, StringInfo text_buf)
 		while (pos + 1 < sizeof(line))
 		{
 			char		ch;
-			int			n = (int) recv(fd, &ch, 1, 0);
+			int			n;
 
-			if (n <= 0)
-				ereport(ERROR,
-						(errcode(ERRCODE_CONNECTION_FAILURE),
-						 errmsg("ORA-29278: SMTP transient error: connection closed while reading reply")));
+			CHECK_FOR_INTERRUPTS();
+			n = (int) recv(fd, &ch, 1, 0);
 
-			if (ch == '\n')
+			if (n > 0)
 			{
-				got_lf = true;
-				break;
+				if (ch == '\n')
+				{
+					got_lf = true;
+					break;
+				}
+				if (ch != '\r')
+					line[pos++] = ch;
+				continue;
 			}
-			if (ch != '\r')
-				line[pos++] = ch;
+
+			if (n < 0 && utl_smtp_is_wouldblock())
+			{
+				if (!utl_smtp_wait_socket(fd, WL_SOCKET_READABLE,
+										  has_timeout, deadline))
+				{
+					utl_smtp_invalidate_slot(slot);
+					ereport(ERROR,
+							(errcode(ERRCODE_CONNECTION_FAILURE),
+							 errmsg("ORA-29278: SMTP transient error: timed out reading reply")));
+				}
+				continue;
+			}
+
+			utl_smtp_invalidate_slot(slot);
+			ereport(ERROR,
+					(errcode(ERRCODE_CONNECTION_FAILURE),
+					 errmsg("ORA-29278: SMTP transient error: connection closed while reading reply")));
 		}
 		line[pos] = '\0';
 
 		if (!got_lf && pos + 1 >= sizeof(line))
+		{
+			utl_smtp_invalidate_slot(slot);
 			ereport(ERROR,
 					(errcode(ERRCODE_PROTOCOL_VIOLATION),
 					 errmsg("ORA-29279: SMTP permanent error: reply line too long")));
+		}
 
 		if (pos < 3 ||
 			!isdigit((unsigned char) line[0]) ||
 			!isdigit((unsigned char) line[1]) ||
 			!isdigit((unsigned char) line[2]))
+		{
+			utl_smtp_invalidate_slot(slot);
 			ereport(ERROR,
 					(errcode(ERRCODE_PROTOCOL_VIOLATION),
 					 errmsg("ORA-29279: SMTP permanent error: malformed reply \"%s\"", line)));
+		}
 
 		reply_code = (line[0] - '0') * 100 +
 			(line[1] - '0') * 10 +
@@ -216,7 +360,6 @@ utl_smtp_read_reply(pgsocket fd, int *code_out, StringInfo text_buf)
 		if (pos > 4)
 			appendStringInfoString(text_buf, line + 4);
 
-		/* Multi-line reply continues when 4th character is '-' */
 		if (pos >= 4 && line[3] == '-')
 			continue;
 
@@ -324,6 +467,44 @@ utl_smtp_reject_crlf(const char *val, const char *param_name)
 }
 
 /*
+ * Non-blocking connect with interruptible WaitLatchOrSocket and SO_ERROR check.
+ */
+static bool
+utl_smtp_connect_nonblock(pgsocket fd, const struct sockaddr *addr,
+						  socklen_t addrlen, bool has_timeout,
+						  int32 timeout_sec)
+{
+	int			ret;
+	int			so_err = 0;
+	socklen_t	so_len = sizeof(so_err);
+	TimestampTz deadline = utl_smtp_make_deadline(has_timeout, timeout_sec);
+#ifdef WIN32
+	int			conn_flag = WL_SOCKET_CONNECTED;
+#else
+	int			conn_flag = WL_SOCKET_WRITEABLE;
+#endif
+
+	if (!pg_set_noblock(fd))
+		return false;
+
+	ret = connect(fd, addr, addrlen);
+	if (ret == 0)
+		return true;
+
+	if (!utl_smtp_is_wouldblock())
+		return false;
+
+	if (!utl_smtp_wait_socket(fd, conn_flag, has_timeout, deadline))
+		return false;
+
+	if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (char *) &so_err, &so_len) != 0 ||
+		so_err != 0)
+		return false;
+
+	return true;
+}
+
+/*
  * ora_utl_smtp_open_connection(host text, port int4, tx_timeout int4) -> int4
  */
 Datum
@@ -331,6 +512,7 @@ ora_utl_smtp_open_connection(PG_FUNCTION_ARGS)
 {
 	char	   *host;
 	int32		port = UTL_SMTP_DEFAULT_PORT;
+	bool		has_timeout = false;
 	int32		tx_timeout = 0;
 	char		portstr[16];
 	struct addrinfo hints;
@@ -342,6 +524,7 @@ ora_utl_smtp_open_connection(PG_FUNCTION_ARGS)
 	int			reply_code = 0;
 	StringInfoData reply_text;
 	int			i;
+	int32		gen;
 
 	if (PG_ARGISNULL(0))
 		ereport(ERROR,
@@ -364,6 +547,7 @@ ora_utl_smtp_open_connection(PG_FUNCTION_ARGS)
 
 	if (!PG_ARGISNULL(2))
 	{
+		has_timeout = true;
 		tx_timeout = PG_GETARG_INT32(2);
 		if (tx_timeout < 0)
 			ereport(ERROR,
@@ -407,9 +591,8 @@ ora_utl_smtp_open_connection(PG_FUNCTION_ARGS)
 		if (fd == PGINVALID_SOCKET)
 			continue;
 
-		utl_smtp_set_timeout(fd, tx_timeout);
-
-		if (connect(fd, p->ai_addr, (int) p->ai_addrlen) == 0)
+		if (utl_smtp_connect_nonblock(fd, p->ai_addr, (socklen_t) p->ai_addrlen,
+									  has_timeout, tx_timeout))
 			break;
 
 		closesocket(fd);
@@ -427,7 +610,8 @@ ora_utl_smtp_open_connection(PG_FUNCTION_ARGS)
 	initStringInfo(&reply_text);
 	PG_TRY();
 	{
-		utl_smtp_read_reply(fd, &reply_code, &reply_text);
+		utl_smtp_read_reply_fd(fd, NULL, has_timeout, tx_timeout,
+							   &reply_code, &reply_text);
 		utl_smtp_check_reply_status(reply_code, reply_text.data);
 	}
 	PG_CATCH();
@@ -438,17 +622,28 @@ ora_utl_smtp_open_connection(PG_FUNCTION_ARGS)
 	PG_END_TRY();
 
 	utl_smtp_ensure_exit_hook();
+	gen = smtp_next_generation++;
+	if (smtp_next_generation <= 0 || smtp_next_generation > 0x01FFFFFF)
+		smtp_next_generation = 1;
+
 	smtp_slots[slot_idx].in_use = true;
+	smtp_slots[slot_idx].generation = gen;
+	smtp_slots[slot_idx].owner_role = GetUserId();
 	smtp_slots[slot_idx].sock = fd;
+	smtp_slots[slot_idx].has_timeout = has_timeout;
+	smtp_slots[slot_idx].tx_timeout = tx_timeout;
 	smtp_slots[slot_idx].in_data = false;
 	smtp_slots[slot_idx].at_line_start = true;
 	smtp_slots[slot_idx].last_was_cr = false;
 
-	PG_RETURN_INT32(slot_idx + 1);
+	PG_RETURN_INT32((gen << UTL_SMTP_GEN_SHIFT) | (slot_idx + 1));
 }
 
 /*
  * ora_utl_smtp_command(sd int4, cmd text, arg text) -> sys.utl_smtp_reply
+ *
+ * Returns the full server reply (including 4xx/5xx) so function overloads let
+ * callers inspect reply.code; procedure overloads raise ORA-29278/ORA-29279.
  */
 Datum
 ora_utl_smtp_command(PG_FUNCTION_ARGS)
@@ -490,17 +685,19 @@ ora_utl_smtp_command(PG_FUNCTION_ARGS)
 	}
 	appendStringInfoString(&wire, "\r\n");
 
-	utl_smtp_send_all(slot->sock, wire.data, (size_t) wire.len);
+	utl_smtp_send_all(slot, wire.data, (size_t) wire.len);
 
 	initStringInfo(&reply_text);
-	utl_smtp_read_reply(slot->sock, &reply_code, &reply_text);
-	utl_smtp_check_reply_status(reply_code, reply_text.data);
+	utl_smtp_read_reply_fd(slot->sock, slot, slot->has_timeout,
+						   slot->tx_timeout, &reply_code, &reply_text);
 
 	return utl_smtp_build_reply_datum(fcinfo, reply_code, reply_text.data);
 }
 
 /*
  * ora_utl_smtp_open_data(sd int4) -> sys.utl_smtp_reply
+ *
+ * Transitions into DATA state only when the server replies with 354.
  */
 Datum
 ora_utl_smtp_open_data(PG_FUNCTION_ARGS)
@@ -523,21 +720,18 @@ ora_utl_smtp_open_data(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 				 errmsg("ORA-29277: invalid SMTP operation")));
 
-	utl_smtp_send_all(slot->sock, "DATA\r\n", 6);
+	utl_smtp_send_all(slot, "DATA\r\n", 6);
 
 	initStringInfo(&reply_text);
-	utl_smtp_read_reply(slot->sock, &reply_code, &reply_text);
-	utl_smtp_check_reply_status(reply_code, reply_text.data);
+	utl_smtp_read_reply_fd(slot->sock, slot, slot->has_timeout,
+						   slot->tx_timeout, &reply_code, &reply_text);
 
-	if (reply_code != 354)
-		ereport(ERROR,
-				(errcode(ERRCODE_PROTOCOL_VIOLATION),
-				 errmsg("ORA-29279: SMTP permanent error: %d %s",
-						reply_code, reply_text.data)));
-
-	slot->in_data = true;
-	slot->at_line_start = true;
-	slot->last_was_cr = false;
+	if (reply_code == 354)
+	{
+		slot->in_data = true;
+		slot->at_line_start = true;
+		slot->last_was_cr = false;
+	}
 
 	return utl_smtp_build_reply_datum(fcinfo, reply_code, reply_text.data);
 }
@@ -581,7 +775,7 @@ ora_utl_smtp_write_data(PG_FUNCTION_ARGS)
 							   &wire);
 
 	if (wire.len > 0)
-		utl_smtp_send_all(slot->sock, wire.data, (size_t) wire.len);
+		utl_smtp_send_all(slot, wire.data, (size_t) wire.len);
 
 	PG_RETURN_VOID();
 }
@@ -591,7 +785,7 @@ ora_utl_smtp_write_data(PG_FUNCTION_ARGS)
  *
  * Implements UTL_SMTP.CLOSE_DATA (#1058): terminates the SMTP DATA phase by
  * sending the RFC 5321 end-of-data marker (<CRLF>.<CRLF>), resets the session
- * data-transfer state, and reads the server's final response.
+ * data-transfer state, and returns the server's final reply.
  */
 Datum
 ora_utl_smtp_close_data(PG_FUNCTION_ARGS)
@@ -617,15 +811,15 @@ ora_utl_smtp_close_data(PG_FUNCTION_ARGS)
 
 	initStringInfo(&terminator);
 	utl_smtp_append_close_data_terminator(slot->at_line_start, &terminator);
-	utl_smtp_send_all(slot->sock, terminator.data, (size_t) terminator.len);
+	utl_smtp_send_all(slot, terminator.data, (size_t) terminator.len);
 
 	slot->in_data = false;
 	slot->at_line_start = true;
 	slot->last_was_cr = false;
 
 	initStringInfo(&reply_text);
-	utl_smtp_read_reply(slot->sock, &reply_code, &reply_text);
-	utl_smtp_check_reply_status(reply_code, reply_text.data);
+	utl_smtp_read_reply_fd(slot->sock, slot, slot->has_timeout,
+						   slot->tx_timeout, &reply_code, &reply_text);
 
 	return utl_smtp_build_reply_datum(fcinfo, reply_code, reply_text.data);
 }
@@ -646,24 +840,13 @@ ora_utl_smtp_close_connection(PG_FUNCTION_ARGS)
 
 	sd = PG_GETARG_INT32(0);
 	slot = utl_smtp_get_slot(sd);
-
-	if (slot->sock != PGINVALID_SOCKET)
-		closesocket(slot->sock);
-
-	slot->in_use = false;
-	slot->sock = PGINVALID_SOCKET;
-	slot->in_data = false;
-	slot->at_line_start = true;
-	slot->last_was_cr = false;
+	utl_smtp_invalidate_slot(slot);
 
 	PG_RETURN_VOID();
 }
 
 /*
  * ora_utl_smtp_format_data_frame(payload text, append_close_marker boolean) -> text
- *
- * Deterministic RFC 5321 dot-stuffing and CLOSE_DATA framing helper used both
- * internally and for offline regression verification without external network I/O.
  */
 Datum
 ora_utl_smtp_format_data_frame(PG_FUNCTION_ARGS)

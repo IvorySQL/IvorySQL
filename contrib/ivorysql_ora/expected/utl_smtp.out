@@ -13,7 +13,7 @@ SELECT encode(convert_to(sys.ora_utl_smtp_format_data_frame(NULL, true), 'UTF8')
 frame_empty_close
 2e0d0a
 (1 row)
--- 2. Validation and invalid-handle state-machine checks (offline, deterministic)
+-- 2. Validation and invalid-handle state-machine checks (both FUNCTION and PROCEDURE forms)
 \set VERBOSITY terse
 -- NULL / empty host rejected
 SELECT utl_smtp.open_connection(NULL, 25);
@@ -33,11 +33,17 @@ ERROR:  ORA-29278: SMTP transient error: could not resolve host invalid.smtp.ivo
 -- Calling CLOSE_DATA / WRITE_DATA / OPEN_DATA / HELO / QUIT on invalid handle raises ORA-29277
 SELECT utl_smtp.close_data(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection);
 ERROR:  ORA-29277: invalid SMTP operation
+CALL utl_smtp.close_data(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection);
+ERROR:  ORA-29277: invalid SMTP operation
 CALL utl_smtp.write_data(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection, 'body');
 ERROR:  ORA-29277: invalid SMTP operation
 SELECT utl_smtp.open_data(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection);
 ERROR:  ORA-29277: invalid SMTP operation
+CALL utl_smtp.open_data(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection);
+ERROR:  ORA-29277: invalid SMTP operation
 SELECT utl_smtp.helo(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection, 'example.com');
+ERROR:  ORA-29277: invalid SMTP operation
+CALL utl_smtp.helo(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection, 'example.com');
 ERROR:  ORA-29277: invalid SMTP operation
 SELECT utl_smtp.quit(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection);
 ERROR:  ORA-29277: invalid SMTP operation
@@ -46,13 +52,18 @@ ERROR:  ORA-29277: invalid SMTP operation
 -- CRLF injection in SMTP command argument rejected with ORA-29277
 SELECT utl_smtp.helo(ROW('127.0.0.1', 25, 1, 99)::sys.utl_smtp_connection, E'evil.com\r\nQUIT');
 ERROR:  ORA-29277: invalid SMTP operation: argument must not contain CR or LF
+-- Procedure error-reply checker raises ORA-29278 (4xx) and ORA-29279 (5xx)
+SELECT sys.ora_utl_smtp_check_reply(ROW(450, 'Mailbox busy')::sys.utl_smtp_reply);
+ERROR:  ORA-29278: SMTP transient error: 450 Mailbox busy
+SELECT sys.ora_utl_smtp_check_reply(ROW(550, 'User unknown')::sys.utl_smtp_reply);
+ERROR:  ORA-29279: SMTP permanent error: 550 User unknown
 \set VERBOSITY default
--- 3. Non-superuser role can invoke UTL_SMTP (GRANT EXECUTE TO PUBLIC)
+-- 3. Non-superuser role can invoke UTL_SMTP package directly (GRANT EXECUTE TO PUBLIC)
 CREATE USER regress_utl_smtp_user;
 SET SESSION AUTHORIZATION regress_utl_smtp_user;
-SELECT encode(convert_to(sys.ora_utl_smtp_format_data_frame('.leading', true), 'UTF8'), 'hex') AS public_frame_ok;
-public_frame_ok
-2e2e6c656164696e670d0a2e0d0a
-(1 row)
+\set VERBOSITY terse
+SELECT utl_smtp.open_connection(NULL, 25);
+ERROR:  ORA-29278: SMTP transient error: host must not be NULL or empty
+\set VERBOSITY default
 RESET SESSION AUTHORIZATION;
 DROP USER regress_utl_smtp_user;
