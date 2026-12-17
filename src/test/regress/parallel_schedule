@@ -149,3 +149,6 @@ test: tablespace
 
 # Test that Oracle keywords (ROWNUM, ROWID, etc.) have no special meaning in PostgreSQL mode
 test: ora_keywords_pg
+
+# GB18030 <-> GBK conversions; creates and drops its own GB18030 database
+test: gb18030_gbk

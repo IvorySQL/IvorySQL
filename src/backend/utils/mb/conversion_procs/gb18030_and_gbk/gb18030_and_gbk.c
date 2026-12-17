@@ -53,15 +53,14 @@ pg_gbk_str_validation(const unsigned char *s, int len)
 		else
 		{
 			l = pg_gb18030_verifychar(s, len);
-			if (l == -1 )
+
+			/*
+			 * Stop at an invalid or incomplete sequence, and at a four-byte
+			 * GB18030 character, which has no GBK equivalent.  The caller
+			 * reports the error, or returns the bytes accepted so far.
+			 */
+			if (l == -1 || l == 4)
 				break;
-			else if(l == 4)
-			{
-				/* if the gbk character was identified 4-byte cahrracter,throw error */
-				ereport(ERROR,(errcode(ERRCODE_UNTRANSLATABLE_CHARACTER)),
-			 	errmsg("character with byte sequence 0x%02x 0x%02x 0x%02x 0x%02x in encoding GB18030 has no equivalent in encoding GBK",(unsigned char)s[0],(unsigned char)s[1],(unsigned char)s[2],(unsigned char)s[3]));
-				break;
-			}
 		}
 		s += l;
 		len -= l;
@@ -102,21 +101,44 @@ pg_gb18030_verifychar(const unsigned char *s, int len)
 	return l;
 }
 
+/*
+ * Report the character at "s" that pg_gbk_str_validation() stopped at.
+ *
+ * A four-byte sequence is a valid GB18030 character that has no GBK
+ * equivalent; in GBK input it is simply invalid.  Anything else is an
+ * invalid or incomplete byte sequence in the source encoding.
+ */
+static void
+report_gb18030_gbk_error(int src_encoding, int dest_encoding,
+						 const unsigned char *s, int len)
+{
+	if (src_encoding == PG_GB18030 && pg_gb18030_verifychar(s, len) == 4)
+		report_untranslatable_char(src_encoding, dest_encoding,
+								   (const char *) s, len);
+	report_invalid_encoding(src_encoding, (const char *) s, len);
+}
+
 Datum
 gbk_to_gb18030(PG_FUNCTION_ARGS)
 {
 	unsigned char *src = (unsigned char *) PG_GETARG_CSTRING(2);
 	unsigned char *dest = (unsigned char *) PG_GETARG_CSTRING(3);
 	int			len = PG_GETARG_INT32(4);
+	bool		noError = PG_GETARG_BOOL(5);
 	int			converted;
 
 	CHECK_ENCODING_CONVERSION_ARGS(PG_GBK, PG_GB18030);
 
-	converted = pg_gbk_str_validation((unsigned const char *)src, len);
-	if (converted != len)
-		elog(ERROR,"converted length not equal src length!");
-	memcpy(dest,src,len);
-	dest[len] = '\0';
+	/*
+	 * Characters that pass validation are copied unchanged.  With noError,
+	 * convert only the valid prefix: COPY FROM converts its input in chunks
+	 * and carries an incomplete trailing character over to the next call.
+	 */
+	converted = pg_gbk_str_validation((unsigned const char *) src, len);
+	if (converted < len && !noError)
+		report_gb18030_gbk_error(PG_GBK, PG_GB18030, src + converted, len - converted);
+	memcpy(dest, src, converted);
+	dest[converted] = '\0';
 	PG_RETURN_INT32(converted);
 }
 
@@ -126,15 +148,21 @@ gb18030_to_gbk(PG_FUNCTION_ARGS)
 	unsigned char *src = (unsigned char *) PG_GETARG_CSTRING(2);
 	unsigned char *dest = (unsigned char *) PG_GETARG_CSTRING(3);
 	int			len = PG_GETARG_INT32(4);
+	bool		noError = PG_GETARG_BOOL(5);
 	int			converted;
 
 	CHECK_ENCODING_CONVERSION_ARGS(PG_GB18030, PG_GBK);
 
-	converted = pg_gbk_str_validation((unsigned const char *)src, len);
-	if (converted != len)
-		elog(ERROR, "converted length not equal src length!");
-	memcpy(dest, src, len);
-	dest[len] = '\0';
+	/*
+	 * Characters that pass validation are copied unchanged.  With noError,
+	 * convert only the valid prefix: COPY FROM converts its input in chunks
+	 * and carries an incomplete trailing character over to the next call.
+	 */
+	converted = pg_gbk_str_validation((unsigned const char *) src, len);
+	if (converted < len && !noError)
+		report_gb18030_gbk_error(PG_GB18030, PG_GBK, src + converted, len - converted);
+	memcpy(dest, src, converted);
+	dest[converted] = '\0';
 	PG_RETURN_INT32(converted);
 }
 
