@@ -212,6 +212,36 @@ BEGIN
 	deq_opt.deq_condition := 'priority = 2';
 	dbms_aq.dequeue('cond_q', deq_opt, deq_props, out_payload, out_id);
 	RAISE NOTICE 'cond_deq: % prio=%', out_payload, deq_props.priority;
+
+	-- corrid <> 'billing' must NOT match messages with NULL correlation
+	dbms_aq.enqueue('cond_q', 'msg-other-corr', id_c, priority => 5, correlation => 'other');
+	deq_opt.deq_condition := 'corrid <> ''billing''';
+	dbms_aq.dequeue('cond_q', deq_opt, deq_props, out_payload, out_id);
+	RAISE NOTICE 'cond_neq_nonnull: % corr=%', out_payload, deq_props.correlation;
+END;
+/
+
+-- 6c. Default REMOVE + NEXT_MESSAGE preserves initial snapshot across later higher-priority arrivals
+DECLARE
+	id_1 VARCHAR2(64);
+	id_3 VARCHAR2(64);
+	id_2 VARCHAR2(64);
+	out_payload VARCHAR2(200);
+	out_id VARCHAR2(64);
+BEGIN
+	dbms_aq.enqueue('snap_rm_q', 'rm-prio-1', id_1, priority => 1);
+	dbms_aq.enqueue('snap_rm_q', 'rm-prio-3', id_3, priority => 3);
+
+	dbms_aq.dequeue('snap_rm_q', out_payload, out_id);
+	RAISE NOTICE 'rm_snap1: %', out_payload;
+
+	dbms_aq.enqueue('snap_rm_q', 'rm-prio-2-late', id_2, priority => 2);
+
+	dbms_aq.dequeue('snap_rm_q', out_payload, out_id);
+	RAISE NOTICE 'rm_snap2: %', out_payload;
+
+	dbms_aq.dequeue('snap_rm_q', out_payload, out_id);
+	RAISE NOTICE 'rm_snap3: %', out_payload;
 END;
 /
 
@@ -252,6 +282,28 @@ BEGIN
 	dbms_aq.enqueue('cond_q', enq_opt, enq_props, 'bad-vis', out_id);
 END;
 /
+
+DECLARE
+	enq_opt sys.aq_enqueue_options_t;
+	enq_props sys.aq_message_properties_t;
+	out_id VARCHAR2(64);
+BEGIN
+	enq_opt.visibility := dbms_aq.IMMEDIATE;
+	dbms_aq.enqueue('cond_q', enq_opt, enq_props, 'imm-vis', out_id);
+END;
+/
+
+DECLARE
+	deq_opt sys.aq_dequeue_options_t;
+	deq_props sys.aq_message_properties_t;
+	out_payload VARCHAR2(200);
+	out_id VARCHAR2(64);
+BEGIN
+	deq_opt.visibility := dbms_aq.IMMEDIATE;
+	deq_opt.wait := 0;
+	dbms_aq.dequeue('cond_q', deq_opt, deq_props, out_payload, out_id);
+END;
+/
 \set VERBOSITY default
 
 -- Verify unsupported deq_condition did NOT consume any remaining READY messages (still 2: prio 1 & prio 3)
@@ -264,4 +316,5 @@ CALL dbms_aq.purge_queue('delay_q');
 CALL dbms_aq.purge_queue('tx_q');
 CALL dbms_aq.purge_queue('exp_q');
 CALL dbms_aq.purge_queue('cond_q');
+CALL dbms_aq.purge_queue('snap_rm_q');
 SELECT count(*) AS final_remaining FROM sys.user_aq_messages;
