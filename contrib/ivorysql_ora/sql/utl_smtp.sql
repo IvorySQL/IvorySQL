@@ -41,12 +41,13 @@ SELECT sys.ora_utl_smtp_check_reply(ROW(550, 'User unknown')::sys.utl_smtp_reply
 
 \set VERBOSITY default
 
--- 3. Non-superuser role can invoke UTL_SMTP package directly (GRANT EXECUTE TO PUBLIC)
+-- 3. Non-superuser role is denied outbound SMTP access by default (SSRF protection)
 CREATE USER regress_utl_smtp_user;
 SET SESSION AUTHORIZATION regress_utl_smtp_user;
 
 \set VERBOSITY terse
-SELECT utl_smtp.open_connection(NULL, 25);
+SELECT utl_smtp.open_connection('127.0.0.1', 25);
+SELECT sys.ora_utl_smtp_open_connection('127.0.0.1', 25, 1);
 \set VERBOSITY default
 
 RESET SESSION AUTHORIZATION;

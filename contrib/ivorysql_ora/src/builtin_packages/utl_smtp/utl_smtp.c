@@ -163,7 +163,7 @@ utl_smtp_wait_socket(pgsocket fd, int io_flag, bool has_timeout,
 			{
 				int64		rem_ms = (rem_us + 999) / 1000;
 
-				wait_ms = (rem_ms > (int64) LONG_MAX) ? LONG_MAX : (long) rem_ms;
+				wait_ms = (rem_ms > (int64) INT_MAX) ? (long) INT_MAX : (long) rem_ms;
 			}
 			events |= WL_TIMEOUT;
 		}
@@ -518,13 +518,19 @@ ora_utl_smtp_open_connection(PG_FUNCTION_ARGS)
 	struct addrinfo hints;
 	struct addrinfo *addrs = NULL;
 	struct addrinfo *p;
-	pgsocket	fd = PGINVALID_SOCKET;
+	volatile pgsocket fd = PGINVALID_SOCKET;
 	int			slot_idx = -1;
 	int			ret;
 	int			reply_code = 0;
 	StringInfoData reply_text;
 	int			i;
 	int32		gen;
+
+	if (!superuser())
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("permission denied for UTL_SMTP"),
+				 errdetail("Only superusers may open outbound SMTP connections.")));
 
 	if (PG_ARGISNULL(0))
 		ereport(ERROR,
@@ -585,19 +591,33 @@ ora_utl_smtp_open_connection(PG_FUNCTION_ARGS)
 				 errmsg("ORA-29278: SMTP transient error: could not resolve host %s", host)));
 	}
 
-	for (p = addrs; p != NULL; p = p->ai_next)
+	PG_TRY();
 	{
-		fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-		if (fd == PGINVALID_SOCKET)
-			continue;
+		for (p = addrs; p != NULL; p = p->ai_next)
+		{
+			fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
+			if (fd == PGINVALID_SOCKET)
+				continue;
 
-		if (utl_smtp_connect_nonblock(fd, p->ai_addr, (socklen_t) p->ai_addrlen,
-									  has_timeout, tx_timeout))
-			break;
+			if (utl_smtp_connect_nonblock(fd, p->ai_addr, (socklen_t) p->ai_addrlen,
+										  has_timeout, tx_timeout))
+				break;
 
-		closesocket(fd);
-		fd = PGINVALID_SOCKET;
+			closesocket(fd);
+			fd = PGINVALID_SOCKET;
+		}
 	}
+	PG_CATCH();
+	{
+		if (fd != PGINVALID_SOCKET)
+		{
+			closesocket(fd);
+			fd = PGINVALID_SOCKET;
+		}
+		pg_freeaddrinfo_all(hints.ai_family, addrs);
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
 
 	pg_freeaddrinfo_all(hints.ai_family, addrs);
 
@@ -685,11 +705,26 @@ ora_utl_smtp_command(PG_FUNCTION_ARGS)
 	}
 	appendStringInfoString(&wire, "\r\n");
 
-	utl_smtp_send_all(slot, wire.data, (size_t) wire.len);
-
 	initStringInfo(&reply_text);
-	utl_smtp_read_reply_fd(slot->sock, slot, slot->has_timeout,
-						   slot->tx_timeout, &reply_code, &reply_text);
+	PG_TRY();
+	{
+		utl_smtp_send_all(slot, wire.data, (size_t) wire.len);
+		utl_smtp_read_reply_fd(slot->sock, slot, slot->has_timeout,
+							   slot->tx_timeout, &reply_code, &reply_text);
+	}
+	PG_CATCH();
+	{
+		utl_smtp_invalidate_slot(slot);
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
+
+	if (reply_code == 354 && pg_strcasecmp(cmd, "DATA") == 0)
+	{
+		slot->in_data = true;
+		slot->at_line_start = true;
+		slot->last_was_cr = false;
+	}
 
 	return utl_smtp_build_reply_datum(fcinfo, reply_code, reply_text.data);
 }
@@ -720,11 +755,19 @@ ora_utl_smtp_open_data(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 				 errmsg("ORA-29277: invalid SMTP operation")));
 
-	utl_smtp_send_all(slot, "DATA\r\n", 6);
-
 	initStringInfo(&reply_text);
-	utl_smtp_read_reply_fd(slot->sock, slot, slot->has_timeout,
-						   slot->tx_timeout, &reply_code, &reply_text);
+	PG_TRY();
+	{
+		utl_smtp_send_all(slot, "DATA\r\n", 6);
+		utl_smtp_read_reply_fd(slot->sock, slot, slot->has_timeout,
+							   slot->tx_timeout, &reply_code, &reply_text);
+	}
+	PG_CATCH();
+	{
+		utl_smtp_invalidate_slot(slot);
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
 
 	if (reply_code == 354)
 	{
@@ -775,7 +818,18 @@ ora_utl_smtp_write_data(PG_FUNCTION_ARGS)
 							   &wire);
 
 	if (wire.len > 0)
-		utl_smtp_send_all(slot, wire.data, (size_t) wire.len);
+	{
+		PG_TRY();
+		{
+			utl_smtp_send_all(slot, wire.data, (size_t) wire.len);
+		}
+		PG_CATCH();
+		{
+			utl_smtp_invalidate_slot(slot);
+			PG_RE_THROW();
+		}
+		PG_END_TRY();
+	}
 
 	PG_RETURN_VOID();
 }
@@ -811,15 +865,25 @@ ora_utl_smtp_close_data(PG_FUNCTION_ARGS)
 
 	initStringInfo(&terminator);
 	utl_smtp_append_close_data_terminator(slot->at_line_start, &terminator);
-	utl_smtp_send_all(slot, terminator.data, (size_t) terminator.len);
-
-	slot->in_data = false;
-	slot->at_line_start = true;
-	slot->last_was_cr = false;
 
 	initStringInfo(&reply_text);
-	utl_smtp_read_reply_fd(slot->sock, slot, slot->has_timeout,
-						   slot->tx_timeout, &reply_code, &reply_text);
+	PG_TRY();
+	{
+		utl_smtp_send_all(slot, terminator.data, (size_t) terminator.len);
+
+		slot->in_data = false;
+		slot->at_line_start = true;
+		slot->last_was_cr = false;
+
+		utl_smtp_read_reply_fd(slot->sock, slot, slot->has_timeout,
+							   slot->tx_timeout, &reply_code, &reply_text);
+	}
+	PG_CATCH();
+	{
+		utl_smtp_invalidate_slot(slot);
+		PG_RE_THROW();
+	}
+	PG_END_TRY();
 
 	return utl_smtp_build_reply_datum(fcinfo, reply_code, reply_text.data);
 }

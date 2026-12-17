@@ -94,8 +94,8 @@ BEGIN
 END;
 $func$;
 
--- Create UTL_SMTP package (both FUNCTION and PROCEDURE overloads)
-CREATE OR REPLACE PACKAGE utl_smtp IS
+-- Create UTL_SMTP package (both FUNCTION and PROCEDURE overloads; AUTHID CURRENT_USER)
+CREATE OR REPLACE PACKAGE utl_smtp AUTHID CURRENT_USER IS
 
 	FUNCTION open_connection(
 		host		IN VARCHAR2,
@@ -400,4 +400,11 @@ CREATE OR REPLACE PACKAGE BODY utl_smtp IS
 
 END utl_smtp;
 
-GRANT EXECUTE ON PACKAGE utl_smtp TO PUBLIC;
+-- Restrict outbound SMTP access by default to prevent SSRF by unprivileged roles
+REVOKE ALL ON PACKAGE utl_smtp FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_utl_smtp_open_connection(text, integer, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_utl_smtp_command(integer, text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_utl_smtp_open_data(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_utl_smtp_write_data(integer, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_utl_smtp_close_data(integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_utl_smtp_close_connection(integer) FROM PUBLIC;
