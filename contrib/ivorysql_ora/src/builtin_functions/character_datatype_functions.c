@@ -414,6 +414,19 @@ ora_trim_result(FunctionCallInfo fcinfo, bool leading, bool trailing)
 
 		set = VARDATA_ANY(trim_chars);
 		setlen = VARSIZE_ANY_EXHDR(trim_chars);
+
+		/*
+		 * Oracle's TRIM(BOTH trim_set FROM string) accepts exactly one
+		 * character as the trim set and raises ORA-30001 for a longer one.
+		 * LTRIM/RTRIM are different: their second argument is a set of
+		 * characters, so the check applies to TRIM only.  Count characters,
+		 * not bytes, so a single multibyte character still passes.
+		 */
+		if (leading && trailing &&
+			pg_mbstrlen_with_len(set, setlen) != 1)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("ORA-30001: trim set should have only one character")));
 	}
 
 	result = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
