@@ -16583,6 +16583,9 @@ RememberAllDependentForRebuilding(AlteredTableInfo *tab, AlterTableType subtype,
 
 	systable_endscan(scan);
 	table_close(depRel, NoLock);
+
+	if (FuncPkgDepend)
+		*dependentFuncPkg = dependentFuncPkgOids;
 }
 
 /*
