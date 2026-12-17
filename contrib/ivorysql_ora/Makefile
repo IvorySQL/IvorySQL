@@ -78,6 +78,7 @@ ORA_REGRESS = \
 	ora_interval \
 	ora_number \
 	ora_number_output \
+	ora_number_precision \
 	ora_to_number_hex \
 	ora_binary_float \
 	ora_binary_double \
