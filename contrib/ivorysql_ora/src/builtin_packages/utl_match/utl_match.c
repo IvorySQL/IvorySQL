@@ -91,6 +91,50 @@ round_to_int(double v)
 }
 
 /*
+ * Myers' bit-vector algorithm for a pattern fitting in one word.
+ * Each bit is a byte position, matching the byte semantics of UTL_MATCH.
+ * The positive and negative masks encode adjacent differences in a DP
+ * column. Only the last row's score needs to be tracked explicitly.
+ */
+static int
+edit_distance_word(const unsigned char *textstr, int n,
+				   const unsigned char *pattern, int m)
+{
+	uint64		positions[256] = {0};
+	uint64		pos = ~(uint64) 0;
+	uint64		neg = 0;
+	uint64		last = (uint64) 1 << (m - 1);
+	int			score = m;
+
+	for (int i = 0; i < m; i++)
+		positions[pattern[i]] |= (uint64) 1 << i;
+
+	for (int i = 0; i < n; i++)
+	{
+		uint64		eq = positions[textstr[i]];
+		uint64		vertical = eq | neg;
+		/* Unsigned addition propagates matches across runs of set bits. */
+		uint64		horizontal = (((eq & pos) + pos) ^ pos) | eq;
+		uint64		plus = neg | ~(horizontal | pos);
+		uint64		minus = pos & horizontal;
+
+		if (plus & last)
+			score++;
+		else if (minus & last)
+			score--;
+
+		plus = (plus << 1) | 1;
+		minus <<= 1;
+		pos = minus | ~(vertical | plus);
+		neg = plus & vertical;
+
+		if ((i + 1) % UTL_MATCH_CHECK_INTERVAL == 0)
+			CHECK_FOR_INTERRUPTS();
+	}
+	return score;
+}
+
+/*
  * Levenshtein edit distance (minimum number of single-byte insertions,
  * deletions or substitutions), two-row DP.  Memory usage stays O(min(n1,n2))
  * by making the shorter string the column dimension of the DP matrix.
@@ -127,6 +171,9 @@ edit_distance(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 		n1 = n2;
 		n2 = t;
 	}
+
+	if (n2 >= 8 && n2 <= 64)
+		return edit_distance_word(s1, n1, s2, n2);
 
 	prev = (int *) palloc((n2 + 1) * sizeof(int));
 	curr = (int *) palloc((n2 + 1) * sizeof(int));
