@@ -98,7 +98,9 @@ EOM
 my @keywords;
 while (<$kif>)
 {
-	if (/^PG_KEYWORD\("(\w+)"/)
+	# Match the C preprocessor's treatment of horizontal whitespace so
+	# the keyword indexes stay aligned with the PL/iSQL token arrays.
+	if (/^[ \t]*PG_KEYWORD[ \t]*\([ \t]*"(\w+)"/)
 	{
 		push @keywords, $1;
 	}
