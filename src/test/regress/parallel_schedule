@@ -38,6 +38,9 @@ test: geometry horology tstypes regex type_sanity opr_sanity misc_sanity comment
 # ----------
 test: copy copyselect copydml copyencoding insert insert_conflict
 
+# COPY FROM in a GB18030 database; creates and drops its own database
+test: copy_gb18030
+
 # ----------
 # More groups of parallel tests
 # Note: many of the tests in later groups depend on create_index

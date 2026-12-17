@@ -1472,6 +1472,7 @@ CopyReadLineText(CopyFromState cstate, bool is_csv)
 	bool		need_data = false;
 	bool		hit_eof = false;
 	bool		result = false;
+	bool		embeds_ascii = (GetDatabaseEncoding() == PG_GB18030);
 
 	/* CSV variables */
 	bool		in_quote = false,
@@ -1502,7 +1503,9 @@ CopyReadLineText(CopyFromState cstate, bool is_csv)
 	 * multi-byte sequence have the high bit set, so a multibyte character
 	 * cannot contain any newline or escape characters embedded in the
 	 * multibyte sequence.  Therefore, we can process the input byte-by-byte,
-	 * regardless of the encoding.
+	 * regardless of the encoding.  GB18030, which IvorySQL accepts as a
+	 * server encoding, is the exception: the second byte of a multibyte
+	 * character can be ASCII, so in a GB18030 database we skip that byte.
 	 *
 	 * For speed, we try to move data from input_buf to line_buf in chunks
 	 * rather than one character at a time.  input_buf_ptr points to the next
@@ -1624,6 +1627,20 @@ CopyReadLineText(CopyFromState cstate, bool is_csv)
 			 */
 			if (in_quote && c == (cstate->eol_type == EOL_NL ? '\n' : '\r'))
 				cstate->cur_lineno++;
+		}
+
+		/*
+		 * In GB18030 the byte after a high-bit byte can be ASCII, e.g. '\\'
+		 * or a CSV quote or escape character, so skip it.  Looking at one
+		 * byte at a time is enough: the remaining two bytes of a four-byte
+		 * character are again a high-bit byte followed by a digit.
+		 */
+		if (embeds_ascii && IS_HIGHBIT_SET(c))
+		{
+			IF_NEED_REFILL_AND_NOT_EOF_CONTINUE(0);
+			IF_NEED_REFILL_AND_EOF_BREAK(0);
+			input_buf_ptr++;
+			continue;
 		}
 
 		/* Process \r */
@@ -1780,8 +1797,20 @@ CopyReadLineText(CopyFromState cstate, bool is_csv)
 				 * character too.  If we didn't do that \\. would be
 				 * considered an eof-of copy, while in non-CSV mode it is a
 				 * literal backslash followed by a period.
+				 *
+				 * In GB18030 a multibyte character can have an ASCII byte
+				 * as its trail byte, so consume the whole escaped character
+				 * here.  Otherwise the high-bit handling above would treat
+				 * its trail byte as a new lead byte and skip the byte after
+				 * it (for example a newline), merging two input lines.
 				 */
 				input_buf_ptr++;
+				if (embeds_ascii && IS_HIGHBIT_SET(c2))
+				{
+					IF_NEED_REFILL_AND_NOT_EOF_CONTINUE(0);
+					IF_NEED_REFILL_AND_EOF_BREAK(0);
+					input_buf_ptr++;
+				}
 			}
 		}
 	}							/* end of outer loop */
