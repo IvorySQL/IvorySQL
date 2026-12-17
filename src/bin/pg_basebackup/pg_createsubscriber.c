@@ -2195,17 +2195,17 @@ get_publisher_databases(struct CreateSubscriberOptions *opt,
 		conn = connect_database(opt->pub_conninfo_str, true);
 	else
 	{
-		/* Otherwise, try postgres first and then template1. */
+		/* Try the maintenance databases before falling back to template1. */
 		char	   *conninfo;
 
 		conninfo = concat_conninfo_dbname(opt->pub_conninfo_str, "postgres");
 		conn = connect_database(conninfo, false);
 		pg_free(conninfo);
-		
+
 		if (!conn)
 		{
 			conninfo = concat_conninfo_dbname(opt->pub_conninfo_str, "ivorysql");
-			conn = connect_database(conninfo, true);
+			conn = connect_database(conninfo, false);
 			pg_free(conninfo);
 		}
 
