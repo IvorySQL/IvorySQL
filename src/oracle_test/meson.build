@@ -26,3 +26,4 @@ if icu.found()
 endif
 
 subdir('perl')
+subdir('btree_ops')
