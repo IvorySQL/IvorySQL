@@ -810,6 +810,31 @@ SELECT to_number('XYZ1234','C9999') AS number_C_garbage;
 SET nls_iso_currency = 'CNY';
 RESET nls_currency;
 RESET nls_iso_currency;
+
+-- Currency symbols must match the configured NLS value when present.
+SET nls_currency = 'CNY';
+SELECT to_number('CNY1234','L9999') AS number_L_cny;
+SELECT to_number('$1234','L9999') AS number_L_wrong_symbol;
+-- A non-matching prefix must not be skipped.
+SELECT to_number('XYZ1234','L9999') AS number_L_garbage;
+-- The currency symbol may be omitted.
+SELECT to_number('1234','L9999') AS number_L_without_symbol;
+SELECT to_number(to_char(12::number,'L9999'),'L9999') AS number_L_roundtrip;
+-- ISO currency parsing must reject extra digits and malformed prefixes.
+SET nls_iso_currency = 'AMERICA';
+SELECT to_number('12345','C9999') AS number_C_extra_digit;
+SELECT to_number('USD1234','C999') AS number_C_extra_digit_short_format;
+SELECT to_number('1USD1234','C9999') AS number_C_misplaced_symbol;
+SELECT to_number('USDx1234','C9999') AS number_C_garbage_after_symbol;
+-- Short values and padded TO_CHAR output must parse back.
+SELECT to_number('USD123','C9999') AS number_C_short_value;
+SELECT to_number(to_char(12::number,'C9999'),'C9999') AS number_C_roundtrip;
+-- The currency symbol must fit in the formatter's fixed item size.
+SET nls_currency = 'ABCDEFGHIJ';
+SET nls_currency = 'ABCDEFGH';
+SELECT to_number(to_char(1234::number,'L9999'),'L9999') AS number_L_roundtrip_max;
+RESET nls_currency;
+RESET nls_iso_currency;
 -- Without a format model, trailing spaces are accepted in the integer part.
 SELECT '' AS to_number_18, to_number('123 ');
 -- Whitespace between digits remains invalid.

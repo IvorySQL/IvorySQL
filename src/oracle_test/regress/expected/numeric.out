@@ -2296,13 +2296,13 @@ ERROR:  invalid number
 SELECT to_number('$1234.56','L99,999.99');
 ERROR:  invalid number
 SELECT to_number('$1,234.56','L99,999.99');
-ERROR:  invalid number
-SELECT to_number('1234.56','L99,999.99');
  to_number 
 -----------
- 234.56
+ 1234.56
 (1 row)
 
+SELECT to_number('1234.56','L99,999.99');
+ERROR:  invalid number
 SELECT to_number('1,234.56','L99,999.99');
  to_number 
 -----------
