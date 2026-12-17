@@ -211,3 +211,9 @@ test: alter_index create_index_online
 # ----------
 
 test: with_function
+
+# ----------
+# Cursor %ROWTYPE/%TYPE diagnostics (issue #3492)
+# ----------
+
+test: ora_cursor_rowtype
