@@ -1343,6 +1343,7 @@ extern PLiSQL_type * plisql_parse_wordtype(char *ident);
 extern PLiSQL_type * plisql_parse_cwordtype(List *idents);
 extern PLiSQL_type * plisql_parse_wordrowtype(char *ident);
 extern PLiSQL_type * plisql_parse_cwordrowtype(List *idents);
+extern void plisql_report_cursor_rowtype_error(const char *name);
 extern PGDLLEXPORT PLiSQL_type * plisql_build_datatype(Oid typeOid, int32 typmod,
 													   Oid collation,
 													   TypeName *origtypname);
