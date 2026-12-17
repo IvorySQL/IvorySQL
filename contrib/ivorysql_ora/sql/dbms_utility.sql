@@ -347,6 +347,25 @@ CALL test_call_stack_basic();
 
 DROP PROCEDURE test_call_stack_basic;
 
+-- FORMAT_CALL_STACK is limited to 2000 bytes, including multibyte names.
+CREATE FUNCTION "x栈跟踪测试"(n NUMBER) RETURN TEXT IS
+BEGIN
+  IF n = 0 THEN
+    RETURN DBMS_UTILITY.FORMAT_CALL_STACK;
+  END IF;
+  RETURN "x栈跟踪测试"(n - 1);
+END;
+/
+WITH stack AS MATERIALIZED (SELECT "x栈跟踪测试"(1) AS value)
+SELECT octet_length(value) < 2000 AS short_stack,
+       value LIKE '%栈跟踪测试%' AS has_function FROM stack;
+WITH stack AS MATERIALIZED (SELECT "x栈跟踪测试"(64) AS value)
+SELECT octet_length(value) <= 2000 AS within_limit,
+       octet_length(value) > 1900 AS long_stack,
+       convert_from(convert_to(value, 'UTF8'), 'UTF8') = value AS valid_utf8
+FROM stack;
+DROP FUNCTION "x栈跟踪测试";
+
 -- Test 15: FORMAT_CALL_STACK - Nested procedure calls (verify count)
 CREATE OR REPLACE PROCEDURE test_call_stack_level3 AS
   v_stack VARCHAR2(4000);

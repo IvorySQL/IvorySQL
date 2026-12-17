@@ -28,6 +28,7 @@
 
 #include "postgres.h"
 #include "fmgr.h"
+#include "mb/pg_wchar.h"
 #include "utils/builtins.h"
 #include "utils/errcodes.h"
 #include "utils/guc.h"
@@ -511,5 +512,7 @@ ora_format_call_stack(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 	}
 
-	PG_RETURN_TEXT_P(cstring_to_text(result.data));
+	/* Oracle limits the call stack to 2000 bytes. */
+	PG_RETURN_TEXT_P(cstring_to_text_with_len(result.data,
+											  pg_mbcliplen(result.data, result.len, 2000)));
 }
