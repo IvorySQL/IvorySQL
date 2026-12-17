@@ -343,7 +343,7 @@ BEGIN
   RAISE NOTICE '_a: %, _b: %, _c: %', _a, _b, _c;
 END
 $$;
-ERROR:  procedure test_proc8c(pg_catalog.int4, pg_catalog.int4) does not exist
+ERROR:  procedure test_proc8c(integer, integer) does not exist
 LINE 1: CALL test_proc8c(_a, _b)
              ^
 DETAIL:  No procedure of that name accepts the given number of arguments.
@@ -357,7 +357,7 @@ BEGIN
   RAISE NOTICE '_a: %, _b: %, _c: %', _a, _b, _c;
 END
 $$;
-ERROR:  procedure test_proc8c(pg_catalog.int4, b => pg_catalog.int4) does not exist
+ERROR:  procedure test_proc8c(integer, b => integer) does not exist
 LINE 1: CALL test_proc8c(_a, b => _b)
              ^
 DETAIL:  No procedure of that name accepts the given number of arguments.
@@ -487,7 +487,7 @@ BEGIN
   RAISE NOTICE '_a: %, _b: %, _c: %', _a, _b, _c;
 END
 $$;
-ERROR:  procedure test_proc12(pg_catalog.int4, pg_catalog.int4, text[]) does not exist
+ERROR:  procedure test_proc12(integer, integer, text[]) does not exist
 LINE 1: CALL test_proc12(_a, _b, _c)
              ^
 DETAIL:  No procedure of that name accepts the given argument types.
@@ -539,7 +539,7 @@ BEGIN
   RAISE NOTICE '%', v_Text;
 END;
 $$;
-ERROR:  procedure p1(v_cnt => pg_catalog.int4) does not exist
+ERROR:  procedure p1(v_cnt => integer) does not exist
 LINE 1: CALL p1(v_cnt := v_cnt)
              ^
 DETAIL:  No procedure of that name accepts the given number of arguments.
