@@ -5757,7 +5757,42 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 
 	if (tmfc.j)
 	{
+		int			year = tm->tm_year;
+
 		j2date(tmfc.j, &tm->tm_year, &tm->tm_mon, &tm->tm_mday);
+
+		/*
+		 * A Julian day already identifies a complete date.  Check redundant
+		 * fields before they can overwrite it below.  Only an explicit year
+		 * sets the YEAR mask, so the current-year default does not conflict.
+		 */
+		if (compatible_db == ORA_PARSER)
+		{
+			if ((fmask & DTK_M(YEAR)) && year != tm->tm_year)
+				errsave(escontext,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("year conflicts with Julian date")));
+			else if (tmfc.mm && tmfc.mm != tm->tm_mon)
+				errsave(escontext,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("month conflicts with Julian date")));
+			else if (tmfc.dd && tmfc.dd != tm->tm_mday)
+				errsave(escontext,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("day of month conflicts with Julian date")));
+			else if (tmfc.d && tmfc.d != j2day(tmfc.j) + 1)
+				errsave(escontext,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("day of week conflicts with Julian date")));
+			else if (tmfc.ddd &&
+					 tmfc.ddd != tmfc.j - date2j(tm->tm_year, 1, 1) + 1)
+				errsave(escontext,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("day of year conflicts with Julian date")));
+
+			if (SOFT_ERROR_OCCURRED(escontext))
+				goto fail;
+		}
 		fmask |= DTK_DATE_M;
 	}
 

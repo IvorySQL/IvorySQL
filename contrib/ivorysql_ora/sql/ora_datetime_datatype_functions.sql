@@ -557,6 +557,21 @@ select to_date('07--2019-23', 'MM-SYYYY-DD') from dual;
 --select to_date('2019', 'syyyy') from dual;	--expect:2019-current month-01 00:00:00
 select to_date(20111211, 'YYYYMMDD') from dual;
 
+-- Julian day 2451545 is Saturday, 2000-01-01.  Redundant fields must agree.
+\pset format unaligned
+SELECT to_char(to_date('2451545 2000-01-01 SAT', 'J YYYY-MM-DD DY'), 'YYYY-MM-DD J');
+SELECT to_char(to_timestamp('2000-01-01 2451545 12:34', 'YYYY-MM-DD J HH24:MI'),
+               'YYYY-MM-DD HH24:MI');
+SELECT to_date('2451545 1999', 'J YYYY');
+SELECT to_date('02 2451545', 'MM J');
+SELECT to_timestamp('2451545 02 12:34', 'J DD HH24:MI');
+SELECT to_date('2451545 SUN', 'J DY');
+SELECT to_date('2451545 002', 'J DDD');
+SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_date('2451545 02', 'J MM'), 'YYYY-MM-DD');
+RESET ivorysql.compatible_mode;
+\pset format aligned
+
 -- bigint wrappers must not be immutable because they delegate to stable
 -- functions that depend on session settings or the current date.
 SELECT count(*) AS stable_bigint_to_date_overloads

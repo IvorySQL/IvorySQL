@@ -1499,6 +1499,34 @@ select to_date(20111211, 'YYYYMMDD') from dual;
  2011-12-11 00:00:00
 (1 row)
 
+-- Julian day 2451545 is Saturday, 2000-01-01.  Redundant fields must agree.
+\pset format unaligned
+SELECT to_char(to_date('2451545 2000-01-01 SAT', 'J YYYY-MM-DD DY'), 'YYYY-MM-DD J');
+to_char
+2000-01-01 2451545
+(1 row)
+SELECT to_char(to_timestamp('2000-01-01 2451545 12:34', 'YYYY-MM-DD J HH24:MI'),
+               'YYYY-MM-DD HH24:MI');
+to_char
+2000-01-01 12:34
+(1 row)
+SELECT to_date('2451545 1999', 'J YYYY');
+ERROR:  year conflicts with Julian date
+SELECT to_date('02 2451545', 'MM J');
+ERROR:  month conflicts with Julian date
+SELECT to_timestamp('2451545 02 12:34', 'J DD HH24:MI');
+ERROR:  day of month conflicts with Julian date
+SELECT to_date('2451545 SUN', 'J DY');
+ERROR:  day of week conflicts with Julian date
+SELECT to_date('2451545 002', 'J DDD');
+ERROR:  day of year conflicts with Julian date
+SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_date('2451545 02', 'J MM'), 'YYYY-MM-DD');
+to_char
+2000-02-01
+(1 row)
+RESET ivorysql.compatible_mode;
+\pset format aligned
 -- bigint wrappers must not be immutable because they delegate to stable
 -- functions that depend on session settings or the current date.
 SELECT count(*) AS stable_bigint_to_date_overloads
