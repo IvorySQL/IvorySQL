@@ -310,6 +310,7 @@ matchWithFuncArgs(WithFuncEntry * entry, int nargs, List *fargnames,
 	int			nentryargs = list_length(entry->argtypes);
 	int			nnameargs = list_length(fargnames);
 	int			nposargs = nargs - nnameargs;
+	bool		skip_out = (nentryargs < list_length(entry->def->args));
 	ListCell   *lc;
 	int			j;
 	int			p;
@@ -336,6 +337,17 @@ matchWithFuncArgs(WithFuncEntry * entry, int nargs, List *fargnames,
 		foreach(flc, entry->def->args)
 		{
 			FunctionParameter *fp = (FunctionParameter *) lfirst(flc);
+
+			/*
+			 * Runtime entries built by buildWithFuncEntries() omit OUT
+			 * parameters from entry->argtypes and entry->analyzeddefaults, so
+			 * skip them to keep parameter slot index p aligned with argtypes.
+			 */
+			if (skip_out && fp->mode == FUNC_PARAM_OUT)
+				continue;
+
+			if (p >= nentryargs)
+				return false;
 
 			if (fp->name != NULL && strcmp(argname, fp->name) == 0)
 			{
