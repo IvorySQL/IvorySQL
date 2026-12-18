@@ -841,3 +841,72 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- Normal installs stay at 1.2 for legacy logical backups.
+SELECT default_version FROM pg_available_extensions WHERE name = 'ivorysql_ora';
+
+-- A version 1.2 view remains float8 after upgrade; new expressions are NUMBER.
+BEGIN;
+SET LOCAL client_min_messages = warning;
+DROP EXTENSION ivorysql_ora CASCADE;
+SET LOCAL ivorysql.identifier_case_switch = interchange;
+CREATE EXTENSION ivorysql_ora VERSION '1.2';
+SET LOCAL ivorysql.identifier_case_switch = normal;
+CREATE VIEW months_between_legacy AS
+  SELECT months_between(date '2024-06-02', date '2024-06-01') AS m;
+CREATE ROLE regress_months_reader;
+CREATE ROLE regress_months_delegated;
+CREATE ROLE regress_months_denied;
+REVOKE EXECUTE ON FUNCTION sys.months_between(sys.oradate,sys.oradate) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION sys.months_between(sys.oradate,sys.oradate)
+  TO regress_months_reader WITH GRANT OPTION;
+SET LOCAL ivorysql.compatible_mode = pg;
+GRANT EXECUTE ON FUNCTION sys.months_between(sys.oradate,sys.oradate)
+  TO regress_months_delegated GRANTED BY regress_months_reader;
+ALTER EXTENSION ivorysql_ora UPDATE TO '1.3';
+SET LOCAL ivorysql.compatible_mode = oracle;
+-- MONTHS_BETWEEN must return NUMBER without a binary floating-point step.
+SELECT pg_typeof(months_between(date '2024-06-02',date '2024-06-01')) AS return_type,
+       CAST(months_between(date '2024-06-02',date '2024-06-01') AS NUMBER(38,28))
+         = 0.0322580645161290322580645161 AS one_day,
+       months_between(date '2024-07-02',date '2024-06-01')
+         = 1.03225806451612903225806451612903225806 AS month_and_day,
+       months_between(date '2024-06-01',date '2024-06-02')
+         = -0.0322580645161290322580645161290322580645 AS reversed;
+-- Equal day numbers and pairs of month ends disregard the time of day.
+SELECT months_between(to_date('2024-06-01 12:30','YYYY-MM-DD HH24:MI'),
+                      date '2024-05-01') = 1 AS same_day,
+       months_between(date '2024-03-31',date '2024-02-29') = 1 AS month_ends,
+       months_between(date '2024-06-01',NULL) IS NULL AS null_date;
+
+-- Oracle 26ai results for a negative difference and a non-integral day.
+SELECT months_between(date '1990-09-29',date '2018-07-13')
+         = -333.483870967741935483870967741935483871 AS negative_months,
+       months_between(to_date('2018-08-09 08:30','YYYY-MM-DD HH24:MI'),
+                      to_date('2018-08-01 09:00','YYYY-MM-DD HH24:MI'))
+         = 0.2573924731182795698924731182795698924731 AS time_of_day;
+
+\pset format unaligned
+SELECT pg_typeof(m) AS old_type,
+       pg_typeof(months_between(date '2024-06-02', date '2024-06-01')) AS new_type
+FROM months_between_legacy;
+SELECT has_function_privilege('regress_months_reader',
+                              'sys.months_between(sys.oradate,sys.oradate)',
+                              'EXECUTE WITH GRANT OPTION') AS grant_preserved,
+       NOT has_function_privilege('regress_months_denied',
+                                  'sys.months_between(sys.oradate,sys.oradate)',
+                                  'EXECUTE') AS revoke_preserved;
+SELECT EXISTS (
+  SELECT 1 FROM pg_catalog.pg_proc p, LATERAL pg_catalog.aclexplode(p.proacl) a
+   WHERE p.oid = 'sys.months_between(sys.oradate,sys.oradate)'::pg_catalog.regprocedure
+     AND a.grantor = 'regress_months_reader'::pg_catalog.regrole
+     AND a.grantee = 'regress_months_delegated'::pg_catalog.regrole
+) AS original_grantor_preserved;
+SET LOCAL ivorysql.compatible_mode = pg;
+REVOKE GRANT OPTION FOR EXECUTE ON FUNCTION sys.months_between(sys.oradate,sys.oradate)
+  FROM regress_months_reader CASCADE;
+SELECT NOT has_function_privilege('regress_months_delegated',
+                                  'sys.months_between(sys.oradate,sys.oradate)',
+                                  'EXECUTE') AS cascaded;
+\pset format aligned
+ROLLBACK;
