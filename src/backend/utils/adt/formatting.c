@@ -3326,6 +3326,27 @@ static int ivy_getnumlength(const char *in)
 }
 
 /*
+ * In Oracle FX mode the width belongs to one field, not to the entire
+ * run of digits.  Leave adjacent digits for the next field and let
+ * from_char_parse_int_len consume just this field (n->sep stays false).
+ */
+static void
+ora_check_fx_width(FormatNode *n, const char *s, int width)
+{
+	int			i;
+
+	for (i = 0; i < width; i++)
+	{
+		if (!isdigit((unsigned char) s[i]))
+			break;
+	}
+	if (i != width || (isdigit((unsigned char) s[i]) && is_next_separator(n)))
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+				 errmsg("Number value does not match the length of the format item.")));
+}
+
+/*
  * Process the string 'in' as denoted by the array of FormatNodes 'node[]'.
  * The TmFromChar struct pointed to by 'out' is populated with the results.
  *
@@ -3509,7 +3530,9 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				break;
 			case DCH_HH:
 			case DCH_HH12:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 2);
+				else if (ORA_PARSER == compatible_db)
 				{
 					numlen = ivy_getnumlength(s);
 					if (numlen < 4)
@@ -3521,11 +3544,6 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 						n->sep = true;
 					}
-
-					if (fx_mode1 && numlen != 2)
-						ereport(ERROR,
-									(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-									errmsg("Number value does not match the length of the format item.")));
 				}
 				if (from_char_parse_int_len(&out->hh, &s, 2, n, escontext) < 0)
 					return;
@@ -3540,7 +3558,9 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				}
 				break;
 			case DCH_HH24:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 2);
+				else if (ORA_PARSER == compatible_db)
 				{
 					numlen = ivy_getnumlength(s);
 					if (numlen < 4)
@@ -3552,11 +3572,6 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 						n->sep = true;
 					}
-
-					if (fx_mode1 && numlen != 2)
-						ereport(ERROR,
-									(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-									errmsg("Number value does not match the length of the format item.")));
 				}
 				if (from_char_parse_int_len(&out->hh, &s, 2, n, escontext) < 0)
 					return;
@@ -3570,7 +3585,9 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				}
 				break;
 			case DCH_MI:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
+				else if (ORA_PARSER == compatible_db)
 				{
 					numlen = ivy_getnumlength(s);
 					if (numlen < 4)
@@ -3582,11 +3599,6 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 						n->sep = true;
 					}
-
-					if (fx_mode1 && numlen != n->key->len)
-						ereport(ERROR,
-									(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-									errmsg("Number value does not match the length of the format item.")));
 				}
 				if (from_char_parse_int(&out->mi, &s, n, escontext) < 0)
 					return;
@@ -3600,7 +3612,9 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				}
 				break;
 			case DCH_SS:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
+				else if (ORA_PARSER == compatible_db)
 				{
 					numlen = ivy_getnumlength(s);
 					if (numlen < 4)
@@ -3612,11 +3626,6 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 						n->sep = true;
 					}
-
-					if (fx_mode1 && numlen != n->key->len)
-						ereport(ERROR,
-									(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-									errmsg("Number value does not match the length of the format item.")));
 				}
 				if (from_char_parse_int(&out->ss, &s, n, escontext) < 0)
 					return;
@@ -3871,7 +3880,9 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					return;
 				break;
 			case DCH_MM:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
+				else if (ORA_PARSER == compatible_db)
 				{
 					numlen = ivy_getnumlength(s);
 					if (numlen < 4)
@@ -3883,11 +3894,6 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 						n->sep = true;
 					}
-
-					if (fx_mode1 && numlen != n->key->len)
-						ereport(ERROR,
-									(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-									errmsg("Number value does not match the length of the format item.")));
 				}
 				if (from_char_parse_int(&out->mm, &s, n, escontext) < 0)
 					return;
@@ -3938,7 +3944,9 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_DD:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
+				else if (ORA_PARSER == compatible_db)
 				{
 					numlen = ivy_getnumlength(s);
 					if (numlen < 4)
@@ -3950,11 +3958,6 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 						n->sep = true;
 					}
-
-					if (fx_mode1 && numlen != n->key->len)
-						ereport(ERROR,
-									(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-									errmsg("Number value does not match the length of the format item.")));
 				}
 				if (from_char_parse_int(&out->dd, &s, n, escontext) < 0)
 					return;
@@ -4042,7 +4045,9 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				break;
 			case DCH_YYYY:
 			case DCH_IYYY:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
+				else if (ORA_PARSER == compatible_db)
 				{
 					numlen = ivy_getnumlength(s);
 					if (numlen < 6)
@@ -4054,11 +4059,6 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 						n->sep = true;
 					}
-
-					if (fx_mode1 && numlen != n->key->len)
-						ereport(ERROR,
-									(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-									errmsg("Number value does not match the length of the format item.")));
 				}
 				if (from_char_parse_int(&out->year, &s, n, escontext) < 0)
 					return;
@@ -4083,7 +4083,9 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				break;
 			case DCH_YYY:
 			case DCH_IYY:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
+				else if (ORA_PARSER == compatible_db)
 				{
 					numlen = ivy_getnumlength(s);
 					if (numlen < 5)
@@ -4095,11 +4097,6 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					
 						n->sep = true;
 					}
-
-					if (fx_mode1 && numlen != n->key->len)
-						ereport(ERROR,
-									(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-									errmsg("Number value does not match the length of the format item.")));
 				}
 				len = from_char_parse_int(&out->year, &s, n, escontext);
 				if (len < 0)
@@ -4122,16 +4119,12 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				break;
 			case DCH_YY:
 			case DCH_IY:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
+				else if (ORA_PARSER == compatible_db)
 				{
 					if (n->key->id == DCH_YY)
 						n->sep = true;
-
-					numlen = ivy_getnumlength(s);
-					if (fx_mode1 && numlen != n->key->len)
-						ereport(ERROR,
-									(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-									errmsg("Number value does not match the length of the format item.")));
 				}
 				len = from_char_parse_int(&out->year, &s, n, escontext);
 				if (len < 0)
