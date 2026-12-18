@@ -86,11 +86,9 @@ for my $source_port ($node->port, $node->oraport)
 				die 'dump has no search_path setting' unless defined $restore_path;
 				# An empty literal becomes NULL on the Oracle port, so obtain
 				# the effective value of the archive's initial setting there.
-				my %psql_opts = $target_port == $node->oraport
-				  ? (connect_to_oraport => 1) : ();
 				$restore_path = $node->safe_psql($dbname,
 					"SELECT pg_catalog.set_config('search_path', '$restore_path', false)",
-					%psql_opts);
+					connect_to_oraport => ($target_port == $node->oraport));
 				$restore_path =~ s/'/''/g;
 				# Check before COMMIT, so SET LOCAL alone cannot hide a leaked
 				# parsing mode or search_path in a single-transaction restore.
