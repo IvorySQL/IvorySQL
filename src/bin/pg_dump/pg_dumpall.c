@@ -1875,6 +1875,7 @@ read_dumpall_filters(const char *filename, SimpleStringList *pattern)
 			case FILTER_OBJECT_TYPE_NONE:
 				break;
 			case FILTER_OBJECT_TYPE_FUNCTION:
+			case FILTER_OBJECT_TYPE_PACKAGE:
 			case FILTER_OBJECT_TYPE_INDEX:
 			case FILTER_OBJECT_TYPE_TABLE_DATA:
 			case FILTER_OBJECT_TYPE_TABLE_DATA_AND_CHILDREN:

@@ -598,6 +598,7 @@ PostgreSQL documentation
         <option>-n</option>/<option>--schema</option> for including objects in schemas,
         <option>-N</option>/<option>--exclude-schema</option> for excluding objects in schemas,
         <option>-P</option>/<option>--function</option> for restoring named functions,
+        <option>--package</option> for restoring Oracle packages,
         <option>-I</option>/<option>--index</option> for restoring named indexes,
         <option>-t</option>/<option>--table</option> for restoring named tables
         or <option>-T</option>/<option>--trigger</option> for restoring triggers.
@@ -611,7 +612,7 @@ PostgreSQL documentation
        <para>
         The file lists one database pattern per row, with the following format:
 <synopsis>
-{ include | exclude } { function | index | schema | table | trigger } <replaceable class="parameter">PATTERN</replaceable>
+{ include | exclude } { function | index | package | schema | table | trigger } <replaceable class="parameter">PATTERN</replaceable>
 </synopsis>
        </para>
 
@@ -632,6 +633,12 @@ PostgreSQL documentation
            <literal>index</literal>: indexes, works like the
            <option>-I</option>/<option>--indexes</option> option. This keyword
            can only be used with the <literal>include</literal> keyword.
+          </para>
+         </listitem>
+         <listitem>
+          <para>
+           <literal>package</literal> works like <option>--package</option>
+           and can only be used with <literal>include</literal>.
           </para>
          </listitem>
          <listitem>
@@ -866,13 +873,25 @@ PostgreSQL documentation
      </varlistentry>
 
      <varlistentry>
+      <term><option>--package=<replaceable class="parameter">name</replaceable></option></term>
+      <listitem>
+       <para>
+        Restore the named Oracle package, including its specification and
+        body if present. Use its name as shown by <option>--list</option>.
+        Use <option>--schema</option> to restrict the selection to a
+        particular schema. Repeat the option to restore multiple packages.
+        The destination schema and objects referenced by the packages must
+        already exist or be restored separately.
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry>
       <term><option>--strict-names</option></term>
       <listitem>
        <para>
-        Require that each schema
-        (<option>-n</option>/<option>--schema</option>) and table
-        (<option>-t</option>/<option>--table</option>) qualifier match at
-        least one schema/table in the file to be restored.
+        Require that each included schema, table, index, function,
+        package, or trigger name match at least one object in the archive.
        </para>
       </listitem>
      </varlistentry>

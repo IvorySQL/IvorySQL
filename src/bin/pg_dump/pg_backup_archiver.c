@@ -2973,6 +2973,10 @@ StrictNamesCheck(RestoreOptions *ropt)
 		if (missing_name != NULL)
 			pg_fatal("trigger \"%s\" not found", missing_name);
 	}
+
+	missing_name = simple_string_list_not_touched(&ropt->packageNames);
+	if (missing_name != NULL)
+		pg_fatal("package \"%s\" not found", missing_name);
 }
 
 /*
@@ -3274,6 +3278,11 @@ _tocEntryRequired(TocEntry *te, teSection curSection, ArchiveHandle *AH)
 					return 0;
 				if (ropt->triggerNames.head != NULL &&
 					!simple_string_list_member(&ropt->triggerNames, te->tag))
+					return 0;
+			}
+			else if (strcmp(te->desc, "PACKAGE") == 0)
+			{
+				if (!simple_string_list_member(&ropt->packageNames, te->tag))
 					return 0;
 			}
 			else
