@@ -25,12 +25,12 @@ init
 (1 row)
 
 step s1_get_changes_slot0: SELECT data FROM pg_logical_slot_get_changes('slot0', NULL, NULL, 'skip-empty-xacts', '1', 'include-xids', '0');
-data                                             
--------------------------------------------------
-BEGIN                                            
-table public.tbl: INSERT: val1[pg_catalog.int4]:1
-table public.tbl: INSERT: val1[pg_catalog.int4]:2
-COMMIT                                           
+data                                     
+-----------------------------------------
+BEGIN                                    
+table public.tbl: INSERT: val1[integer]:1
+table public.tbl: INSERT: val1[integer]:2
+COMMIT                                   
 (4 rows)
 
 step s1_get_changes_slot1: SELECT data FROM pg_logical_slot_get_changes('slot1', NULL, NULL, 'skip-empty-xacts', '1', 'include-xids', '0');

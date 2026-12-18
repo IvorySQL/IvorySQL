@@ -2458,7 +2458,7 @@ begin
    id := func_relay_pkg(23, var1);
 end;
 /
-ERROR:  function func_relay_pkg(pg_catalog.int4, mdss) does not exist
+ERROR:  function func_relay_pkg(integer, mdss) does not exist
 LINE 1: id := func_relay_pkg(23, var1)
               ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -2515,7 +2515,7 @@ begin
   id := func_relay_pkg(23, var1);
 end;
 /
-ERROR:  function func_relay_pkg(pg_catalog.int4, mdss) does not exist
+ERROR:  function func_relay_pkg(integer, mdss) does not exist
 LINE 1: id := func_relay_pkg(23, var1)
               ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -2545,7 +2545,7 @@ begin
   raise info '%',var2;
 end;
 /
-ERROR:  function test_out(pg_catalog.int4, varchar2) does not exist
+ERROR:  function test_out(integer, varchar2) does not exist
 LINE 1: var1 := test_out(23, var2)
                 ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -4938,7 +4938,7 @@ begin
 end;
 /
 INFO:  var1=43,var2=5.5
-ERROR:  operator does not exist: point + pg_catalog.int4
+ERROR:  operator does not exist: point + integer
 LINE 1: x + 1
           ^
 DETAIL:  No operator of that name accepts the given argument types.
@@ -5114,10 +5114,10 @@ INFO:  schema test_p1 invoke
 --drop schema
 DROP SCHEMA test_schema cascade;
 NOTICE:  drop cascades to 4 other objects
-DETAIL:  drop cascades to function test_schema.test_f(pg_catalog.int4)
-drop cascades to function test_schema.test_p(pg_catalog.int4)
-drop cascades to function test_schema.test_f1(pg_catalog.int4)
-drop cascades to function test_schema.test_p1(pg_catalog.int4)
+DETAIL:  drop cascades to function test_schema.test_f(integer)
+drop cascades to function test_schema.test_p(integer)
+drop cascades to function test_schema.test_f1(integer)
+drop cascades to function test_schema.test_p1(integer)
 -- privileges on packages
 CREATE USER test_user;
 create user test_user1;
