@@ -447,3 +447,10 @@ SELECT updatexml(XMLType('<r><![CDATA[old]]></r>'), '/r/node()', chr(1));
 SELECT updatexml(XMLType('<r a="old"/>'), '/r/@missing', chr(1));
 -- Legal whitespace, multibyte text and escapable characters are accepted.
 SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', E'中文\t&<');
+
+-- A carriage return must survive serialization and a second XML parse.
+WITH changed(doc) AS (
+  SELECT updatexml(XMLType('<r><![CDATA[old]]></r>'), '/r/node()', E'a\rb\r\nc')
+)
+SELECT existsnode(doc, '/r[. = "a' || chr(13) || 'b' || chr(13) || chr(10) || 'c"]')
+       AS cr_preserved FROM changed;

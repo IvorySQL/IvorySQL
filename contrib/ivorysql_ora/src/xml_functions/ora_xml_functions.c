@@ -903,6 +903,27 @@ ivy_xml_replacenode(xpath_ws * ws, const xmlChar *new_node, int len)
 					checked = true;
 					if (cur->type == XML_ATTRIBUTE_NODE)
 						xmlSetNsProp(cur->parent, cur->ns, cur->name, new_node);
+					else if (cur->type == XML_CDATA_SECTION_NODE &&
+							 xmlStrchr(new_node, '\r') != NULL)
+					{
+						/*
+						 * A literal CR in CDATA becomes LF on the next parse.
+						 * A text node lets the serializer emit a character
+						 * reference instead. Keep the XPath result valid.
+						 */
+						xmlNodePtr	replacement = xmlNewDocText(cur->doc, new_node);
+
+						if (replacement == NULL)
+						{
+							cleanup_ws(ws);
+							ereport(ERROR,
+									(errcode(ERRCODE_OUT_OF_MEMORY),
+									 errmsg("could not allocate XML text node")));
+						}
+						xmlReplaceNode(cur, replacement);
+						xpathobj->nodesetval->nodeTab[i] = replacement;
+						xmlFreeNode(cur);
+					}
 					else
 						xmlNodeSetContent(cur, new_node);
 					continue;
@@ -2305,6 +2326,19 @@ ivy_insertchildxmlafter2(PG_FUNCTION_ARGS)
 #endif
 }
 
+#ifdef USE_LIBXML
+/* Keep the document, XPath and replacement strings in libxml's encoding. */
+static text *
+updatexml_utf8(text *value)
+{
+	char	   *data = VARDATA(value);
+	char	   *utf8;
+
+	utf8 = pg_server_to_any(data, VARSIZE(value) - VARHDRSZ, PG_UTF8);
+	return utf8 == data ? value : cstring_to_text(utf8);
+}
+#endif
+
 xmltype *
 updatexml(List *args)
 {
@@ -2345,14 +2379,14 @@ updatexml(List *args)
 		return (xmltype *)rval;
 	}
 
-	init_ws_doc(&ws, xmldata);
+	init_ws_doc(&ws, (xmltype *) updatexml_utf8((text *) xmldata));
 
 	/* get the namespace_string if it exist */
 	if (args->length % 2 == 0)
 	{
 		l = list_tail(args);
 		nsp= lfirst(l);
-		ns = text_to_cstring(DatumGetTextP(PointerGetDatum(nsp)));
+		ns = text_to_cstring(updatexml_utf8(DatumGetTextP(PointerGetDatum(nsp))));
 
 		tmp = list_delete_last(args);
 	}
@@ -2375,7 +2409,7 @@ updatexml(List *args)
 		/* get xpath_string */
 		if (v->ptr_value != NULL)
 		{
-			xpath = DatumGetTextP(PointerGetDatum(lfirst(v)));
+			xpath = updatexml_utf8(DatumGetTextP(PointerGetDatum(lfirst(v))));
 			cxpath = text_to_cstring(xpath);
 			if (strcmp(cxpath, "") == 0)
 				ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
@@ -2391,7 +2425,7 @@ updatexml(List *args)
 		if (v->ptr_value != NULL)
 		{
 			/* get value_expr */
-			var = DatumGetTextP(PointerGetDatum(lfirst(v)));
+			var = updatexml_utf8(DatumGetTextP(PointerGetDatum(lfirst(v))));
 
 			varstr = VARDATA(var);
 			len2 = VARSIZE(var) - VARHDRSZ;
@@ -2418,6 +2452,16 @@ updatexml(List *args)
 	}
 
 	cleanup_ws(&ws);
+
+	if (GetDatabaseEncoding() != PG_UTF8)
+	{
+		char	   *data = VARDATA(ret);
+		char	   *converted;
+
+		converted = pg_any_to_server(data, VARSIZE(ret) - VARHDRSZ, PG_UTF8);
+		if (converted != data)
+			ret = (xmltype *) cstring_to_text(converted);
+	}
 
 	return ret;
 #else
