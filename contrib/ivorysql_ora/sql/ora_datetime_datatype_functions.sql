@@ -567,6 +567,20 @@ SELECT to_date('02 2451545', 'MM J');
 SELECT to_timestamp('2451545 02 12:34', 'J DD HH24:MI');
 SELECT to_date('2451545 SUN', 'J DY');
 SELECT to_date('2451545 002', 'J DDD');
+-- Check both sides of an ISO year boundary and the end of a century.
+SELECT to_char(to_date('2459216 2020 53 5 369', 'J IYYY IW ID IDDD'), 'YYYY-MM-DD J');
+SELECT to_char(to_date('2459215 368', 'J IDDD'), 'YYYY-MM-DD J');
+SELECT to_char(to_date('2459215 366', 'J DDD'), 'YYYY-MM-DD J');
+SELECT to_char(to_date('2451545 20 001', 'J CC DDD'), 'YYYY-MM-DD J');
+-- A matching week alone must not move the date to the start of that week.
+SELECT to_char(to_date('2451546 1 01', 'J W WW'), 'YYYY-MM-DD J');
+SELECT to_char(to_date('2459216 53', 'J IW'), 'YYYY-MM-DD J');
+SELECT to_date('2459216 2021', 'J IYYY');
+SELECT to_date('2459215 366', 'J IDDD');
+SELECT to_date('2451545 21', 'J CC');
+SELECT to_date('2451545 3', 'J W');
+SELECT to_date('2451545 02', 'J WW');
+SELECT to_date('2459216 01', 'J IW');
 SET ivorysql.compatible_mode = pg;
 SELECT to_char(to_date('2451545 02', 'J MM'), 'YYYY-MM-DD');
 RESET ivorysql.compatible_mode;

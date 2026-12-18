@@ -1520,6 +1520,44 @@ SELECT to_date('2451545 SUN', 'J DY');
 ERROR:  day of week conflicts with Julian date
 SELECT to_date('2451545 002', 'J DDD');
 ERROR:  day of year conflicts with Julian date
+-- Check both sides of an ISO year boundary and the end of a century.
+SELECT to_char(to_date('2459216 2020 53 5 369', 'J IYYY IW ID IDDD'), 'YYYY-MM-DD J');
+to_char
+2021-01-01 2459216
+(1 row)
+SELECT to_char(to_date('2459215 368', 'J IDDD'), 'YYYY-MM-DD J');
+to_char
+2020-12-31 2459215
+(1 row)
+SELECT to_char(to_date('2459215 366', 'J DDD'), 'YYYY-MM-DD J');
+to_char
+2020-12-31 2459215
+(1 row)
+SELECT to_char(to_date('2451545 20 001', 'J CC DDD'), 'YYYY-MM-DD J');
+to_char
+2000-01-01 2451545
+(1 row)
+-- A matching week alone must not move the date to the start of that week.
+SELECT to_char(to_date('2451546 1 01', 'J W WW'), 'YYYY-MM-DD J');
+to_char
+2000-01-02 2451546
+(1 row)
+SELECT to_char(to_date('2459216 53', 'J IW'), 'YYYY-MM-DD J');
+to_char
+2021-01-01 2459216
+(1 row)
+SELECT to_date('2459216 2021', 'J IYYY');
+ERROR:  year conflicts with Julian date
+SELECT to_date('2459215 366', 'J IDDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_date('2451545 21', 'J CC');
+ERROR:  century conflicts with Julian date
+SELECT to_date('2451545 3', 'J W');
+ERROR:  week of month conflicts with Julian date
+SELECT to_date('2451545 02', 'J WW');
+ERROR:  week of year conflicts with Julian date
+SELECT to_date('2459216 01', 'J IW');
+ERROR:  week of year conflicts with Julian date
 SET ivorysql.compatible_mode = pg;
 SELECT to_char(to_date('2451545 02', 'J MM'), 'YYYY-MM-DD');
 to_char

@@ -5763,20 +5763,31 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 
 		/*
 		 * A Julian day already identifies a complete date.  Check redundant
-		 * fields before they can overwrite it below.  Only an explicit year
-		 * sets the YEAR mask, so the current-year default does not conflict.
+		 * fields in their own calendar.  A century alone supplies a default
+		 * year, not an explicit one, and ISO years can cross New Year.
 		 */
 		if (compatible_db == ORA_PARSER)
 		{
-			if ((fmask & DTK_M(YEAR)) && year != tm->tm_year)
+			bool		iso = tmfc.mode == FROM_CHAR_DATE_ISOWEEK;
+			int			y = tm->tm_year;
+			int			m = tm->tm_mon;
+			int			d = tm->tm_mday;
+			int			yday = tmfc.j - date2j(y, 1, 1) + 1;
+
+			if (tmfc.year && year != (iso ? date2isoyear(y, m, d) : y))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("year conflicts with Julian date")));
-			else if (tmfc.mm && tmfc.mm != tm->tm_mon)
+			else if (!tmfc.year && tmfc.cc &&
+					 tmfc.cc != (y > 0 ? (y - 1) / 100 + 1 : y / 100 - 1))
+				errsave(escontext,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("century conflicts with Julian date")));
+			else if (tmfc.mm && tmfc.mm != m)
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("month conflicts with Julian date")));
-			else if (tmfc.dd && tmfc.dd != tm->tm_mday)
+			else if (tmfc.dd && tmfc.dd != d)
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("day of month conflicts with Julian date")));
@@ -5785,13 +5796,25 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("day of week conflicts with Julian date")));
 			else if (tmfc.ddd &&
-					 tmfc.ddd != tmfc.j - date2j(tm->tm_year, 1, 1) + 1)
+					 tmfc.ddd != (iso ? date2isoyearday(y, m, d) : yday))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("day of year conflicts with Julian date")));
+			else if (tmfc.w && tmfc.w != (d - 1) / 7 + 1)
+				errsave(escontext,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("week of month conflicts with Julian date")));
+			else if (tmfc.ww &&
+					 tmfc.ww != (iso ? date2isoweek(y, m, d) : (yday - 1) / 7 + 1))
+				errsave(escontext,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("week of year conflicts with Julian date")));
 
 			if (SOFT_ERROR_OCCURRED(escontext))
 				goto fail;
+
+			/* Do not derive a second date from a matching week or ordinal. */
+			tmfc.w = tmfc.ww = tmfc.ddd = 0;
 		}
 		fmask |= DTK_DATE_M;
 	}
