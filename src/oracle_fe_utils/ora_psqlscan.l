@@ -71,6 +71,19 @@ typedef int YYSTYPE;
 #define ECHO ora_psqlscan_emit(cur_state, yytext, yyleng)
 
 /*
+ * An END suffix must be adjacent in the token stream.  Do not infer this
+ * from expect_end_symbol: that state can span a label before its semicolon.
+ * Every initial-state match consumes adjacency by default; the whitespace
+ * and comment-start rules preserve it.  Comment contents are scanned in xc.
+ */
+#define YY_USER_ACTION \
+	do { \
+		prev_was_end = cur_state->ora_prev_was_end; \
+		if (YY_START == INITIAL) \
+			cur_state->ora_prev_was_end = false; \
+	} while (0);
+
+/*
  * Work around a bug in flex 2.5.35: it emits a couple of functions that
  * it forgets to emit declarations for.  Since we use -Wmissing-prototypes,
  * this would cause warnings.  Providing our own declarations should be
@@ -391,6 +404,7 @@ other			.
 		/* Declare some local variables inside yylex(), for convenience */
 		PsqlScanState cur_state = yyextra;
 		PQExpBuffer output_buf = cur_state->output_buf;
+		bool		prev_was_end;
 
 		/*
 		 * Force flex into the state indicated by start_state.  This has a
@@ -410,11 +424,13 @@ other			.
 					 * non-whitespace data.  (This interacts with some
 					 * decisions in MainLoop(); see there for details.)
 					 */
+					cur_state->ora_prev_was_end = prev_was_end;
 					if (output_buf->len > 0)
 						ECHO;
 				}
 
 {xcstart}		{
+					cur_state->ora_prev_was_end = prev_was_end;
 					cur_state->xcdepth = 0;
 					cur_state->xcstate = true;
 					BEGIN(xc);
@@ -1152,8 +1168,8 @@ other			.
 					}
 					
 					/*
-					 * If the previous token was END (expect_end_symbol ==
-					 * SEMICOLON) and this identifier is a control-flow
+					 * If the previous non-trivia token was END and
+					 * this identifier is a control-flow
 					 * closer (IF / LOOP / CASE), this is END-of-inner-
 					 * structure — clear the state so the upcoming ';' is
 					 * treated as a regular non-terminating semicolon.
@@ -1167,9 +1183,10 @@ other			.
 					 */
 					if (cur_state->ora_plsql_expect_end_symbol == END_SYMBOL_SEMICOLON)
 					{
-						if (pg_strcasecmp(yytext, "if") == 0 ||
-							pg_strcasecmp(yytext, "loop") == 0 ||
-							pg_strcasecmp(yytext, "case") == 0)
+						if (prev_was_end &&
+							(pg_strcasecmp(yytext, "if") == 0 ||
+							 pg_strcasecmp(yytext, "loop") == 0 ||
+							 pg_strcasecmp(yytext, "case") == 0))
 							cur_state->ora_plsql_expect_end_symbol = END_SYMBOL_INVALID;
 						/* else: keep SEMICOLON for "END label;" pattern */
 					}
@@ -1205,7 +1222,9 @@ other			.
 						 /* EXPLAIN WITH FUNCTION/PROCEDURE */
 						 (cur_state->init_idents[0] == 'e' &&
 						  cur_state->init_idents[1] == 'w' &&
-						  (cur_state->init_idents[2] == 'f' || cur_state->init_idents[2] == 'p'))) &&
+						  (cur_state->init_idents[2] == 'f' || cur_state->init_idents[2] == 'p')) ||
+						 /* anonymous block start */
+						 (cur_state->maybe_anonymous_declare_start || cur_state->maybe_anonymous_begin_start)) &&
 						cur_state->paren_depth == 0)
 					{
 						/*
@@ -1223,9 +1242,9 @@ other			.
 						{
 							/*
 							 * CASE also ends with END.  We only need to track
-							 * this if we are already inside a BEGIN.
+							 * this if we are already inside a BEGIN and not END CASE.
 							 */
-							if (cur_state->begin_depth >= 1)
+							if (!prev_was_end && cur_state->begin_depth >= 1)
 								cur_state->begin_depth++;
 						}
 						else if (pg_strcasecmp(yytext, "end") == 0)
@@ -1235,6 +1254,7 @@ other			.
 							
 							/* update Symbol State */
 							cur_state->ora_plsql_expect_end_symbol = END_SYMBOL_SEMICOLON;
+							cur_state->ora_prev_was_end = true;
 						}
 					}
 
@@ -1563,6 +1583,7 @@ ora_psql_scan_reset(PsqlScanState state)
 	state->token_count = 0;
 	state->token_cursor_idx = 0;
 	state->ora_plsql_expect_end_symbol = END_SYMBOL_INVALID;
+	state->ora_prev_was_end = false;
 	state->psqlpluscmd = NULL;
 	state->literalbuf = NULL;
 	state->literallen= 0;
@@ -1808,6 +1829,7 @@ ora_psqlscan_emit(PsqlScanState state, const char *txt, int len)
 			 pg_strcasecmp(txt, "without") == 0 ||
 			 pg_strcasecmp(txt, "for") == 0))
 		{
+			state->maybe_anonymous_declare_start = false;
 			state->cancel_semicolon_terminator = false;
 		}
 
@@ -1818,6 +1840,7 @@ ora_psqlscan_emit(PsqlScanState state, const char *txt, int len)
 		{
 			state->maybe_anonymous_begin_start = true;
 			state->cancel_semicolon_terminator = true;
+			state->begin_depth++;
 		}
 
 		if (state->token_count == 1 &&
@@ -1829,8 +1852,12 @@ ora_psqlscan_emit(PsqlScanState state, const char *txt, int len)
 			 pg_strcasecmp(txt, "read") == 0 ||
 			 pg_strcasecmp(txt, "deferrable") == 0 ||
 			 pg_strcasecmp(txt, "not") == 0 ||
-			 pg_strcasecmp(txt, ";") == 0))
-			 state->cancel_semicolon_terminator = false;
+			 pg_strcasecmp(txt, ";") == 0)) {
+			state->maybe_anonymous_begin_start = false;
+			state->cancel_semicolon_terminator = false;
+			if (state->begin_depth > 0)
+				state->begin_depth--;
+		}
 
 		state->token_count++;
 	}
