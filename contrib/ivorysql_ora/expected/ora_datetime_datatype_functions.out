@@ -1299,6 +1299,43 @@ SELECT to_char(to_timestamp_tz('20240229235958 +02:30', 'FXYYYYMMDDHH24MISS TZH:
 to_char
 2024-02-29 21:29:58
 (1 row)
+-- A fixed-width successor must not consume the next field or accept extra digits.
+SELECT to_char(to_date('2024060', 'FXYYYYDDD'), 'YYYY-MM-DD');
+to_char
+2024-02-29
+(1 row)
+SELECT to_date('202460', 'FXYYYYDDD');
+ERROR:  Number value does not match the length of the format item.
+SELECT to_date('20240060', 'FXYYYYDDD');
+ERROR:  Number value does not match the length of the format item.
+SELECT to_char(to_timestamp('2024060235958', 'FXYYYYDDDHH24MISS'), 'YYYY-MM-DD HH24:MI:SS');
+to_char
+2024-02-29 23:59:58
+(1 row)
+SELECT to_char(to_date('2020537', 'FXIYYYIWID'), 'YYYY-MM-DD');
+to_char
+2021-01-03
+(1 row)
+SELECT to_date('20205307', 'FXIYYYIWID');
+ERROR:  Number value does not match the length of the format item.
+SELECT to_date('20241', 'FXYYYYWW');
+ERROR:  Number value does not match the length of the format item.
+SELECT to_date('202436', 'FXIYYYIDDD');
+ERROR:  Number value does not match the length of the format item.
+SELECT to_char(to_date('2024036', 'FXIYYYIDDD'), 'YYYY-MM-DD');
+to_char
+2024-02-05
+(1 row)
+SELECT to_date('2024011234', 'FXYYYYMMSSSSS');
+ERROR:  Number value does not match the length of the format item.
+SELECT to_char(to_date('20240112345', 'FXYYYYMMSSSSS'), 'HH24:MI:SS');
+to_char
+03:25:45
+(1 row)
+SELECT to_char(to_date('2024 60', 'YYYY DDD'), 'YYYY-MM-DD');
+to_char
+2024-02-29
+(1 row)
 SELECT to_date('2024022', 'FXYYYYMMDD');
 ERROR:  Number value does not match the length of the format item.
 SELECT to_date('202402290', 'FXYYYYMMDD');

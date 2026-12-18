@@ -3642,6 +3642,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 				break;
 			case DCH_MS:		/* millisecond */
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 3);
 				len = from_char_parse_int_len(&out->ms, &s, 3, n, escontext);
 				if (len < 0)
 					return;
@@ -3738,6 +3740,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_SSSS:
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
 				if (from_char_parse_int(&out->ssss, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
@@ -3824,6 +3828,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 						out->tzsign = +1;
 				}
 
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 2);
 				if (from_char_parse_int_len(&out->tzh, &s, 2, n, escontext) < 0)
 					return;
 				break;
@@ -3832,6 +3838,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				/* assign positive timezone sign if TZH was not seen before */
 				if (!out->tzsign)
 					out->tzsign = +1;
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 2);
 				if (from_char_parse_int_len(&out->tzm, &s, 2, n, escontext) < 0)
 					return;
 				break;
@@ -3933,12 +3941,17 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				out->d++;
 				break;
 			case DCH_DDD:
-				n->sep = true;
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 3);
+				else
+					n->sep = true;
 				if (from_char_parse_int(&out->ddd, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_IDDD:
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 3);
 				if (from_char_parse_int_len(&out->ddd, &s, 3, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
@@ -3975,13 +3988,17 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				}
 				break;
 			case DCH_D:
-				if (ORA_PARSER == compatible_db)
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 1);
+				else if (ORA_PARSER == compatible_db)
 					n->sep = true;
 				if (from_char_parse_int(&out->d, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_ID:
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 1);
 				if (from_char_parse_int_len(&out->d, &s, 1, n, escontext) < 0)
 					return;
 				/* Shift numbering to match Gregorian where Sunday = 1 */
@@ -3991,6 +4008,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				break;
 			case DCH_WW:
 			case DCH_IW:
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
 				if (from_char_parse_int(&out->ww, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
@@ -4007,11 +4026,15 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				 * We still parse the source string for an integer, but it
 				 * isn't stored anywhere in 'out'.
 				 */
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 1);
 				if (from_char_parse_int((int *) NULL, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_CC:
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
 				if (from_char_parse_int(&out->cc, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
@@ -4151,10 +4174,10 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					ereport(ERROR,
 							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 							 errmsg("negative YEAR must use SYYYY format")));
-				if (ORA_PARSER == compatible_db)
-				{
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 2);
+				else if (ORA_PARSER == compatible_db)
 					n->sep = true;
-				}
 				len = from_char_parse_int(&out->year, &s, n,escontext);
 				if (len < 0)
 					return;
@@ -4165,6 +4188,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				break;
 			case DCH_Y:
 			case DCH_I:
+				if (fx_mode1)
+					ora_check_fx_width(n, s, 1);
 				len = from_char_parse_int(&out->year, &s, n, escontext);
 				if (len < 0)
 					return;
@@ -4223,6 +4248,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					return;
 				break;
 			case DCH_W:
+				if (fx_mode1)
+					ora_check_fx_width(n, s, n->key->len);
 				if (from_char_parse_int(&out->w, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
