@@ -6327,3 +6327,73 @@ DROP TABLE mdss;
 DROP SCHEMA shared_ns cascade;
 DROP ROLE role_owner;
 DROP ROLE role_attacker;
+
+-- Test that a package-typed parameter does not suppress %TYPE/%ROWTYPE
+-- protypenames tracking for subsequent parameters.
+CREATE TABLE regress_param_tbl (c1 INT, c2 VARCHAR2(10));
+
+CREATE OR REPLACE PACKAGE regress_param_pkg IS
+  g_id INT;
+END;
+/
+
+CREATE OR REPLACE FUNCTION regress_rel_first_fn(
+  p1 regress_param_tbl.c1%TYPE,
+  p2 regress_param_tbl%ROWTYPE,
+  p3 regress_param_pkg.g_id%TYPE,
+  p4 INT
+) RETURN INT IS
+BEGIN
+  RETURN 1;
+END;
+/
+
+CREATE OR REPLACE FUNCTION regress_pkg_first_fn(
+  p1 regress_param_pkg.g_id%TYPE,
+  p2 regress_param_tbl.c1%TYPE,
+  p3 regress_param_tbl%ROWTYPE,
+  p4 INT
+) RETURN INT IS
+BEGIN
+  RETURN 1;
+END;
+/
+
+CREATE OR REPLACE PROCEDURE regress_pkg_first_proc(
+  p1 regress_param_pkg.g_id%TYPE,
+  p2 OUT regress_param_tbl.c1%TYPE,
+  p3 regress_param_tbl%ROWTYPE
+) IS
+BEGIN
+  p2 := p3.c1;
+END;
+/
+
+SELECT proname,
+       proargtypes::regtype[],
+       proallargtypes::regtype[],
+       (octet_length(protypenames[1]) > 0) AS tn1,
+       (octet_length(protypenames[2]) > 0) AS tn2,
+       (octet_length(protypenames[3]) > 0) AS tn3,
+       (octet_length(protypenames[4]) > 0) AS tn4,
+       (protypenames[2] LIKE '%pct_type true%') AS p2_pct_type,
+       (protypenames[3] LIKE '%row_type true%') AS p3_row_type
+FROM pg_proc
+WHERE proname IN ('regress_rel_first_fn', 'regress_pkg_first_fn', 'regress_pkg_first_proc')
+ORDER BY proname;
+
+ALTER TABLE regress_param_tbl ALTER COLUMN c1 TYPE VARCHAR2(20);
+ALTER FUNCTION regress_rel_first_fn COMPILE;
+ALTER FUNCTION regress_pkg_first_fn COMPILE;
+ALTER PROCEDURE regress_pkg_first_proc COMPILE;
+
+SELECT proname, proargtypes::regtype[], proallargtypes::regtype[], prostatus
+FROM pg_proc
+WHERE proname IN ('regress_rel_first_fn', 'regress_pkg_first_fn', 'regress_pkg_first_proc')
+ORDER BY proname;
+
+DROP FUNCTION regress_rel_first_fn(varchar2, regress_param_tbl, integer, integer);
+DROP FUNCTION regress_pkg_first_fn(integer, varchar2, regress_param_tbl, integer);
+DROP PROCEDURE regress_pkg_first_proc(integer, varchar2, regress_param_tbl);
+DROP PACKAGE regress_param_pkg;
+DROP TABLE regress_param_tbl;
