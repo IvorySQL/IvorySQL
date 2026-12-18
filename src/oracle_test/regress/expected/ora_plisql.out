@@ -888,7 +888,7 @@ SELECT pg_get_functiondef('test_func'::regproc) from dual;
               pg_get_functiondef               
 -----------------------------------------------
  CREATE OR REPLACE FUNCTION public.test_func()+
-  RETURN pg_catalog.int4                      +
+  RETURN integer                              +
   DETERMINISTIC PARALLEL_ENABLE AUTHID DEFINER+
  IS                                           +
  BEGIN                                        +
@@ -909,32 +909,32 @@ SELECT pg_get_functiondef('test_proc'::regproc) from dual;
 (1 row)
 
 SELECT pg_get_functiondef('test_subproc_func'::regproc) from dual;
-                              pg_get_functiondef                              
-------------------------------------------------------------------------------
- CREATE OR REPLACE FUNCTION public.test_subproc_func(INOUT a pg_catalog.int4)+
-  RETURN pg_catalog.int4                                                     +
-  AUTHID DEFINER                                                             +
- IS                                                                          +
-                                                                             +
- declare                                                                     +
-   mds integer;                                                              +
-   original integer;                                                         +
-   function square(original in out integer) return integer;                  +
-   function square(original in out integer) return integer                   +
-   AS                                                                        +
-   declare                                                                   +
-        original_squared integer;                                            +
-   begin                                                                     +
-        original_squared := original * original;                             +
-        original := original_squared + 1;                                    +
-        return original_squared;                                             +
-    end;                                                                     +
- begin                                                                       +
-     mds := 10;                                                              +
-     original := square(mds);                                                +
-     raise info '%',original;                                                +
-     a := original + 1;                                                      +
-     return mds;                                                             +
+                          pg_get_functiondef                          
+----------------------------------------------------------------------
+ CREATE OR REPLACE FUNCTION public.test_subproc_func(INOUT a integer)+
+  RETURN integer                                                     +
+  AUTHID DEFINER                                                     +
+ IS                                                                  +
+                                                                     +
+ declare                                                             +
+   mds integer;                                                      +
+   original integer;                                                 +
+   function square(original in out integer) return integer;          +
+   function square(original in out integer) return integer           +
+   AS                                                                +
+   declare                                                           +
+        original_squared integer;                                    +
+   begin                                                             +
+        original_squared := original * original;                     +
+        original := original_squared + 1;                            +
+        return original_squared;                                     +
+    end;                                                             +
+ begin                                                               +
+     mds := 10;                                                      +
+     original := square(mds);                                        +
+     raise info '%',original;                                        +
+     a := original + 1;                                              +
+     return mds;                                                     +
  end;
 (1 row)
 
@@ -943,7 +943,7 @@ SELECT ivy_get_plisql_functiondef('test_func'::regproc) from dual;
           ivy_get_plisql_functiondef           
 -----------------------------------------------
  CREATE OR REPLACE FUNCTION public.test_func()+
-  RETURN pg_catalog.int4                      +
+  RETURN integer                              +
   DETERMINISTIC PARALLEL_ENABLE AUTHID DEFINER+
  IS                                           +
  BEGIN                                        +
@@ -964,32 +964,32 @@ SELECT ivy_get_plisql_functiondef('test_proc'::regproc) from dual;
 (1 row)
 
 SELECT ivy_get_plisql_functiondef('test_subproc_func'::regproc) from dual;
-                          ivy_get_plisql_functiondef                          
-------------------------------------------------------------------------------
- CREATE OR REPLACE FUNCTION public.test_subproc_func(INOUT a pg_catalog.int4)+
-  RETURN pg_catalog.int4                                                     +
-  AUTHID DEFINER                                                             +
- IS                                                                          +
-                                                                             +
- declare                                                                     +
-   mds integer;                                                              +
-   original integer;                                                         +
-   function square(original in out integer) return integer;                  +
-   function square(original in out integer) return integer                   +
-   AS                                                                        +
-   declare                                                                   +
-        original_squared integer;                                            +
-   begin                                                                     +
-        original_squared := original * original;                             +
-        original := original_squared + 1;                                    +
-        return original_squared;                                             +
-    end;                                                                     +
- begin                                                                       +
-     mds := 10;                                                              +
-     original := square(mds);                                                +
-     raise info '%',original;                                                +
-     a := original + 1;                                                      +
-     return mds;                                                             +
+                      ivy_get_plisql_functiondef                      
+----------------------------------------------------------------------
+ CREATE OR REPLACE FUNCTION public.test_subproc_func(INOUT a integer)+
+  RETURN integer                                                     +
+  AUTHID DEFINER                                                     +
+ IS                                                                  +
+                                                                     +
+ declare                                                             +
+   mds integer;                                                      +
+   original integer;                                                 +
+   function square(original in out integer) return integer;          +
+   function square(original in out integer) return integer           +
+   AS                                                                +
+   declare                                                           +
+        original_squared integer;                                    +
+   begin                                                             +
+        original_squared := original * original;                     +
+        original := original_squared + 1;                            +
+        return original_squared;                                     +
+    end;                                                             +
+ begin                                                               +
+     mds := 10;                                                      +
+     original := square(mds);                                        +
+     raise info '%',original;                                        +
+     a := original + 1;                                              +
+     return mds;                                                     +
  end;
 (1 row)
 
@@ -1843,6 +1843,98 @@ NOTICE:  Parameter value: world
 NOTICE:  Named param return: 23
 -- Cleanup (may fail if function wasn't created)
 DROP FUNCTION IF EXISTS test_rownum_param;
+-- Preserve comments between IS or AS and the first token in the routine body.
+\pset format unaligned
+CREATE PROCEDURE proc_leading_comment(result OUT NUMBER)
+IS
+  /* before the first declaration */
+  value_to_return NUMBER := 11;
+BEGIN
+  result := value_to_return;
+END;
+/
+CALL proc_leading_comment(NULL);
+result
+11
+(1 row)
+SELECT strpos(prosrc, '/* before the first declaration */') = 1 AS keeps_comment,
+       strpos(pg_get_functiondef(oid), '/* before the first declaration */') > 0 AS shows_comment
+FROM pg_proc WHERE oid = 'proc_leading_comment'::regproc;
+keeps_comment|shows_comment
+t|t
+(1 row)
+CREATE OR REPLACE PROCEDURE proc_leading_comment(result OUT NUMBER)
+AS /* before BEGIN */
+-- another leading comment
+BEGIN
+  result := 12;
+END;
+/
+CALL proc_leading_comment(NULL);
+result
+12
+(1 row)
+SELECT strpos(prosrc, '/* before BEGIN */') = 1 AS keeps_block_comment,
+       strpos(prosrc, '-- another leading comment') > 0 AS keeps_line_comment
+FROM pg_proc WHERE oid = 'proc_leading_comment'::regproc;
+keeps_block_comment|keeps_line_comment
+t|t
+(1 row)
+DROP PROCEDURE proc_leading_comment;
+\pset format aligned
+-- Replace an Oracle procedure with its first OUT parameter.
+\pset format unaligned
+CREATE ROLE regress_proc_out_exec;
+CREATE PROCEDURE p_nout(arg1 number) IS
+BEGIN
+  NULL;
+END;
+/
+REVOKE EXECUTE ON PROCEDURE p_nout(number) FROM PUBLIC;
+GRANT EXECUTE ON PROCEDURE p_nout(number) TO regress_proc_out_exec;
+SELECT 'p_nout'::regproc::oid AS p_nout_oid \gset
+CREATE PROCEDURE p_nout_caller(arg1 number) IS
+BEGIN
+  CALL p_nout(arg1);
+END;
+/
+CALL p_nout_caller(1);
+CREATE OR REPLACE PROCEDURE p_nout(arg1 number, arg2 OUT number) IS
+BEGIN
+  arg2 := arg1 + 10;
+END;
+/
+SELECT 'p_nout'::regproc::oid = :'p_nout_oid'::oid AS same_oid,
+       has_function_privilege('regress_proc_out_exec', :'p_nout_oid'::oid, 'EXECUTE') AS keeps_grant;
+same_oid|keeps_grant
+t|t
+(1 row)
+SET ROLE regress_proc_out_exec;
+CALL p_nout(1, NULL);
+arg2
+11
+(1 row)
+RESET ROLE;
+CALL p_nout_caller(1); -- error, the call is missing the new OUT argument
+ERROR:  procedure p_nout(number) does not exist
+LINE 1: CALL p_nout(arg1)
+             ^
+DETAIL:  No procedure of that name accepts the given number of arguments.
+QUERY:  CALL p_nout(arg1)
+CONTEXT:  PL/iSQL function p_nout_caller(number) line 2 at CALL
+CREATE OR REPLACE PROCEDURE p_nout_caller(arg1 number) IS
+  result number;
+BEGIN
+  CALL p_nout(arg1, result);
+  RAISE NOTICE 'result=%', result;
+END;
+/
+CALL p_nout_caller(1);
+NOTICE:  result=11
+DROP PROCEDURE p_nout_caller(number);
+DROP PROCEDURE p_nout(number, number);
+DROP ROLE regress_proc_out_exec;
+\pset format aligned
 --
 -- Statement splitting of PL/SQL blocks: a block recalled from the history
 -- (up-arrow key) arrives as a single input line, so its terminating slash does
@@ -1881,3 +1973,46 @@ NOTICE:  nested expr: 5
 -- A CASE expression (single END) must not let the block terminate early:
 declare v_case_expr integer; begin v_case_expr := case when 1 = 1 then 1 else 0 end; raise notice 'inline case expr: %', v_case_expr; end; /
 NOTICE:  inline case expr: 1
+-- A CASE after an operator opens a new expression, even on a recalled line.
+DECLARE v INTEGER; BEGIN v := CASE WHEN 1 = 1 THEN 2 ELSE 0 END + CASE WHEN 1 = 1 THEN 3 ELSE 0 END; RAISE NOTICE 'case sum: %', v; END; /
+NOTICE:  case sum: 5
+-- Whitespace and comments between END and its suffix do not break adjacency.
+BEGIN CASE WHEN 1 = 1 THEN NULL; ELSE NULL; END /* comment */ CASE; RAISE NOTICE 'case suffix'; END; /
+NOTICE:  case suffix
+BEGIN
+  CASE WHEN 1 = 1 THEN NULL; ELSE NULL; END -- comment
+  CASE;
+  RAISE NOTICE 'case line suffix';
+END;
+/
+NOTICE:  case line suffix
+-- WITH FUNCTION must not split the statement at the body semicolons.
+\pset format unaligned
+WITH FUNCTION case_sum(n NUMBER) RETURN NUMBER IS v NUMBER;
+BEGIN
+  v := CASE WHEN n > 0 THEN 2 ELSE 0 END + CASE WHEN n > 0 THEN 3 ELSE 0 END;
+  RETURN v;
+END;
+SELECT case_sum(1) FROM dual;
+case_sum
+5
+(1 row)
+WITH FUNCTION case_cat(n NUMBER) RETURN VARCHAR2 IS v VARCHAR2(8);
+BEGIN
+  v := CASE WHEN n > 0 THEN 'a' ELSE 'x' END || CASE WHEN n > 0 THEN 'b' ELSE 'y' END;
+  RETURN v;
+END;
+SELECT case_cat(1) FROM dual;
+case_cat
+ab
+(1 row)
+WITH FUNCTION case_bool(n NUMBER) RETURN BOOLEAN IS v BOOLEAN;
+BEGIN
+  v := CASE WHEN n > 0 THEN TRUE ELSE FALSE END AND CASE WHEN n > 0 THEN TRUE ELSE FALSE END;
+  RETURN v;
+END;
+SELECT case_bool(1) FROM dual;
+case_bool
+t
+(1 row)
+\pset format aligned

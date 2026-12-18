@@ -30,11 +30,11 @@ COMMIT
 
 step s0_commit: COMMIT;
 step s1_get_changes: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'skip-empty-xacts', '1', 'include-xids', '0');
-data                                                                         
------------------------------------------------------------------------------
-BEGIN                                                                        
-table public.tbl1: INSERT: val1[pg_catalog.int4]:1 val2[pg_catalog.int4]:null
-COMMIT                                                                       
+data                                                         
+-------------------------------------------------------------
+BEGIN                                                        
+table public.tbl1: INSERT: val1[integer]:1 val2[integer]:null
+COMMIT                                                       
 (3 rows)
 
 ?column?
@@ -84,11 +84,11 @@ COMMIT
 
 step s0_commit: COMMIT;
 step s1_get_changes: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'skip-empty-xacts', '1', 'include-xids', '0');
-data                                                                         
------------------------------------------------------------------------------
-BEGIN                                                                        
-table public.tbl1: INSERT: val1[pg_catalog.int4]:1 val2[pg_catalog.int4]:null
-COMMIT                                                                       
+data                                                         
+-------------------------------------------------------------
+BEGIN                                                        
+table public.tbl1: INSERT: val1[integer]:1 val2[integer]:null
+COMMIT                                                       
 (3 rows)
 
 ?column?
@@ -119,21 +119,21 @@ step s0_begin: BEGIN;
 step s0_insert: INSERT INTO tbl1 VALUES (1);
 step s1_checkpoint: CHECKPOINT;
 step s1_get_changes: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'skip-empty-xacts', '1', 'include-xids', '0');
-data                                                                         
------------------------------------------------------------------------------
-BEGIN                                                                        
-table public.tbl1: INSERT: val1[pg_catalog.int4]:1 val2[pg_catalog.int4]:null
-table public.user_cat: INSERT: val1[pg_catalog.int4]:1                       
-COMMIT                                                                       
+data                                                         
+-------------------------------------------------------------
+BEGIN                                                        
+table public.tbl1: INSERT: val1[integer]:1 val2[integer]:null
+table public.user_cat: INSERT: val1[integer]:1               
+COMMIT                                                       
 (4 rows)
 
 step s0_commit: COMMIT;
 step s1_get_changes: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'skip-empty-xacts', '1', 'include-xids', '0');
-data                                                                         
------------------------------------------------------------------------------
-BEGIN                                                                        
-table public.tbl1: INSERT: val1[pg_catalog.int4]:1 val2[pg_catalog.int4]:null
-COMMIT                                                                       
+data                                                         
+-------------------------------------------------------------
+BEGIN                                                        
+table public.tbl1: INSERT: val1[integer]:1 val2[integer]:null
+COMMIT                                                       
 (3 rows)
 
 ?column?

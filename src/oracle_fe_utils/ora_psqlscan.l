@@ -71,6 +71,19 @@ typedef int YYSTYPE;
 #define ECHO ora_psqlscan_emit(cur_state, yytext, yyleng)
 
 /*
+ * An END suffix must be adjacent in the token stream.  Do not infer this
+ * from expect_end_symbol: that state can span a label before its semicolon.
+ * Every initial-state match consumes adjacency by default; the whitespace
+ * and comment-start rules preserve it.  Comment contents are scanned in xc.
+ */
+#define YY_USER_ACTION \
+	do { \
+		prev_was_end = cur_state->ora_prev_was_end; \
+		if (YY_START == INITIAL) \
+			cur_state->ora_prev_was_end = false; \
+	} while (0);
+
+/*
  * Work around a bug in flex 2.5.35: it emits a couple of functions that
  * it forgets to emit declarations for.  Since we use -Wmissing-prototypes,
  * this would cause warnings.  Providing our own declarations should be
@@ -391,6 +404,7 @@ other			.
 		/* Declare some local variables inside yylex(), for convenience */
 		PsqlScanState cur_state = yyextra;
 		PQExpBuffer output_buf = cur_state->output_buf;
+		bool		prev_was_end;
 
 		/*
 		 * Force flex into the state indicated by start_state.  This has a
@@ -410,11 +424,13 @@ other			.
 					 * non-whitespace data.  (This interacts with some
 					 * decisions in MainLoop(); see there for details.)
 					 */
+					cur_state->ora_prev_was_end = prev_was_end;
 					if (output_buf->len > 0)
 						ECHO;
 				}
 
 {xcstart}		{
+					cur_state->ora_prev_was_end = prev_was_end;
 					cur_state->xcdepth = 0;
 					cur_state->xcstate = true;
 					BEGIN(xc);
@@ -1132,7 +1148,6 @@ other			.
 					 * the statement matches CREATE [OR REPLACE]
 					 * {FUNCTION|PROCEDURE}
 					 */
-					bool prev_was_end = false;
 
 					if (cur_state->init_idents_count == 0)
 						memset(cur_state->init_idents, 0, sizeof(cur_state->init_idents));
@@ -1153,8 +1168,8 @@ other			.
 					}
 					
 					/*
-					 * If the previous token was END (expect_end_symbol ==
-					 * SEMICOLON) and this identifier is a control-flow
+					 * If the previous non-trivia token was END and
+					 * this identifier is a control-flow
 					 * closer (IF / LOOP / CASE), this is END-of-inner-
 					 * structure — clear the state so the upcoming ';' is
 					 * treated as a regular non-terminating semicolon.
@@ -1168,10 +1183,10 @@ other			.
 					 */
 					if (cur_state->ora_plsql_expect_end_symbol == END_SYMBOL_SEMICOLON)
 					{
-						prev_was_end = true;
-						if (pg_strcasecmp(yytext, "if") == 0 ||
-							pg_strcasecmp(yytext, "loop") == 0 ||
-							pg_strcasecmp(yytext, "case") == 0)
+						if (prev_was_end &&
+							(pg_strcasecmp(yytext, "if") == 0 ||
+							 pg_strcasecmp(yytext, "loop") == 0 ||
+							 pg_strcasecmp(yytext, "case") == 0))
 							cur_state->ora_plsql_expect_end_symbol = END_SYMBOL_INVALID;
 						/* else: keep SEMICOLON for "END label;" pattern */
 					}
@@ -1239,6 +1254,7 @@ other			.
 							
 							/* update Symbol State */
 							cur_state->ora_plsql_expect_end_symbol = END_SYMBOL_SEMICOLON;
+							cur_state->ora_prev_was_end = true;
 						}
 					}
 
@@ -1474,7 +1490,7 @@ ora_psql_scan(PsqlScanState state,
 					result = ORAPSCAN_INCOMPLETE;
 					*prompt = ORAPROMPT_DOLLARQUOTE;
 					break;
-				/* hanlde q escape */
+				/* handle q escape */
 				case xdq:
 					result = ORAPSCAN_INCOMPLETE;
 					*prompt = ORAPROMPT_QQUOTE;
@@ -1567,31 +1583,11 @@ ora_psql_scan_reset(PsqlScanState state)
 	state->token_count = 0;
 	state->token_cursor_idx = 0;
 	state->ora_plsql_expect_end_symbol = END_SYMBOL_INVALID;
+	state->ora_prev_was_end = false;
 	state->psqlpluscmd = NULL;
 	state->literalbuf = NULL;
 	state->literallen= 0;
 	state->literalalloc = 0;
-}
-
-/*
- * Reselect this lexer (psqlscan.l) after using another one.
- *
- * Currently and for foreseeable uses, it's sufficient to reset to INITIAL
- * state, because we'd never switch to another lexer in a different state.
- * However, we don't want to reset e.g. paren_depth, so this can't be
- * the same as psql_scan_reset().
- *
- * Note: psql setjmp error recovery just calls psql_scan_reset(), so that
- * must be a superset of this.
- *
- * Note: it seems likely that other lexers could just assign INITIAL for
- * themselves, since that probably has the value zero in every flex-generated
- * lexer.  But let's not assume that.
- */
-void
-ora_psql_scan_reselect_sql_lexer(PsqlScanState state)
-{
-	state->start_state = INITIAL;
 }
 
 /*

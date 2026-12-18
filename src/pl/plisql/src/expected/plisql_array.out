@@ -133,15 +133,15 @@ begin
   raise notice '%', pg_typeof(v10);
 end;
 $$;
-NOTICE:  pg_catalog.int4
-NOTICE:  pg_catalog.int4[]
-NOTICE:  pg_catalog.int4[]
-NOTICE:  pg_catalog.int4[]
-NOTICE:  pg_catalog.int4[]
-NOTICE:  pg_catalog.int4[]
-NOTICE:  pg_catalog.int4[]
-NOTICE:  pg_catalog.int4[]
-NOTICE:  pg_catalog.int4[]
+NOTICE:  integer
+NOTICE:  integer[]
+NOTICE:  integer[]
+NOTICE:  integer[]
+NOTICE:  integer[]
+NOTICE:  integer[]
+NOTICE:  integer[]
+NOTICE:  integer[]
+NOTICE:  integer[]
 NOTICE:  pg_class[]
 -- some types don't support arrays
 do $$

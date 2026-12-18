@@ -1495,6 +1495,79 @@ END;
 
 -- Cleanup (may fail if function wasn't created)
 DROP FUNCTION IF EXISTS test_rownum_param;
+-- Preserve comments between IS or AS and the first token in the routine body.
+\pset format unaligned
+CREATE PROCEDURE proc_leading_comment(result OUT NUMBER)
+IS
+  /* before the first declaration */
+  value_to_return NUMBER := 11;
+BEGIN
+  result := value_to_return;
+END;
+/
+CALL proc_leading_comment(NULL);
+SELECT strpos(prosrc, '/* before the first declaration */') = 1 AS keeps_comment,
+       strpos(pg_get_functiondef(oid), '/* before the first declaration */') > 0 AS shows_comment
+FROM pg_proc WHERE oid = 'proc_leading_comment'::regproc;
+
+CREATE OR REPLACE PROCEDURE proc_leading_comment(result OUT NUMBER)
+AS /* before BEGIN */
+-- another leading comment
+BEGIN
+  result := 12;
+END;
+/
+CALL proc_leading_comment(NULL);
+SELECT strpos(prosrc, '/* before BEGIN */') = 1 AS keeps_block_comment,
+       strpos(prosrc, '-- another leading comment') > 0 AS keeps_line_comment
+FROM pg_proc WHERE oid = 'proc_leading_comment'::regproc;
+DROP PROCEDURE proc_leading_comment;
+\pset format aligned
+
+-- Replace an Oracle procedure with its first OUT parameter.
+\pset format unaligned
+CREATE ROLE regress_proc_out_exec;
+CREATE PROCEDURE p_nout(arg1 number) IS
+BEGIN
+  NULL;
+END;
+/
+REVOKE EXECUTE ON PROCEDURE p_nout(number) FROM PUBLIC;
+GRANT EXECUTE ON PROCEDURE p_nout(number) TO regress_proc_out_exec;
+SELECT 'p_nout'::regproc::oid AS p_nout_oid \gset
+
+CREATE PROCEDURE p_nout_caller(arg1 number) IS
+BEGIN
+  CALL p_nout(arg1);
+END;
+/
+CALL p_nout_caller(1);
+
+CREATE OR REPLACE PROCEDURE p_nout(arg1 number, arg2 OUT number) IS
+BEGIN
+  arg2 := arg1 + 10;
+END;
+/
+SELECT 'p_nout'::regproc::oid = :'p_nout_oid'::oid AS same_oid,
+       has_function_privilege('regress_proc_out_exec', :'p_nout_oid'::oid, 'EXECUTE') AS keeps_grant;
+SET ROLE regress_proc_out_exec;
+CALL p_nout(1, NULL);
+RESET ROLE;
+
+CALL p_nout_caller(1); -- error, the call is missing the new OUT argument
+CREATE OR REPLACE PROCEDURE p_nout_caller(arg1 number) IS
+  result number;
+BEGIN
+  CALL p_nout(arg1, result);
+  RAISE NOTICE 'result=%', result;
+END;
+/
+CALL p_nout_caller(1);
+
+DROP PROCEDURE p_nout_caller(number);
+DROP PROCEDURE p_nout(number, number);
+DROP ROLE regress_proc_out_exec;
+\pset format aligned
 
 --
 -- Statement splitting of PL/SQL blocks: a block recalled from the history
@@ -1521,3 +1594,35 @@ declare v integer; begin begin case when 1 = 1 then v := 4; else v := 0; end cas
 declare v integer; begin begin v := case when 1 = 1 then 5 else 0 end; raise notice 'nested expr: %', v; end; end; /
 -- A CASE expression (single END) must not let the block terminate early:
 declare v_case_expr integer; begin v_case_expr := case when 1 = 1 then 1 else 0 end; raise notice 'inline case expr: %', v_case_expr; end; /
+
+-- A CASE after an operator opens a new expression, even on a recalled line.
+DECLARE v INTEGER; BEGIN v := CASE WHEN 1 = 1 THEN 2 ELSE 0 END + CASE WHEN 1 = 1 THEN 3 ELSE 0 END; RAISE NOTICE 'case sum: %', v; END; /
+-- Whitespace and comments between END and its suffix do not break adjacency.
+BEGIN CASE WHEN 1 = 1 THEN NULL; ELSE NULL; END /* comment */ CASE; RAISE NOTICE 'case suffix'; END; /
+BEGIN
+  CASE WHEN 1 = 1 THEN NULL; ELSE NULL; END -- comment
+  CASE;
+  RAISE NOTICE 'case line suffix';
+END;
+/
+-- WITH FUNCTION must not split the statement at the body semicolons.
+\pset format unaligned
+WITH FUNCTION case_sum(n NUMBER) RETURN NUMBER IS v NUMBER;
+BEGIN
+  v := CASE WHEN n > 0 THEN 2 ELSE 0 END + CASE WHEN n > 0 THEN 3 ELSE 0 END;
+  RETURN v;
+END;
+SELECT case_sum(1) FROM dual;
+WITH FUNCTION case_cat(n NUMBER) RETURN VARCHAR2 IS v VARCHAR2(8);
+BEGIN
+  v := CASE WHEN n > 0 THEN 'a' ELSE 'x' END || CASE WHEN n > 0 THEN 'b' ELSE 'y' END;
+  RETURN v;
+END;
+SELECT case_cat(1) FROM dual;
+WITH FUNCTION case_bool(n NUMBER) RETURN BOOLEAN IS v BOOLEAN;
+BEGIN
+  v := CASE WHEN n > 0 THEN TRUE ELSE FALSE END AND CASE WHEN n > 0 THEN TRUE ELSE FALSE END;
+  RETURN v;
+END;
+SELECT case_bool(1) FROM dual;
+\pset format aligned
