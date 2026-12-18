@@ -111,6 +111,28 @@ SELECT dbms_network_acl_admin.check_host_privilege('smtp.internal.test', 25, 're
        dbms_network_acl_admin.check_host_privilege('smtp.internal.test', 80, 'regress_acl_bob', 'connect') AS port80,
        dbms_network_acl_admin.check_host_privilege('smtp.internal.test', 25, 'regress_acl_bob', 'resolve') AS res_ignores_port;
 
+-- Structured REMOVE_HOST_ACE treats NULL invert as false and preserves invert=true ACE
+BEGIN
+	dbms_network_acl_admin.append_host_ace(
+		host => 'inv.internal.test',
+		ace  => ROW('regress_acl_bob', TRUE, ARRAY['connect'], NULL, NULL, FALSE)::sys.xs_ace_type
+	);
+	dbms_network_acl_admin.append_host_ace(
+		host => 'inv.internal.test',
+		ace  => ROW('regress_acl_bob', TRUE, ARRAY['connect'], NULL, NULL, TRUE)::sys.xs_ace_type
+	);
+	dbms_network_acl_admin.remove_host_ace(
+		host             => 'inv.internal.test',
+		ace              => ROW('regress_acl_bob', TRUE, ARRAY['connect'], NULL, NULL, NULL)::sys.xs_ace_type,
+		remove_empty_acl => FALSE
+	);
+END;
+/
+SELECT count(*) AS inv_ace_kept
+FROM sys.dba_network_acl_privileges p
+JOIN sys.dba_network_acls a ON a.aclid = p.aclid
+WHERE a.host = 'inv.internal.test' AND p.invert = 'true';
+
 -- Copy-on-write: shared ACL assigned to two hosts; removing ACE on host A keeps host B intact
 BEGIN
 	dbms_network_acl_admin.assign_acl('/sys/acls/regress_basic.xml', 'shared-a.test');
@@ -218,6 +240,10 @@ BEGIN
 END;
 /
 BEGIN
+	dbms_network_acl_admin.assign_acl('/sys/acls/regress_basic.xml', '999.*');
+END;
+/
+BEGIN
 	dbms_network_acl_admin.drop_acl('/sys/acls/does_not_exist.xml');
 END;
 /
@@ -231,6 +257,7 @@ BEGIN
 	dbms_network_acl_admin.remove_host_ace('expired.internal.test', NULL, NULL, 'regress_acl_bob', TRUE, 'connect', TRUE);
 	dbms_network_acl_admin.remove_host_ace('future.internal.test', NULL, NULL, 'regress_acl_bob', TRUE, 'connect', TRUE);
 	dbms_network_acl_admin.remove_host_ace('active.internal.test', NULL, NULL, 'regress_acl_bob', TRUE, 'connect', TRUE);
+	dbms_network_acl_admin.remove_host_ace('inv.internal.test', NULL, NULL, ROW('regress_acl_bob', TRUE, ARRAY['connect'], NULL, NULL, TRUE)::sys.xs_ace_type, TRUE);
 	dbms_network_acl_admin.remove_host_ace('shared-a.test', NULL, NULL, 'regress_acl_role', NULL, NULL, TRUE);
 	dbms_network_acl_admin.drop_acl('/sys/acls/regress_basic.xml');
 	dbms_network_acl_admin.drop_acl('/sys/acls/regress_wild.xml');
