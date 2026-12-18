@@ -109,6 +109,9 @@ test: select_views portals_p2 foreign_key dependency guc bitmapops combocid tsea
 # ----------
 test: json jsonb json_encoding jsonpath jsonpath_encoding jsonb_jsonpath sqljson sqljson_queryfuncs sqljson_jsontable
 
+# json/jsonb in a GB18030 database; creates and drops its own database
+test: json_gb18030
+
 # ----------
 # Another group of parallel tests
 # with depends on create_misc
