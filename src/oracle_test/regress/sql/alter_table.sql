@@ -3296,11 +3296,15 @@ drop table at_rowid_saved_seq;
 drop table at_rowid_clean;
 
 -- 2. Renamed table with an unrelated table matching <newname>_rowid_seq:
---    must drop the owned sequence and preserve the unrelated table.
+--    INSERT must continue using the owned ROWID sequence, and SET WITHOUT
+--    ROWID must drop the owned sequence and preserve the unrelated table.
 create table at_rowid_old (a int) with rowid;
+insert into at_rowid_old values (1);
 alter table at_rowid_old rename to at_rowid_new;
 create table at_rowid_new_rowid_seq (x int);
 insert into at_rowid_new_rowid_seq values (42);
+insert into at_rowid_new values (2);
+select (rowid).rowno, a from at_rowid_new order by a;
 alter table at_rowid_new set without rowid;
 select * from at_rowid_new_rowid_seq;
 select count(*) as old_seq_left
@@ -3310,14 +3314,21 @@ drop table at_rowid_new;
 drop table at_rowid_new_rowid_seq;
 
 -- 3. Pre-existing relation with the default sequence name forces a suffixed
---    ROWID sequence: must drop the suffixed sequence and preserve the table.
+--    ROWID sequence: INSERT, SET WITHOUT ROWID, and re-enabling SET WITH
+--    ROWID must all bind to the suffixed sequence without touching the table.
 create table at_rowid_coll_rowid_seq (x int);
 insert into at_rowid_coll_rowid_seq values (99);
 create table at_rowid_coll (a int) with rowid;
+insert into at_rowid_coll values (1);
+select (rowid).rowno, a from at_rowid_coll order by a;
 alter table at_rowid_coll set without rowid;
 select * from at_rowid_coll_rowid_seq;
 select count(*) as suffixed_seq_left
 from pg_class
 where relname like 'at_rowid_coll_rowid_seq%' and relkind = 'S';
+alter table at_rowid_coll set with rowid;
+insert into at_rowid_coll values (2);
+select (rowid).rowno, a from at_rowid_coll order by a;
+select * from at_rowid_coll_rowid_seq;
 drop table at_rowid_coll;
 drop table at_rowid_coll_rowid_seq;

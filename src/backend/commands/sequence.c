@@ -45,6 +45,7 @@
 #include "storage/smgr.h"
 #include "utils/acl.h"
 #include "utils/builtins.h"
+#include "utils/inval.h"
 #include "utils/lsyscache.h"
 #include "utils/pg_lsn.h"
 #include "utils/resowner.h"
@@ -2497,24 +2498,45 @@ process_owned_by(Relation seqrel, List *owned_by, bool for_identity)
 	}
 
 	/*
-	 * OK, we are ready to update pg_depend.  First remove any existing
-	 * dependencies for the sequence, then optionally add a new one.
+	 * OK, we are ready to update pg_depend.  If this is a ROWID sequence,
+	 * record any previous owning table so we can invalidate its relcache
+	 * entry when its ROWID sequence binding changes.
 	 */
-	deleteDependencyRecordsForClass(RelationRelationId, RelationGetRelid(seqrel),
-									RelationRelationId, deptype);
-
-	if (tablerel)
 	{
-		ObjectAddress refobject,
-					depobject;
+		Oid			oldTableId = InvalidOid;
+		int32		oldColId = 0;
+		bool		hadOldOwner = false;
 
-		refobject.classId = RelationRelationId;
-		refobject.objectId = RelationGetRelid(tablerel);
-		refobject.objectSubId = attnum;
-		depobject.classId = RelationRelationId;
-		depobject.objectId = RelationGetRelid(seqrel);
-		depobject.objectSubId = 0;
-		recordDependencyOn(&depobject, &refobject, deptype);
+		if (seqrel->rd_rel->relhasrowid)
+			hadOldOwner = sequenceIsOwned(RelationGetRelid(seqrel), deptype,
+										  &oldTableId, &oldColId);
+
+		deleteDependencyRecordsForClass(RelationRelationId, RelationGetRelid(seqrel),
+										RelationRelationId, deptype);
+
+		if (tablerel)
+		{
+			ObjectAddress refobject,
+						depobject;
+
+			refobject.classId = RelationRelationId;
+			refobject.objectId = RelationGetRelid(tablerel);
+			refobject.objectSubId = attnum;
+			depobject.classId = RelationRelationId;
+			depobject.objectId = RelationGetRelid(seqrel);
+			depobject.objectSubId = 0;
+			recordDependencyOn(&depobject, &refobject, deptype);
+		}
+
+		if (seqrel->rd_rel->relhasrowid)
+		{
+			CacheInvalidateRelcache(seqrel);
+			if (hadOldOwner && OidIsValid(oldTableId) &&
+				(!tablerel || oldTableId != RelationGetRelid(tablerel)))
+				CacheInvalidateRelcacheByRelid(oldTableId);
+			if (tablerel)
+				CacheInvalidateRelcache(tablerel);
+		}
 	}
 
 	/* Done, but hold lock until commit */
