@@ -678,7 +678,7 @@ static const SchemaQuery Query_for_list_of_packages[] = {
 		.catname = "pg_catalog.pg_package p",
 		.viscondition = "pg_catalog.pg_package_is_visible(p.oid)",
 		.namespace = "p.pkgnamespace",
-		.result = "pg_catalog.quote_ident(p.pkgname)",
+		.result = "p.pkgname",
 	},
 	{
 		/* not supported in older versions */
@@ -5718,6 +5718,8 @@ match_previous_words(int pattern_id,
 
 	else if (TailMatchesCS("\\di*"))
 		COMPLETE_WITH_SCHEMA_QUERY(Query_for_list_of_indexes);
+	else if (TailMatchesCS("\\dk*"))
+		COMPLETE_WITH_VERSIONED_SCHEMA_QUERY(Query_for_list_of_packages);
 	else if (TailMatchesCS("\\dL*"))
 		COMPLETE_WITH_QUERY(Query_for_list_of_languages);
 	else if (TailMatchesCS("\\dn*"))
