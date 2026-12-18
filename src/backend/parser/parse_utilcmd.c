@@ -4178,7 +4178,13 @@ transformAlterTableStmt(Oid relid, AlterTableStmt *stmt,
 
 						altseqstmt->options = list_make1(makeDefElem("owned_by",
 																	 (Node *) relnamelist, -1));
-						cxt.alist = lappend(cxt.alist, altseqstmt);
+
+						/*
+						 * Execute OWNED BY before ALTER TABLE so pg_depend
+						 * already links the ROWID sequence when Phase 3
+						 * rewrites existing tuples.
+						 */
+						cxt.blist = lappend(cxt.blist, altseqstmt);
 
 						newcmds = lappend(newcmds, cmd);
 					}
