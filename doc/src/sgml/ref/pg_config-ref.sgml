@@ -278,6 +278,16 @@ PostgreSQL documentation
     </varlistentry>
 
     <varlistentry>
+     <term><option>--ivorysql-version</option></term>
+     <listitem>
+      <para>
+       Print the IvorySQL release of this installation. Extension build
+       scripts can use this without connecting to a running server.
+      </para>
+     </listitem>
+    </varlistentry>
+
+    <varlistentry>
      <term><option>-?</option></term>
      <term><option>--help</option></term>
       <listitem>
