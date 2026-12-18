@@ -2643,6 +2643,7 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 					if (output_func)
 					{
 						FuncCall   *output;
+						Node	   *collate_arg = warg;
 
 						/*
 						 * The usual CHAR-to-VARCHAR2 cast trims spaces.
@@ -2659,6 +2660,27 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 																  makeString("textin")),
 														list_make1(output), COERCE_EXPLICIT_CALL,
 														w->location);
+						/*
+						 * cstring is not collatable. Reapply an explicit
+						 * COLLATE outside the I/O conversion, including a
+						 * clause carried through a collatable cast.
+						 */
+						while (IsA(collate_arg, TypeCast))
+						{
+							TypeCast   *cast = castNode(TypeCast, collate_arg);
+							Oid			casttype = LookupTypeNameOid(pstate, cast->typeName, false);
+
+							if (!type_is_collatable(casttype))
+								break;
+							collate_arg = cast->arg;
+						}
+						if (IsA(collate_arg, CollateClause))
+						{
+							CollateClause *collate = copyObject(castNode(CollateClause, collate_arg));
+
+							collate->arg = rhs->arg;
+							rhs->arg = (Node *) collate;
+						}
 						orig_search = copyObject(rhs->arg);
 					}
 					lhs->typeName = makeTypeNameFromOid(ptype, -1);
