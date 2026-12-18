@@ -91,25 +91,23 @@ MatchText(const char *t, int tlen, const char *p, int plen, pg_locale_t locale)
 	check_stack_depth();
 
 	/*
-	 * In this loop, we advance by char when matching wildcards (and thus on
-	 * recursive entry to this function we are properly char-synced). On other
-	 * occasions it is safe to advance by byte, as the text and pattern will
-	 * be in lockstep. This allows us to perform all comparisons between the
-	 * text and pattern on a byte by byte basis, even for multi-byte
-	 * encodings.
+	 * In this loop, we advance by character so that recursive calls and
+	 * comparisons stay aligned on character boundaries.  This is required
+	 * for encodings such as GB18030, where a non-first byte can be an ASCII
+	 * wildcard or escape character.
 	 */
 	while (tlen > 0 && plen > 0)
 	{
 		if (*p == '\\')
 		{
-			/* Next pattern byte must match literally, whatever it is */
+			/* Next pattern character must match literally, whatever it is */
 			NextByte(p, plen);
 			/* ... and there had better be one, per SQL standard */
 			if (plen <= 0)
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_ESCAPE_SEQUENCE),
 						 errmsg("LIKE pattern must not end with escape character")));
-			if (GETCHAR(*p) != GETCHAR(*t))
+			if (!CHAREQ(t, tlen, p, plen))
 				return LIKE_FALSE;
 		}
 		else if (*p == '%')
@@ -346,26 +344,15 @@ MatchText(const char *t, int tlen, const char *p, int plen, pg_locale_t locale)
 					NextChar(t1, t1len);
 			}
 		}
-		else if (GETCHAR(*p) != GETCHAR(*t))
+		else if (!CHAREQ(t, tlen, p, plen))
 		{
 			/* non-wildcard pattern char fails to match text char */
 			return LIKE_FALSE;
 		}
 
-		/*
-		 * Pattern and text match, so advance.
-		 *
-		 * It is safe to use NextByte instead of NextChar here, even for
-		 * multi-byte character sets, because we are not following immediately
-		 * after a wildcard character. If we are in the middle of a multibyte
-		 * character, we must already have matched at least one byte of the
-		 * character from both text and pattern; so we cannot get out-of-sync
-		 * on character boundaries.  And we know that no backend-legal
-		 * encoding allows ASCII characters such as '%' to appear as non-first
-		 * bytes of characters, so we won't mistakenly detect a new wildcard.
-		 */
-		NextByte(t, tlen);
-		NextByte(p, plen);
+		/* Pattern and text match, so advance over the whole character. */
+		NextChar(t, tlen);
+		NextChar(p, plen);
 	}
 
 	if (tlen > 0)

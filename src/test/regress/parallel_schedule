@@ -117,6 +117,9 @@ test: json jsonb json_encoding jsonpath jsonpath_encoding jsonb_jsonpath sqljson
 # ----------
 test: plancache limit plpgsql copy2 temp domain rangefuncs prepare conversion truncate alter_table sequence polymorphism rowtypes returning largeobject with xml
 
+# LIKE/ILIKE on GB18030 characters with ASCII trailing bytes; creates and drops its own database
+test: like_gb18030
+
 # ----------
 # Another group of parallel tests
 #

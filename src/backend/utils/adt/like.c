@@ -120,6 +120,7 @@ wchareq(const char *p1, int p1len, const char *p2, int p2len)
 
 /* setup to compile like_match.c for case-insensitive matches in C locale */
 #define MATCH_LOWER
+#define CHAREQ(p1, p1len, p2, p2len) (GETCHAR(*(p1)) == GETCHAR(*(p2)))
 #define NextChar(p, plen) NextByte((p), (plen))
 #define MatchText C_IMatchText
 
@@ -127,6 +128,7 @@ wchareq(const char *p1, int p1len, const char *p2, int p2len)
 
 /* setup to compile like_match.c for UTF8 encoding, using fast NextChar */
 
+#define CHAREQ(p1, p1len, p2, p2len) wchareq((p1), (p1len), (p2), (p2len))
 #define NextChar(p, plen) \
 	do { (p)++; (plen)--; } while ((plen) > 0 && (*(p) & 0xC0) == 0x80 )
 #define MatchText	UTF8_MatchText
@@ -191,12 +193,13 @@ Generic_Text_IC_like(text *str, text *pat, Oid collation)
 
 	/*
 	 * For efficiency reasons, in the C locale we don't call lower() on the
-	 * pattern and text, but instead lowercase each character lazily.
+	 * pattern and text, but instead lowercase each character lazily.  This
+	 * fast path is only valid for single-byte encodings.
 	 *
 	 * XXX: use casefolding instead?
 	 */
 
-	if (locale->ctype_is_c)
+	if (locale->ctype_is_c && pg_database_encoding_max_length() == 1)
 	{
 		p = VARDATA_ANY(pat);
 		plen = VARSIZE_ANY_EXHDR(pat);
