@@ -544,7 +544,7 @@ printJsonPathItem(StringInfo buf, JsonPathItem *v, bool inKey,
 			break;
 		case jpiString:
 			str = jspGetString(v, &len);
-			escape_json_with_len(buf, str, len);
+			escape_json_with_len_bytewise(buf, str, len);
 			break;
 		case jpiNumeric:
 			if (jspHasNext(v))
@@ -674,7 +674,7 @@ printJsonPathItem(StringInfo buf, JsonPathItem *v, bool inKey,
 			if (inKey)
 				appendStringInfoChar(buf, '.');
 			str = jspGetString(v, &len);
-			escape_json_with_len(buf, str, len);
+			escape_json_with_len_bytewise(buf, str, len);
 			break;
 		case jpiCurrent:
 			Assert(!inKey);
@@ -687,7 +687,7 @@ printJsonPathItem(StringInfo buf, JsonPathItem *v, bool inKey,
 		case jpiVariable:
 			appendStringInfoChar(buf, '$');
 			str = jspGetString(v, &len);
-			escape_json_with_len(buf, str, len);
+			escape_json_with_len_bytewise(buf, str, len);
 			break;
 		case jpiFilter:
 			appendStringInfoString(buf, "?(");
@@ -745,9 +745,9 @@ printJsonPathItem(StringInfo buf, JsonPathItem *v, bool inKey,
 
 			appendStringInfoString(buf, " like_regex ");
 
-			escape_json_with_len(buf,
-								 v->content.like_regex.pattern,
-								 v->content.like_regex.patternlen);
+			escape_json_with_len_bytewise(buf,
+										  v->content.like_regex.pattern,
+										  v->content.like_regex.patternlen);
 
 			if (v->content.like_regex.flags)
 			{

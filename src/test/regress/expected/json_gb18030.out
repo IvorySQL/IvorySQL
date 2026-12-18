@@ -93,5 +93,25 @@ SELECT s, to_jsonb(s)::text::jsonb #>> '{}' IS NOT DISTINCT FROM s AS jsonb_ok,
                                                               | t        | t
 (6 rows)
 
+-- jsonpath is written with the same helper but read back by a byte scanner,
+-- so a character whose second byte is '\' must still survive a round trip
+SELECT ('$."\u4e57"'::jsonpath)::text::jsonpath AS key_rt;
+ key_rt  
+---------
+ $."乗\"
+(1 row)
+
+SELECT ('$ ? (@ == "\u4e57")'::jsonpath)::text::jsonpath AS str_rt;
+     str_rt     
+----------------
+ $?(@ == "乗\")
+(1 row)
+
+SELECT jsonb_path_query('{"\u4e57": 1}'::jsonb, ('$."\u4e57"'::jsonpath)::text::jsonpath) AS found;
+ found 
+-------
+ 1
+(1 row)
+
 \c :datname
 DROP DATABASE regression_json_gb18030;
