@@ -5,6 +5,56 @@ SET nls_date_format = 'DD-MON-YY';
 SET nls_timestamp_format = 'DD-MON-YY HH24:MI:SS.US';
 SET nls_timestamp_tz_format = 'DD-MON-YY HH24:MI:SS.US TZ';
 set default_text_search_config = 'pg_catalog.simple';
+-- A character first search uses nonpadded comparison, not CHAR or NUMBER '='.
+SELECT DECODE('A', 'A ', 1, 'A', 2, 0) AS literal_cmp,
+       DECODE(CAST(1 AS NUMBER), CAST('01' AS VARCHAR2(4)), 1,
+              CAST('1' AS VARCHAR2(4)), 2, 0) AS text_cmp,
+       DECODE(CAST('01' AS VARCHAR2(4)), CAST(1 AS NUMBER), 1, 0) AS number_cmp
+FROM dual;
+ literal_cmp | text_cmp | number_cmp 
+-------------+----------+------------
+ 2           | 2        | 1
+(1 row)
+
+-- Later fixed-width searches must not disable first-search VARCHAR2 semantics.
+\pset format unaligned
+SELECT DECODE(1, '01', 1, CAST('x' AS CHAR(1)), 2, 0) AS mixed_miss,
+       DECODE(1, '01', 1, CAST('x' AS CHAR(1)), 2, '1', 3, 0) AS mixed_after,
+       DECODE(CAST('x ' AS VARCHAR2(3)), 'miss', 1,
+              CAST('x' AS CHAR(2 BYTE)), 2, 0) AS padding_match,
+       DECODE(CAST('x' AS VARCHAR2(3)), 'miss', 1,
+              CAST('x' AS CHAR(2 BYTE)), 2, 0) AS padding_miss,
+       DECODE(CAST('中 ' AS VARCHAR2(4)), 'miss', 1,
+              CAST('中' AS CHAR(2 CHAR)), 2, 0) AS char_padding,
+       DECODE(CAST(NULL AS VARCHAR2(3)), 'miss', 1,
+              CAST(NULL AS CHAR(2 BYTE)), 2, 0) AS null_match
+FROM dual;
+mixed_miss|mixed_after|padding_match|padding_miss|char_padding|null_match
+0|3|2|0|2|2
+(1 row)
+\pset format aligned
+-- Preserve explicit collation conflicts when converting a fixed-width search.
+\set VERBOSITY terse
+SELECT DECODE(CAST('a' AS VARCHAR2(3)) COLLATE "C", 'miss', 1,
+              CAST('a' AS CHAR(1 BYTE)) COLLATE "POSIX", 2, 0) FROM dual;
+ERROR:  collation mismatch between explicit collations "C" and "POSIX" at character 104
+SELECT DECODE(CAST('a' AS VARCHAR2(3)) COLLATE "C", 'miss', 1,
+              CAST(('a' COLLATE "POSIX") AS CHAR(1 BYTE)), 2, 0) FROM dual;
+ERROR:  collation mismatch between explicit collations "C" and "POSIX" at character 88
+\set VERBOSITY default
+-- Exercise runtime column values as well as constant-folded expressions.
+CREATE TEMP TABLE decode_search_keys (k NUMBER, s VARCHAR2(4));
+INSERT INTO decode_search_keys VALUES (1,'01'), (2,'1'), (3,NULL);
+SELECT k, DECODE(1, s, 1, '1', 2, 0) AS matched
+FROM decode_search_keys ORDER BY k;
+ k | matched 
+---+---------
+ 1 | 2
+ 2 | 1
+ 3 | 2
+(3 rows)
+
+DROP TABLE decode_search_keys;
 -- error
 select decode(NULL, 1, 2018, 2, timestamp'2018-2-1 00:00:00', timestamp'2018-5-1 00:00:00');
 ERROR:  DECODE could not convert type timestamp to number
