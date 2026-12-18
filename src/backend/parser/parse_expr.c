@@ -2365,6 +2365,7 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 	Node	   *defresult;
 	Oid			ptype = InvalidOid;
 	List	   *whenexprs;
+	bool		coerce_character_search = false;
 
 	newc = makeNode(CaseExpr);
 
@@ -2389,11 +2390,41 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 		}
 		ptype = select_common_type_for_nvl(pstate, whenexprs, "DECODE", NULL);
 
+		/*
+		 * A VARCHAR2 (or character literal) first search determines the
+		 * comparison domain.  Do not let operator resolution select numeric
+		 * or blank-padded equality separately for each search.  Fixed-width
+		 * inputs need padding-preserving conversions rather than the usual
+		 * CHAR-to-VARCHAR2 cast; leave that legacy path alone here.
+		 */
+		if (ptype == ORAVARCHARBYTEOID || ptype == ORAVARCHARCHAROID)
+		{
+			Node	   *first = linitial(whenexprs);
+			Oid			firsttype = getBaseType(exprType(first));
+			Oid			argtype = getBaseType(exprType(arg));
+
+			coerce_character_search =
+				(firsttype == ORAVARCHARBYTEOID || firsttype == ORAVARCHARCHAROID ||
+				 (firsttype == UNKNOWNOID && IsA(first, Const) &&
+				  !((Const *) first)->constisnull)) &&
+				argtype != ORACHARBYTEOID && argtype != ORACHARCHAROID &&
+				argtype != BPCHAROID;
+		}
+
 		l = lnext(whenexprs, list_head(whenexprs));
 		while (l)
 		{
 			Expr   *w = (Expr *) lfirst(l);
 			Oid			ntype = exprType((Node *) w);
+
+			if (coerce_character_search)
+			{
+				Oid			base = getBaseType(ntype);
+
+				if (base == ORACHARBYTEOID || base == ORACHARCHAROID ||
+					base == BPCHAROID)
+					coerce_character_search = false;
+			}
 
 			if (!can_coerce_type(1, &ntype, &ptype, COERCION_IMPLICIT))
 				ereport(ERROR,
@@ -2592,10 +2623,22 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 				 *  case when a is not null and b is not null and a = b then true
 				 *  current step: a = b
 				 */
-				aexpr = makeSimpleA_Expr(AEXPR_OP, "=",
-												 (Node *) c->arg,
-												 warg,
-												 w->location);
+				if (coerce_character_search)
+				{
+					TypeCast *lhs = makeNode(TypeCast);
+					TypeCast *rhs = makeNode(TypeCast);
+
+					lhs->arg = copyObject((Node *) c->arg);
+					rhs->arg = copyObject(warg);
+					lhs->typeName = makeTypeNameFromOid(ptype, -1);
+					rhs->typeName = makeTypeNameFromOid(ptype, -1);
+					lhs->location = rhs->location = -1;
+					aexpr = makeSimpleA_Expr(AEXPR_OP, "=", (Node *) lhs, (Node *) rhs,
+											 w->location);
+				}
+				else
+					aexpr = makeSimpleA_Expr(AEXPR_OP, "=", (Node *) c->arg,
+											 warg, w->location);
 				blist1 = lappend(blist1, aexpr);
 
 				/* 
