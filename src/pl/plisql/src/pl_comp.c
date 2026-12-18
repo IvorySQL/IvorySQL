@@ -3687,9 +3687,46 @@ compute_function_hashkey(FunctionCallInfo fcinfo,
 		}
 		if (argtypenames != NULL)
 		{
-			for (i = 0; i < procStruct->pronargs; i++)
+			char	   *argmodes = NULL;
+			int			inargno = 0;
+
+			/*
+			 * protypenames is indexed by all parameters (including
+			 * OUT/TABLE). For procedures (and PG-mode functions), proargtypes
+			 * omits OUT and TABLE parameters (nelems > pronargs), whereas
+			 * Oracle-mode PL/iSQL functions store all parameter types in
+			 * proargtypes (nelems == pronargs).  Only skip OUT/TABLE entries
+			 * when proargtypes excludes them.
+			 */
+			if (nelems != procStruct->pronargs)
 			{
-				hashkey->argtypes[i] = procStruct->proargtypes.values[i];
+				Datum		proargmodes;
+				bool		modes_isnull;
+
+				proargmodes = SysCacheGetAttr(PROCOID, procTup,
+											  Anum_pg_proc_proargmodes,
+											  &modes_isnull);
+				if (!modes_isnull)
+				{
+					ArrayType  *arr = DatumGetArrayTypeP(proargmodes);
+
+					if (ARR_NDIM(arr) != 1 ||
+						ARR_DIMS(arr)[0] != nelems ||
+						ARR_HASNULL(arr) ||
+						ARR_ELEMTYPE(arr) != CHAROID)
+						elog(ERROR, "proargmodes is not a 1-D char array or it contains nulls");
+					argmodes = (char *) ARR_DATA_PTR(arr);
+				}
+			}
+
+			for (i = 0; i < nelems && inargno < procStruct->pronargs; i++)
+			{
+				if (argmodes != NULL &&
+					(argmodes[i] == PROARGMODE_OUT ||
+					 argmodes[i] == PROARGMODE_TABLE))
+					continue;
+
+				hashkey->argtypes[inargno] = procStruct->proargtypes.values[inargno];
 				if (strcmp(argtypenames[i], "") != 0)
 				{
 					TypeName   *tname;
@@ -3710,19 +3747,22 @@ compute_function_hashkey(FunctionCallInfo fcinfo,
 								pfree(tname);
 								elog(ERROR, "package, relation or view does not exist");
 							}
-							hashkey->argtypes[i] = typeTypeId(typtup);
+							hashkey->argtypes[inargno] = typeTypeId(typtup);
 							ReleaseSysCache(typtup);
 						}
 					}
 					else
 					{
-						hashkey->argtypes[i] = pkgtype->basetypid;
+						hashkey->argtypes[inargno] = pkgtype->basetypid;
 						pfree(pkgtype);
 					}
 
 					pfree(tname);
 				}
+
+				inargno++;
 			}
+			Assert(inargno == procStruct->pronargs);
 		}
 		else
 			memcpy(hashkey->argtypes, procStruct->proargtypes.values,

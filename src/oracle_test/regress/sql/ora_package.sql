@@ -6395,5 +6395,26 @@ ORDER BY proname;
 DROP FUNCTION regress_rel_first_fn(varchar2, regress_param_tbl, integer, integer);
 DROP FUNCTION regress_pkg_first_fn(integer, varchar2, regress_param_tbl, integer);
 DROP PROCEDURE regress_pkg_first_proc(integer, varchar2, regress_param_tbl);
+
+-- Verify compute_function_hashkey() maps protypenames to input argument
+-- positions (skipping OUT parameters when nelems != pronargs) so a trailing
+-- polymorphic IN parameter keeps distinct compiled cache entries per call type.
+CREATE OR REPLACE PROCEDURE regress_pkg_out_poly_proc(
+  p1 regress_param_pkg.g_id%TYPE,
+  p2 OUT regress_param_tbl.c1%TYPE,
+  p3 ANYELEMENT
+) IS
+BEGIN
+  p2 := p1::varchar2;
+  RAISE NOTICE 'poly_proc: p2=%, typeof(p3)=%, p3=%', p2, pg_typeof(p3), p3;
+END;
+/
+
+CALL regress_pkg_out_poly_proc(1, NULL, 42::int);
+CALL regress_pkg_out_poly_proc(1, NULL, 'hello'::varchar2);
+CALL regress_pkg_out_poly_proc(2, NULL, 99::int);
+CALL regress_pkg_out_poly_proc(2, NULL, 'world'::varchar2);
+
+DROP PROCEDURE regress_pkg_out_poly_proc(integer, varchar2, anyelement);
 DROP PACKAGE regress_param_pkg;
 DROP TABLE regress_param_tbl;
