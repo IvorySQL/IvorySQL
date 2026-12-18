@@ -419,3 +419,53 @@ select insertxmlafter(XMLtype('<a>A<b>B</b></a>'), '/', XMLType('<c>C</c>'));
 select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>'));
 
 
+
+-- Attribute and text values must not be parsed as replacement elements.
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@a', 'new');
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@a', '<new/>&');
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@a', NULL);
+SELECT updatexml(XMLType('<r>old</r>'), '/r/node()', 'new');
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', '<new/>');
+SELECT updatexml(XMLType('<r><a v="1"/><a v="2"/></r>'), '/r/a/@v', '3');
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@missing', 'new');
+
+-- Empty text, CDATA and namespace-aware attribute replacements.
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', NULL);
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', '');
+SELECT updatexml(XMLType('<r><![CDATA[old]]></r>'), '/r/node()', '<new/>&');
+SELECT updatexml(XMLType('<r xmlns:p="urn:attr" p:a="old"/>'),
+                 '/r/@p:a', 'new', 'xmlns:p="urn:attr"');
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@a', E'"line1\nline2');
+
+-- XML 1.0 forbids these characters even in direct value replacements.
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@a', 'A' || chr(1) || 'B');
+SELECT updatexml(XMLType('<r xmlns:p="urn:attr" p:a="old"/>'),
+                 '/r/@p:a', chr(1), 'xmlns:p="urn:attr"');
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', chr(1));
+SELECT updatexml(XMLType('<r><![CDATA[old]]></r>'), '/r/node()', chr(1));
+-- No matching target leaves the document unchanged.
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@missing', chr(1));
+-- Legal whitespace, multibyte text and escapable characters are accepted.
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', E'中文\t&<');
+
+-- A carriage return must survive serialization and a second XML parse.
+WITH changed(doc) AS (
+  SELECT updatexml(XMLType('<r><![CDATA[old]]></r>'), '/r/node()', E'a\rb\r\nc')
+)
+SELECT existsnode(doc, '/r[. = "a' || chr(13) || 'b' || chr(13) || chr(10) || 'c"]')
+       AS cr_preserved FROM changed;
+
+-- Converted XML and replacement markup must not be decoded a second time.
+SELECT updatexml(XMLType('<?xml version="1.0" encoding="ISO-8859-1"?><r>é</r>'),
+                 '/r[string-length(.)=1]/text()', 'ok');
+SELECT updatexml(XMLType('<r><x/></r>'), '/r/x',
+                 '<?xml version="1.0" encoding="ISO-8859-1"?><b>é</b>');
+-- Each pair needs the full namespace map, including its second prefix.
+SELECT updatexml(XMLType('<r xmlns:a="urn:a" xmlns:b="urn:b" a:x="0" b:y="0"/>'),
+                 '/r/@a:x', '1', '/r/@b:y', '2', 'xmlns:a="urn:a" xmlns:b="urn:b"');
+-- Preserve unrelated siblings when the selection includes a removed child.
+SELECT updatexml(XMLType('<r><a><b/><c/></a><keep/></r>'),
+                 '/r/a | /r/a/b', '');
+-- A failed later pair must not prevent subsequent updates.
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', 'ok', '/r/text()', chr(1));
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', 'new');
