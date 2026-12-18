@@ -2181,6 +2181,75 @@ dsinterval_ge(PG_FUNCTION_ARGS)
 	PG_RETURN_BOOL(dsinterval_cmp_internal(interval1, interval2) >= 0);
 }
 
+static Interval *
+dsinterval_add_internal(const Interval *span1, const Interval *span2,
+						bool subtract)
+{
+	Interval   *result;
+	int64		day1 = span1->day;
+	int64		time1 = span1->time;
+	int64		day2 = span2->day;
+	int64		time2 = span2->time;
+	int64		total_day;
+	int64		total_time;
+
+	/*
+	 * Normalize each operand's time field into (-USECS_PER_DAY,
+	 * USECS_PER_DAY) so intermediate sums and differences cannot overflow
+	 * int64 even for large DAY(9) intervals.
+	 */
+	day1 += time1 / USECS_PER_DAY;
+	time1 %= USECS_PER_DAY;
+	day2 += time2 / USECS_PER_DAY;
+	time2 %= USECS_PER_DAY;
+
+	if (subtract)
+	{
+		total_day = day1 - day2;
+		total_time = time1 - time2;
+	}
+	else
+	{
+		total_day = day1 + day2;
+		total_time = time1 + time2;
+	}
+
+	/* Carry full days out of total_time */
+	total_day += total_time / USECS_PER_DAY;
+	total_time %= USECS_PER_DAY;
+
+	/*
+	 * Keep day and time on the same sign so EncodeDsinterval() outputs a
+	 * normalized Oracle DAY TO SECOND interval rather than mixed signs.
+	 */
+	if (total_day > 0 && total_time < 0)
+	{
+		total_day--;
+		total_time += USECS_PER_DAY;
+	}
+	else if (total_day < 0 && total_time > 0)
+	{
+		total_day++;
+		total_time -= USECS_PER_DAY;
+	}
+
+	/*
+	 * Verify int32 day bounds; exclude PG_INT32_MIN so unary negation in
+	 * EncodeDsinterval() cannot overflow int32.
+	 */
+	if (total_day > PG_INT32_MAX || total_day < -PG_INT32_MAX)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("interval out of range")));
+
+	result = (Interval *) palloc(sizeof(Interval));
+	result->month = 0;
+	result->day = (int32) total_day;
+	result->time = total_time;
+
+	return result;
+}
+
 /*
  * '+' operator function
  * left operand = interval day to second
@@ -2191,34 +2260,8 @@ dsinterval_pl(PG_FUNCTION_ARGS)
 {
 	Interval   *span1 = PG_GETARG_INTERVAL_P(0);
 	Interval   *span2 = PG_GETARG_INTERVAL_P(1);
-	Interval   *result;
 
-	result = (Interval *) palloc(sizeof(Interval));
-
-	result->day = span1->day + span2->day;
-	if (SAMESIGN(span1->day, span2->day) &&
-		!SAMESIGN(result->day, span1->day))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-
-	result->time = span1->time + span2->time;
-	if (SAMESIGN(span1->time, span2->time) &&
-		!SAMESIGN(result->time, span1->time))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-
-	/*
-	 * compatible oracle For Interval day to second, the field of datetime
-	 * 'YEAR' and 'MONTH' will be zero. Recompute the value of result->day and
-	 * result->time .
-	 */
-	result->month = 0;
-	result->day += result->time / USECS_PER_DAY;
-	result->time = result->time % USECS_PER_DAY;
-
-	PG_RETURN_INTERVAL_P(result);
+	PG_RETURN_INTERVAL_P(dsinterval_add_internal(span1, span2, false));
 }
 
 /*
@@ -2231,41 +2274,8 @@ dsinterval_mi(PG_FUNCTION_ARGS)
 {
 	Interval   *span1 = PG_GETARG_INTERVAL_P(0);
 	Interval   *span2 = PG_GETARG_INTERVAL_P(1);
-	Interval   *result;
-	TimeOffset	span1_usecs;
-	TimeOffset	span2_usecs;
 
-	span1_usecs = span1->time;
-	span1_usecs += span1->day * INT64CONST(24) * USECS_PER_HOUR;
-
-	span2_usecs = span2->time;
-	span2_usecs += span2->day * INT64CONST(24) * USECS_PER_HOUR;
-
-	result = (Interval *) palloc(sizeof(Interval));
-
-	/*
-	 * Compatible oracle For Interval day to second, the field of datetime
-	 * 'YEAR' 'MONTH' will be zero. Recompute the value of result->day and
-	 * result->time .
-	 */
-	result->month = 0;
-	result->day = (span1_usecs - span2_usecs) / USECS_PER_DAY;
-	result->time = (span1_usecs - span2_usecs) % USECS_PER_DAY;
-
-	/* overflow check copied from int4mi */
-	if (!SAMESIGN(span1->day, span2->day) &&
-		!SAMESIGN(result->day, span1->day))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-
-	if (!SAMESIGN(span1->time, span2->time) &&
-		!SAMESIGN(result->time, span1->time))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-
-	PG_RETURN_INTERVAL_P(result);
+	PG_RETURN_INTERVAL_P(dsinterval_add_internal(span1, span2, true));
 }
 
 /*
