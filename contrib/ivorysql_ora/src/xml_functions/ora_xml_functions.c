@@ -269,26 +269,20 @@ select_child_nodes(xpath_ws * ws, text *child_expr_text)
 				xmlNodePtr	node = matches->nodesetval->nodeTab[j];
 				int			oldcount;
 
+				/* Namespace nodes cannot be sibling insertion targets. */
+				if (node->type == XML_NAMESPACE_DECL)
+					continue;
+
 				if (seen != NULL)
 				{
 					bool		found;
 
-					/*
-					 * XPath copies namespace nodes for each evaluation. Let
-					 * libxml2 compare their owners and prefixes.
-					 */
-					if (node->type == XML_NAMESPACE_DECL)
-						found = xmlXPathNodeSetContains(targets, node);
-					else
-						hash_search(seen, &node, HASH_ENTER, &found);
+					hash_search(seen, &node, HASH_ENTER, &found);
 					if (found)
 						continue;
 				}
 
-				/*
-				 * Older libxml2 versions return void, or append a NULL entry
-				 * if copying a namespace node fails.
-				 */
+				/* Older libxml2 versions return void here. */
 				oldcount = targets->nodeNr;
 				xmlXPathNodeSetAddUnique(targets, node);
 				if (targets->nodeNr == oldcount || targets->nodeTab[oldcount] == NULL)

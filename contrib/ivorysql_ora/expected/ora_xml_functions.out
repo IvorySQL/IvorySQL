@@ -775,6 +775,26 @@ SELECT insertchildxmlbefore(XMLType('<s><a><i/></a></s>'), '/s | /s/a',
  </s>
 (1 row)
 
+-- A single parent bypasses deduplication but must use the same target filter.
+SELECT insertchildxmlafter(XMLType('<s><i/></s>'), '/s',
+                           'i | namespace::*', XMLType('<marker/>'));
+ insertchildxmlafter 
+---------------------
+ <s>                +
+   <i/>             +
+   <marker/>        +
+ </s>
+(1 row)
+
+SELECT insertchildxmlbefore(XMLType('<s><i/></s>'), '/s',
+                            'namespace::*', XMLType('<marker/>'));
+ insertchildxmlbefore 
+----------------------
+ <s>                 +
+   <i/>              +
+ </s>
+(1 row)
+
 -- insertchildxmlafter
 --
 SELECT insertchildxmlafter(XMLType('<a><b>100</b></a>'), '/a/b', 'b', XMLType('<c>88</c>')) from dual;

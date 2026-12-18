@@ -269,6 +269,11 @@ SELECT existsnode(doc, '/p:s[not(p:i) and p:open[not(p:i)] and p:closed[count(p:
 -- Both parents select the same child. Namespace nodes cannot have siblings.
 SELECT insertchildxmlbefore(XMLType('<s><a><i/></a></s>'), '/s | /s/a',
                             './/i | namespace::*', XMLType('<marker/>'));
+-- A single parent bypasses deduplication but must use the same target filter.
+SELECT insertchildxmlafter(XMLType('<s><i/></s>'), '/s',
+                           'i | namespace::*', XMLType('<marker/>'));
+SELECT insertchildxmlbefore(XMLType('<s><i/></s>'), '/s',
+                            'namespace::*', XMLType('<marker/>'));
 
 -- insertchildxmlafter
 --
