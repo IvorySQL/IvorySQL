@@ -131,7 +131,7 @@ static void ivy_xml_delenode(xmlXPathObjectPtr xpathobj);
 static void ivy_xml_addchildnode(xmlXPathObjectPtr xpathobj, xmlNodePtr cnode);
 static void ivy_xml_addprevsiblingnode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node);
 static void ivy_xml_addnextsiblingnode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node);
-static void ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node);
+static void ivy_xml_replacenode(xpath_ws * ws, const xmlChar *new_node, int len);
 static xmlChar *ivy_xmlCharStrndup(const char *str, size_t len);
 #endif
 
@@ -850,9 +850,31 @@ ivy_xml_addnextsiblingnode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 
 }
 
-static void
-ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
+/* Direct libxml2 setters expect UTF-8 and do not validate XML characters. */
+static bool
+valid_xml_value(const xmlChar *value, int len)
 {
+	while (len > 0)
+	{
+		int			width = pg_encoding_verifymbchar(PG_UTF8, (const char *) value, len);
+		pg_wchar	ch;
+
+		if (width <= 0)
+			return false;
+		ch = utf8_to_unicode(value);
+		if (!xmlIsCharQ(ch))
+			return false;
+		value += width;
+		len -= width;
+	}
+	return true;
+}
+
+static void
+ivy_xml_replacenode(xpath_ws * ws, const xmlChar *new_node, int len)
+{
+	xmlXPathObjectPtr xpathobj = ws->xpathobj;
+	bool		checked = false;
 	int			num = 0;
 	int			i;
 	xmlDocPtr	n_node = NULL;
@@ -866,15 +888,23 @@ ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 			for (i = 0; i < num; i++)
 			{
 				cur = xpathobj->nodesetval->nodeTab[i];
-				/* Values of attributes and text nodes are character data. */
-				if (cur->type == XML_ATTRIBUTE_NODE)
+				if (cur->type == XML_ATTRIBUTE_NODE ||
+					cur->type == XML_TEXT_NODE ||
+					cur->type == XML_CDATA_SECTION_NODE)
 				{
-					xmlSetNsProp(cur->parent, cur->ns, cur->name, new_node);
-					continue;
-				}
-				if (cur->type == XML_TEXT_NODE || cur->type == XML_CDATA_SECTION_NODE)
-				{
-					xmlNodeSetContent(cur, new_node);
+					/* Validate once, and only if a value is actually set. */
+					if (!checked && !valid_xml_value(new_node, len))
+					{
+						cleanup_ws(ws);
+						ereport(ERROR,
+								(errcode(ERRCODE_INVALID_XML_DOCUMENT),
+								 errmsg("invalid XML character in replacement value")));
+					}
+					checked = true;
+					if (cur->type == XML_ATTRIBUTE_NODE)
+						xmlSetNsProp(cur->parent, cur->ns, cur->name, new_node);
+					else
+						xmlNodeSetContent(cur, new_node);
 					continue;
 				}
 				if (strcmp((char *)new_node, "") == 0)
@@ -2291,9 +2321,7 @@ updatexml(List *args)
 	xmltype			*ret = NULL;
 	int 			narg = 0;
 	xpath_ws		ws;
-	bool			has_namespace = false;
 	text			*rval = NULL;
-	xmlXPathObjectPtr res;
 
 	StringInfoData result;
 
@@ -2325,7 +2353,6 @@ updatexml(List *args)
 		l = list_tail(args);
 		nsp= lfirst(l);
 		ns = text_to_cstring(DatumGetTextP(PointerGetDatum(nsp)));
-		has_namespace = true;
 
 		tmp = list_delete_last(args);
 	}
@@ -2377,13 +2404,10 @@ updatexml(List *args)
 
 		v = lnext(tmp, v);
 
-		if (has_namespace)
-			res = ivy_xml_xpath2(&ws, xpath, ws.doc, ns);
-		else
-			res = ivy_xml_xpath2(&ws, xpath, ws.doc, NULL);
+		ivy_xml_xpath2(&ws, xpath, ws.doc, ns);
 
 		/* Dispatch by the selected node type, not the XPath spelling. */
-		ivy_xml_replacenode(res, string);
+		ivy_xml_replacenode(&ws, string, len2);
 
 		ret = (xmltype *)ivy_xml_xmlnode2xmltype((xmlNodePtr)ws.doc);
 		ret = (xmltype *)rv_newline((text *)ret);

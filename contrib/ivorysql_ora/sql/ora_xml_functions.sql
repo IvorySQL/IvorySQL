@@ -436,3 +436,14 @@ SELECT updatexml(XMLType('<r><![CDATA[old]]></r>'), '/r/node()', '<new/>&');
 SELECT updatexml(XMLType('<r xmlns:p="urn:attr" p:a="old"/>'),
                  '/r/@p:a', 'new', 'xmlns:p="urn:attr"');
 SELECT updatexml(XMLType('<r a="old"/>'), '/r/@a', E'"line1\nline2');
+
+-- XML 1.0 forbids these characters even in direct value replacements.
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@a', 'A' || chr(1) || 'B');
+SELECT updatexml(XMLType('<r xmlns:p="urn:attr" p:a="old"/>'),
+                 '/r/@p:a', chr(1), 'xmlns:p="urn:attr"');
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', chr(1));
+SELECT updatexml(XMLType('<r><![CDATA[old]]></r>'), '/r/node()', chr(1));
+-- No matching target leaves the document unchanged.
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@missing', chr(1));
+-- Legal whitespace, multibyte text and escapable characters are accepted.
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', E'中文\t&<');

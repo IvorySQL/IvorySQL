@@ -1131,3 +1131,27 @@ SELECT updatexml(XMLType('<r a="old"/>'), '/r/@a', E'"line1\nline2');
  <r a="&quot;line1&#10;line2"/>
 (1 row)
 
+-- XML 1.0 forbids these characters even in direct value replacements.
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@a', 'A' || chr(1) || 'B');
+ERROR:  invalid XML character in replacement value
+SELECT updatexml(XMLType('<r xmlns:p="urn:attr" p:a="old"/>'),
+                 '/r/@p:a', chr(1), 'xmlns:p="urn:attr"');
+ERROR:  invalid XML character in replacement value
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', chr(1));
+ERROR:  invalid XML character in replacement value
+SELECT updatexml(XMLType('<r><![CDATA[old]]></r>'), '/r/node()', chr(1));
+ERROR:  invalid XML character in replacement value
+-- No matching target leaves the document unchanged.
+SELECT updatexml(XMLType('<r a="old"/>'), '/r/@missing', chr(1));
+  updatexml   
+--------------
+ <r a="old"/>
+(1 row)
+
+-- Legal whitespace, multibyte text and escapable characters are accepted.
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', E'中文\t&<');
+       updatexml       
+-----------------------
+ <r>中文 &amp;&lt;</r>
+(1 row)
+
