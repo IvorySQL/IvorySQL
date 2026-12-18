@@ -262,6 +262,11 @@ drop table test_trim;
 -- trim set and raises ORA-30001 for a longer one.  LTRIM/RTRIM take a set
 -- of characters, so multi-character sets stay valid there.
 select trim(both 'xy' from 'xyxabcxyx');
+-- Directional TRIM enforces the same one-character trim set rule.
+select trim(leading 'ab' from 'ababcab');
+select trim(trailing 'ab' from 'ababcab');
+-- A computed zero-length trim set is treated as NULL.
+SELECT trim(both translate('x', 'yx', ' ') FROM 'abc') IS NULL AS is_empty;
 -- a single character still trims, including a multibyte one
 select trim(both 'x' from 'xxabcx');
 select trim(both '中' from '中中abc中');

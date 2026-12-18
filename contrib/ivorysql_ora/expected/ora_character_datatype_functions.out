@@ -409,6 +409,18 @@ drop table test_trim;
 -- of characters, so multi-character sets stay valid there.
 select trim(both 'xy' from 'xyxabcxyx');
 ERROR:  ORA-30001: trim set should have only one character
+-- Directional TRIM enforces the same one-character trim set rule.
+select trim(leading 'ab' from 'ababcab');
+ERROR:  ORA-30001: trim set should have only one character
+select trim(trailing 'ab' from 'ababcab');
+ERROR:  ORA-30001: trim set should have only one character
+-- A computed zero-length trim set is treated as NULL.
+SELECT trim(both translate('x', 'yx', ' ') FROM 'abc') IS NULL AS is_empty;
+ is_empty 
+----------
+ t
+(1 row)
+
 -- a single character still trims, including a multibyte one
 select trim(both 'x' from 'xxabcx');
  trim 

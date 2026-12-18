@@ -63,6 +63,10 @@ PG_FUNCTION_INFO_V1(ltrim1);
 PG_FUNCTION_INFO_V1(ltrim2);
 PG_FUNCTION_INFO_V1(trim1);
 PG_FUNCTION_INFO_V1(trim2);
+PG_FUNCTION_INFO_V1(trim_leading1);
+PG_FUNCTION_INFO_V1(trim_leading2);
+PG_FUNCTION_INFO_V1(trim_trailing1);
+PG_FUNCTION_INFO_V1(trim_trailing2);
 PG_FUNCTION_INFO_V1(ora_regexp_replace);
 PG_FUNCTION_INFO_V1(ora_regexp_substr);
 PG_FUNCTION_INFO_V1(ora_regexp_instr);
@@ -401,7 +405,8 @@ ora_lengthc_unsupported(PG_FUNCTION_ARGS)
 }
 
 static Datum
-ora_trim_result(FunctionCallInfo fcinfo, bool leading, bool trailing)
+ora_trim_result(FunctionCallInfo fcinfo, bool leading, bool trailing,
+				bool single_char_set)
 {
 	text	   *string = PG_GETARG_TEXT_PP(0);
 	const char *set = " ";
@@ -416,17 +421,23 @@ ora_trim_result(FunctionCallInfo fcinfo, bool leading, bool trailing)
 		setlen = VARSIZE_ANY_EXHDR(trim_chars);
 
 		/*
-		 * Oracle's TRIM(BOTH trim_set FROM string) accepts exactly one
-		 * character as the trim set and raises ORA-30001 for a longer one.
-		 * LTRIM/RTRIM are different: their second argument is a set of
-		 * characters, so the check applies to TRIM only.  Count characters,
-		 * not bytes, so a single multibyte character still passes.
+		 * Oracle's TRIM syntax (BOTH, LEADING, or TRAILING) accepts exactly
+		 * one character as the trim set and raises ORA-30001 for a longer
+		 * one.  LTRIM/RTRIM are different: their second argument is a set of
+		 * characters, so the check applies to TRIM only.  An empty computed
+		 * trim set is treated as NULL before the length check.  Count
+		 * characters, not bytes, so a single multibyte character still
+		 * passes.
 		 */
-		if (leading && trailing &&
-			pg_mbstrlen_with_len(set, setlen) != 1)
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-					 errmsg("ORA-30001: trim set should have only one character")));
+		if (single_char_set)
+		{
+			if (setlen == 0)
+				PG_RETURN_NULL();
+			if (pg_mbstrlen_with_len(set, setlen) != 1)
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+						 errmsg("ORA-30001: trim set should have only one character")));
+		}
 	}
 
 	result = ora_dotrim(VARDATA_ANY(string), VARSIZE_ANY_EXHDR(string),
@@ -444,37 +455,61 @@ ora_trim_result(FunctionCallInfo fcinfo, bool leading, bool trailing)
 Datum
 rtrim1(PG_FUNCTION_ARGS)
 {
-	return ora_trim_result(fcinfo, false, true);
+	return ora_trim_result(fcinfo, false, true, false);
 }
 
 Datum
 rtrim2(PG_FUNCTION_ARGS)
 {
-	return ora_trim_result(fcinfo, false, true);
+	return ora_trim_result(fcinfo, false, true, false);
 }
 
 Datum
 ltrim2(PG_FUNCTION_ARGS)
 {
-	return ora_trim_result(fcinfo, true, false);
+	return ora_trim_result(fcinfo, true, false, false);
 }
 
 Datum
 ltrim1(PG_FUNCTION_ARGS)
 {
-	return ora_trim_result(fcinfo, true, false);
+	return ora_trim_result(fcinfo, true, false, false);
 }
 
 Datum
 trim2(PG_FUNCTION_ARGS)
 {
-	return ora_trim_result(fcinfo, true, true);
+	return ora_trim_result(fcinfo, true, true, true);
 }
 
 Datum
 trim1(PG_FUNCTION_ARGS)
 {
-	return ora_trim_result(fcinfo, true, true);
+	return ora_trim_result(fcinfo, true, true, true);
+}
+
+Datum
+trim_leading2(PG_FUNCTION_ARGS)
+{
+	return ora_trim_result(fcinfo, true, false, true);
+}
+
+Datum
+trim_leading1(PG_FUNCTION_ARGS)
+{
+	return ora_trim_result(fcinfo, true, false, true);
+}
+
+Datum
+trim_trailing2(PG_FUNCTION_ARGS)
+{
+	return ora_trim_result(fcinfo, false, true, true);
+}
+
+Datum
+trim_trailing1(PG_FUNCTION_ARGS)
+{
+	return ora_trim_result(fcinfo, false, true, true);
 }
 
 #define MATCHPARAM(ch) (ch == 'i' || ch == 'c' || ch == 'n' || ch == 'm' || ch == 'x')
