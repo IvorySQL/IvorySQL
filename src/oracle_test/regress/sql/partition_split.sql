@@ -1130,6 +1130,23 @@ SELECT count(*) FROM t WHERE i = 0 AND tab_id IN (SELECT tab_id FROM t WHERE i =
 DROP TABLE t;
 
 
+-- Both new leaves should inherit the invisible column through a subpartition.
+CREATE TABLE t (i int, note text INVISIBLE) PARTITION BY RANGE (i);
+CREATE TABLE tp PARTITION OF t FOR VALUES FROM (0) TO (2) PARTITION BY RANGE (i);
+CREATE TABLE tp_0_2 PARTITION OF tp FOR VALUES FROM (0) TO (2);
+INSERT INTO t (i, note) VALUES (0, 'a'), (1, 'b');
+ALTER TABLE tp SPLIT PARTITION tp_0_2 INTO
+  (PARTITION tp_0_1 FOR VALUES FROM (0) TO (1),
+   PARTITION tp_1_2 FOR VALUES FROM (1) TO (2));
+SELECT attrelid::regclass, attisinvisible FROM pg_attribute
+  WHERE attrelid IN ('t'::regclass, 'tp'::regclass,
+                     'tp_0_1'::regclass, 'tp_1_2'::regclass)
+    AND attname = 'note' ORDER BY attrelid::regclass::text;
+SELECT * FROM tp_0_1;
+SELECT * FROM tp_1_2;
+SELECT i, note FROM t ORDER BY i;
+DROP TABLE t;
+
 RESET search_path;
 
 --
