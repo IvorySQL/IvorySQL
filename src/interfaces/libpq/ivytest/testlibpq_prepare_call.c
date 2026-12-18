@@ -34,7 +34,7 @@ exit_nicely(Ivyconn *conn)
 }
 
 static void
-exec_prepare_func(Ivyconn *conn, int byname)
+exec_prepare_func(Ivyconn *conn, const int *order)
 {
 	Ivyresult   *res;
 	IvyPreparedStatement *stmthandle = NULL;
@@ -65,7 +65,7 @@ exec_prepare_func(Ivyconn *conn, int byname)
 		IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
 		exit_nicely(conn);
 	}
-	if (byname)
+	if (order == NULL)
 	{
 		IvyBindByName(stmthandle,
 					&bindinfo[0],
@@ -112,45 +112,22 @@ exec_prepare_func(Ivyconn *conn, int byname)
 	}
 	else
 	{
-		IvyBindByPos(stmthandle,
-					&bindinfo[0],
-					errhp,
-					1,
-					x,
-					256,
-					9503  | 0x20000000  /* in */,
-					&index[0],
-					NULL,
-					NULL,
-					256,
-					NULL,
-					0);
-		IvyBindByPos(stmthandle,
-					&bindinfo[1],
-					errhp,
-					2,
-					y,
-					256,
-					9503  | 0x40000000  /* out */,
-					&index[1],
-					NULL,
-					NULL,
-					256,
-					NULL,
-					0);
-		IvyBindByPos(stmthandle,
-					&bindinfo[2],
-					errhp,
-					3,
-					z,
-					256,
-					9503  | 0x40000000  /* out */,
-					&index[2],
-					NULL,
-					NULL,
-					256,
-					NULL,
-					0);
+		char	   *values[] = {x, y, z};
+		int			i;
+
+		for (i = 0; i < 3; i++)
+		{
+			int			pos = order[i];
+			int			mode = pos == 1 ? 0x20000000 : 0x40000000;
+
+			if (!IvyBindByPos(stmthandle, &bindinfo[pos - 1], errhp, pos,
+							  values[pos - 1], 256, 9503 | mode, &index[pos - 1],
+							  NULL, NULL, 256, NULL, 0))
+			{
+				fprintf(stderr, "%s\n", errhp->error_msg);
+				exit(EXIT_FAILURE);
+			}
+		}
 	}
 
 	res = IvyStmtExecute(conn, stmthandle, errhp);
@@ -291,6 +268,9 @@ exec_prepare_proc(Ivyconn *conn, int byname)
 int
 main(int argc, char **argv)
 {
+	/* Bind the INTO target last, first and between the arguments. */
+	static const int orders[][3] = {{1, 2, 3}, {3, 1, 2}, {2, 3, 1}};
+	size_t		i;
 	Ivyconn    *conn;
 	Ivyresult   *res;
 	const char *pgport = getenv("PGPORT");
@@ -328,8 +308,9 @@ main(int argc, char **argv)
 	}
 	Ivyclear(res);
 
-	exec_prepare_func(conn, 1);
-	exec_prepare_func(conn, 0);
+	exec_prepare_func(conn, NULL);
+	for (i = 0; i < sizeof(orders) / sizeof(orders[0]); i++)
+		exec_prepare_func(conn, orders[i]);
 	exec_prepare_proc(conn, 1);
 	exec_prepare_proc(conn, 0);
 	/* end the transaction */
