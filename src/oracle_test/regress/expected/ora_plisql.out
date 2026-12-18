@@ -1935,3 +1935,76 @@ DROP PROCEDURE p_nout_caller(number);
 DROP PROCEDURE p_nout(number, number);
 DROP ROLE regress_proc_out_exec;
 \pset format aligned
+-- Test that compilation failure on a PL/iSQL function with a SET clause does not
+-- corrupt GUCNestLevel (Assert crash) and restores the caller's GUC values.
+CREATE SCHEMA regress_guc_s;
+SET search_path = regress_guc_s, public;
+CREATE OR REPLACE FUNCTION regress_guc_invalid_fn() RETURNS INT
+LANGUAGE plisql SET search_path = public AS $$
+BEGIN
+  IF THEN;
+END;
+$$;
+/
+WARNING:  compilation error
+LINE 4:   IF THEN;
+             ^
+HINT:  missing expression at or near "THEN"
+SHOW search_path;
+      search_path      
+-----------------------
+ regress_guc_s, public
+(1 row)
+
+SELECT proname, prostatus FROM pg_proc WHERE proname = 'regress_guc_invalid_fn';
+        proname         | prostatus 
+------------------------+-----------
+ regress_guc_invalid_fn | i
+(1 row)
+
+CREATE OR REPLACE FUNCTION regress_guc_valid_fn() RETURNS INT
+LANGUAGE plisql SET search_path = public AS $$
+BEGIN
+  RETURN 42;
+END;
+$$;
+/
+SHOW search_path;
+      search_path      
+-----------------------
+ regress_guc_s, public
+(1 row)
+
+SELECT proname, prostatus FROM pg_proc WHERE proname = 'regress_guc_valid_fn';
+       proname        | prostatus 
+----------------------+-----------
+ regress_guc_valid_fn | v
+(1 row)
+
+SELECT regress_guc_valid_fn() FROM dual;
+ regress_guc_valid_fn 
+----------------------
+                   42
+(1 row)
+
+-- Non-PL/iSQL validator error with SET clause must also unwind GUC cleanly
+CREATE OR REPLACE FUNCTION regress_guc_bad_plpgsql() RETURNS INT
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF THEN;
+END;
+$$;
+/
+ERROR:  missing expression at or near "THEN"
+LINE 4:   IF THEN;
+             ^
+SHOW search_path;
+      search_path      
+-----------------------
+ regress_guc_s, public
+(1 row)
+
+DROP FUNCTION regress_guc_invalid_fn();
+DROP FUNCTION regress_guc_valid_fn();
+RESET search_path;
+DROP SCHEMA regress_guc_s;
