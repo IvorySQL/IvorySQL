@@ -865,6 +865,42 @@ FROM
 ) union_objects;
 DROP TYPE order_object_type;
 
+-- An ORDER method can return Oracle NUMBER.
+CREATE TYPE order_num AS OBJECT (
+    n integer,
+    ORDER MEMBER FUNCTION cmp(other order_num) RETURN NUMBER
+);
+/
+CREATE TYPE BODY order_num AS
+    ORDER MEMBER FUNCTION cmp(other order_num) RETURN NUMBER IS
+    BEGIN
+        RETURN mod(self.n, 10) - mod(other.n, 10);
+    END cmp;
+END;
+/
+SELECT order_num(11) < order_num(2) AS lt, order_num(2) = order_num(12) AS eq,
+       order_num(3) > order_num(12) AS gt FROM dual;
+CREATE TABLE order_num_tab (id integer, v order_num);
+INSERT INTO order_num_tab VALUES (1, order_num(2)), (2, order_num(11));
+SELECT id FROM order_num_tab ORDER BY v;
+CREATE INDEX order_num_idx ON order_num_tab (v);
+SET ivorysql.compatible_mode = pg;
+SET enable_seqscan = off;
+SELECT id FROM order_num_tab WHERE v = ROW(12)::order_num;
+RESET enable_seqscan;
+SET ivorysql.compatible_mode = oracle;
+DROP TABLE order_num_tab;
+DROP TYPE order_num;
+
+CREATE TYPE order_float AS OBJECT (
+    n integer, ORDER MEMBER FUNCTION cmp(other order_float) RETURN BINARY_FLOAT
+);
+/
+CREATE TYPE order_text AS OBJECT (
+    n integer, ORDER MEMBER FUNCTION cmp(other order_text) RETURN varchar2
+);
+/
+
 -- NOT INSTANTIABLE object types reject construction and must be NOT FINAL.
 CREATE TYPE invalid_empty_object_type AS OBJECT ();
 CREATE TYPE invalid_abstract_type AS OBJECT (id integer) NOT INSTANTIABLE;
