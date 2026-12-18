@@ -226,3 +226,24 @@ DROP PROCEDURE public.args_quoted_owner;
 RESET ROLE;
 REVOKE CREATE ON SCHEMA public FROM "ArgsOwner";
 DROP ROLE "ArgsOwner";
+
+-- Inspect both versions of a package specification in one backend so a
+-- rollback has to invalidate metadata that was already read.
+CREATE PACKAGE args_undo AS PROCEDURE p(a NUMBER); END;
+/
+\pset format unaligned
+PREPARE args_lookup AS
+SELECT argument_name, position, data_type, in_out FROM user_arguments
+WHERE package_name = 'ARGS_UNDO' AND object_name = 'P' ORDER BY sequence;
+SELECT 'EXECUTE args_lookup' \gexec
+BEGIN;
+SAVEPOINT old_spec;
+CREATE OR REPLACE PACKAGE args_undo AS PROCEDURE p(s VARCHAR2, n OUT NUMBER); END;
+/
+SELECT 'EXECUTE args_lookup' \gexec
+ROLLBACK TO old_spec;
+SELECT 'EXECUTE args_lookup' \gexec
+COMMIT;
+DEALLOCATE args_lookup;
+\pset format aligned
+DROP PACKAGE args_undo;
