@@ -27,6 +27,10 @@ SELECT U&'\4E57' LIKE U&'\4E57' AS backslash_literal,
 SELECT U&'\4E57' LIKE U&'\005C\4E57' AS escaped_backslash,
        U&'\255B' LIKE U&'\005C\255B' AS escaped_underscore;
 
+-- characters with the same first byte must still compare whole
+SELECT U&'\4E5A' LIKE U&'\4E57' AS different_literal,
+       U&'\4E5A' LIKE U&'\005C\4E57' AS different_escaped;
+
 -- ILIKE in the C locale must not split multibyte characters
 SELECT U&'\4E57' ILIKE U&'\4E57' AS literal_ic,
        U&'\4E57' ILIKE '_' AS wildcard_ic,
