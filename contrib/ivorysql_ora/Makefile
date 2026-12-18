@@ -143,10 +143,11 @@ endif
 # $(DATA_built) after a source edit and then installs an extension script
 # that does not match the sources; only a clean build hides the problem.
 # Declared here, after the includes above, so that $(srcdir) is available.
-ORA_SQL_VERSION = $(patsubst ivorysql_ora--%.sql,%,$(DATA_built))
-ORA_SQL_SRCS = $(wildcard $(addprefix $(srcdir)/, \
-	$(addsuffix --$(ORA_SQL_VERSION).sql, \
-		$(shell cat $(srcdir)/ivorysql_ora_merge_sqls))))
+ORA_SQL_VERSIONS = $(patsubst ivorysql_ora--%.sql,%,$(DATA_built))
+ORA_SQL_SRCS = $(foreach v,$(ORA_SQL_VERSIONS), \
+	$(wildcard $(addprefix $(srcdir)/, \
+		$(addsuffix --$(v).sql, \
+			$(shell cat $(srcdir)/ivorysql_ora_merge_sqls)))))
 
 # Adding or deleting a merged script modifies no existing file, so $(wildcard)
 # above would silently drop it from the prerequisites and leave the generated
