@@ -144,6 +144,43 @@ SELECT * FROM htest3_1;
 \d+ htest3_1
 DROP TABLE htest3_1, htest3;
 
+-- Single invisible column must be rejected, while multiple leading invisible
+-- columns followed by a visible column must be accepted (including zero-column
+-- tables, inheritance, LIKE INCLUDING INVISIBLE, and partitioned tables).
+CREATE TABLE htest_single_inv (a int INVISIBLE);
+CREATE TABLE htest_zero_cols ();
+CREATE TABLE htest_zero_child (a int INVISIBLE) INHERITS (htest_zero_cols);
+DROP TABLE htest_zero_cols;
+
+CREATE TABLE htest_multi_inv (a int INVISIBLE, b int INVISIBLE, c int);
+INSERT INTO htest_multi_inv (a, b, c) VALUES (1, 2, 3);
+INSERT INTO htest_multi_inv VALUES (4);
+SELECT * FROM htest_multi_inv ORDER BY c;
+SELECT a, b, c FROM htest_multi_inv ORDER BY c;
+
+CREATE TABLE htest_multi_inv_child () INHERITS (htest_multi_inv);
+INSERT INTO htest_multi_inv_child (a, b, c) VALUES (10, 20, 30);
+SELECT * FROM htest_multi_inv_child;
+
+CREATE TABLE htest_multi_inv_like (LIKE htest_multi_inv INCLUDING INVISIBLE);
+INSERT INTO htest_multi_inv_like VALUES (99);
+SELECT * FROM htest_multi_inv_like;
+
+CREATE TABLE htest_part_inv (
+    a int INVISIBLE,
+    b int INVISIBLE,
+    c int
+) PARTITION BY LIST (c);
+CREATE TABLE htest_part_inv_p1 PARTITION OF htest_part_inv FOR VALUES IN (1);
+INSERT INTO htest_part_inv (a, b, c) VALUES (7, 8, 1);
+SELECT * FROM htest_part_inv;
+SELECT a, b, c FROM htest_part_inv;
+
+DROP TABLE htest_part_inv;
+DROP TABLE htest_multi_inv_like;
+DROP TABLE htest_multi_inv_child;
+DROP TABLE htest_multi_inv;
+
 -- Ordering do not include the invisible column
 CREATE TABLE t1 (col1 integer NOT NULL INVISIBLE, col2 integer);
 INSERT INTO t1 (col1, col2) VALUES (1, 6), (3, 4);
