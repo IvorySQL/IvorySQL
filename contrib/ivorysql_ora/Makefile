@@ -57,7 +57,7 @@ clean: cleansql
 ivorysql_ora--1.1--1.2.sql: src/builtin_functions/builtin_functions--1.1--1.2.sql \
 	src/sysview/sysview--1.1--1.2.sql
 
-$(DATA_built): gensql.pl
+$(DATA_built): gensql.pl ivorysql_ora_merge_sqls $(wildcard src/*/*--*.sql src/*/*/*--*.sql)
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
