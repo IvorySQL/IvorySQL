@@ -53,10 +53,6 @@ install: install-data
 
 clean: cleansql
 
-# SQL(s) merge using perl
-$(DATA_built): gensql.pl
-	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
-
 # Preload the compatible oracle misc sql script
 install-data:
 	$(INSTALL_DATA) $(srcdir)/preload_ora_misc.sql '$(DESTDIR)$(datadir)/preload_ora_misc.sql'
@@ -115,7 +111,8 @@ ORA_REGRESS = \
 	dbms_transaction \
 	dbms_random \
 	utl_match \
-	dbms_scheduler
+	dbms_scheduler \
+	dbms_network_acl_admin
 
 TAP_TESTS = 1
 
@@ -132,6 +129,10 @@ top_builddir = ../..
 include $(top_builddir)/src/Makefile.global
 include $(top_srcdir)/contrib/contrib-global.mk
 endif
+
+# SQL(s) merge using perl (placed after include so $(srcdir) is set for VPATH builds)
+$(DATA_built): gensql.pl ivorysql_ora_merge_sqls $(wildcard $(srcdir)/src/*/*--*.sql $(srcdir)/src/*/*/*--*.sql)
+	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
