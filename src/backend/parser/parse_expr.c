@@ -2394,8 +2394,8 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 		 * A VARCHAR2 (or character literal) first search determines the
 		 * comparison domain.  Do not let operator resolution select numeric
 		 * or blank-padded equality separately for each search.  Fixed-width
-		 * inputs need padding-preserving conversions rather than the usual
-		 * CHAR-to-VARCHAR2 cast; leave that legacy path alone here.
+		 * selectors keep the legacy path; later fixed-width searches use
+		 * a padding-preserving conversion in this same comparison domain.
 		 */
 		if (ptype == ORAVARCHARBYTEOID || ptype == ORAVARCHARCHAROID)
 		{
@@ -2416,15 +2416,6 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 		{
 			Expr   *w = (Expr *) lfirst(l);
 			Oid			ntype = exprType((Node *) w);
-
-			if (coerce_character_search)
-			{
-				Oid			base = getBaseType(ntype);
-
-				if (base == ORACHARBYTEOID || base == ORACHARCHAROID ||
-					base == BPCHAROID)
-					coerce_character_search = false;
-			}
 
 			if (!can_coerce_type(1, &ntype, &ptype, COERCION_IMPLICIT))
 				ereport(ERROR,
@@ -2496,6 +2487,7 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 		CaseWhen   *w = (CaseWhen *) lfirst(l);
 		CaseWhen   *neww = makeNode(CaseWhen);
 		Node	   *warg;
+		Node	   *orig_search = (Node *) w->orig_expr;
 
 		Assert(IsA(w, CaseWhen));
 
@@ -2540,7 +2532,7 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 				A_Const *ac1 = makeNode(A_Const);
 				TypeCast *tc = makeNode(TypeCast);
 				TypeCast *tc1 = makeNode(TypeCast);
-				
+
 				innernewexpr = makeNode(CaseExpr);
 				innerneww = makeNode(CaseWhen);
 					
@@ -2625,11 +2617,50 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 				 */
 				if (coerce_character_search)
 				{
-					TypeCast *lhs = makeNode(TypeCast);
-					TypeCast *rhs = makeNode(TypeCast);
+					Node	   *search = list_nth(whenexprs, foreach_current_index(l));
+					Oid			searchtype = getBaseType(exprType(search));
+					const char *output_func = NULL;
+					const char *output_schema = "sys";
+					TypeCast   *lhs = makeNode(TypeCast);
+					TypeCast   *rhs = makeNode(TypeCast);
 
 					lhs->arg = copyObject((Node *) c->arg);
 					rhs->arg = copyObject(warg);
+					switch (searchtype)
+					{
+						case ORACHARBYTEOID:
+							output_func = "oracharbyteout";
+							break;
+						case ORACHARCHAROID:
+							output_func = "oracharcharout";
+							break;
+						case BPCHAROID:
+							output_func = "bpcharout";
+							output_schema = "pg_catalog";
+							break;
+					}
+
+					if (output_func)
+					{
+						FuncCall   *output;
+
+						/*
+						 * The usual CHAR-to-VARCHAR2 cast trims spaces.
+						 * These output functions preserve the padding,
+						 * and TEXT-to-VARCHAR2 is binary compatible.
+						 * Explicit calls avoid deparsing this conversion
+						 * as the ordinary space-trimming cast.
+						 */
+						output = makeFuncCall(list_make2(makeString(pstrdup(output_schema)),
+														makeString(pstrdup(output_func))),
+											  list_make1(rhs->arg), COERCE_EXPLICIT_CALL,
+											  w->location);
+						rhs->arg = (Node *) makeFuncCall(list_make2(makeString("pg_catalog"),
+																  makeString("textin")),
+														list_make1(output), COERCE_EXPLICIT_CALL,
+														w->location);
+						orig_search = copyObject(rhs->arg);
+					}
 					lhs->typeName = makeTypeNameFromOid(ptype, -1);
 					rhs->typeName = makeTypeNameFromOid(ptype, -1);
 					lhs->location = rhs->location = -1;
@@ -2691,7 +2722,7 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 													(Node *) neww->expr,
 													"DECODE");
 
-			warg = (Node *) w->orig_expr;
+			warg = orig_search;
 			neww->orig_expr = (Expr *) transformExprRecurse(pstate, warg);
 			if (OidIsValid(ptype))
 				neww->orig_expr = (Expr *) coerce_to_common_type(pstate,

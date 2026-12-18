@@ -12,6 +12,20 @@ SELECT DECODE('A', 'A ', 1, 'A', 2, 0) AS literal_cmp,
               CAST('1' AS VARCHAR2(4)), 2, 0) AS text_cmp,
        DECODE(CAST('01' AS VARCHAR2(4)), CAST(1 AS NUMBER), 1, 0) AS number_cmp
 FROM dual;
+-- Later fixed-width searches must not disable first-search VARCHAR2 semantics.
+\pset format unaligned
+SELECT DECODE(1, '01', 1, CAST('x' AS CHAR(1)), 2, 0) AS mixed_miss,
+       DECODE(1, '01', 1, CAST('x' AS CHAR(1)), 2, '1', 3, 0) AS mixed_after,
+       DECODE(CAST('x ' AS VARCHAR2(3)), 'miss', 1,
+              CAST('x' AS CHAR(2 BYTE)), 2, 0) AS padding_match,
+       DECODE(CAST('x' AS VARCHAR2(3)), 'miss', 1,
+              CAST('x' AS CHAR(2 BYTE)), 2, 0) AS padding_miss,
+       DECODE(CAST('中 ' AS VARCHAR2(4)), 'miss', 1,
+              CAST('中' AS CHAR(2 CHAR)), 2, 0) AS char_padding,
+       DECODE(CAST(NULL AS VARCHAR2(3)), 'miss', 1,
+              CAST(NULL AS CHAR(2 BYTE)), 2, 0) AS null_match
+FROM dual;
+\pset format aligned
 -- Exercise runtime column values as well as constant-folded expressions.
 CREATE TEMP TABLE decode_search_keys (k NUMBER, s VARCHAR2(4));
 INSERT INTO decode_search_keys VALUES (1,'01'), (2,'1'), (3,NULL);
