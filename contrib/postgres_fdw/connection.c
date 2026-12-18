@@ -811,9 +811,14 @@ static void
 configure_remote_session(PGconn *conn)
 {
 	int			remoteversion = PQserverVersion(conn);
+	const char *mode = PQparameterStatus(conn, "ivorysql.compatible_mode");
 
 	/* Force the search path to contain only pg_catalog (see deparse.c) */
 	do_sql_command(conn, "SET search_path = pg_catalog");
+
+	/* Names emitted by the deparser refer to exact remote catalog names. */
+	if (mode && strcmp(mode, "oracle") == 0)
+		do_sql_command(conn, "SET ivorysql.identifier_case_switch = normal");
 
 	/*
 	 * Set remote timezone; this is basically just cosmetic, since all
