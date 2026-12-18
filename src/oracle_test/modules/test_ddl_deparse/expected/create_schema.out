@@ -46,8 +46,8 @@ DETAIL:  drop cascades to table element_test.foo
 drop cascades to view element_test.bar
 drop cascades to collation element_test.coll
 drop cascades to type element_test.d1
-drop cascades to function element_test.et_add(pg_catalog.int4,pg_catalog.int4)
-drop cascades to function element_test.et_proc(pg_catalog.int4,pg_catalog.int4)
+drop cascades to function element_test.et_add(integer,integer)
+drop cascades to function element_test.et_proc(integer,integer)
 drop cascades to type element_test.floatrange
 drop cascades to type element_test.ss
 drop cascades to type element_test.sss

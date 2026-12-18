@@ -238,6 +238,9 @@ extern bool resolve_polymorphic_argtypes(int numargs, Oid *argtypes,
 extern int	get_func_arg_info(HeapTuple procTup,
 							  Oid **p_argtypes, char ***p_argnames,
 							  char **p_argmodes);
+extern int	get_func_arg_info_raw(HeapTuple procTup,
+								  Oid **p_argtypes, char ***p_argnames,
+								  char **p_argmodes);
 
 extern int	get_func_input_arg_names(Datum proargnames, Datum proargmodes,
 									 char ***arg_names);
@@ -269,7 +272,6 @@ extern TypeFuncClass get_internal_function_result_type(FuncExpr *fexpr,
 													   ReturnSetInfo *rsinfo,
 													   Oid *resultTypeId,
 													   TupleDesc *resultTupleDesc);
-extern TypeFuncClass external_get_type_func_class(Oid typid, Oid *base_typeid);
 extern List *get_internal_function_outargs(FuncExpr *fexpr);
 extern char *get_internal_function_result_name(FuncExpr *fexpr);
 extern bool func_should_change_return_type(Oid functionId, Oid *rettype,
