@@ -875,11 +875,6 @@ ProcedureCreate(const char *procedureName,
 		}
 		PG_CATCH();
 		{
-			if (set_items)
-			{
-				AtEOXact_GUC(true, save_nestlevel);
-			}
-
 			if (plisql_check_body)
 			{
 				HeapTuple	old_tup;
@@ -929,7 +924,11 @@ ProcedureCreate(const char *procedureName,
 				ReleaseSysCache(old_tup);
 			}
 			else
+			{
+				if (set_items)
+					AtEOXact_GUC(true, save_nestlevel);
 				PG_RE_THROW();
+			}
 		}
 		PG_END_TRY();
 
