@@ -5761,6 +5761,20 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 		fmask |= DTK_DATE_M;
 	}
 
+	/*
+	 * Check DDD once the year is known.  A supplied month or day can
+	 * otherwise mask an out-of-range ordinal during date construction.
+	 * IDDD uses ISO week years, which can have up to 371 days.
+	 */
+	if (tmfc.ddd && compatible_db == ORA_PARSER &&
+		tmfc.mode == FROM_CHAR_DATE_GREGORIAN &&
+		tmfc.ddd > (isleap(tm->tm_year) ? 366 : 365))
+	{
+		DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
+						   date_str, "timestamp", escontext);
+		goto fail;
+	}
+
 	if (tmfc.ww)
 	{
 		if (tmfc.mode == FROM_CHAR_DATE_ISOWEEK)

@@ -545,6 +545,18 @@ select to_date('2019/11/27 10:14:22') from dual;
 select to_date(NULL) from dual;
 select to_date(NULL,NULL) from dual;
 select to_date('07--4712-23 14:31:23', 'MM-SYYYY-DD HH24:MI:SS') from dual;
+-- A supplied month or day must not hide a Gregorian ordinal past year end.
+\pset format unaligned
+SELECT to_date('2023-02 366', 'YYYY-MM DDD');
+SELECT to_timestamp('367 2024-12-31 09:30', 'DDD YYYY-MM-DD HH24:MI');
+SELECT to_timestamp_tz('1900-12-31 366 +00:00', 'YYYY-MM-DD DDD TZH:TZM');
+SELECT to_char(to_date('2023-12-31 365', 'YYYY-MM-DD DDD'), 'YYYY-MM-DD DDD');
+SELECT to_char(to_date('2000-12 366', 'YYYY-MM DDD'), 'YYYY-MM-DD DDD');
+SELECT to_char(to_date('2020 371', 'IYYY IDDD'), 'YYYY-MM-DD');
+SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_date('2023-02 366', 'YYYY-MM DDD'), 'YYYY-MM-DD DDD');
+RESET ivorysql.compatible_mode;
+\pset format aligned
 --test SYYYY date type
 select to_date('07--4712-23 14:31:23', 'MM-SYYYY-DD HH24:MI:SS') from dual;
 select to_date('07-2019-23 14:31:23', 'MM-SYYYY-DD HH24:MI:SS') from dual;
