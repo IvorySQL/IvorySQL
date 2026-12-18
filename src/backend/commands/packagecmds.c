@@ -923,7 +923,8 @@ CreateObjectTypePackage(Oid typeOid, List *methods, bool replace,
 								format_type_be(typeOid))));
 			returnType = typenameTypeId(NULL, method->returnType);
 			if (returnType != INT2OID && returnType != INT4OID &&
-				returnType != INT8OID && returnType != NUMERICOID)
+				returnType != INT8OID && returnType != NUMERICOID &&
+				returnType != NUMBEROID)
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_OBJECT_DEFINITION),
 						 errmsg("ORDER method must return a numeric type")));
