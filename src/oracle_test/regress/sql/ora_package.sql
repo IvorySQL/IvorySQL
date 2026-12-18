@@ -6327,3 +6327,34 @@ DROP TABLE mdss;
 DROP SCHEMA shared_ns cascade;
 DROP ROLE role_owner;
 DROP ROLE role_attacker;
+
+-- Test that FuncExpr->ref_pkgtype inspects all parameter positions (not only arg 0)
+-- so views calling functions with a package-typed 2nd+ parameter do not suffer
+-- type confusion after the package variable type changes.
+CREATE OR REPLACE PACKAGE regress_ref_pkgtype_pkg IS
+  var1 integer;
+END;
+/
+
+CREATE OR REPLACE FUNCTION regress_ref_pkgtype_fn(a integer, b regress_ref_pkgtype_pkg.var1%TYPE)
+RETURN varchar2 IS
+BEGIN
+  RETURN b::varchar2;
+END;
+/
+
+CREATE VIEW regress_ref_pkgtype_v AS
+  SELECT regress_ref_pkgtype_fn(1, 23) AS res FROM dual;
+
+SELECT * FROM regress_ref_pkgtype_v;
+
+CREATE OR REPLACE PACKAGE regress_ref_pkgtype_pkg IS
+  var1 varchar2(256);
+END;
+/
+
+SELECT * FROM regress_ref_pkgtype_v;
+
+DROP VIEW regress_ref_pkgtype_v;
+DROP FUNCTION regress_ref_pkgtype_fn(integer, varchar2);
+DROP PACKAGE regress_ref_pkgtype_pkg;

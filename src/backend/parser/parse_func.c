@@ -1282,54 +1282,76 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 		}
 		else if (function_from == FUNC_FROM_PG_PROC)
 		{
-			char	  **p_argtypeNames = NULL;
+			Datum		protypenames;
+			bool		typenames_isnull;
 			char	   *rettypeName = NULL;
 			HeapTuple	procTup;
+			bool		rettyp_ref_pkgtype = false;
+			bool		argtype_ref_pkgtype = false;
 
 			procTup = SearchSysCache1(PROCOID,
 									  ObjectIdGetDatum(funcid));
 			if (!HeapTupleIsValid(procTup)) /* should not happen */
 				elog(ERROR, "cache lookup failed for function %u", funcid);
 
-			get_func_typename_info(procTup, &p_argtypeNames, &rettypeName);
-			if (p_argtypeNames != NULL || rettypeName != NULL)
+			protypenames = SysCacheGetAttr(PROCOID, procTup,
+										   Anum_pg_proc_protypenames,
+										   &typenames_isnull);
+			if (!typenames_isnull)
 			{
-				bool		rettyp_ref_pkgtype = false;
-				bool		argtype_ref_pkgtype = false;
-				PkgType    *pkgtype;
-				TypeName   *tname;
+				Datum	   *elems;
+				int			nelems;
+				int			idx;
 
-				if (p_argtypeNames != NULL && strcmp(*p_argtypeNames, "") != 0)
+				deconstruct_array(DatumGetArrayTypeP(protypenames),
+								  TEXTOID, -1, false, 'i',
+								  &elems, NULL, &nelems);
+
+				for (idx = 0; idx < nelems; idx++)
 				{
-					tname = (TypeName *) stringToNode(*p_argtypeNames);
-					pkgtype = LookupPkgTypeByTypename(tname->names, false);
+					char	   *argtypename = TextDatumGetCString(elems[idx]);
 
-					if (pkgtype != NULL)
-						argtype_ref_pkgtype = true;
+					if (argtypename[0] != '\0')
+					{
+						TypeName   *tname = (TypeName *) stringToNode(argtypename);
+						PkgType    *pkgtype = LookupPkgTypeByTypename(tname->names, false);
 
-					pfree(tname);
+						if (pkgtype != NULL)
+						{
+							argtype_ref_pkgtype = true;
+							pfree(pkgtype);
+						}
+						pfree(tname);
+					}
+					pfree(argtypename);
+
+					if (argtype_ref_pkgtype)
+						break;
 				}
 
-				if (rettypeName != NULL && strcmp(rettypeName, "") != 0)
-				{
-					tname = (TypeName *) stringToNode(rettypeName);
-					pkgtype = LookupPkgTypeByTypename(tname->names, false);
-
-					if (pkgtype != NULL)
-						argtype_ref_pkgtype = true;
-
-					pfree(tname);
-				}
-
-				if (argtype_ref_pkgtype || rettyp_ref_pkgtype)
-					funcexpr->ref_pkgtype = true;
-				else
-					funcexpr->ref_pkgtype = false;
+				pfree(elems);
 			}
 
+			if (!argtype_ref_pkgtype)
+			{
+				get_func_typename_info(procTup, NULL, &rettypeName);
+				if (rettypeName != NULL && rettypeName[0] != '\0')
+				{
+					TypeName   *tname = (TypeName *) stringToNode(rettypeName);
+					PkgType    *pkgtype = LookupPkgTypeByTypename(tname->names, false);
+
+					if (pkgtype != NULL)
+					{
+						rettyp_ref_pkgtype = true;
+						pfree(pkgtype);
+					}
+					pfree(tname);
+				}
+			}
+
+			funcexpr->ref_pkgtype = (argtype_ref_pkgtype || rettyp_ref_pkgtype);
+
 			ReleaseSysCache(procTup);
-			if (p_argtypeNames)
-				pfree(p_argtypeNames);
 			if (rettypeName)
 				pfree(rettypeName);
 		}
