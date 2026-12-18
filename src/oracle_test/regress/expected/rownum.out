@@ -1623,3 +1623,32 @@ DROP TABLE alias_test;
 --
 DROP TABLE rownum_test CASCADE;
 DROP TABLE dept CASCADE;
+-- A cached generic plan must start a new counter and read the current bound
+-- for every execution, even after an execution that returns no rows.
+\pset format unaligned
+\set EXECUTE_RUN_PREPARE on
+SET plan_cache_mode = force_generic_plan;
+PREPARE numbered(int) AS
+  SELECT count(*) AS rows_seen, max(rn) AS last_number
+    FROM (SELECT ROWNUM AS rn FROM generate_series(1, 8) AS s
+          WHERE ROWNUM <= $1) q;
+EXECUTE numbered(2);
+rows_seen|last_number
+2|2
+(1 row)
+EXECUTE numbered(0);
+rows_seen|last_number
+0|
+(1 row)
+EXECUTE numbered(NULL);
+rows_seen|last_number
+0|
+(1 row)
+EXECUTE numbered(5);
+rows_seen|last_number
+5|5
+(1 row)
+DEALLOCATE numbered;
+\unset EXECUTE_RUN_PREPARE
+RESET plan_cache_mode;
+\pset format aligned
