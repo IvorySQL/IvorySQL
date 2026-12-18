@@ -421,6 +421,32 @@ SELECT trim(both translate('x', 'yx', ' ') FROM 'abc') IS NULL AS is_empty;
  t
 (1 row)
 
+SELECT trim(leading translate('x', 'yx', ' ') FROM 'abc') IS NULL AS leading_empty_set,
+       trim(trailing translate('x', 'yx', ' ') FROM 'abc') IS NULL AS trailing_empty_set;
+ leading_empty_set | trailing_empty_set 
+-------------------+--------------------
+ t                 | t
+(1 row)
+
+-- single-character directional TRIM still trims, including a multibyte one
+select trim(leading 'x' from 'xxabcx');
+ trim_leading 
+--------------
+ abcx
+(1 row)
+
+select trim(trailing 'x' from 'xabcxx');
+ trim_trailing 
+---------------
+ xabc
+(1 row)
+
+select trim(leading '中' from '中中abc中');
+ trim_leading 
+--------------
+ abc中
+(1 row)
+
 -- a single character still trims, including a multibyte one
 select trim(both 'x' from 'xxabcx');
  trim 

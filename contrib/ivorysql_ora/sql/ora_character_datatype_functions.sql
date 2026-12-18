@@ -267,6 +267,12 @@ select trim(leading 'ab' from 'ababcab');
 select trim(trailing 'ab' from 'ababcab');
 -- A computed zero-length trim set is treated as NULL.
 SELECT trim(both translate('x', 'yx', ' ') FROM 'abc') IS NULL AS is_empty;
+SELECT trim(leading translate('x', 'yx', ' ') FROM 'abc') IS NULL AS leading_empty_set,
+       trim(trailing translate('x', 'yx', ' ') FROM 'abc') IS NULL AS trailing_empty_set;
+-- single-character directional TRIM still trims, including a multibyte one
+select trim(leading 'x' from 'xxabcx');
+select trim(trailing 'x' from 'xabcxx');
+select trim(leading '中' from '中中abc中');
 -- a single character still trims, including a multibyte one
 select trim(both 'x' from 'xxabcx');
 select trim(both '中' from '中中abc中');
