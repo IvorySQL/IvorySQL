@@ -19747,14 +19747,14 @@ func_expr_common_subexpr:
 				}
 			| TRIM '(' LEADING trim_list ')'
 				{
-					$$ = (Node *) makeFuncCall(OracleSystemFuncName("ltrim"),
+					$$ = (Node *) makeFuncCall(OracleSystemFuncName("trim_leading"),
 											   $4,
 											   COERCE_SQL_SYNTAX,
 											   @1);
 				}
 			| TRIM '(' TRAILING trim_list ')'
 				{
-					$$ = (Node *) makeFuncCall(OracleSystemFuncName("rtrim"),
+					$$ = (Node *) makeFuncCall(OracleSystemFuncName("trim_trailing"),
 											   $4,
 											   COERCE_SQL_SYNTAX,
 											   @1);

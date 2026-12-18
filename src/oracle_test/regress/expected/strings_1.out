@@ -2694,14 +2694,14 @@ SELECT trim(E'\\000'::bytea from E'\\000Tom\\000'::bytea);
 (1 row)
 
 SELECT trim(leading E'\\000'::bytea from E'\\000Tom\\000'::bytea);
-  ltrim  
----------
+ trim_leading 
+--------------
  Tom\000
 (1 row)
 
 SELECT trim(trailing E'\\000'::bytea from E'\\000Tom\\000'::bytea);
-  rtrim  
----------
+ trim_trailing 
+---------------
  \000Tom
 (1 row)
 
