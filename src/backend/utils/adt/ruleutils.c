@@ -14968,38 +14968,57 @@ pg_get_function_arg_reference_typerowtype(PG_FUNCTION_ARGS)
 	while ((proc_tuple = systable_getnext(proc_sd)) != NULL)
 	{
 		Form_pg_proc form_proc = (Form_pg_proc) GETSTRUCT(proc_tuple);
-		int			numargs = form_proc->pronargs;
-		char	  **p_argtypeNames = NULL;
+		Datum		protypenames_datum;
+		bool		typenames_isnull;
 		char	   *rettypename = NULL;
-		int			nth_arg;
 		Datum		values[NUM_RETURN_COLUMNS];
 		bool		nulls[NUM_RETURN_COLUMNS];
 
-		get_func_typename_info(proc_tuple, &p_argtypeNames, &rettypename);
+		protypenames_datum = heap_getattr(proc_tuple,
+										  Anum_pg_proc_protypenames,
+										  RelationGetDescr(proc_rel),
+										  &typenames_isnull);
+		get_func_typename_info(proc_tuple, NULL, &rettypename);
 
-		if (p_argtypeNames == NULL && rettypename == NULL)
+		if (typenames_isnull && rettypename == NULL)
 			continue;
 
+		MemSet(values, 0, sizeof(values));
 		MemSet(nulls, 0, sizeof(nulls));
 
 		if (rettypename != NULL)
+		{
 			pg_get_function_arg_reference_typerowtype_internal(&tupstore, tupdesc,
 															   rettypename, 0,
 															   form_proc->oid, values, nulls);
+			pfree(rettypename);
+		}
 
-		if (p_argtypeNames != NULL)
+		if (!typenames_isnull)
 		{
-			for (nth_arg = 0; nth_arg < numargs; nth_arg++)
+			Datum	   *elems;
+			int			nelems;
+			int			nth_arg;
+
+			deconstruct_array(DatumGetArrayTypeP(protypenames_datum),
+							  TEXTOID, -1, false, 'i',
+							  &elems, NULL, &nelems);
+
+			for (nth_arg = 0; nth_arg < nelems; nth_arg++)
 			{
+				char	   *argtypename = TextDatumGetCString(elems[nth_arg]);
+
+				MemSet(values, 0, sizeof(values));
 				MemSet(nulls, 0, sizeof(nulls));
 
-				if (strcmp(p_argtypeNames[nth_arg], "") != 0)
+				if (argtypename[0] != '\0')
 					pg_get_function_arg_reference_typerowtype_internal(&tupstore, tupdesc,
-																	   p_argtypeNames[nth_arg], nth_arg + 1,
+																	   argtypename, nth_arg + 1,
 																	   form_proc->oid, values, nulls);
+				pfree(argtypename);
 			}
 
-			pfree(p_argtypeNames);
+			pfree(elems);
 		}
 	}
 
@@ -15055,8 +15074,9 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 
 		DeconstructQualifiedName(typeName->names, &schema_name, &relname);
 		rel = makeRangeVar(schema_name, relname, typeName->location);
-		relid = RangeVarGetRelid(rel, NoLock, false);
-		is_rowtype = true;
+		relid = RangeVarGetRelid(rel, NoLock, true);
+		if (OidIsValid(relid))
+			is_rowtype = true;
 	}
 	else if (typeName->pct_type)
 	{
@@ -15068,8 +15088,12 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 			if (type_is_rowtype(pkgtype->basetypid))
 			{
 				relid = typeidTypeRelid(pkgtype->basetypid);
-				relname = get_rel_name(relid);
-				is_rowtype = true;
+				if (OidIsValid(relid))
+				{
+					relname = get_rel_name(relid);
+					if (relname != NULL)
+						is_rowtype = true;
+				}
 			}
 			else
 			{
@@ -15120,16 +15144,19 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 			}
 
 			relid = RangeVarGetRelid(rel, NoLock, true);
-			attnum = get_attnum(relid, field);
-
-			if (attnum != InvalidAttrNumber)
+			if (OidIsValid(relid))
 			{
-				get_atttypetypmodcoll(relid, attnum,
-									  &fieldTypeId, &fieldTypMod, &fieldCollation);
+				attnum = get_attnum(relid, field);
 
-				/* this construct should never have an array indicator */
-				Assert(typeName->arrayBounds == NIL);
-				is_valid_type = true;
+				if (attnum != InvalidAttrNumber)
+				{
+					get_atttypetypmodcoll(relid, attnum,
+										  &fieldTypeId, &fieldTypMod, &fieldCollation);
+
+					/* this construct should never have an array indicator */
+					Assert(typeName->arrayBounds == NIL);
+					is_valid_type = true;
+				}
 			}
 		}
 	}
@@ -15183,8 +15210,13 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 			fieldTypeId == BPCHAROID ||
 			fieldTypeId == VARCHAROID)
 		{
-			data_length = fieldTypMod - VARHDRSZ;
-			values[5] = Int32GetDatum(data_length);
+			if (fieldTypMod >= VARHDRSZ)
+			{
+				data_length = fieldTypMod - VARHDRSZ;
+				values[5] = Int32GetDatum(data_length);
+			}
+			else
+				nulls[5] = true;
 			nulls[6] = true;
 			nulls[7] = true;
 			values[8] = CStringGetTextDatum(DatumGetCString(DirectFunctionCall1(regtypeout, fieldTypeId)));
@@ -15192,12 +15224,23 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 		else if (fieldTypeId == NUMERICOID ||
 				 fieldTypeId == NUMBEROID)
 		{
-			/* precision (ie, max number of digits) is in upper bits of typmod */
-			data_precision = Int32GetDatum(((fieldTypMod - VARHDRSZ) >> 16) & 0xffff);
-			data_scale = Int32GetDatum((fieldTypMod - VARHDRSZ) & 0xffff);
 			nulls[5] = true;
-			values[6] = data_precision;
-			values[7] = data_scale;
+			if (fieldTypMod >= VARHDRSZ)
+			{
+				/*
+				 * precision (ie, max number of digits) is in upper bits of
+				 * typmod
+				 */
+				data_precision = Int32GetDatum(((fieldTypMod - VARHDRSZ) >> 16) & 0xffff);
+				data_scale = Int32GetDatum((fieldTypMod - VARHDRSZ) & 0xffff);
+				values[6] = data_precision;
+				values[7] = data_scale;
+			}
+			else
+			{
+				nulls[6] = true;
+				nulls[7] = true;
+			}
 			values[8] = CStringGetTextDatum("number");
 		}
 		else
@@ -15214,7 +15257,8 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 		}
 	}
 
-	tuplestore_putvalues(*tupstore, tupdesc, values, nulls);
+	if (is_rowtype || is_valid_type)
+		tuplestore_putvalues(*tupstore, tupdesc, values, nulls);
 
 	pfree(typeName);
 }

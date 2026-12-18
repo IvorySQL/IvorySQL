@@ -226,3 +226,61 @@ DROP PROCEDURE public.args_quoted_owner;
 RESET ROLE;
 REVOKE CREATE ON SCHEMA public FROM "ArgsOwner";
 DROP ROLE "ArgsOwner";
+
+-- pg_get_function_arg_reference_typerowtype():
+-- 1) dropped %TYPE and %ROWTYPE tables must not crash or fail the SRF
+-- 2) procedures with OUT parameters must expose trailing %TYPE/%ROWTYPE args
+-- 3) unconstrained VARCHAR2/NUMBER %TYPE columns must report NULL length/precision/scale
+CREATE TABLE regress_ref_tbl (
+  c_int INT,
+  c_vc VARCHAR2,
+  c_vc10 VARCHAR2(10),
+  c_num NUMBER,
+  c_num82 NUMBER(8, 2)
+);
+
+CREATE OR REPLACE PROCEDURE regress_ref_out_proc(
+  p1 OUT INT,
+  p2 regress_ref_tbl.c_vc%TYPE,
+  p3 regress_ref_tbl.c_vc10%TYPE,
+  p4 regress_ref_tbl.c_num%TYPE,
+  p5 regress_ref_tbl.c_num82%TYPE,
+  p6 regress_ref_tbl%ROWTYPE
+) IS
+BEGIN
+  p1 := 1;
+END;
+/
+
+SELECT r.position, r.type_name, r.type_object_type,
+       r.data_length, r.data_precision, r.data_scale, r.pls_type
+FROM pg_get_function_arg_reference_typerowtype() r
+JOIN pg_proc p ON p.oid = r.oid
+WHERE p.proname = 'regress_ref_out_proc'
+ORDER BY r.position;
+
+CREATE TABLE regress_ref_drop_tbl (c1 INT);
+CREATE OR REPLACE FUNCTION regress_ref_drop_pct(p1 regress_ref_drop_tbl.c1%TYPE)
+RETURN INT IS
+BEGIN
+  RETURN 1;
+END;
+/
+CREATE OR REPLACE FUNCTION regress_ref_drop_row(p1 regress_ref_drop_tbl%ROWTYPE)
+RETURN INT IS
+BEGIN
+  RETURN 1;
+END;
+/
+
+DROP TABLE regress_ref_drop_tbl;
+
+SELECT count(*) AS dropped_ref_rows
+FROM pg_get_function_arg_reference_typerowtype() r
+JOIN pg_proc p ON p.oid = r.oid
+WHERE p.proname IN ('regress_ref_drop_pct', 'regress_ref_drop_row');
+
+DROP FUNCTION regress_ref_drop_pct(integer);
+DROP FUNCTION regress_ref_drop_row;
+DROP PROCEDURE regress_ref_out_proc;
+DROP TABLE regress_ref_tbl;
