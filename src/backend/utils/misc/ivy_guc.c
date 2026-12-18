@@ -286,8 +286,7 @@ static bool
 nls_numeric_characters_check(char **newval, void **extra, GucSource source)
 {
 	if (strlen(*newval) != 2 ||
-		(unsigned char) (*newval)[0] >= 0x80 ||
-		(unsigned char) (*newval)[1] >= 0x80 ||
+		pg_mbstrlen(*newval) != 2 ||
 		(*newval)[0] == (*newval)[1] ||
 		strchr("0123456789+-<>", (*newval)[0]) != NULL ||
 		strchr("0123456789+-<>", (*newval)[1]) != NULL)

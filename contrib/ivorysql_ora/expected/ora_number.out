@@ -1271,6 +1271,8 @@ SET nls_numeric_characters = '.';
 ERROR:  NLS_NUMERIC_CHARACTERS must contain two distinct single-byte characters that are not numeric syntax characters
 SET nls_numeric_characters = '..';
 ERROR:  NLS_NUMERIC_CHARACTERS must contain two distinct single-byte characters that are not numeric syntax characters
+SET nls_numeric_characters = 'é';
+ERROR:  NLS_NUMERIC_CHARACTERS must contain two distinct single-byte characters that are not numeric syntax characters
 SET nls_numeric_characters = '1,';
 ERROR:  NLS_NUMERIC_CHARACTERS must contain two distinct single-byte characters that are not numeric syntax characters
 SET nls_numeric_characters = ',.';

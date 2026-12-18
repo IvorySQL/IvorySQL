@@ -794,6 +794,7 @@ SELECT '' AS to_number_17, to_number('1122.34','9G999D99');
 SHOW nls_numeric_characters;
 SET nls_numeric_characters = '.';
 SET nls_numeric_characters = '..';
+SET nls_numeric_characters = 'é';
 SET nls_numeric_characters = '1,';
 SET nls_numeric_characters = ',.';
 SELECT to_char(1234.56::number, '9G999D99') AS localized_to_char;
