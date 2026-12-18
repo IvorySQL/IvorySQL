@@ -727,6 +727,14 @@ REINDEX INDEX map_object_value_idx;
 SET ivorysql.compatible_mode = oracle;
 SELECT id FROM map_object_index_test ORDER BY value;
 RESET enable_seqscan;
+-- UNIQUE arbitration must compare the MAP keys even if the stored object
+-- attributes differ. Keep a duplicate counter to distinguish update from insert.
+CREATE UNIQUE INDEX map_object_unique ON map_object_index_test (value);
+INSERT INTO map_object_index_test VALUES (22, map_object_type(22, 'equivalent'))
+ON CONFLICT (value) DO UPDATE SET id = excluded.id;
+\pset format unaligned
+SELECT id, (value).label AS retained_label FROM map_object_index_test ORDER BY id;
+\pset format aligned
 DROP TABLE map_object_index_test;
 SELECT CAST(NULL AS map_object_type) < map_object_type(9, 'a') AS map_null
 FROM dual;
