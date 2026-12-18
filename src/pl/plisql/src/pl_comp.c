@@ -1102,26 +1102,43 @@ do_compile(FunctionCallInfo fcinfo,
 		 * and the function returned datatype.
 		 *
 		 */
-		argtypenames = NULL;
 		rettypename = NULL;
 
-		get_func_typename_info(procTup, &argtypenames, &rettypename);
-		if (argtypenames != NULL)
 		{
-			int			j = 0;
+			Datum		protypenames_datum;
+			bool		typenames_isnull;
 
-			for (j = 0; j < procStruct->pronargs; j++)
+			protypenames_datum = SysCacheGetAttr(PROCOID, procTup,
+												 Anum_pg_proc_protypenames,
+												 &typenames_isnull);
+			if (!typenames_isnull)
 			{
-				if (strcmp(argtypenames[j], "") != 0)
-				{
-					TypeName   *typeName;
+				Datum	   *elems;
+				int			nelems;
+				int			j;
 
-					typeName = (TypeName *) stringToNode(argtypenames[j]);
-					plisql_add_type_referenced_objects(typeName);
+				deconstruct_array(DatumGetArrayTypeP(protypenames_datum),
+								  TEXTOID, -1, false, 'i',
+								  &elems, NULL, &nelems);
+
+				for (j = 0; j < nelems; j++)
+				{
+					char	   *argtypename = TextDatumGetCString(elems[j]);
+
+					if (argtypename[0] != '\0')
+					{
+						TypeName   *typeName;
+
+						typeName = (TypeName *) stringToNode(argtypename);
+						plisql_add_type_referenced_objects(typeName);
+					}
+					pfree(argtypename);
 				}
+				pfree(elems);
 			}
-			pfree(argtypenames);
 		}
+
+		get_func_typename_info(procTup, NULL, &rettypename);
 		if (rettypename != NULL && strcmp(rettypename, "") != 0)
 		{
 			TypeName   *typeName;

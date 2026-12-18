@@ -6416,5 +6416,24 @@ CALL regress_pkg_out_poly_proc(2, NULL, 99::int);
 CALL regress_pkg_out_poly_proc(2, NULL, 'world'::varchar2);
 
 DROP PROCEDURE regress_pkg_out_poly_proc(integer, varchar2, anyelement);
+
+-- Verify relation dependencies are recorded in pg_depend for %TYPE parameters
+-- appearing after OUT parameters (protypenames length > pronargs).
+CREATE OR REPLACE PROCEDURE regress_out_dep_proc(
+  p1 OUT INT,
+  p2 regress_param_tbl.c1%TYPE
+) IS
+BEGIN
+  p1 := 1;
+END;
+/
+SELECT count(*) AS out_dep_count
+FROM pg_depend d
+JOIN pg_proc p ON p.oid = d.objid
+WHERE p.proname = 'regress_out_dep_proc'
+  AND d.refclassid = 'pg_class'::regclass
+  AND d.refobjid = 'regress_param_tbl'::regclass
+  AND d.deptype = 't';
+DROP PROCEDURE regress_out_dep_proc;
 DROP PACKAGE regress_param_pkg;
 DROP TABLE regress_param_tbl;
