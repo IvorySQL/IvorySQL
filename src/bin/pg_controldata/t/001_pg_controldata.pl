@@ -20,6 +20,16 @@ $node->init;
 command_like([ 'pg_controldata', $node->data_dir ],
 	qr/checkpoint/, 'pg_controldata produces output');
 
+command_checks_all(
+	[ 'pg_controldata', $node->data_dir ],
+	0,
+	[
+		qr/^database mode:\s+(?:0 \(pg\)|1 \(oracle\))$/m,
+		qr/^case conversion mode:\s+(?:0 \(normal\)|1 \(interchange\)|2 \(lowercase\))$/m,
+	],
+	[],
+	'IvorySQL mode names match their numeric control values');
+
 
 # Check with a corrupted pg_control
 #
