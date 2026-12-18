@@ -265,3 +265,35 @@ select sys_context('rp_ns', 'key') as ctx_after_reset;
 (1 row)
 
 DROP PACKAGE rp_pkg;
+-- Application context follows the backend lifetime across savepoints and
+-- transaction end. Neither transactional table undo nor a new connection
+-- should silently stand in for explicit context cleanup.
+\pset format unaligned
+BEGIN;
+CALL dbms_session.set_context('lifetime_test', 'attr', 'outer');
+SAVEPOINT before_overwrite;
+CALL dbms_session.set_context('lifetime_test', 'attr', 'inner');
+ROLLBACK TO before_overwrite;
+SELECT sys_context('lifetime_test', 'attr') AS after_savepoint;
+after_savepoint
+inner
+(1 row)
+ROLLBACK;
+SELECT sys_context('lifetime_test', 'attr') AS after_rollback;
+after_rollback
+inner
+(1 row)
+BEGIN;
+CALL dbms_session.clear_context('lifetime_test', 'attr');
+ROLLBACK;
+SELECT sys_context('lifetime_test', 'attr') IS NULL AS clear_survives_rollback;
+clear_survives_rollback
+t
+(1 row)
+CALL dbms_session.set_context('lifetime_test', 'attr', 'old connection');
+\connect -
+SELECT sys_context('lifetime_test', 'attr') IS NULL AS new_session;
+new_session
+t
+(1 row)
+\pset format aligned
