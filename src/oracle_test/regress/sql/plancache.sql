@@ -233,4 +233,55 @@ select name, generic_plans, custom_plans from pg_prepared_statements
   where  name = 'test_mode_pp';
 
 drop table test_mode;
+
+-- Test SearchPathMatchesCurrentEnvironment() in Oracle mode when both
+-- implicit sys and pg_catalog namespaces are prepended to activeSearchPath.
+create table sp_match_tbl (id int);
+insert into sp_match_tbl values (1);
+
+create function sp_plan_probe(x int) returns int as $$
+begin
+    raise notice 'sp_plan_probe planned: %', x;
+    return x * 10;
+end;
+$$ language plpgsql immutable;
+/
+
+create function sp_bounce_path() returns int as $$
+select 1;
+$$ language sql set search_path = pg_catalog;
+/
+
+set plan_cache_mode to force_generic_plan;
+prepare sp_match_pp(int) as select sp_plan_probe(1) + id + $1 as val from sp_match_tbl;
+
+-- First execution plans and folds sp_plan_probe(1) once.
+execute sp_match_pp(1);
+-- Reuses cached generic plan (no notice).
+execute sp_match_pp(2);
+
+-- Advance activePathGeneration while returning to the same effective search_path.
+set search_path = pg_catalog;
+select 'public' = any(current_schemas(true)) as has_public;
+reset search_path;
+select 'public' = any(current_schemas(true)) as has_public;
+-- Must still reuse cached generic plan (no notice).
+execute sp_match_pp(3);
+
+-- Calling a function with SET search_path also bounces activePathGeneration.
+select sp_bounce_path();
+-- Must still reuse cached generic plan (no notice).
+execute sp_match_pp(4);
+
+-- Actually changing the effective search_path (explicit pg_catalog first) must
+-- still invalidate and replan (emits notice once).
+set search_path = pg_catalog, public;
+execute sp_match_pp(5);
+reset search_path;
+
+deallocate sp_match_pp;
+reset plan_cache_mode;
+drop function sp_bounce_path();
+drop function sp_plan_probe(int);
+drop table sp_match_tbl;
 reset ivorysql.enable_emptystring_to_null;
