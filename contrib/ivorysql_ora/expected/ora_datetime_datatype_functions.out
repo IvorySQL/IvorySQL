@@ -1558,6 +1558,21 @@ SELECT to_date('2451545 02', 'J WW');
 ERROR:  week of year conflicts with Julian date
 SELECT to_date('2459216 01', 'J IW');
 ERROR:  week of year conflicts with Julian date
+-- Matching ordinals must reach the same year check as the Julian day alone.
+SELECT to_date('1721060', 'J');
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('1721060 001', 'J DDD');
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('1721425 53', 'J WW');
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('1721060 52 363', 'J IW IDDD');
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('1721060 002', 'J DDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_char(to_date('1721426 001 01', 'J DDD WW'), 'YYYY-MM-DD J');
+to_char
+0001-01-01 1721426
+(1 row)
 SET ivorysql.compatible_mode = pg;
 SELECT to_char(to_date('2451545 02', 'J MM'), 'YYYY-MM-DD');
 to_char

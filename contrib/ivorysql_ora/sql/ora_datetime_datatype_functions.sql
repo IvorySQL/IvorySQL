@@ -581,6 +581,13 @@ SELECT to_date('2451545 21', 'J CC');
 SELECT to_date('2451545 3', 'J W');
 SELECT to_date('2451545 02', 'J WW');
 SELECT to_date('2459216 01', 'J IW');
+-- Matching ordinals must reach the same year check as the Julian day alone.
+SELECT to_date('1721060', 'J');
+SELECT to_date('1721060 001', 'J DDD');
+SELECT to_date('1721425 53', 'J WW');
+SELECT to_date('1721060 52 363', 'J IW IDDD');
+SELECT to_date('1721060 002', 'J DDD');
+SELECT to_char(to_date('1721426 001 01', 'J DDD WW'), 'YYYY-MM-DD J');
 SET ivorysql.compatible_mode = pg;
 SELECT to_char(to_date('2451545 02', 'J MM'), 'YYYY-MM-DD');
 RESET ivorysql.compatible_mode;

@@ -5772,9 +5772,23 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 			int			y = tm->tm_year;
 			int			m = tm->tm_mon;
 			int			d = tm->tm_mday;
-			int			yday = tmfc.j - date2j(y, 1, 1) + 1;
+			int			calyear;
+			int			expected_year = y;
+			int			yday;
 
-			if (tmfc.year && year != (iso ? date2isoyear(y, m, d) : y))
+			/*
+			 * date2j() defaults year zero (1 BC) to the current year in
+			 * Oracle mode.  The Gregorian calendar and ISO weeks repeat
+			 * every 400 years.  Shift only the calendar calculations, not
+			 * the parsed date or its final range check.
+			 */
+			calyear = (y == 0) ? 400 : y;
+			yday = date2j(calyear, m, d) - date2j(calyear, 1, 1) + 1;
+
+			if (iso && tmfc.year)
+				expected_year += date2isoyear(calyear, m, d) - calyear;
+
+			if (tmfc.year && year != expected_year)
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("year conflicts with Julian date")));
@@ -5796,7 +5810,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("day of week conflicts with Julian date")));
 			else if (tmfc.ddd &&
-					 tmfc.ddd != (iso ? date2isoyearday(y, m, d) : yday))
+					 tmfc.ddd != (iso ? date2isoyearday(calyear, m, d) : yday))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("day of year conflicts with Julian date")));
@@ -5805,7 +5819,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("week of month conflicts with Julian date")));
 			else if (tmfc.ww &&
-					 tmfc.ww != (iso ? date2isoweek(y, m, d) : (yday - 1) / 7 + 1))
+					 tmfc.ww != (iso ? date2isoweek(calyear, m, d) : (yday - 1) / 7 + 1))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("week of year conflicts with Julian date")));
