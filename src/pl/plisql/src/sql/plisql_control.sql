@@ -517,3 +517,63 @@ $$ language plisql immutable;
 /
 
 select case_comment(1);
+
+-- Numeric FOR indexes permit reads, not explicit assignments.
+BEGIN
+  FOR i IN 1..2 LOOP
+    i := 7;
+  END LOOP;
+END;
+/
+
+BEGIN
+  FOR i IN 1..2 LOOP
+    SELECT 7 INTO i FROM dual;
+  END LOOP;
+END;
+/
+
+DECLARE
+  i integer := 10;
+  total integer := 0;
+BEGIN
+  FOR i IN 1..2 LOOP
+    total := total + i;
+  END LOOP;
+  i := i + total;
+  RAISE NOTICE 'outer value after loop: %', i;
+END;
+/
+
+-- Nested routines can read the current value of a read-only loop index.
+DECLARE
+  total INTEGER := 0;
+BEGIN
+  FOR i IN 1..2 LOOP
+    DECLARE
+      PROCEDURE accumulate IS BEGIN total := total + i; END;
+    BEGIN
+      accumulate;
+    END;
+  END LOOP;
+  IF total IS NULL OR total <> 3 THEN
+    raise_application_error(-20001, 'wrong captured loop index in procedure');
+  END IF;
+END;
+/
+
+DECLARE
+  total INTEGER := 0;
+BEGIN
+  FOR i IN 1..2 LOOP
+    DECLARE
+      FUNCTION captured_index RETURN INTEGER IS BEGIN RETURN i; END;
+    BEGIN
+      total := total + captured_index();
+    END;
+  END LOOP;
+  IF total IS NULL OR total <> 3 THEN
+    raise_application_error(-20001, 'wrong captured loop index in function');
+  END IF;
+END;
+/

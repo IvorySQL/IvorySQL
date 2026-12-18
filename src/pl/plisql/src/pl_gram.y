@@ -2472,6 +2472,9 @@ for_control		: for_variable K_IN
 																				  NULL),
 														   true);
 
+								/* An integer FOR index is read-only inside its loop. */
+								fvar->is_numeric_for_index = true;
+
 								new = palloc0_object(PLiSQL_stmt_fori);
 								new->cmd_type = PLISQL_STMT_FORI;
 								new->stmtid	  = ++plisql_curr_compile->nstatements;
@@ -4876,6 +4879,13 @@ NameOfDatum(PLwdatum *wdatum)
 static void
 check_assignable(PLiSQL_datum *datum, int location, yyscan_t yyscanner)
 {
+	if (plisql_datum_is_numeric_for_index(datum))
+		ereport(ERROR,
+				(errcode(ERRCODE_ERROR_IN_ASSIGNMENT),
+				 errmsg("loop index variable \"%s\" is read-only",
+						((PLiSQL_var *) datum)->refname),
+				 parser_errposition(location)));
+
 	switch (datum->dtype)
 	{
 		case PLISQL_DTYPE_VAR:
