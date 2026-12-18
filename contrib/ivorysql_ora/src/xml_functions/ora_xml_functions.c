@@ -901,6 +901,8 @@ ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 				for (i = 0; i < num; i++)
 				{
 					cur = xpathobj->nodesetval->nodeTab[i];
+					if (cur->type == XML_NAMESPACE_DECL)
+						continue;
 					if (strcmp((char *) new_node, "") == 0)
 					{
 						xmlUnlinkNode(cur->children);
@@ -915,7 +917,8 @@ ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 							ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
 											errmsg("could not parse XML new node")));
 						old = xmlReplaceNode(cur, (xmlNodePtr) n_node->children);
-						if (old != NULL)
+						/* An incompatible replacement can leave old attached. */
+						if (old != NULL && old->parent == NULL)
 							replaced = lappend((List *) replaced, old);
 						xmlFreeDoc(n_node);
 					}
@@ -929,10 +932,15 @@ ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 		ListCell   *lc;
 
 		/*
-		 * xmlReplaceNode detaches the old node; xmlFreeDoc cannot free it.
-		 * Delay freeing until all targets have been visited, since a later
-		 * XPath match can still be a descendant of a detached target.
+		 * Later matches can be descendants of an earlier replacement. Keep
+		 * detached nodes alive through the last match and through node-set
+		 * cleanup, which inspects the entries for namespaces.
 		 */
+		if (replaced != NIL)
+		{
+			xmlXPathFreeNodeSet(xpathobj->nodesetval);
+			xpathobj->nodesetval = NULL;
+		}
 		foreach(lc, (List *) replaced)
 			xmlFreeNode((xmlNodePtr) lfirst(lc));
 		list_free((List *) replaced);

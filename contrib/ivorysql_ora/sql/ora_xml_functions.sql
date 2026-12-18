@@ -424,3 +424,9 @@ select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>')
 SELECT updatexml(XMLType('<r><a><b>old</b></a></r>'),
                  '/r/a | /r/a/b', XMLType('<new/>')) FROM dual;
 SELECT updatexml(XMLType('<r><a/><a/></r>'), '/r/a', XMLType('<new/>')) FROM dual;
+
+-- An element cannot replace an attribute. The document still owns it.
+SELECT updatexml(XMLType('<r x="1"/>'), '/r/@x', XMLType('<new/>')) FROM dual;
+-- A later XPath must see the result of the first replacement.
+SELECT updatexml(XMLType('<r><a/></r>'), '/r/a', XMLType('<b/>'),
+                 '/r/b', XMLType('<c/>')) FROM dual;
