@@ -56,6 +56,7 @@ PG_FUNCTION_INFO_V1(next_day);
 PG_FUNCTION_INFO_V1(ora_new_time);
 PG_FUNCTION_INFO_V1(ora_tz_offset);
 PG_FUNCTION_INFO_V1(months_between);
+PG_FUNCTION_INFO_V1(months_between_number);
 PG_FUNCTION_INFO_V1(ora_from_tz);
 PG_FUNCTION_INFO_V1(ora_sys_extract_utc);
 PG_FUNCTION_INFO_V1(ora_sessiontimezone);
@@ -688,14 +689,13 @@ ora_tz_offset(PG_FUNCTION_ARGS)
 }
 
 /*
- * Returns number of months between dates 'time1' and 'time2'.
+ * Separate the calendar month difference from the fractional month. Equal
+ * days of month or two month ends give an integer regardless of the time.
  */
-Datum
-months_between(PG_FUNCTION_ARGS)
+static void
+months_between_parts(Timestamp time1, Timestamp time2, int *months,
+					 int *days, int64 *usecs)
 {
-	Timestamp	time1 = PG_GETARG_TIMESTAMP(0);
-	Timestamp	time2 = PG_GETARG_TIMESTAMP(1);
-
 	Timestamp	date1;
 	Timestamp	date2;
 
@@ -705,8 +705,6 @@ months_between(PG_FUNCTION_ARGS)
 	int			y2,
 				m2,
 				d2;
-
-	float8		result;
 
 	TMODULO(time1, date1, USECS_PER_DAY);
 	if (time1 < INT64CONST(0))
@@ -727,17 +725,108 @@ months_between(PG_FUNCTION_ARGS)
 	date2 += POSTGRES_EPOCH_JDATE;
 	j2date((int) date2, &y2, &m2, &d2);
 
-	/* Ignore day components for last days, or based on a 31-day month. */
-	if (d1 == days_of_month(y1, m1) && d2 == days_of_month(y2, m2))
-		result = (y1 - y2) * 12 + (m1 - m2);
+	*months = (y1 - y2) * MONTHS_PER_YEAR + m1 - m2;
+	if (d1 == d2 ||
+		(d1 == days_of_month(y1, m1) && d2 == days_of_month(y2, m2)))
+	{
+		*days = 0;
+		*usecs = 0;
+	}
 	else
 	{
-		result = (y1 - y2) * 12 + (m1 - m2) + (d1 - d2) / 31.0;
-		/* If the days are different, you need to compare the time difference */
-		if (d1 != d2)
-			result += ((time1 - time2) / 31.0) / USECS_PER_DAY;
+		*days = d1 - d2;
+		*usecs = time1 - time2;
 	}
+}
+
+/* Retain the float8 ABI for objects bound to the pre-1.3 function OID. */
+Datum
+months_between(PG_FUNCTION_ARGS)
+{
+	int			months;
+	int			days;
+	int64		usecs;
+	float8		result;
+
+	months_between_parts(PG_GETARG_TIMESTAMP(0), PG_GETARG_TIMESTAMP(1),
+						 &months, &days, &usecs);
+	result = months + days / 31.0;
+	result += (usecs / 31.0) / USECS_PER_DAY;
 	PG_RETURN_FLOAT8(result);
+}
+
+/*
+ * Oracle NUMBER arithmetic keeps twenty base-100 digits; a result under
+ * one has more fractional places than the same fraction plus one month.
+ * The absolute fractional part is less than one calendar month.
+ */
+static int
+months_between_scale(int months, int64 fraction, int64 denominator)
+{
+	int			whole = abs(months);
+	int			scale = 38;
+
+	if ((months > 0 && fraction < 0) || (months < 0 && fraction > 0))
+		whole--;
+	if (whole > 0)
+	{
+		while (whole >= 100)
+		{
+			whole /= 100;
+			scale -= 2;
+		}
+	}
+	else
+	{
+		/* Here months is -1, 0, or 1; every product fits in int64. */
+		int64		remainder = months * denominator + fraction;
+
+		if (remainder < 0)
+			remainder = -remainder;
+		while (remainder > 0 && remainder < denominator)
+		{
+			remainder *= 100;
+			scale += 2;
+		}
+	}
+	return scale;
+}
+
+Datum
+months_between_number(PG_FUNCTION_ARGS)
+{
+	const int64 month_usecs = 31 * USECS_PER_DAY;
+	Timestamp	time1 = PG_GETARG_TIMESTAMP(0);
+	Timestamp	time2 = PG_GETARG_TIMESTAMP(1);
+	int			months;
+	int			days;
+	int64		usecs;
+	int64		numerator;
+	int			scale;
+	Datum		scaled;
+	Numeric		fraction;
+
+	if (TIMESTAMP_NOT_FINITE(time1) || TIMESTAMP_NOT_FINITE(time2))
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("date out of range")));
+
+	months_between_parts(time1, time2, &months, &days, &usecs);
+	numerator = days * USECS_PER_DAY + usecs;
+	if (numerator == 0)
+		PG_RETURN_NUMERIC(int64_to_numeric(months));
+
+	/*
+	 * Default numeric division of two integers can keep fewer digits than
+	 * NUMBER. Set the scale before division, and keep the whole months
+	 * separate to avoid overflowing int64 with their microsecond equivalent.
+	 */
+	scale = months_between_scale(months, numerator, month_usecs);
+	scaled = DirectFunctionCall2(numeric_round,
+								 NumericGetDatum(int64_to_numeric(numerator)),
+								 Int32GetDatum(scale));
+	fraction = numeric_div_safe(DatumGetNumeric(scaled), int64_to_numeric(month_usecs), NULL);
+	PG_RETURN_NUMERIC(numeric_add_safe(int64_to_numeric(months), fraction, NULL));
 }
 
 /*
