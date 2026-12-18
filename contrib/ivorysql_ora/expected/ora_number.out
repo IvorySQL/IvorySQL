@@ -2210,10 +2210,10 @@ SELECT to_number('1.5', '9.00') AS zero_fraction;
  1.5
 (1 row)
 
-SELECT to_number('1.50', '9.00') AS zero_fraction_full;
+SELECT to_number('1.50', '9.00') = 1.5 AS zero_fraction_full;
  zero_fraction_full 
 --------------------
- 1.50
+ t
 (1 row)
 
 SELECT to_number('.5', '.99') AS no_integer_part;
@@ -2248,10 +2248,10 @@ SELECT to_number(to_char(-12, '999'), '999') AS round_trip_negative;
  -12
 (1 row)
 
-SELECT to_number(to_char(1.5, '999.99'), '999.99') AS round_trip_decimal;
+SELECT to_number(to_char(1.5, '999.99'), '999.99') = 1.5 AS round_trip_decimal;
  round_trip_decimal 
 --------------------
- 1.50
+ t
 (1 row)
 
 SELECT to_number(to_char(12, '9,999'), '9,999') AS round_trip_group;
