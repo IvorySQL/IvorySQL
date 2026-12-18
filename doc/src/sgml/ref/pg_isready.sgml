@@ -70,6 +70,23 @@ PostgreSQL documentation
      </varlistentry>
 
      <varlistentry>
+       <term><option>-m <replaceable class="parameter">mode</replaceable></option></term>
+       <term><option>--mode=<replaceable class="parameter">mode</replaceable></option></term>
+       <listitem>
+        <para>
+         Selects the compiled-in default port for the requested listener.
+         Valid values are <literal>pg</literal> (the default) and
+         <literal>oracle</literal>.  For example, <command>pg_isready -m
+         oracle</command> normally checks port 1521.  An explicit port
+         in the connection options, service file, or <envar>PGPORT</envar>
+         overrides this default.  The probe reports whether the selected
+         endpoint accepts connections, even if authentication fails.  It
+         does not negotiate or verify a SQL dialect.
+        </para>
+       </listitem>
+     </varlistentry>
+
+     <varlistentry>
        <term><option>-p <replaceable class="parameter">port</replaceable></option></term>
        <term><option>--port=<replaceable class="parameter">port</replaceable></option></term>
        <listitem>

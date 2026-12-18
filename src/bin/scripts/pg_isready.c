@@ -42,6 +42,7 @@ main(int argc, char **argv)
 	const char *values[PARAMS_ARRAY_SIZE];
 
 	bool		quiet = false;
+	bool		use_oracle_port = false;
 
 	PGPing		rv;
 	PQconninfoOption *opts = NULL;
@@ -58,6 +59,7 @@ main(int argc, char **argv)
 	static struct option long_options[] = {
 		{"dbname", required_argument, NULL, 'd'},
 		{"host", required_argument, NULL, 'h'},
+		{"mode", required_argument, NULL, 'm'},
 		{"port", required_argument, NULL, 'p'},
 		{"quiet", no_argument, NULL, 'q'},
 		{"timeout", required_argument, NULL, 't'},
@@ -70,7 +72,7 @@ main(int argc, char **argv)
 	set_pglocale_pgservice(argv[0], PG_TEXTDOMAIN("pgscripts"));
 	handle_help_version_opts(argc, argv, progname, help);
 
-	while ((c = getopt_long(argc, argv, "d:h:p:qt:U:", long_options, NULL)) != -1)
+	while ((c = getopt_long(argc, argv, "d:h:m:p:qt:U:", long_options, NULL)) != -1)
 	{
 		switch (c)
 		{
@@ -79,6 +81,17 @@ main(int argc, char **argv)
 				break;
 			case 'h':
 				pghost = pg_strdup(optarg);
+				break;
+			case 'm':
+				if (pg_strcasecmp(optarg, "oracle") == 0)
+					use_oracle_port = true;
+				else if (pg_strcasecmp(optarg, "pg") == 0)
+					use_oracle_port = false;
+				else
+				{
+					pg_log_error("unrecognized database mode: %s", optarg);
+					exit(PQPING_NO_ATTEMPT);
+				}
 				break;
 			case 'p':
 				pgport = pg_strdup(optarg);
@@ -115,6 +128,19 @@ main(int argc, char **argv)
 		 * checking the return code might infer unintended meaning
 		 */
 		exit(PQPING_NO_ATTEMPT);
+	}
+
+	/* Let explicit ports, including libpq service settings, take priority. */
+	if (use_oracle_port && pgport == NULL)
+	{
+		const char *port = getenv("PGPORT");
+
+		if ((port == NULL || port[0] == '\0') &&
+			setenv("PGPORT", DEF_ORAPORT_STR, 1) != 0)
+		{
+			pg_log_error("could not set environment variable \"%s\": %m", "PGPORT");
+			exit(PQPING_NO_ATTEMPT);
+		}
 	}
 
 	keywords[0] = "host";
@@ -234,6 +260,7 @@ help(const char *progname)
 
 	printf(_("\nConnection options:\n"));
 	printf(_("  -h, --host=HOSTNAME      database server host or socket directory\n"));
+	printf(_("  -m, --mode=MODE          use the default port for pg or oracle\n"));
 	printf(_("  -p, --port=PORT          database server port\n"));
 	printf(_("  -t, --timeout=SECS       seconds to wait when attempting connection, 0 disables (default: %s)\n"), DEFAULT_CONNECT_TIMEOUT);
 	printf(_("  -U, --username=USERNAME  user name to connect as\n"));
