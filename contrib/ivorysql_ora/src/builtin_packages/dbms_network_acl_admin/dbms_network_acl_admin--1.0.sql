@@ -149,6 +149,13 @@ AS $func$
 DECLARE
 	v_resolved_oid oid;
 BEGIN
+	-- Preserve exact source principal_oid during live copy-on-write ACL cloning
+	-- (even if the original role was renamed or dropped) so clone never rebinds
+	-- an existing grant to a different role that later took the old name.
+	IF pg_catalog.current_setting('ivorysql_ora.net_acl_live_clone', true) = 'on' THEN
+		RETURN NEW;
+	END IF;
+
 	IF COALESCE(NEW.is_public, false) THEN
 		NEW.principal_oid := NULL;
 		NEW.principal_name := 'PUBLIC';
@@ -832,16 +839,33 @@ BEGIN
 
 	v_new_id := sys.ora_net_acl_alloc_auto_acl('Cloned host ACL for ' || p_host);
 
-	INSERT INTO sys.network_acl_privileges (
-		acl_id, principal_oid, is_public, principal_name,
-		is_grant, privilege, start_date, end_date, position, invert
-	)
-	SELECT
-		v_new_id, principal_oid, is_public, principal_name,
-		is_grant, privilege, start_date, end_date, position, invert
-	FROM sys.network_acl_privileges
-	WHERE acl_id = p_acl_id
-	ORDER BY position ASC, priv_id ASC;
+	PERFORM pg_catalog.set_config('ivorysql_ora.net_acl_live_clone', 'on', true);
+	BEGIN
+		INSERT INTO sys.network_acl_privileges (
+			acl_id, principal_oid, is_public, principal_name,
+			is_grant, privilege, start_date, end_date, position, invert
+		)
+		SELECT
+			v_new_id,
+			p.principal_oid,
+			p.is_public,
+			CASE
+				WHEN p.is_public THEN 'PUBLIC'
+				ELSE COALESCE(
+					(SELECT r.rolname FROM pg_catalog.pg_roles r WHERE r.oid = p.principal_oid),
+					p.principal_name
+				)
+			END,
+			p.is_grant, p.privilege, p.start_date, p.end_date, p.position, p.invert
+		FROM sys.network_acl_privileges p
+		WHERE p.acl_id = p_acl_id
+		ORDER BY p.position ASC, p.priv_id ASC;
+	EXCEPTION
+		WHEN OTHERS THEN
+			PERFORM pg_catalog.set_config('ivorysql_ora.net_acl_live_clone', 'off', true);
+			RAISE;
+	END;
+	PERFORM pg_catalog.set_config('ivorysql_ora.net_acl_live_clone', 'off', true);
 
 	UPDATE sys.network_acl_host_assignments
 	SET acl_id = v_new_id
