@@ -5906,6 +5906,52 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 
 		tm->tm_zone = tz;
 	}
+	else if (tmfc.has_tz)
+	{
+		int			gmtoffset;
+		int			abs_offset;
+		int			tzh;
+		int			tzm;
+		int			tzs;
+
+		if (tmfc.tzp == NULL)
+		{
+			/* fixed-offset abbreviation (ISO sign: east of UTC is positive) */
+			gmtoffset = tmfc.gmtoffset;
+		}
+		else
+		{
+			/*
+			 * Dynamic-offset abbreviation, resolve using specified time.
+			 * DetermineTimeZoneAbbrevOffset() uses PostgreSQL's POSIX sign
+			 * convention (west of UTC is positive), so negate it to produce
+			 * the ISO "+HH:MM" offset expected by DecodeTimezone().
+			 */
+			gmtoffset = -DetermineTimeZoneAbbrevOffset(tm, tmfc.abbrev,
+													   tmfc.tzp);
+		}
+
+		abs_offset = abs(gmtoffset);
+		tzh = abs_offset / SECS_PER_HOUR;
+		tzm = (abs_offset % SECS_PER_HOUR) / SECS_PER_MINUTE;
+		tzs = abs_offset % SECS_PER_MINUTE;
+
+		if (tzh > MAX_TZDISP_HOUR)
+		{
+			DateTimeParseError(DTERR_TZDISP_OVERFLOW, NULL,
+							   date_str, "timestamp", escontext);
+			goto fail;
+		}
+
+		if (tzs != 0)
+			tm->tm_zone = psprintf("%c%02d:%02d:%02d",
+								   gmtoffset < 0 ? '-' : '+',
+								   tzh, tzm, tzs);
+		else
+			tm->tm_zone = psprintf("%c%02d:%02d",
+								   gmtoffset < 0 ? '-' : '+',
+								   tzh, tzm);
+	}
 
 	if (is_conv_func)
 		final_datetime_check_for_conv_func(tm);
