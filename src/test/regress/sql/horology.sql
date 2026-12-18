@@ -700,3 +700,17 @@ SET TIME ZONE '+2';
 SELECT to_char('2012-12-12 12:00'::timestamptz, 'YYYY-MM-DD HH:MI:SS TZ');
 
 RESET TIME ZONE;
+
+--
+-- Check 12-hour midnight/noon parsing with AM/PM and A.M./P.M. meridiem
+--
+SELECT to_timestamp('2024-01-01 12:00:00 AM', 'YYYY-MM-DD HH12:MI:SS AM');
+SELECT to_timestamp('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH12:MI:SS AM');
+SELECT to_timestamp('2024-01-01 12:30:00 am', 'YYYY-MM-DD HH12:MI:SS am');
+SELECT to_timestamp('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH:MI:SS PM');
+SELECT to_timestamp('2024-01-01 12:00:00 PM', 'YYYY-MM-DD HH12:MI:SS AM');
+SELECT to_timestamp('2024-01-01 12:30:00 PM', 'YYYY-MM-DD HH12:MI:SS PM');
+SELECT to_timestamp('2024-01-01 12:30:00 A.M.', 'YYYY-MM-DD HH12:MI:SS A.M.');
+SELECT to_timestamp('2024-01-01 12:30:00 P.M.', 'YYYY-MM-DD HH12:MI:SS P.M.');
+SELECT to_timestamp('2024-01-01 AM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS');
+SELECT to_timestamp('2024-01-01 PM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS');
