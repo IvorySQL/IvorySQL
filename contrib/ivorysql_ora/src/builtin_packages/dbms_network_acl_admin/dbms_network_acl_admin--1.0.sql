@@ -126,11 +126,64 @@ REVOKE ALL ON SEQUENCE sys.network_acls_acl_id_seq FROM PUBLIC;
 REVOKE ALL ON SEQUENCE sys.network_acl_privileges_priv_id_seq FROM PUBLIC;
 REVOKE ALL ON SEQUENCE sys.network_acl_host_assignments_assign_id_seq FROM PUBLIC;
 
--- Register policy tables so pg_dump preserves ACL grants, denials, and host bindings.
+-- Register policy tables and their sequences so pg_dump preserves ACL grants,
+-- denials, host bindings, and sequence states across logical backup/restore.
 SELECT pg_catalog.pg_extension_config_dump('sys.network_acls', '');
 SELECT pg_catalog.pg_extension_config_dump('sys.network_acl_privileges', '');
 SELECT pg_catalog.pg_extension_config_dump('sys.network_acl_host_assignments', '');
 SELECT pg_catalog.pg_extension_config_dump('sys.network_acl_host_locks', '');
+SELECT pg_catalog.pg_extension_config_dump('sys.network_acls_acl_id_seq', '');
+SELECT pg_catalog.pg_extension_config_dump('sys.network_acl_privileges_priv_id_seq', '');
+SELECT pg_catalog.pg_extension_config_dump('sys.network_acl_host_assignments_assign_id_seq', '');
+
+-- Portable logical-restore trigger: when pg_dump/pg_restore replays rows into
+-- a target cluster where role OIDs differ, re-resolve principal_name to the
+-- exact target role OID and reject unresolvable principals rather than letting
+-- stale numeric OIDs silently bind to the wrong role or drop privileges.
+CREATE FUNCTION sys.ora_net_acl_priv_restore_trg()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, sys
+AS $func$
+DECLARE
+	v_resolved_oid oid;
+BEGIN
+	IF COALESCE(NEW.is_public, false) THEN
+		NEW.principal_oid := NULL;
+		NEW.principal_name := 'PUBLIC';
+		RETURN NEW;
+	END IF;
+
+	IF NEW.principal_oid IS NOT NULL AND EXISTS (
+		SELECT 1
+		FROM pg_catalog.pg_roles r
+		WHERE r.oid = NEW.principal_oid AND r.rolname = NEW.principal_name
+	) THEN
+		RETURN NEW;
+	END IF;
+
+	SELECT r.oid INTO v_resolved_oid
+	FROM pg_catalog.pg_roles r
+	WHERE r.rolname = NEW.principal_name;
+
+	IF NOT FOUND THEN
+		RAISE EXCEPTION 'ORA-24244: principal "%" does not exist during ACL privilege load',
+			NEW.principal_name
+			USING ERRCODE = '22023';
+	END IF;
+
+	NEW.principal_oid := v_resolved_oid;
+	RETURN NEW;
+END;
+$func$;
+
+CREATE TRIGGER network_acl_privileges_restore_trg
+	BEFORE INSERT ON sys.network_acl_privileges
+	FOR EACH ROW
+	EXECUTE FUNCTION sys.ora_net_acl_priv_restore_trg();
+
+REVOKE ALL ON FUNCTION sys.ora_net_acl_priv_restore_trg() FROM PUBLIC;
 
 -- -------------------------------------------------------------------------
 -- 2. Internal Validation, Principal Resolution, Normalization, and Matching
@@ -163,7 +216,7 @@ AS $func$
 	);
 $func$;
 
--- Check effective caller superuser status (works inside or outside SECURITY DEFINER).
+-- Check both effective caller and session_user superuser status (dual-role guard).
 CREATE FUNCTION sys.ora_net_acl_is_caller_superuser()
 RETURNS boolean
 LANGUAGE sql
@@ -175,6 +228,11 @@ AS $func$
 		(SELECT r.rolsuper
 		 FROM pg_catalog.pg_roles r
 		 WHERE r.rolname = sys.ora_net_acl_effective_caller()),
+		false
+	) AND COALESCE(
+		(SELECT r.rolsuper
+		 FROM pg_catalog.pg_roles r
+		 WHERE r.rolname = session_user),
 		false
 	);
 $func$;
@@ -415,6 +473,16 @@ BEGIN
 		ELSIF left(v_host, 2) = '*.' AND length(v_host) > 2 AND position('*' IN substr(v_host, 3)) = 0 THEN
 			RETURN v_host;
 		ELSIF right(v_host, 2) = '.*' AND v_host ~ '^[0-9]+(\.[0-9]+){0,2}\.\*$' THEN
+			DECLARE
+				v_oct text;
+			BEGIN
+				FOREACH v_oct IN ARRAY string_to_array(substr(v_host, 1, length(v_host) - 2), '.') LOOP
+					IF length(v_oct) > 3 OR v_oct::integer < 0 OR v_oct::integer > 255 THEN
+						RAISE EXCEPTION 'ORA-24244: invalid IPv4 wildcard host pattern "%"', p_host
+							USING ERRCODE = '22023';
+					END IF;
+				END LOOP;
+			END;
 			RETURN v_host;
 		ELSE
 			RAISE EXCEPTION 'ORA-24244: invalid wildcard host pattern "%"', p_host
@@ -468,8 +536,8 @@ BEGIN
 END;
 $func$;
 
--- Bump per-host version anchor so concurrent REPEATABLE READ transactions
--- mutating assignments on the same host fail with 40001 instead of reading stale overlaps.
+-- Bump per-host private version anchor to serialize host assignment mutations
+-- and enforce REPEATABLE READ conflict detection without public advisory locks.
 CREATE FUNCTION sys.ora_net_acl_lock_host_version(p_host text)
 RETURNS void
 LANGUAGE plpgsql
@@ -477,7 +545,6 @@ SECURITY DEFINER
 SET search_path = pg_catalog, sys
 AS $func$
 BEGIN
-	PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ivorysql_ora_net_acl:' || p_host));
 	INSERT INTO sys.network_acl_host_locks (host, version)
 	VALUES (p_host, 1)
 	ON CONFLICT (host) DO UPDATE
@@ -1069,6 +1136,7 @@ DECLARE
 	v_acl text;
 	v_host text;
 	v_acl_id bigint;
+	v_old_acl_id bigint;
 	v_lower integer;
 	v_upper integer;
 BEGIN
@@ -1083,15 +1151,42 @@ BEGIN
 
 	SELECT acl_id INTO v_acl_id
 	FROM sys.network_acls
-	WHERE acl_name = v_acl
-	FOR UPDATE;
+	WHERE acl_name = v_acl;
 	IF NOT FOUND THEN
 		RAISE EXCEPTION 'ORA-31001: resource handle or path name "%" not found', v_acl
 			USING ERRCODE = '02000';
 	END IF;
 
+	SELECT acl_id INTO v_old_acl_id
+	FROM sys.network_acl_host_assignments
+	WHERE host = v_host
+		AND lower_port IS NOT DISTINCT FROM v_lower
+		AND upper_port IS NOT DISTINCT FROM v_upper;
+
+	-- Lock parent ACL(s) in deterministic acl_id order before modifying assignment,
+	-- and bump version on both old and new parent ACLs so REPEATABLE READ edits retry.
+	IF v_old_acl_id IS NOT NULL AND v_old_acl_id <> v_acl_id THEN
+		PERFORM 1
+		FROM sys.network_acls
+		WHERE acl_id IN (v_old_acl_id, v_acl_id)
+		ORDER BY acl_id ASC
+		FOR UPDATE;
+		IF NOT EXISTS (SELECT 1 FROM sys.network_acls WHERE acl_id = v_acl_id) THEN
+			RAISE EXCEPTION 'ORA-31001: resource handle or path name "%" not found', v_acl
+				USING ERRCODE = '02000';
+		END IF;
+		PERFORM sys.ora_net_acl_bump_acl_version(v_old_acl_id);
+		PERFORM sys.ora_net_acl_bump_acl_version(v_acl_id);
+	ELSE
+		PERFORM 1 FROM sys.network_acls WHERE acl_id = v_acl_id FOR UPDATE;
+		IF NOT FOUND THEN
+			RAISE EXCEPTION 'ORA-31001: resource handle or path name "%" not found', v_acl
+				USING ERRCODE = '02000';
+		END IF;
+		PERFORM sys.ora_net_acl_bump_acl_version(v_acl_id);
+	END IF;
+
 	PERFORM sys.ora_net_acl_check_port_overlap(v_host, v_lower, v_upper);
-	PERFORM sys.ora_net_acl_bump_acl_version(v_acl_id);
 
 	INSERT INTO sys.network_acl_host_assignments (acl_id, host, lower_port, upper_port)
 	VALUES (v_acl_id, v_host, v_lower, v_upper)
@@ -1141,6 +1236,25 @@ BEGIN
 		SELECT o_lower, o_upper INTO v_lower, v_upper
 		FROM sys.ora_net_acl_validate_ports(p_lower_port, p_upper_port);
 	END IF;
+
+	-- Lock and version all affected parent ACLs in deterministic acl_id order
+	-- before removing their host assignments (parent-before-assignment order).
+	UPDATE sys.network_acls
+	SET version = version + 1
+	WHERE acl_id IN (
+		SELECT acl_id
+		FROM sys.network_acls
+		WHERE acl_id IN (
+			SELECT DISTINCT ha.acl_id
+			FROM sys.network_acl_host_assignments ha
+			WHERE (v_acl_id IS NULL OR ha.acl_id = v_acl_id)
+				AND (v_host IS NULL OR ha.host = v_host)
+				AND (v_lower IS NULL OR ha.lower_port = v_lower)
+				AND (v_upper IS NULL OR ha.upper_port = v_upper)
+		)
+		ORDER BY acl_id ASC
+		FOR UPDATE
+	);
 
 	DELETE FROM sys.network_acl_host_assignments
 	WHERE (v_acl_id IS NULL OR acl_id = v_acl_id)
