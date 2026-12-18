@@ -349,3 +349,18 @@ CREATE INDEX test_dsinterval_brin on TEST_DSINTERVAL USING brin (a);
 -- drop table
 DROP TABLE TEST_YMINTERVAL;
 DROP TABLE TEST_DSINTERVAL;
+-- Day and time fields with opposite signs must survive text export and import.
+\pset format unaligned
+WITH durations(delta) AS (
+  VALUES (interval '1' day + interval '-2' hour),
+         (interval '-1' day + interval '2' hour),
+         (interval '2' day + interval '-0.000001' second)
+)
+SELECT delta::text AS exported, delta::text::sys.dsinterval = delta AS restored
+FROM durations ORDER BY delta;
+exported|restored
+-000000000 22:00:00.000000000|t
++000000000 22:00:00.000000000|t
++000000001 23:59:59.999999000|t
+(3 rows)
+\pset format aligned
