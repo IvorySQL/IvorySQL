@@ -321,8 +321,8 @@ DROP SCHEMA schema_one, schema_two CASCADE;
 NOTICE:  drop cascades to 7 other objects
 DETAIL:  drop cascades to table schema_two.table_two
 drop cascades to table schema_two.table_three
-drop cascades to function schema_two.add(pg_catalog.int4,pg_catalog.int4)
-drop cascades to function schema_two.newton(pg_catalog.int4)
+drop cascades to function schema_two.add(integer,integer)
+drop cascades to function schema_two.newton(integer)
 drop cascades to table schema_one.table_one
 drop cascades to table schema_one."table two"
 drop cascades to table schema_one.table_three
@@ -337,8 +337,8 @@ DROP SCHEMA schema_one, schema_two CASCADE;
 NOTICE:  drop cascades to 7 other objects
 DETAIL:  drop cascades to table schema_two.table_two
 drop cascades to table schema_two.table_three
-drop cascades to function schema_two.add(pg_catalog.int4,pg_catalog.int4)
-drop cascades to function schema_two.newton(pg_catalog.int4)
+drop cascades to function schema_two.add(integer,integer)
+drop cascades to function schema_two.newton(integer)
 drop cascades to table schema_one.table_one
 drop cascades to table schema_one."table two"
 drop cascades to table schema_one.table_three
@@ -354,8 +354,8 @@ DROP SCHEMA schema_one, schema_two CASCADE;
 NOTICE:  drop cascades to 7 other objects
 DETAIL:  drop cascades to table schema_two.table_two
 drop cascades to table schema_two.table_three
-drop cascades to function schema_two.add(pg_catalog.int4,pg_catalog.int4)
-drop cascades to function schema_two.newton(pg_catalog.int4)
+drop cascades to function schema_two.add(integer,integer)
+drop cascades to function schema_two.newton(integer)
 drop cascades to table schema_one.table_one
 drop cascades to table schema_one."table two"
 drop cascades to table schema_one.table_three
@@ -367,31 +367,31 @@ NOTICE:  table "schema_one_table_three" does not exist, skipping
 -- exclude TOAST objects because they have unstable names
 SELECT * FROM dropped_objects
   WHERE schema_name IS NULL OR schema_name <> 'pg_toast';
- object_type  | schema_name |       object_name       |                 object_identity                 |             address_names             |           address_args            | is_temporary | original | normal 
---------------+-------------+-------------------------+-------------------------------------------------+---------------------------------------+-----------------------------------+--------------+----------+--------
- table column | schema_one  |                         | schema_one.table_one.a                          | {schema_one,table_one,a}              | {}                                | f            | t        | f
- schema       |             | schema_two              | schema_two                                      | {schema_two}                          | {}                                | f            | t        | f
- table        | schema_two  | table_two               | schema_two.table_two                            | {schema_two,table_two}                | {}                                | f            | f        | t
- type         | schema_two  | table_two               | schema_two.table_two                            | {schema_two.table_two}                | {}                                | f            | f        | f
- type         | schema_two  | _table_two              | schema_two.table_two[]                          | {schema_two.table_two[]}              | {}                                | f            | f        | f
- table        | audit_tbls  | schema_two_table_three  | audit_tbls.schema_two_table_three               | {audit_tbls,schema_two_table_three}   | {}                                | f            | t        | f
- type         | audit_tbls  | schema_two_table_three  | audit_tbls.schema_two_table_three               | {audit_tbls.schema_two_table_three}   | {}                                | f            | f        | f
- type         | audit_tbls  | _schema_two_table_three | audit_tbls.schema_two_table_three[]             | {audit_tbls.schema_two_table_three[]} | {}                                | f            | f        | f
- table        | schema_two  | table_three             | schema_two.table_three                          | {schema_two,table_three}              | {}                                | f            | f        | t
- type         | schema_two  | table_three             | schema_two.table_three                          | {schema_two.table_three}              | {}                                | f            | f        | f
- type         | schema_two  | _table_three            | schema_two.table_three[]                        | {schema_two.table_three[]}            | {}                                | f            | f        | f
- function     | schema_two  |                         | schema_two.add(pg_catalog.int4,pg_catalog.int4) | {schema_two,add}                      | {pg_catalog.int4,pg_catalog.int4} | f            | f        | t
- aggregate    | schema_two  |                         | schema_two.newton(pg_catalog.int4)              | {schema_two,newton}                   | {pg_catalog.int4}                 | f            | f        | t
- schema       |             | schema_one              | schema_one                                      | {schema_one}                          | {}                                | f            | t        | f
- table        | schema_one  | table_one               | schema_one.table_one                            | {schema_one,table_one}                | {}                                | f            | f        | t
- type         | schema_one  | table_one               | schema_one.table_one                            | {schema_one.table_one}                | {}                                | f            | f        | f
- type         | schema_one  | _table_one              | schema_one.table_one[]                          | {schema_one.table_one[]}              | {}                                | f            | f        | f
- table        | schema_one  | table two               | schema_one."table two"                          | {schema_one,"table two"}              | {}                                | f            | f        | t
- type         | schema_one  | table two               | schema_one."table two"                          | {"schema_one.\"table two\""}          | {}                                | f            | f        | f
- type         | schema_one  | _table two              | schema_one."table two"[]                        | {"schema_one.\"table two\"[]"}        | {}                                | f            | f        | f
- table        | schema_one  | table_three             | schema_one.table_three                          | {schema_one,table_three}              | {}                                | f            | f        | t
- type         | schema_one  | table_three             | schema_one.table_three                          | {schema_one.table_three}              | {}                                | f            | f        | f
- type         | schema_one  | _table_three            | schema_one.table_three[]                        | {schema_one.table_three[]}            | {}                                | f            | f        | f
+ object_type  | schema_name |       object_name       |           object_identity           |             address_names             |   address_args    | is_temporary | original | normal 
+--------------+-------------+-------------------------+-------------------------------------+---------------------------------------+-------------------+--------------+----------+--------
+ table column | schema_one  |                         | schema_one.table_one.a              | {schema_one,table_one,a}              | {}                | f            | t        | f
+ schema       |             | schema_two              | schema_two                          | {schema_two}                          | {}                | f            | t        | f
+ table        | schema_two  | table_two               | schema_two.table_two                | {schema_two,table_two}                | {}                | f            | f        | t
+ type         | schema_two  | table_two               | schema_two.table_two                | {schema_two.table_two}                | {}                | f            | f        | f
+ type         | schema_two  | _table_two              | schema_two.table_two[]              | {schema_two.table_two[]}              | {}                | f            | f        | f
+ table        | audit_tbls  | schema_two_table_three  | audit_tbls.schema_two_table_three   | {audit_tbls,schema_two_table_three}   | {}                | f            | t        | f
+ type         | audit_tbls  | schema_two_table_three  | audit_tbls.schema_two_table_three   | {audit_tbls.schema_two_table_three}   | {}                | f            | f        | f
+ type         | audit_tbls  | _schema_two_table_three | audit_tbls.schema_two_table_three[] | {audit_tbls.schema_two_table_three[]} | {}                | f            | f        | f
+ table        | schema_two  | table_three             | schema_two.table_three              | {schema_two,table_three}              | {}                | f            | f        | t
+ type         | schema_two  | table_three             | schema_two.table_three              | {schema_two.table_three}              | {}                | f            | f        | f
+ type         | schema_two  | _table_three            | schema_two.table_three[]            | {schema_two.table_three[]}            | {}                | f            | f        | f
+ function     | schema_two  |                         | schema_two.add(integer,integer)     | {schema_two,add}                      | {integer,integer} | f            | f        | t
+ aggregate    | schema_two  |                         | schema_two.newton(integer)          | {schema_two,newton}                   | {integer}         | f            | f        | t
+ schema       |             | schema_one              | schema_one                          | {schema_one}                          | {}                | f            | t        | f
+ table        | schema_one  | table_one               | schema_one.table_one                | {schema_one,table_one}                | {}                | f            | f        | t
+ type         | schema_one  | table_one               | schema_one.table_one                | {schema_one.table_one}                | {}                | f            | f        | f
+ type         | schema_one  | _table_one              | schema_one.table_one[]              | {schema_one.table_one[]}              | {}                | f            | f        | f
+ table        | schema_one  | table two               | schema_one."table two"              | {schema_one,"table two"}              | {}                | f            | f        | t
+ type         | schema_one  | table two               | schema_one."table two"              | {"schema_one.\"table two\""}          | {}                | f            | f        | f
+ type         | schema_one  | _table two              | schema_one."table two"[]            | {"schema_one.\"table two\"[]"}        | {}                | f            | f        | f
+ table        | schema_one  | table_three             | schema_one.table_three              | {schema_one,table_three}              | {}                | f            | f        | t
+ type         | schema_one  | table_three             | schema_one.table_three              | {schema_one.table_three}              | {}                | f            | f        | f
+ type         | schema_one  | _table_three            | schema_one.table_three[]            | {schema_one.table_three[]}            | {}                | f            | f        | f
 (23 rows)
 
 DROP OWNED BY regress_evt_user;

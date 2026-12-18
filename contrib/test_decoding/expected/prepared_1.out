@@ -40,29 +40,29 @@ DROP TABLE test_prepared1;
 DROP TABLE test_prepared2;
 -- show results
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                                      data                                       
----------------------------------------------------------------------------------
+                                  data                                   
+-------------------------------------------------------------------------
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:1
+ table public.test_prepared1: INSERT: id[integer]:1
  COMMIT
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:2
+ table public.test_prepared1: INSERT: id[integer]:2
  COMMIT
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:4
+ table public.test_prepared1: INSERT: id[integer]:4
  COMMIT
  BEGIN
- table public.test_prepared2: INSERT: id[pg_catalog.int4]:7
+ table public.test_prepared2: INSERT: id[integer]:7
  COMMIT
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:5
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:6 data[text]:'frakbar'
+ table public.test_prepared1: INSERT: id[integer]:5
+ table public.test_prepared1: INSERT: id[integer]:6 data[text]:'frakbar'
  COMMIT
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:8 data[text]:null
+ table public.test_prepared1: INSERT: id[integer]:8 data[text]:null
  COMMIT
  BEGIN
- table public.test_prepared2: INSERT: id[pg_catalog.int4]:9
+ table public.test_prepared2: INSERT: id[integer]:9
  COMMIT
 (22 rows)
 
