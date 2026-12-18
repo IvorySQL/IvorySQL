@@ -1,0 +1,28 @@
+Parsed test spec with 2 sessions
+
+starting permutation: read_normal read_swapped update_swapped lower_local read_normal
+step read_normal: SELECT n FROM "PAIR";
+ n
+--
+20
+(1 row)
+
+step read_swapped: SELECT n FROM "PAIR";
+ n
+--
+10
+(1 row)
+
+step update_swapped: UPDATE "PAIR" SET n = 11;
+step lower_local: SELECT n FROM "pair";
+ n
+--
+11
+(1 row)
+
+step read_normal: SELECT n FROM "PAIR";
+ n
+--
+20
+(1 row)
+
