@@ -31,6 +31,7 @@
 #include "catalog/pg_constraint.h"
 #include "catalog/pg_depend.h"
 #include "catalog/pg_language.h"
+#include "catalog/pg_namespace.h"
 #include "catalog/pg_opclass.h"
 #include "catalog/pg_operator.h"
 #include "catalog/pg_partitioned_table.h"
@@ -44,6 +45,7 @@
 #include "catalog/pg_trigger.h"
 #include "catalog/pg_type.h"
 #include "catalog/pg_package.h"
+#include "commands/dbcommands.h"
 #include "commands/defrem.h"
 #include "commands/tablespace.h"
 #include "commands/view.h"
@@ -66,6 +68,7 @@
 #include "rewrite/rewriteHandler.h"
 #include "rewrite/rewriteManip.h"
 #include "rewrite/rewriteSupport.h"
+#include "utils/acl.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/fmgroids.h"
@@ -15035,6 +15038,88 @@ pg_get_function_arg_reference_typerowtype(PG_FUNCTION_ARGS)
 	return (Datum) 0;
 }
 
+/*
+ * Resolve a RangeVar without raising permission errors on inaccessible
+ * schemas, while still enforcing schema USAGE privileges.
+ */
+static Oid
+lookup_accessible_relid(RangeVar *rel)
+{
+	if (rel->catalogname != NULL &&
+		strcmp(rel->catalogname, get_database_name(MyDatabaseId)) != 0)
+		return InvalidOid;
+
+	if (rel->schemaname != NULL)
+	{
+		Oid			nspid = get_namespace_oid(rel->schemaname, true);
+
+		if (!OidIsValid(nspid))
+			return InvalidOid;
+
+		if (object_aclcheck(NamespaceRelationId, nspid, GetUserId(),
+							ACL_USAGE) != ACLCHECK_OK)
+			return InvalidOid;
+
+		return get_relname_relid(rel->relname, nspid);
+	}
+
+	return RelnameGetRelid(rel->relname);
+}
+
+/*
+ * Check whether a %TYPE name list can be safely passed to
+ * LookupPkgTypeByTypename() without triggering schema/package ACL errors.
+ */
+static bool
+pkg_type_lookup_is_accessible(List *names)
+{
+	int			nnames = list_length(names);
+	Oid			pkgoid = InvalidOid;
+
+	if (ORA_PARSER != compatible_db || nnames < 2)
+		return false;
+
+	/*
+	 * Mirror package_resolve_names() resolution order without throwing ACL
+	 * errors.
+	 */
+	pkgoid = PkgnameGetPkgid(strVal(linitial(names)));
+	if (!OidIsValid(pkgoid) && nnames >= 3)
+	{
+		Oid			nspid;
+		const char *nspname;
+		const char *pkgname;
+
+		if (nnames >= 4 &&
+			strcmp(strVal(linitial(names)), get_database_name(MyDatabaseId)) == 0)
+		{
+			nspname = strVal(lsecond(names));
+			pkgname = strVal(lthird(names));
+		}
+		else
+		{
+			nspname = strVal(linitial(names));
+			pkgname = strVal(lsecond(names));
+		}
+
+		nspid = get_namespace_oid(nspname, true);
+		if (!OidIsValid(nspid))
+			return false;
+		if (object_aclcheck(NamespaceRelationId, nspid, GetUserId(),
+							ACL_USAGE) != ACLCHECK_OK)
+			return false;
+
+		pkgoid = GetSysCacheOid2(PKGNAMEARGSNSP, Anum_pg_package_oid,
+								 CStringGetDatum(pkgname),
+								 ObjectIdGetDatum(nspid));
+	}
+
+	if (!OidIsValid(pkgoid))
+		return false;
+
+	return pg_package_aclcheck(pkgoid, GetUserId(), ACL_EXECUTE) == ACLCHECK_OK;
+}
+
 static void
 pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 												   TupleDesc tupdesc,
@@ -15074,15 +15159,16 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 
 		DeconstructQualifiedName(typeName->names, &schema_name, &relname);
 		rel = makeRangeVar(schema_name, relname, typeName->location);
-		relid = RangeVarGetRelid(rel, NoLock, true);
+		relid = lookup_accessible_relid(rel);
 		if (OidIsValid(relid))
 			is_rowtype = true;
 	}
 	else if (typeName->pct_type)
 	{
-		PkgType    *pkgtype;
+		PkgType    *pkgtype = NULL;
 
-		pkgtype = LookupPkgTypeByTypename(typeName->names, false);
+		if (pkg_type_lookup_is_accessible(typeName->names))
+			pkgtype = LookupPkgTypeByTypename(typeName->names, true);
 		if (pkgtype != NULL)
 		{
 			if (type_is_rowtype(pkgtype->basetypid))
@@ -15143,7 +15229,7 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 					break;
 			}
 
-			relid = RangeVarGetRelid(rel, NoLock, true);
+			relid = lookup_accessible_relid(rel);
 			if (OidIsValid(relid))
 			{
 				attnum = get_attnum(relid, field);
@@ -15232,7 +15318,7 @@ pg_get_function_arg_reference_typerowtype_internal(Tuplestorestate **tupstore,
 				 * typmod
 				 */
 				data_precision = Int32GetDatum(((fieldTypMod - VARHDRSZ) >> 16) & 0xffff);
-				data_scale = Int32GetDatum((fieldTypMod - VARHDRSZ) & 0xffff);
+				data_scale = Int32GetDatum((((fieldTypMod - VARHDRSZ) & 0x7ff) ^ 1024) - 1024);
 				values[6] = data_precision;
 				values[7] = data_scale;
 			}
