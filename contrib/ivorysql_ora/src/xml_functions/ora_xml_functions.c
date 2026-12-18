@@ -257,6 +257,7 @@ select_child_nodes(xpath_ws * ws, text *child_expr_text)
 
 		for (int i = 0; i < nparents; i++)
 		{
+			CHECK_FOR_INTERRUPTS();
 			ws->xpathctx->node = parents->nodesetval->nodeTab[i];
 			matches = xmlXPathCompiledEval(ws->xpathcomp, ws->xpathctx);
 			if (matches == NULL || matches->type != XPATH_NODESET)
@@ -268,6 +269,10 @@ select_child_nodes(xpath_ws * ws, text *child_expr_text)
 			{
 				xmlNodePtr	node = matches->nodesetval->nodeTab[j];
 				int			oldcount;
+
+				/* Even duplicate or skipped matches can form a long scan. */
+				if ((j & 1023) == 0)
+					CHECK_FOR_INTERRUPTS();
 
 				/* Namespace nodes cannot be sibling insertion targets. */
 				if (node->type == XML_NAMESPACE_DECL)
