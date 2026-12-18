@@ -1089,3 +1089,32 @@ SELECT updatexml(XMLType('<r><a/></r>'), '/r/a', XMLType('<b/>'),
  </r>
 (1 row)
 
+-- Empty replacements clear all children and retain non-selected siblings.
+SELECT updatexml(XMLType('<r><a><x/><b/></a><keep/></r>'),
+                 '/r/a | /r/a/b', '') FROM dual;
+ updatexml 
+-----------
+ <r>      +
+   <a/>   +
+   <keep/>+
+ </r>
+(1 row)
+
+SELECT updatexml(XMLType('<r><a>one<b/>two</a></r>'),
+                 '/r/a | /r/a/text()', NULL) FROM dual;
+ updatexml 
+-----------
+ <r>      +
+   <a/>   +
+ </r>
+(1 row)
+
+SELECT updatexml(XMLType('<r><a><x/></a></r>'), '/r/a', '',
+                 '/r/a', XMLType('<done/>')) FROM dual;
+ updatexml 
+-----------
+ <r>      +
+   <done/>+
+ </r>
+(1 row)
+

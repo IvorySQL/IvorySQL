@@ -761,16 +761,8 @@ ivy_xml_setnodecontent(xmlXPathObjectPtr xpathobj, xmlChar *var)
 			for (i = 0; i < num; i++)
 			{
 				cur = xpathobj->nodesetval->nodeTab[i];
-				if (strcmp((char *)var, "") == 0 && cur->type == XML_ELEMENT_NODE)
-				{
-					xmlUnlinkNode(cur->children);
-					xmlFreeNode(cur->children);
-				}
-				else
-				{
-					if (cur->type == XML_TEXT_NODE)
-						xmlNodeSetContent(cur, var);
-				}
+				if (cur->type == XML_TEXT_NODE)
+					xmlNodeSetContent(cur, var);
 			}
 		}
 	}
@@ -905,8 +897,21 @@ ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 						continue;
 					if (strcmp((char *) new_node, "") == 0)
 					{
-						xmlUnlinkNode(cur->children);
-						xmlFreeNode(cur->children);
+						if (cur->type == XML_TEXT_NODE ||
+							cur->type == XML_CDATA_SECTION_NODE)
+							xmlNodeSetContent(cur, new_node);
+						else if (cur->type == XML_ELEMENT_NODE ||
+								 cur->type == XML_ATTRIBUTE_NODE)
+						{
+							/* Retain each detached child. */
+							while (cur->children != NULL)
+							{
+								xmlNodePtr	child = cur->children;
+
+								replaced = lappend((List *) replaced, child);
+								xmlUnlinkNode(child);
+							}
+						}
 					}
 					else
 					{
@@ -2437,7 +2442,8 @@ updatexml(List *args)
 
 		vdoc = xmlParseDoc(string);
 		/* update the node value */
-		if (vdoc == NULL && strstr(cxpath, "text()"))
+		/* Empty values share the deferred cleanup in ivy_xml_replacenode. */
+		if (string[0] != 0 && vdoc == NULL && strstr(cxpath, "text()"))
 		{
 			ivy_xml_setnodecontent(res, string);
 			ret = (xmltype *)ivy_xml_xmlnode2xmltype((xmlNodePtr)ws.doc);

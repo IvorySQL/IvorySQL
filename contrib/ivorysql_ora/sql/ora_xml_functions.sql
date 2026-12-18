@@ -430,3 +430,11 @@ SELECT updatexml(XMLType('<r x="1"/>'), '/r/@x', XMLType('<new/>')) FROM dual;
 -- A later XPath must see the result of the first replacement.
 SELECT updatexml(XMLType('<r><a/></r>'), '/r/a', XMLType('<b/>'),
                  '/r/b', XMLType('<c/>')) FROM dual;
+
+-- Empty replacements clear all children and retain non-selected siblings.
+SELECT updatexml(XMLType('<r><a><x/><b/></a><keep/></r>'),
+                 '/r/a | /r/a/b', '') FROM dual;
+SELECT updatexml(XMLType('<r><a>one<b/>two</a></r>'),
+                 '/r/a | /r/a/text()', NULL) FROM dual;
+SELECT updatexml(XMLType('<r><a><x/></a></r>'), '/r/a', '',
+                 '/r/a', XMLType('<done/>')) FROM dual;
