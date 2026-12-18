@@ -454,3 +454,18 @@ WITH changed(doc) AS (
 )
 SELECT existsnode(doc, '/r[. = "a' || chr(13) || 'b' || chr(13) || chr(10) || 'c"]')
        AS cr_preserved FROM changed;
+
+-- Converted XML and replacement markup must not be decoded a second time.
+SELECT updatexml(XMLType('<?xml version="1.0" encoding="ISO-8859-1"?><r>é</r>'),
+                 '/r[string-length(.)=1]/text()', 'ok');
+SELECT updatexml(XMLType('<r><x/></r>'), '/r/x',
+                 '<?xml version="1.0" encoding="ISO-8859-1"?><b>é</b>');
+-- Each pair needs the full namespace map, including its second prefix.
+SELECT updatexml(XMLType('<r xmlns:a="urn:a" xmlns:b="urn:b" a:x="0" b:y="0"/>'),
+                 '/r/@a:x', '1', '/r/@b:y', '2', 'xmlns:a="urn:a" xmlns:b="urn:b"');
+-- Preserve unrelated siblings when the selection includes a removed child.
+SELECT updatexml(XMLType('<r><a><b/><c/></a><keep/></r>'),
+                 '/r/a | /r/a/b', '');
+-- A failed later pair must not prevent subsequent updates.
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', 'ok', '/r/text()', chr(1));
+SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', 'new');
