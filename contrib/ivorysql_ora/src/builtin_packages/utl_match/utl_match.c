@@ -45,8 +45,8 @@
  *   JARO_WINKLER('AAAAAAB','AAAAAAC')           = 0.9428...
  * - The Jaro match window is floor(max(len1,len2) / 2) - 1, e.g.
  *   JARO_WINKLER('aaaa','aaabbba') = 0.8083...
- * - Similarity results are rounded half-up, e.g.
- *   EDIT_DISTANCE_SIMILARITY('saturday','sunday') = 63.
+ * - EDIT_DISTANCE_SIMILARITY rounds half-up; JARO_WINKLER_SIMILARITY truncates,
+ *   e.g. EDIT_DISTANCE_SIMILARITY('saturday','sunday') = 63.
  *
  * The algorithms also reproduce the golden values published in the
  * Oracle PL/SQL Packages and Types Reference:
