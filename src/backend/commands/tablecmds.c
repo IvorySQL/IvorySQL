@@ -23581,6 +23581,7 @@ getAttributesList(Relation parent_rel)
 							attribute->atttypmod, attribute->attcollation);
 
 		def->is_not_null = attribute->attnotnull;
+		def->is_invisible = attribute->attisinvisible;
 
 		/* Copy identity. */
 		def->identity = attribute->attidentity;
