@@ -1558,6 +1558,43 @@ SELECT to_date('2451545 02', 'J WW');
 ERROR:  week of year conflicts with Julian date
 SELECT to_date('2459216 01', 'J IW');
 ERROR:  week of year conflicts with Julian date
+-- Zero is different from an omitted field. Check both era directions.
+SELECT to_date('2451545 0', 'J YYYY');
+ERROR:  year conflicts with Julian date
+SELECT to_date('2451545 0', 'J CC');
+ERROR:  century conflicts with Julian date
+SELECT to_date('2451545 0', 'J DD');
+ERROR:  day of month conflicts with Julian date
+SELECT to_date('2451545 0', 'J D');
+ERROR:  day of week conflicts with Julian date
+SELECT to_date('2451545 0', 'J DDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_date('2451545 0', 'J WW');
+ERROR:  week of year conflicts with Julian date
+SELECT to_date('2451545 0', 'J W');
+ERROR:  week of month conflicts with Julian date
+SELECT to_date('2451545 0', 'J IDDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_date('2451545 0', 'J IW');
+ERROR:  week of year conflicts with Julian date
+SELECT to_date('0 2451546', 'ID J');
+ERROR:  day of week conflicts with Julian date
+SELECT to_date('2451545 BC', 'J BC');
+ERROR:  era conflicts with Julian date
+SELECT to_date('A.D. 1721059', 'A.D. J');
+ERROR:  era conflicts with Julian date
+SELECT to_char(to_date('1721059 BC', 'J BC'), 'YYYY-MM-DD BC');
+to_char
+0002-12-31 BC
+(1 row)
+SELECT to_char(to_date('2451545 A.D.', 'J A.D.'), 'YYYY-MM-DD BC');
+to_char
+2000-01-01 AD
+(1 row)
+SELECT to_char(to_date('2451545', 'J'), 'YYYY-MM-DD');
+to_char
+2000-01-01
+(1 row)
 -- Matching ordinals must reach the same year check as the Julian day alone.
 SELECT to_date('1721060', 'J');
 ERROR:  The year value must be between -4713 and +9999, and can not be 0

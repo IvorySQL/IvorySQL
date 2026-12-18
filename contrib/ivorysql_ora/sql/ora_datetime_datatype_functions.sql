@@ -581,6 +581,22 @@ SELECT to_date('2451545 21', 'J CC');
 SELECT to_date('2451545 3', 'J W');
 SELECT to_date('2451545 02', 'J WW');
 SELECT to_date('2459216 01', 'J IW');
+-- Zero is different from an omitted field. Check both era directions.
+SELECT to_date('2451545 0', 'J YYYY');
+SELECT to_date('2451545 0', 'J CC');
+SELECT to_date('2451545 0', 'J DD');
+SELECT to_date('2451545 0', 'J D');
+SELECT to_date('2451545 0', 'J DDD');
+SELECT to_date('2451545 0', 'J WW');
+SELECT to_date('2451545 0', 'J W');
+SELECT to_date('2451545 0', 'J IDDD');
+SELECT to_date('2451545 0', 'J IW');
+SELECT to_date('0 2451546', 'ID J');
+SELECT to_date('2451545 BC', 'J BC');
+SELECT to_date('A.D. 1721059', 'A.D. J');
+SELECT to_char(to_date('1721059 BC', 'J BC'), 'YYYY-MM-DD BC');
+SELECT to_char(to_date('2451545 A.D.', 'J A.D.'), 'YYYY-MM-DD BC');
+SELECT to_char(to_date('2451545', 'J'), 'YYYY-MM-DD');
 -- Matching ordinals must reach the same year check as the Julian day alone.
 SELECT to_date('1721060', 'J');
 SELECT to_date('1721060 001', 'J DDD');
