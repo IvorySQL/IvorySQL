@@ -68,19 +68,21 @@ BEGIN
 	dbms_network_acl_admin.assign_acl('/sys/acls/regress_dom.xml', '*.example.com');
 	dbms_network_acl_admin.assign_acl('/sys/acls/regress_exact.xml', 'blocked.example.com');
 	dbms_network_acl_admin.assign_acl('/sys/acls/regress_cidr8.xml', '192.0.0.0/8');
-	dbms_network_acl_admin.assign_acl('/sys/acls/regress_cidr16.xml', '10.1.0.0/16');
+	dbms_network_acl_admin.assign_acl('/sys/acls/regress_cidr16.xml', '192.168.0.0/16');
 	dbms_network_acl_admin.assign_acl('/sys/acls/regress_ipwild.xml', '192.0.2.*');
 	dbms_network_acl_admin.assign_acl('/sys/acls/regress_ipv6.xml', '2001:db8:0:0:0:0:0:1');
 END;
 /
 
 -- Precedence & canonicalization checks:
+--   192.168.5.5 -> 192.168.0.0/16 beats nested 192.0.0.0/8 => 1
 --   192.0.2.50 -> 192.0.2.* (/24) beats 192.0.0.0/8 (/8) => 1
 --   192.0.20.50 -> falls back to 192.0.0.0/8 => 0
 --   2001:db8::1 -> matches canonicalized 2001:db8:0:0:0:0:0:1 => 1
 SELECT dbms_network_acl_admin.check_host_privilege('api.example.com', NULL, 'regress_acl_alice', 'connect') AS sub_dom,
        dbms_network_acl_admin.check_host_privilege('example.com', NULL, 'regress_acl_alice', 'connect') AS bare_dom,
        dbms_network_acl_admin.check_host_privilege('blocked.example.com', NULL, 'regress_acl_alice', 'connect') AS exact_deny,
+       dbms_network_acl_admin.check_host_privilege('192.168.5.5', NULL, 'regress_acl_alice', 'connect') AS cidr16_beats_cidr8,
        dbms_network_acl_admin.check_host_privilege('192.0.2.50', NULL, 'regress_acl_alice', 'connect') AS ipwild24_beats_cidr8,
        dbms_network_acl_admin.check_host_privilege('192.0.20.50', NULL, 'regress_acl_alice', 'connect') AS cidr8_deny,
        dbms_network_acl_admin.check_host_privilege('2001:db8::1', NULL, 'regress_acl_alice', 'connect') AS ipv6_norm;

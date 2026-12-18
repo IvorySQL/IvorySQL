@@ -54,7 +54,7 @@ install: install-data
 clean: cleansql
 
 # SQL(s) merge using perl
-$(DATA_built): gensql.pl ivorysql_ora_merge_sqls $(wildcard src/*/*--*.sql src/*/*/*--*.sql)
+$(DATA_built): gensql.pl ivorysql_ora_merge_sqls $(wildcard $(srcdir)/src/*/*--*.sql $(srcdir)/src/*/*/*--*.sql)
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
