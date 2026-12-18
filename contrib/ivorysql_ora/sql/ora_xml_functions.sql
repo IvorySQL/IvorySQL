@@ -438,3 +438,8 @@ SELECT updatexml(XMLType('<r><a>one<b/>two</a></r>'),
                  '/r/a | /r/a/text()', NULL) FROM dual;
 SELECT updatexml(XMLType('<r><a><x/></a></r>'), '/r/a', '',
                  '/r/a', XMLType('<done/>')) FROM dual;
+
+-- Selecting the document removes its root. Selecting the element keeps it.
+SELECT length(updatexml(XMLType('<r><a/></r>'), '/', '')::text) AS empty_len,
+       length(updatexml(XMLType('<r><a/></r>'), '/', NULL)::text) AS null_len;
+SELECT updatexml(XMLType('<r><a/></r>'), '/r', NULL) AS root_element;

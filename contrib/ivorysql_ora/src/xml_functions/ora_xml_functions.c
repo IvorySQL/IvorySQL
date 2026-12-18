@@ -412,7 +412,7 @@ rv_newline(text *tv)
 
 	tmp = text_to_cstring(tv);
 	len = strlen(tmp);
-	if (tmp[len-1] == '\n')
+	if (len > 0 && tmp[len - 1] == '\n')
 		tmp[len-1] = '\0';
 	ret = cstring_to_text(tmp);
 
@@ -900,6 +900,17 @@ ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 						if (cur->type == XML_TEXT_NODE ||
 							cur->type == XML_CDATA_SECTION_NODE)
 							xmlNodeSetContent(cur, new_node);
+						else if (cur->type == XML_DOCUMENT_NODE)
+						{
+							/* A document selection removes the root itself. */
+							xmlNodePtr	root = xmlDocGetRootElement((xmlDocPtr) cur);
+
+							if (root != NULL)
+							{
+								replaced = lappend((List *) replaced, root);
+								xmlUnlinkNode(root);
+							}
+						}
 						else if (cur->type == XML_ELEMENT_NODE ||
 								 cur->type == XML_ATTRIBUTE_NODE)
 						{

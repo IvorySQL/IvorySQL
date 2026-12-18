@@ -1118,3 +1118,17 @@ SELECT updatexml(XMLType('<r><a><x/></a></r>'), '/r/a', '',
  </r>
 (1 row)
 
+-- Selecting the document removes its root. Selecting the element keeps it.
+SELECT length(updatexml(XMLType('<r><a/></r>'), '/', '')::text) AS empty_len,
+       length(updatexml(XMLType('<r><a/></r>'), '/', NULL)::text) AS null_len;
+ empty_len | null_len 
+-----------+----------
+         0 |        0
+(1 row)
+
+SELECT updatexml(XMLType('<r><a/></r>'), '/r', NULL) AS root_element;
+ root_element 
+--------------
+ <r/>
+(1 row)
+
