@@ -18,6 +18,17 @@
 #include "libpq-fe.h"
 #include "libpq-ivy.h"
 
+/*
+ * Object types store their methods in an internal package dependent on the
+ * type.  Test the dependency so this also works on servers predating
+ * pg_package.pkgtypeoid.  The caller's pg_package alias is p.
+ */
+#define USER_PACKAGE_CONDITION \
+	"NOT EXISTS (SELECT 1 FROM pg_catalog.pg_depend d" \
+	" WHERE d.classid = p.tableoid AND d.objid = p.oid" \
+	" AND d.refclassid = 'pg_catalog.pg_type'::pg_catalog.regclass" \
+	" AND d.deptype = 'i')"
+
 extern bool openQueryOutputFile(const char *fname, FILE **fout, bool *is_pipe);
 extern bool setQFout(const char *fname);
 
