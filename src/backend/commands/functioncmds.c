@@ -1753,6 +1753,11 @@ CompileFunction(CompileFunctionStmt * stmt)
 	}
 	procForm = (Form_pg_proc) GETSTRUCT(tup);
 
+	/* Permission check: must own function or procedure */
+	if (!object_ownercheck(ProcedureRelationId, funcOid, GetUserId()))
+		aclcheck_error(ACLCHECK_NOT_OWNER, stmt->objtype,
+					   NameListToString(stmt->func->objname));
+
 	/* The OID of the PL/iSQL language is not fixed */
 	languageTuple = SearchSysCache1(LANGOID, ObjectIdGetDatum(procForm->prolang));
 	if (!HeapTupleIsValid(languageTuple))
