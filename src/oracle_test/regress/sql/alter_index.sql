@@ -503,5 +503,50 @@ SELECT indexrelid <> :old_index_oid AS storage_was_rebuilt, indisunusable
   FROM pg_index WHERE indrelid = 'unusable_altertype'::regclass;
 DROP TABLE unusable_altertype;
 
+-- U23: ATTACH must neither trust an unusable primary key nor try to
+-- create a second one.  The same key can be attached after REBUILD.
+CREATE TABLE u23 (id int PRIMARY KEY) PARTITION BY RANGE (id);
+CREATE TABLE u23_leaf (id int PRIMARY KEY);
+ALTER INDEX u23_leaf_pkey UNUSABLE;
+INSERT INTO u23_leaf VALUES (1);
+ALTER TABLE u23 ATTACH PARTITION u23_leaf FOR VALUES FROM (0) TO (100);
+ALTER INDEX u23_leaf_pkey REBUILD;
+ALTER TABLE u23 ATTACH PARTITION u23_leaf FOR VALUES FROM (0) TO (100);
+SELECT inhparent::regclass FROM pg_inherits WHERE inhrelid = 'u23_leaf_pkey'::regclass;
+DROP TABLE u23;
+
+-- U24: do not give the planner a false uniqueness proof for join removal.
+CREATE TABLE u24 (id int) PARTITION BY RANGE (id);
+CREATE TABLE u24_leaf PARTITION OF u24 FOR VALUES FROM (0) TO (100);
+CREATE UNIQUE INDEX u24_idx ON u24_leaf (id);
+ALTER INDEX u24_idx UNUSABLE;
+INSERT INTO u24 VALUES (10), (10);
+CREATE UNIQUE INDEX u24_parent ON u24 (id);
+CREATE TABLE u24_left (id int);
+INSERT INTO u24_left VALUES (10);
+SELECT count(*) FROM u24_left l LEFT JOIN u24 r ON l.id = r.id;
+SELECT count(r.id) FROM u24_left l LEFT JOIN u24 r ON l.id = r.id;
+DELETE FROM u24 WHERE id = 10;
+ALTER INDEX u24_idx REBUILD;
+CREATE UNIQUE INDEX u24_parent ON u24 (id);
+SELECT inhparent::regclass FROM pg_inherits WHERE inhrelid = 'u24_idx'::regclass;
+DROP TABLE u24, u24_left;
+
+-- U25: recursive index creation must check the leaf even in PG mode.
+CREATE TABLE u25 (id int) PARTITION BY RANGE (id);
+CREATE TABLE u25_mid PARTITION OF u25 DEFAULT PARTITION BY RANGE (id);
+CREATE TABLE u25_leaf PARTITION OF u25_mid DEFAULT;
+CREATE INDEX u25_off ON u25_leaf (id);
+ALTER INDEX u25_off UNUSABLE;
+SET ivorysql.compatible_mode = pg;
+CREATE INDEX u25_parent ON u25 (id);
+-- A later usable match should win.
+CREATE INDEX u25_on ON u25_leaf (id);
+CREATE INDEX u25_parent ON u25 (id);
+SELECT inhrelid::regclass FROM pg_inherits
+  WHERE inhrelid IN ('u25_off'::regclass, 'u25_on'::regclass);
+DROP TABLE u25;
+SET ivorysql.compatible_mode = oracle;
+
 -- Cleanup GROUP 9
 DROP TABLE unusable_t CASCADE;

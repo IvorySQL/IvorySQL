@@ -1401,6 +1401,7 @@ DefineIndex(ParseState *pstate,
 				ListCell   *cell;
 				AttrMap    *attmap;
 				bool		found = false;
+				Oid			unusableIdx = InvalidOid;
 
 				childrel = table_open(childRelid, lockmode);
 
@@ -1481,6 +1482,14 @@ DefineIndex(ParseState *pstate,
 							}
 						}
 
+						/* Keep looking for a usable match. */
+						if (cldidx->rd_index->indisunusable)
+						{
+							unusableIdx = cldidxid;
+							index_close(cldidx, lockmode);
+							continue;
+						}
+
 						/* Attach index to parent and we're done. */
 						IndexSetParentIndex(cldidx, indexRelationId);
 						if (createdConstraintId != InvalidOid)
@@ -1525,6 +1534,13 @@ DefineIndex(ParseState *pstate,
 				{
 					IndexStmt  *childStmt;
 					ObjectAddress childAddr;
+
+					if (OidIsValid(unusableIdx))
+						ereport(ERROR,
+								(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+								 errmsg("cannot attach unusable index \"%s\" as a partition",
+										get_rel_name(unusableIdx)),
+								 errhint("Rebuild the index with ALTER INDEX ... REBUILD first.")));
 
 					/*
 					 * Build an IndexStmt describing the desired child index
