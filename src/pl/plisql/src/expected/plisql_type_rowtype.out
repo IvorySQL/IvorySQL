@@ -40,7 +40,7 @@ BEGIN
   RETURN v;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 CREATE OR REPLACE PROCEDURE proc1(v t1.id%TYPE) AS
   a varchar(20);
 BEGIN
@@ -48,7 +48,7 @@ BEGIN
   raise notice '%', a;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 SELECT prostatus FROM pg_proc WHERE proname like 'fun1'; --v
  prostatus 
 -----------
@@ -155,7 +155,7 @@ ALTER TABLE t1 ALTER COLUMN id TYPE integer using id::integer;
 --because the column id type is changed from varchar to int, failed to call the function again
 SELECT fun2(2) FROM dual; --failed
 ERROR:  invalid input syntax for type integer: "a"
-CONTEXT:  PL/iSQL function fun2(pg_catalog.int4) while casting return value to function's return type
+CONTEXT:  PL/iSQL function fun2(integer) while casting return value to function's return type
 ALTER FUNCTION fun2 COMPILE;
 SELECT prostatus FROM pg_proc WHERE proname like 'fun2'; --v
  prostatus 
@@ -165,7 +165,7 @@ SELECT prostatus FROM pg_proc WHERE proname like 'fun2'; --v
 
 SELECT fun2(2) FROM dual; --failed
 ERROR:  invalid input syntax for type integer: "a"
-CONTEXT:  PL/iSQL function fun2(pg_catalog.int4) while casting return value to function's return type
+CONTEXT:  PL/iSQL function fun2(integer) while casting return value to function's return type
 DROP FUNCTION fun2; 
 DROP TABLE t1;
 --Variable datatype is tablename.columnname%TYPE
@@ -270,11 +270,11 @@ SELECT count(*) FROM pg_depend d, pg_class c, pg_proc p
 --change the column id type from int to varchar, call the function
 SELECT fun3(3) FROM dual;  --failed
 ERROR:  invalid input syntax for type integer: "a"
-CONTEXT:  PL/iSQL function fun3(pg_catalog.int4) line 1 during statement block local variable initialization
+CONTEXT:  PL/iSQL function fun3(integer) line 1 during statement block local variable initialization
 SELECT fun4(4) FROM dual;  --failed
 ERROR:  invalid input syntax for type integer: "a"
 CONTEXT:  PL/iSQL function inf1 line 2 during statement block local variable initialization
-PL/iSQL function fun4(pg_catalog.int4) line 7 at RETURN
+PL/iSQL function fun4(integer) line 7 at RETURN
 SELECT fun5(5) FROM dual;  --successfully
 NOTICE:  5
  fun5 
@@ -305,11 +305,11 @@ SELECT prostatus FROM pg_proc WHERE proname like 'fun5'; --v
 
 SELECT fun3(3) FROM dual;  --failed
 ERROR:  invalid input syntax for type integer: "a"
-CONTEXT:  PL/iSQL function fun3(pg_catalog.int4) line 1 during statement block local variable initialization
+CONTEXT:  PL/iSQL function fun3(integer) line 1 during statement block local variable initialization
 SELECT fun4(4) FROM dual;  --failed
 ERROR:  invalid input syntax for type integer: "a"
 CONTEXT:  PL/iSQL function inf1 line 2 during statement block local variable initialization
-PL/iSQL function fun4(pg_catalog.int4) line 7 at RETURN
+PL/iSQL function fun4(integer) line 7 at RETURN
 SELECT fun5(5) FROM dual;  --successfully
 NOTICE:  5
  fun5 
@@ -371,7 +371,7 @@ BEGIN
   RETURN v;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 CREATE OR REPLACE PROCEDURE proc1(v t1.id%TYPE) AS
   a varchar(20);
 BEGIN
@@ -379,7 +379,7 @@ BEGIN
   raise notice '%', a;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 SELECT fun1(1) FROM dual;
  fun1 
 ------
@@ -699,7 +699,7 @@ BEGIN
   RETURN v;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 CREATE OR REPLACE PROCEDURE proc1(v t1.id%TYPE) AS
   a varchar(20);
 BEGIN
@@ -707,7 +707,7 @@ BEGIN
   raise notice '%', a;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 SELECT fun1(1) FROM dual;
  fun1 
 ------
@@ -938,7 +938,7 @@ BEGIN
   RETURN v;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 CREATE OR REPLACE PROCEDURE proc1(v t1.id%TYPE) AS
   a varchar(20);
 BEGIN
@@ -946,7 +946,7 @@ BEGIN
   raise notice '%', a;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 SELECT fun1(1) FROM dual;
  fun1 
 ------
@@ -1180,7 +1180,7 @@ BEGIN
   RETURN v;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 CREATE OR REPLACE PROCEDURE proc1(v t1.id%TYPE) AS
   a varchar(20);
 BEGIN
@@ -1188,7 +1188,7 @@ BEGIN
   raise notice '%', a;
 END;
 /
-NOTICE:  type reference t1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference t1.id%TYPE converted to integer
 SELECT fun1(1) FROM dual;
  fun1 
 ------
@@ -1533,7 +1533,7 @@ NOTICE:  res.first_name = Steven, res.last_name = Niu, res.phone_number = 1-650-
                        List of functions
  Schema | Name | Result data type  | Argument data types | Type 
 --------+------+-------------------+---------------------+------
- public | f1   | employees%ROWTYPE | v pg_catalog.int4   | func
+ public | f1   | employees%ROWTYPE | v integer           | func
 (1 row)
 
 DROP FUNCTION f1;
@@ -1647,7 +1647,7 @@ ERROR:  invalid input syntax for type integer: "abc"
 LINE 1: a.phone_number := 'abc'
                           ^
 QUERY:  a.phone_number := 'abc'
-CONTEXT:  PL/iSQL function f1(pg_catalog.int4) line 3 at assignment
+CONTEXT:  PL/iSQL function f1(integer) line 3 at assignment
 PL/iSQL function inline_code_block line 4 at assignment
 DECLARE
 BEGIN
@@ -1658,7 +1658,7 @@ ERROR:  invalid input syntax for type integer: "abc"
 LINE 1: a.phone_number := 'abc'
                           ^
 QUERY:  a.phone_number := 'abc'
-CONTEXT:  PL/iSQL function f1(pg_catalog.int4) line 3 at assignment
+CONTEXT:  PL/iSQL function f1(integer) line 3 at assignment
 SQL statement "CALL p1(f1(1))"
 PL/iSQL function inline_code_block line 3 at CALL
 DECLARE
@@ -1750,7 +1750,7 @@ END;
 /
 ERROR:  record "a" has no field "phone_number"
 CONTEXT:  SQL expression "a.phone_number"
-PL/iSQL function f1(pg_catalog.int4) line 4 at RAISE
+PL/iSQL function f1(integer) line 4 at RAISE
 PL/iSQL function inline_code_block line 4 at assignment
 DECLARE
 BEGIN
@@ -1759,7 +1759,7 @@ END;
 /
 ERROR:  record "a" has no field "phone_number"
 CONTEXT:  SQL expression "a.phone_number"
-PL/iSQL function f1(pg_catalog.int4) line 4 at RAISE
+PL/iSQL function f1(integer) line 4 at RAISE
 SQL statement "CALL p1(f1(1))"
 PL/iSQL function inline_code_block line 3 at CALL
 DECLARE
@@ -1771,7 +1771,7 @@ END;
 /
 ERROR:  record "a" has no field "phone_number"
 CONTEXT:  SQL expression "a.phone_number"
-PL/iSQL function f2(pg_catalog.int4) line 3 at RETURN
+PL/iSQL function f2(integer) line 3 at RETURN
 PL/iSQL function inline_code_block line 4 at assignment
 DECLARE
   res varchar(20);
@@ -1782,7 +1782,7 @@ END;
 /
 ERROR:  record "a" has no field "phone_number"
 CONTEXT:  PL/iSQL assignment "r := a.phone_number"
-PL/iSQL function f3(pg_catalog.int4) line 4 at assignment
+PL/iSQL function f3(integer) line 4 at assignment
 PL/iSQL function inline_code_block line 4 at assignment
 DECLARE
   a tmpe%ROWTYPE;
@@ -1873,7 +1873,7 @@ END;
 /
 ERROR:  record "a" has no field "phone_number"
 CONTEXT:  SQL expression "a.phone_number"
-PL/iSQL function f1(pg_catalog.int4) line 4 at RAISE
+PL/iSQL function f1(integer) line 4 at RAISE
 PL/iSQL function inline_code_block line 4 at assignment
 DECLARE
 BEGIN
@@ -1882,7 +1882,7 @@ END;
 /
 ERROR:  record "a" has no field "phone_number"
 CONTEXT:  SQL expression "a.phone_number"
-PL/iSQL function f1(pg_catalog.int4) line 4 at RAISE
+PL/iSQL function f1(integer) line 4 at RAISE
 SQL statement "CALL p1(f1(1))"
 PL/iSQL function inline_code_block line 3 at CALL
 DECLARE
@@ -1894,7 +1894,7 @@ END;
 /
 ERROR:  record "a" has no field "phone_number"
 CONTEXT:  SQL expression "a.phone_number"
-PL/iSQL function f2(pg_catalog.int4) line 3 at RETURN
+PL/iSQL function f2(integer) line 3 at RETURN
 PL/iSQL function inline_code_block line 4 at assignment
 DECLARE
   res varchar(20);
@@ -1905,7 +1905,7 @@ END;
 /
 ERROR:  record "a" has no field "phone_number"
 CONTEXT:  PL/iSQL assignment "r := a.phone_number"
-PL/iSQL function f3(pg_catalog.int4) line 4 at assignment
+PL/iSQL function f3(integer) line 4 at assignment
 PL/iSQL function inline_code_block line 4 at assignment
 DECLARE
   a tmpe%ROWTYPE;
@@ -2446,6 +2446,36 @@ begin
 end;
 /
 DROP FUNCTION f1(int);
+-- INSERT targets can use bare aliases with both record and scalar values.
+\pset format unaligned
+CREATE TEMP TABLE rowtype_insert_alias(id int, name varchar(5));
+DECLARE
+  rt rowtype_insert_alias%ROWTYPE;
+BEGIN
+  rt.id := 1;
+  rt.name := 'sam';
+  INSERT INTO rowtype_insert_alias a VALUES rt;
+END;
+/
+INSERT INTO rowtype_insert_alias b VALUES (2, 'bob') RETURNING b.id;
+id
+2
+(1 row)
+INSERT INTO pg_temp.rowtype_insert_alias "alias x" (id, name) VALUES (3, 'leo');
+INSERT INTO rowtype_insert_alias AS a VALUES (4, 'jo');
+INSERT INTO rowtype_insert_alias (id, name) VALUES (5, 'kai');
+INSERT INTO rowtype_insert_alias c SELECT 6, 'tom' FROM dual;
+SELECT id, name FROM rowtype_insert_alias ORDER BY id;
+id|name
+1|sam
+2|bob
+3|leo
+4|jo
+5|kai
+6|tom
+(6 rows)
+DROP TABLE rowtype_insert_alias;
+\pset format aligned
 --not support record inserts using the EXECUTE statement.
 declare
   r  t1%ROWTYPE;
@@ -2494,7 +2524,7 @@ BEGIN
   INSERT INTO t1 VALUES v1;
 END;
 /
-ERROR:  column "id" is of type pg_catalog.int4 but expression is of type varchar2
+ERROR:  column "id" is of type integer but expression is of type varchar2
 LINE 1: INSERT INTO t1 VALUES v1
                               ^
 HINT:  You will need to rewrite or cast the expression.
@@ -2606,7 +2636,7 @@ BEGIN
   UPDATE t0 AS t SET ROW = (select id from t0 where id = 55);
 END;
 /
-ERROR:  type pg_catalog.int4 is not composite
+ERROR:  type integer is not composite
 CONTEXT:  SQL statement "UPDATE t0 AS t SET ROW = (select id from t0 where id = 55)"
 PL/iSQL function inline_code_block line 5 at SQL statement
 DROP TABLE t0;
@@ -3292,7 +3322,7 @@ begin
   return c5;
 end;
 /
-NOTICE:  type reference tb1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference tb1.id%TYPE converted to integer
 ERROR:  column "i2d" of relation "tb1" does not exist
 LINE 1: create function fun1(c1 tb1.id%type,c2 tb1.i2d%type, c3 tb1....
                                                ^
@@ -3301,7 +3331,7 @@ begin
   return c5;
 end;
 /
-NOTICE:  type reference tb1.id%TYPE converted to pg_catalog.int4
+NOTICE:  type reference tb1.id%TYPE converted to integer
 NOTICE:  type reference tb1.id2%TYPE converted to pg_catalog.float4
 NOTICE:  type reference tb1.id3%TYPE converted to pg_catalog.float8
 NOTICE:  type reference tb1.id4%TYPE converted to number
@@ -3342,10 +3372,10 @@ SELECT prostatus FROM PG_PROC WHERE PRONAME LIKE 'fun1';
 (1 row)
 
 SELECT TEXT FROM SYS.ALL_SOURCE WHERE NAME LIKE 'FUN1';
-                   text                   
-------------------------------------------
- FUNCTION public.fun1(id pg_catalog.int4)
-  RETURN pg_catalog.int4
+               text               
+----------------------------------
+ FUNCTION public.fun1(id integer)
+  RETURN integer
   AUTHID DEFINER
  IS 
  begin
@@ -3355,10 +3385,10 @@ SELECT TEXT FROM SYS.ALL_SOURCE WHERE NAME LIKE 'FUN1';
 
 SELECT object_name,package_name,subprogram_id,argument_name,position,sequence,data_level,data_type,defaulted,default_value,default_length,in_out,data_length,data_precision,data_scale,
   radix,type_name,type_subname,type_object_type,pls_type,char_length,char_used,origin_con_id FROM SYS.ALL_ARGUMENTS where OBJECT_NAME like 'FUN1';
- object_name | package_name | subprogram_id | argument_name | position | sequence | data_level | data_type | defaulted | default_value | default_length | in_out | data_length | data_precision | data_scale | radix | type_name | type_subname | type_object_type |    pls_type     | char_length | char_used | origin_con_id 
--------------+--------------+---------------+---------------+----------+----------+------------+-----------+-----------+---------------+----------------+--------+-------------+----------------+------------+-------+-----------+--------------+------------------+-----------------+-------------+-----------+---------------
- FUN1        |              | 1             |               | 0        | 1        | 0          | NUMBER    | N         |               |                | OUT    | 22          | 38             |            | 10    |           |              |                  | PG_CATALOG.INT4 | 0           | 0         | 0
- FUN1        |              | 1             | ID            | 1        | 2        | 0          | NUMBER    | N         |               |                | IN     | 22          | 38             |            | 10    |           |              |                  | PG_CATALOG.INT4 | 0           | 0         | 0
+ object_name | package_name | subprogram_id | argument_name | position | sequence | data_level | data_type | defaulted | default_value | default_length | in_out | data_length | data_precision | data_scale | radix | type_name | type_subname | type_object_type | pls_type | char_length | char_used | origin_con_id 
+-------------+--------------+---------------+---------------+----------+----------+------------+-----------+-----------+---------------+----------------+--------+-------------+----------------+------------+-------+-----------+--------------+------------------+----------+-------------+-----------+---------------
+ FUN1        |              | 1             |               | 0        | 1        | 0          | NUMBER    | N         |               |                | OUT    | 22          | 38             |            | 10    |           |              |                  | INTEGER  | 0           | 0         | 0
+ FUN1        |              | 1             | ID            | 1        | 2        | 0          | NUMBER    | N         |               |                | IN     | 22          | 38             |            | 10    |           |              |                  | INTEGER  | 0           | 0         | 0
 (2 rows)
 
 SELECT object_name,procedure_name,subprogram_id,object_type,authid FROM ALL_PROCEDURES WHERE OBJECT_NAME like 'FUN1' ORDER BY object_name,procedure_name;
@@ -3380,10 +3410,10 @@ SELECT prostatus FROM PG_PROC WHERE PRONAME LIKE 'fun2';
 (1 row)
 
 SELECT TEXT FROM SYS.ALL_SOURCE WHERE NAME LIKE 'FUN2';
-                   text                   
-------------------------------------------
- FUNCTION public.fun2(id pg_catalog.int4)
-  RETURN pg_catalog.int4
+               text               
+----------------------------------
+ FUNCTION public.fun2(id integer)
+  RETURN integer
   AUTHID DEFINER
  IS 
  begin
@@ -3393,10 +3423,10 @@ SELECT TEXT FROM SYS.ALL_SOURCE WHERE NAME LIKE 'FUN2';
 
 SELECT object_name,package_name,subprogram_id,argument_name,position,sequence,data_level,data_type,defaulted,default_value,default_length,in_out,data_length,data_precision,data_scale,
   radix,type_name,type_subname,type_object_type,pls_type,char_length,char_used,origin_con_id FROM SYS.ALL_ARGUMENTS where OBJECT_NAME like 'FUN2';
- object_name | package_name | subprogram_id | argument_name | position | sequence | data_level | data_type | defaulted | default_value | default_length | in_out | data_length | data_precision | data_scale | radix | type_name | type_subname | type_object_type |    pls_type     | char_length | char_used | origin_con_id 
--------------+--------------+---------------+---------------+----------+----------+------------+-----------+-----------+---------------+----------------+--------+-------------+----------------+------------+-------+-----------+--------------+------------------+-----------------+-------------+-----------+---------------
- FUN2        |              | 1             |               | 0        | 1        | 0          | NUMBER    | N         |               |                | OUT    | 22          | 38             |            | 10    |           |              |                  | PG_CATALOG.INT4 | 0           | 0         | 0
- FUN2        |              | 1             | ID            | 1        | 2        | 0          | NUMBER    | N         |               |                | IN     | 22          | 38             |            | 10    |           |              |                  | PG_CATALOG.INT4 | 0           | 0         | 0
+ object_name | package_name | subprogram_id | argument_name | position | sequence | data_level | data_type | defaulted | default_value | default_length | in_out | data_length | data_precision | data_scale | radix | type_name | type_subname | type_object_type | pls_type | char_length | char_used | origin_con_id 
+-------------+--------------+---------------+---------------+----------+----------+------------+-----------+-----------+---------------+----------------+--------+-------------+----------------+------------+-------+-----------+--------------+------------------+----------+-------------+-----------+---------------
+ FUN2        |              | 1             |               | 0        | 1        | 0          | NUMBER    | N         |               |                | OUT    | 22          | 38             |            | 10    |           |              |                  | INTEGER  | 0           | 0         | 0
+ FUN2        |              | 1             | ID            | 1        | 2        | 0          | NUMBER    | N         |               |                | IN     | 22          | 38             |            | 10    |           |              |                  | INTEGER  | 0           | 0         | 0
 (2 rows)
 
 SELECT object_name,procedure_name,subprogram_id,object_type,authid FROM ALL_PROCEDURES WHERE OBJECT_NAME like 'FUN2' ORDER BY object_name,procedure_name;
@@ -3420,10 +3450,10 @@ SELECT prostatus FROM PG_PROC WHERE PRONAME LIKE 'fun2';
 (1 row)
 
 SELECT TEXT FROM ALL_SOURCE WHERE NAME LIKE 'FUN2';
-                   text                   
-------------------------------------------
- FUNCTION public.fun2(id pg_catalog.int4)
-  RETURN pg_catalog.int4
+               text               
+----------------------------------
+ FUNCTION public.fun2(id integer)
+  RETURN integer
   AUTHID DEFINER
  IS 
  begin
@@ -3434,10 +3464,10 @@ SELECT TEXT FROM ALL_SOURCE WHERE NAME LIKE 'FUN2';
 
 SELECT object_name,package_name,subprogram_id,argument_name,position,sequence,data_level,data_type,defaulted,default_value,default_length,in_out,data_length,data_precision,data_scale,
   radix,type_name,type_subname,type_object_type,pls_type,char_length,char_used,origin_con_id FROM SYS.ALL_ARGUMENTS where OBJECT_NAME like 'FUN2';
- object_name | package_name | subprogram_id | argument_name | position | sequence | data_level | data_type | defaulted | default_value | default_length | in_out | data_length | data_precision | data_scale | radix | type_name | type_subname | type_object_type |    pls_type     | char_length | char_used | origin_con_id 
--------------+--------------+---------------+---------------+----------+----------+------------+-----------+-----------+---------------+----------------+--------+-------------+----------------+------------+-------+-----------+--------------+------------------+-----------------+-------------+-----------+---------------
- FUN2        |              | 1             |               | 0        | 1        | 0          | NUMBER    | N         |               |                | OUT    | 22          | 38             |            | 10    |           |              |                  | PG_CATALOG.INT4 | 0           | 0         | 0
- FUN2        |              | 1             | ID            | 1        | 2        | 0          | NUMBER    | N         |               |                | IN     | 22          | 38             |            | 10    |           |              |                  | PG_CATALOG.INT4 | 0           | 0         | 0
+ object_name | package_name | subprogram_id | argument_name | position | sequence | data_level | data_type | defaulted | default_value | default_length | in_out | data_length | data_precision | data_scale | radix | type_name | type_subname | type_object_type | pls_type | char_length | char_used | origin_con_id 
+-------------+--------------+---------------+---------------+----------+----------+------------+-----------+-----------+---------------+----------------+--------+-------------+----------------+------------+-------+-----------+--------------+------------------+----------+-------------+-----------+---------------
+ FUN2        |              | 1             |               | 0        | 1        | 0          | NUMBER    | N         |               |                | OUT    | 22          | 38             |            | 10    |           |              |                  | INTEGER  | 0           | 0         | 0
+ FUN2        |              | 1             | ID            | 1        | 2        | 0          | NUMBER    | N         |               |                | IN     | 22          | 38             |            | 10    |           |              |                  | INTEGER  | 0           | 0         | 0
 (2 rows)
 
 SELECT object_name,procedure_name,subprogram_id,object_type,authid FROM ALL_PROCEDURES WHERE OBJECT_NAME like 'FUN2' ORDER BY object_name,procedure_name;
