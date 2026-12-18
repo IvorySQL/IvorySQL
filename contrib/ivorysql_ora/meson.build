@@ -51,7 +51,10 @@ if host_system == 'windows'
 endif
 
 ivorysql_ora_sql_dependencies = {
-  '1.0': [],
+  '1.0': files(
+    'ivorysql_ora_merge_sqls',
+    'src/builtin_packages/dbms_network_acl_admin/dbms_network_acl_admin--1.0.sql',
+  ),
   '1.0--1.1': files(
     'src/builtin_functions/builtin_functions--1.0--1.1.sql',
     'src/sysview/sysview--1.0--1.1.sql',
