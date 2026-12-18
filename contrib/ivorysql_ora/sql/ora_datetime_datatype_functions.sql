@@ -511,6 +511,21 @@ select to_date('50-11-28','rr-MM-dd ') from dual;
 select to_date('50-11-28 ','YY-MM-dd hh24:mi:ss') from dual;
 select to_date('50-11-28 ','RR-MM-dd hh24:mi:ss') from dual;
 select to_date('50-11-28 ','RR-MM-dd ') from dual;
+-- Reject a second year even if both values agree or the input ends early.
+\pset format unaligned
+SELECT to_date('2024-02-29 2024', 'YYYY-MM-DD YYYY');
+SELECT to_date('24-02-29 2024', 'YY-MM-DD YYYY');
+SELECT to_date('2024-02-29', 'YYYY-MM-DD YYYY');
+SELECT to_timestamp('0000-02-29 2024 14:25', 'YYYY-MM-DD YYYY HH24:MI');
+SELECT to_timestamp_tz('24-02-29 2024 +00:00', 'RR-MM-DD YYYY TZH:TZM');
+SELECT to_date('2024 2024 01 1', 'IYYY IYYY IW ID');
+SELECT to_char(to_date('2024-02-29 YYYY', 'YYYY-MM-DD "YYYY"'), 'YYYY-MM-DD');
+SELECT to_char(to_date('2024-02-29', 'YYYY-MM-DD'), 'YYYY YY');
+SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_date('2024-02-29 2024', 'YYYY-MM-DD YYYY'), 'YYYY-MM-DD');
+RESET ivorysql.compatible_mode;
+SELECT to_date('2024-02-29 2024', 'YYYY-MM-DD YYYY');
+\pset format aligned
 select to_date(2454336, 'J') from dual;
 select to_date(2454336, 'j') from dual;
 select to_date('20-11-28','YY-MM-dd hh24:mi:ss') from dual;

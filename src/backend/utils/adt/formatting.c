@@ -5569,6 +5569,45 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 }
 
 /*
+ * Check the input model independently of the values.  The integer parser
+ * accepts equal fields and treats zero as unset, and input can end before
+ * the last field.  Quoted text is not an action node.  Leave mixed calendar
+ * conventions to from_char_set_mode().
+ */
+static bool
+ora_has_duplicate_year(const FormatNode *format)
+{
+	FromCharDateMode year_mode = FROM_CHAR_DATE_NONE;
+
+	for (const FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+	{
+		if (n->type != NODE_TYPE_ACTION)
+			continue;
+
+		switch (n->key->id)
+		{
+			case DCH_Y:
+			case DCH_YY:
+			case DCH_YYY:
+			case DCH_YYYY:
+			case DCH_Y_YYY:
+			case DCH_SYYYY:
+			case DCH_RR:
+			case DCH_RRRR:
+			case DCH_I:
+			case DCH_IY:
+			case DCH_IYY:
+			case DCH_IYYY:
+				if (year_mode != FROM_CHAR_DATE_NONE)
+					return year_mode == n->key->date_mode;
+				year_mode = n->key->date_mode;
+				break;
+		}
+	}
+	return false;
+}
+
+/*
  * ora_do_to_timestamp
  *	Oracle-compatible datetime datatype input and conversion functions copied from do_to_timestamp.
  */
@@ -5634,6 +5673,16 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 		/* dump_node(format, fmt_len); */
 		/* dump_index(DCH_keywords, DCH_index); */
 #endif
+
+		if (compatible_db == ORA_PARSER && *date_str != '\0' &&
+			ora_has_duplicate_year(format))
+		{
+			pfree(fmt_str);
+			errsave(escontext,
+					(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+					 errmsg("year may only be specified once")));
+			goto fail;
+		}
 
 		DCH_from_char(format, date_str, &tmfc, collid, std, escontext);
 
