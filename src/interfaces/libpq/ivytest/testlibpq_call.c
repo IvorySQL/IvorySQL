@@ -59,21 +59,22 @@ exec_prepare_func(Ivyconn *conn)
 	param_types[1] = 9503 | 0x40000000  /* out */;
 	param_types[2] = 9503 | 0x40000000  /* out */;
 	stmthandle = IvyCreatePreparedStatement(stmt_name, stmt, 3, param_types);
-	IvybindOutParameterByPos(stmthandle,
-							&bindinfo[0],
-							2,
-							bindvar1,
-							256,
-							&index[0],
-							1,
-							errmsg,
-							256);
+	/* Bind the INTO target before the other OUT parameter. */
 	IvybindOutParameterByPos(stmthandle,
 							&bindinfo[1],
 							3,
 							bindvar2,
 							256,
 							&index[1],
+							1,
+							errmsg,
+							256);
+	IvybindOutParameterByPos(stmthandle,
+							&bindinfo[0],
+							2,
+							bindvar1,
+							256,
+							&index[0],
 							1,
 							errmsg,
 							256);

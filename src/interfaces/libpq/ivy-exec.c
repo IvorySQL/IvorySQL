@@ -1895,6 +1895,16 @@ IvyHandleDostmt(Ivyconn *tconn,
 						break;
 				}
 
+				if (info == NULL)
+				{
+					snprintf(errmsg, err_buf_size,
+							 "missing bind at position %d", i + 1);
+					free(stmtHandle->paramTypes);
+					stmtHandle->paramTypes = NULL;
+					destroyPQExpBuffer(query_buf);
+					return 0;
+				}
+
 				stmtHandle->paramTypes[i] = (Oid) info->dtype;
 
 				switch(UnSetModeOut(info->dtype))
@@ -3755,6 +3765,30 @@ ERROR_HANDLE:
 }
 
 /*
+ * CALL f(args) INTO result becomes a block with the result first.
+ * Positional binds are linked in registration order, which need not match
+ * placeholder order.  Use the full parameter count for statements whose
+ * bind list contains only the OUT parameters.
+ */
+static void
+IvyAdjustCallBindPositions(IvyPreparedStatement *stmtHandle)
+{
+	IvyBindInfo *info;
+	int			nParams = stmtHandle->nParams;
+
+	if (nParams == -1)
+		nParams = IvyGetParameterNum(stmtHandle);
+
+	for (info = stmtHandle->outbind; info != NULL; info = info->next)
+	{
+		if (info->position == nParams)
+			info->position = 1;
+		else if (info->position < nParams)
+			info->position++;
+	}
+}
+
+/*
  * replace bindbyname to position
  */
 static int
@@ -3909,36 +3943,8 @@ Ivyreplacenamebindtoposition(Ivyconn *tconn,
 			stmtHandle->query = strdup(dostmt_buf->data);
 			stmtHandle->query_len = strlen(dostmt_buf->data);
 
-			/*
-			 * If there are multiple OUT parameters, the last OUT parameter
-			 * needs to be moved to the head of list.
-			 */
 			if (convertcall)
-			{
-				if (stmtHandle->outbind)
-				{
-					IvyBindInfo *tail = NULL;
-					IvyBindInfo *pre = NULL;
-
-					for(tail = stmtHandle->outbind; tail->next != NULL; tail = tail->next)
-					{
-						pre = tail;
-						pre->position += 1;
-					}
-
-					/*
-					 * If there is only one OUT parameter, there is no
-					 * need to adjust the position of the parameter.
-					 */
-					if (pre)
-					{
-						tail->position = 1;
-						pre->next = NULL;
-						tail->next = stmtHandle->outbind;
-						stmtHandle->outbind = tail;
-					}
-				}
-			}
+				IvyAdjustCallBindPositions(stmtHandle);
 
 			destroyPQExpBuffer(dostmt_buf);
 
@@ -4205,36 +4211,8 @@ Ivyreplacenamebindtoposition2(Ivyconn *tconn,
 			stmtHandle->query = strdup(dostmt_buf->data);
 			stmtHandle->query_len = strlen(dostmt_buf->data);
 
-			/*
-			 * If there are multiple OUT parameters, the last OUT parameter
-			 * needs to be moved to the head of list.
-			 */
 			if (convertcall)
-			{
-				if (stmtHandle->outbind)
-				{
-					IvyBindInfo *tail = NULL;
-					IvyBindInfo *pre = NULL;
-
-					for(tail = stmtHandle->outbind; tail->next != NULL; tail = tail->next)
-					{
-						pre = tail;
-						pre->position += 1;
-					}
-
-					/*
-					 * If there is only one OUT parameter, there is no
-					 * need to adjust the position of the parameter.
-					 */
-					if (pre)
-					{
-						tail->position = 1;
-						pre->next = NULL;
-						tail->next = stmtHandle->outbind;
-						stmtHandle->outbind = tail;
-					}
-				}
-			}
+				IvyAdjustCallBindPositions(stmtHandle);
 
 			destroyPQExpBuffer(dostmt_buf);
 
@@ -4400,36 +4378,8 @@ Ivyreplacenamebindtoposition3(Ivyconn *tconn,
 			stmtHandle->query = strdup(dostmt_buf->data);
 			stmtHandle->query_len = strlen(dostmt_buf->data);
 
-			/*
-			 * If there are multiple OUT parameters, the last OUT parameter
-			 * needs to be moved to the head of list.
-			 */
 			if (host->convertcall)
-			{
-				if (stmtHandle->outbind)
-				{
-					IvyBindInfo *tail = NULL;
-					IvyBindInfo *pre = NULL;
-
-					for(tail = stmtHandle->outbind; tail->next != NULL; tail = tail->next)
-					{
-						pre = tail;
-						pre->position += 1;
-					}
-
-					/*
-					 * If there is only one OUT parameter, there is no
-					 * need to adjust the position of the parameter.
-					 */
-					if (pre)
-					{
-						tail->position = 1;
-						pre->next = NULL;
-						tail->next = stmtHandle->outbind;
-						stmtHandle->outbind = tail;
-					}
-				}
-			}
+				IvyAdjustCallBindPositions(stmtHandle);
 
 			destroyPQExpBuffer(dostmt_buf);
 
