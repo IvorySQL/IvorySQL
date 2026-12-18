@@ -54,6 +54,7 @@ CREATE TABLE sys.network_acls (
 	acl_raw_id	bytea NOT NULL UNIQUE,
 	acl_name	text NOT NULL UNIQUE,
 	description	text,
+	version		bigint NOT NULL DEFAULT 1,
 	created_at	timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 
@@ -67,7 +68,7 @@ CREATE TABLE sys.network_acl_privileges (
 	privilege		text NOT NULL,
 	start_date		timestamptz,
 	end_date		timestamptz,
-	position		integer NOT NULL,
+	position		bigint NOT NULL,
 	invert			boolean NOT NULL DEFAULT false,
 	CONSTRAINT network_acl_priv_principal_chk CHECK (
 		(is_public AND principal_oid IS NULL) OR
@@ -101,6 +102,13 @@ CREATE TABLE sys.network_acl_host_assignments (
 CREATE INDEX network_acl_host_assignments_acl_idx
 	ON sys.network_acl_host_assignments (acl_id);
 
+-- Per-host version anchor serializing port-range overlap checks even under
+-- REPEATABLE READ (stale snapshots hit a serialization conflict on UPDATE).
+CREATE TABLE sys.network_acl_host_locks (
+	host		text PRIMARY KEY,
+	version		bigint NOT NULL DEFAULT 1
+);
+
 CREATE TYPE sys.xs_ace_type AS (
 	principal	text,
 	is_grant	boolean,
@@ -113,9 +121,16 @@ CREATE TYPE sys.xs_ace_type AS (
 REVOKE ALL ON TABLE sys.network_acls FROM PUBLIC;
 REVOKE ALL ON TABLE sys.network_acl_privileges FROM PUBLIC;
 REVOKE ALL ON TABLE sys.network_acl_host_assignments FROM PUBLIC;
+REVOKE ALL ON TABLE sys.network_acl_host_locks FROM PUBLIC;
 REVOKE ALL ON SEQUENCE sys.network_acls_acl_id_seq FROM PUBLIC;
 REVOKE ALL ON SEQUENCE sys.network_acl_privileges_priv_id_seq FROM PUBLIC;
 REVOKE ALL ON SEQUENCE sys.network_acl_host_assignments_assign_id_seq FROM PUBLIC;
+
+-- Register policy tables so pg_dump preserves ACL grants, denials, and host bindings.
+SELECT pg_catalog.pg_extension_config_dump('sys.network_acls', '');
+SELECT pg_catalog.pg_extension_config_dump('sys.network_acl_privileges', '');
+SELECT pg_catalog.pg_extension_config_dump('sys.network_acl_host_assignments', '');
+SELECT pg_catalog.pg_extension_config_dump('sys.network_acl_host_locks', '');
 
 -- -------------------------------------------------------------------------
 -- 2. Internal Validation, Principal Resolution, Normalization, and Matching
@@ -204,9 +219,12 @@ BEGIN
 END;
 $func$;
 
--- Resolve principal to exact pg_roles.oid (or dedicated PUBLIC flag).
--- Preserves exact case for quoted roles; falls back to lower-case only when
--- no exact-case role exists (for unquoted Oracle-style uppercase calls).
+-- Resolve principal to exact pg_roles.oid (or dedicated PUBLIC pseudo-principal).
+-- Order of resolution:
+--   1. Exact raw role name (preserves quoted case-sensitive and space-padded roles,
+--      and keeps a named role like "Public" distinct from the PUBLIC pseudo-principal)
+--   2. Exact 'PUBLIC' pseudo-principal (only when no real role matches raw spelling)
+--   3. Trimmed exact / lower-case fallback for unquoted Oracle-style identifiers
 CREATE FUNCTION sys.ora_net_acl_resolve_principal(
 	p_principal text,
 	p_allow_public boolean DEFAULT true,
@@ -222,12 +240,42 @@ DECLARE
 	v_trimmed text;
 	v_lower text;
 BEGIN
-	IF p_principal IS NULL OR length(btrim(p_principal)) = 0 THEN
+	IF p_principal IS NULL OR length(p_principal) = 0 THEN
 		RAISE EXCEPTION 'ORA-24244: invalid principal: cannot be NULL or empty'
 			USING ERRCODE = '22023';
 	END IF;
 
+	-- 1. Exact raw role name match (preserves spaces, mixed case, and quoted "Public")
+	SELECT r.oid, r.rolname
+	INTO o_oid, o_name
+	FROM pg_catalog.pg_roles r
+	WHERE r.rolname = p_principal;
+
+	IF FOUND THEN
+		o_is_public := false;
+		RETURN;
+	END IF;
+
 	v_trimmed := btrim(p_principal);
+	IF length(v_trimmed) = 0 THEN
+		RAISE EXCEPTION 'ORA-24244: invalid principal: cannot be NULL or empty'
+			USING ERRCODE = '22023';
+	END IF;
+
+	-- 2. Trimmed exact match if spaces were incidental
+	IF v_trimmed <> p_principal THEN
+		SELECT r.oid, r.rolname
+		INTO o_oid, o_name
+		FROM pg_catalog.pg_roles r
+		WHERE r.rolname = v_trimmed;
+
+		IF FOUND THEN
+			o_is_public := false;
+			RETURN;
+		END IF;
+	END IF;
+
+	-- 3. PUBLIC pseudo-principal (distinct from any real role checked above)
 	IF p_allow_public AND pg_catalog.upper(v_trimmed COLLATE pg_catalog.U&"C") = 'PUBLIC' THEN
 		o_oid := NULL;
 		o_is_public := true;
@@ -235,18 +283,7 @@ BEGIN
 		RETURN;
 	END IF;
 
-	-- 1. Exact role name match (preserves case-sensitive quoted roles)
-	SELECT r.oid, r.rolname
-	INTO o_oid, o_name
-	FROM pg_catalog.pg_roles r
-	WHERE r.rolname = v_trimmed;
-
-	IF FOUND THEN
-		o_is_public := false;
-		RETURN;
-	END IF;
-
-	-- 2. Fallback to lower-case only when exact match was absent
+	-- 4. Lower-case fallback for unquoted Oracle-style uppercase role identifiers
 	v_lower := pg_catalog.lower(v_trimmed COLLATE pg_catalog.U&"C");
 	IF v_lower <> v_trimmed THEN
 		SELECT r.oid, r.rolname
@@ -260,14 +297,13 @@ BEGIN
 		END IF;
 	END IF;
 
-	RAISE EXCEPTION 'ORA-24244: principal "%" does not exist', v_trimmed
+	RAISE EXCEPTION 'ORA-24244: principal "%" does not exist', p_principal
 		USING ERRCODE = '22023';
 END;
 $func$;
 
 -- Verify effective caller is either a superuser or checking self.
--- Uses ora_net_acl_effective_caller() so SET ROLE and SET SESSION AUTHORIZATION
--- behave identically across all check routines and user_network_acl_privileges.
+-- When p_target_user is NULL, resolves directly from the caller's exact role OID.
 CREATE FUNCTION sys.ora_net_acl_authorize_target(
 	p_target_user text,
 	OUT o_target_oid oid,
@@ -280,21 +316,30 @@ SET search_path = pg_catalog, sys
 AS $func$
 DECLARE
 	v_caller text := sys.ora_net_acl_effective_caller();
-	v_effective text := COALESCE(p_target_user, v_caller);
-	v_is_pub boolean;
 	v_caller_oid oid;
+	v_is_pub boolean;
 BEGIN
+	SELECT r.oid INTO v_caller_oid
+	FROM pg_catalog.pg_roles r
+	WHERE r.rolname = v_caller;
+
+	IF p_target_user IS NULL THEN
+		IF v_caller_oid IS NULL THEN
+			RAISE EXCEPTION 'ORA-24244: effective caller role "%" does not exist', v_caller
+				USING ERRCODE = '22023';
+		END IF;
+		o_target_oid := v_caller_oid;
+		o_target_name := v_caller;
+		RETURN;
+	END IF;
+
 	SELECT o_oid, o_is_public, o_name
 	INTO o_target_oid, v_is_pub, o_target_name
-	FROM sys.ora_net_acl_resolve_principal(v_effective, false);
+	FROM sys.ora_net_acl_resolve_principal(p_target_user, false);
 
 	IF sys.ora_net_acl_is_caller_superuser() THEN
 		RETURN;
 	END IF;
-
-	SELECT r.oid INTO v_caller_oid
-	FROM pg_catalog.pg_roles r
-	WHERE r.rolname = v_caller;
 
 	IF v_caller_oid IS DISTINCT FROM o_target_oid THEN
 		RAISE EXCEPTION 'ORA-01031: insufficient privileges to check ACL for another user'
@@ -362,17 +407,30 @@ BEGIN
 		END;
 	END IF;
 
-	-- Canonicalize bare IPv4 / IPv6 literals (e.g., 2001:db8:0:0::1 -> 2001:db8::1)
-	IF position('*' IN v_host) = 0 THEN
-		BEGIN
-			v_inet := v_host::inet;
-			RETURN host(v_inet);
-		EXCEPTION
-			WHEN invalid_text_representation THEN
-				-- Not an IP literal; keep canonical lower-case hostname
-				NULL;
-		END;
+	-- Validate wildcard host patterns eagerly so malformed patterns (e.g., api.*.example.test)
+	-- are rejected at assignment time instead of silently failing to match at runtime.
+	IF position('*' IN v_host) > 0 THEN
+		IF v_host = '*' THEN
+			RETURN v_host;
+		ELSIF left(v_host, 2) = '*.' AND length(v_host) > 2 AND position('*' IN substr(v_host, 3)) = 0 THEN
+			RETURN v_host;
+		ELSIF right(v_host, 2) = '.*' AND v_host ~ '^[0-9]+(\.[0-9]+){0,2}\.\*$' THEN
+			RETURN v_host;
+		ELSE
+			RAISE EXCEPTION 'ORA-24244: invalid wildcard host pattern "%"', p_host
+				USING ERRCODE = '22023';
+		END IF;
 	END IF;
+
+	-- Canonicalize bare IPv4 / IPv6 literals (e.g., 2001:db8:0:0::1 -> 2001:db8::1)
+	BEGIN
+		v_inet := v_host::inet;
+		RETURN host(v_inet);
+	EXCEPTION
+		WHEN invalid_text_representation THEN
+			-- Not an IP literal; keep canonical lower-case hostname
+			NULL;
+	END;
 
 	RETURN v_host;
 END;
@@ -407,6 +465,65 @@ BEGIN
 		RAISE EXCEPTION 'ORA-24244: invalid port range (%, %)', p_lower_port, p_upper_port
 			USING ERRCODE = '22023';
 	END IF;
+END;
+$func$;
+
+-- Bump per-host version anchor so concurrent REPEATABLE READ transactions
+-- mutating assignments on the same host fail with 40001 instead of reading stale overlaps.
+CREATE FUNCTION sys.ora_net_acl_lock_host_version(p_host text)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, sys
+AS $func$
+BEGIN
+	PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ivorysql_ora_net_acl:' || p_host));
+	INSERT INTO sys.network_acl_host_locks (host, version)
+	VALUES (p_host, 1)
+	ON CONFLICT (host) DO UPDATE
+	SET version = sys.network_acl_host_locks.version + 1;
+END;
+$func$;
+
+-- Bump parent ACL version so concurrent REPEATABLE READ edits/clones cannot
+-- use a stale snapshot of v_ref_cnt or resurrect revoked ACEs.
+CREATE FUNCTION sys.ora_net_acl_bump_acl_version(p_acl_id bigint)
+RETURNS void
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, sys
+AS $func$
+BEGIN
+	UPDATE sys.network_acls
+	SET version = version + 1
+	WHERE acl_id = p_acl_id;
+END;
+$func$;
+
+-- Allocate a fresh auto-generated ACL row in a dedicated namespace without
+-- colliding with manually created classic ACL names.
+CREATE FUNCTION sys.ora_net_acl_alloc_auto_acl(p_description text)
+RETURNS bigint
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = pg_catalog, sys
+AS $func$
+DECLARE
+	v_new_id bigint;
+	v_new_name text;
+BEGIN
+	LOOP
+		v_new_id := nextval('sys.network_acls_acl_id_seq');
+		v_new_name := '/sys/acls/.auto_net_acl_' || v_new_id::text;
+		BEGIN
+			INSERT INTO sys.network_acls (acl_id, acl_raw_id, acl_name, description)
+			VALUES (v_new_id, sys.ora_net_acl_new_raw_id(v_new_id), v_new_name, p_description);
+			RETURN v_new_id;
+		EXCEPTION
+			WHEN unique_violation THEN
+				CONTINUE;
+		END;
+	END LOOP;
 END;
 $func$;
 
@@ -555,7 +672,8 @@ BEGIN
 		IF p_user_oid = p_prin_oid THEN
 			v_match := true;
 		ELSIF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE oid = p_prin_oid) THEN
-			v_match := pg_catalog.pg_has_role(p_user_oid, p_prin_oid, 'MEMBER');
+			-- Use USAGE (not MEMBER) so NOINHERIT restricted memberships do not silently bypass ACLs
+			v_match := pg_catalog.pg_has_role(p_user_oid, p_prin_oid, 'USAGE');
 		END IF;
 	END IF;
 
@@ -632,8 +750,11 @@ AS $func$
 DECLARE
 	v_ref_cnt bigint;
 	v_new_id bigint;
-	v_new_name text;
 BEGIN
+	-- Bump parent ACL version first so any REPEATABLE READ transaction with a stale
+	-- snapshot (missing a newly added binding or a revoked ACE) aborts with 40001.
+	PERFORM sys.ora_net_acl_bump_acl_version(p_acl_id);
+
 	SELECT count(*) INTO v_ref_cnt
 	FROM sys.network_acl_host_assignments
 	WHERE acl_id = p_acl_id;
@@ -642,11 +763,7 @@ BEGIN
 		RETURN p_acl_id;
 	END IF;
 
-	v_new_id := nextval('sys.network_acls_acl_id_seq');
-	v_new_name := '/sys/acls/NETWORK_ACL_' || v_new_id::text;
-
-	INSERT INTO sys.network_acls (acl_id, acl_raw_id, acl_name, description)
-	VALUES (v_new_id, sys.ora_net_acl_new_raw_id(v_new_id), v_new_name, 'Cloned host ACL for ' || p_host);
+	v_new_id := sys.ora_net_acl_alloc_auto_acl('Cloned host ACL for ' || p_host);
 
 	INSERT INTO sys.network_acl_privileges (
 		acl_id, principal_oid, is_public, principal_name,
@@ -670,6 +787,7 @@ $func$;
 -- Internal helper: insert/update a privilege row on a locked acl_id.
 -- Preserves existing ACE start_date, end_date, and position when another
 -- privilege already exists for the same (acl_id, principal, is_grant, invert).
+-- Rejects explicit p_position when the ACE already exists (Oracle 19c semantics).
 CREATE FUNCTION sys.ora_net_acl_upsert_priv_locked(
 	p_acl_id bigint,
 	p_prin_oid oid,
@@ -677,7 +795,7 @@ CREATE FUNCTION sys.ora_net_acl_upsert_priv_locked(
 	p_prin_name text,
 	p_is_grant boolean,
 	p_priv text,
-	p_position integer,
+	p_position bigint,
 	p_start_date timestamptz,
 	p_end_date timestamptz,
 	p_invert boolean DEFAULT false
@@ -689,7 +807,7 @@ SET search_path = pg_catalog, sys
 AS $func$
 DECLARE
 	v_existing record;
-	v_pos integer;
+	v_pos bigint;
 	v_start timestamptz;
 	v_end timestamptz;
 BEGIN
@@ -705,6 +823,10 @@ BEGIN
 	LIMIT 1;
 
 	IF FOUND THEN
+		IF p_position IS NOT NULL THEN
+			RAISE EXCEPTION 'ORA-24244: position cannot be specified when modifying an existing ACE'
+				USING ERRCODE = '22023';
+		END IF;
 		v_pos := v_existing.position;
 		v_start := v_existing.start_date;
 		v_end := v_existing.end_date;
@@ -712,7 +834,7 @@ BEGIN
 		v_start := p_start_date;
 		v_end := p_end_date;
 		IF p_position IS NULL THEN
-			SELECT COALESCE(MAX(position), 0) + 1 INTO v_pos
+			SELECT COALESCE(MAX(position), 0)::bigint + 1 INTO v_pos
 			FROM sys.network_acl_privileges
 			WHERE acl_id = p_acl_id;
 		ELSE
@@ -873,9 +995,11 @@ BEGIN
 			USING ERRCODE = '02000';
 	END IF;
 
+	PERFORM sys.ora_net_acl_bump_acl_version(v_acl_id);
+
 	PERFORM sys.ora_net_acl_upsert_priv_locked(
 		v_acl_id, v_prin_oid, v_is_public, v_prin_name,
-		p_is_grant, v_priv, p_position, p_start_date, p_end_date, false
+		p_is_grant, v_priv, p_position::bigint, p_start_date, p_end_date, false
 	);
 END;
 $func$;
@@ -919,6 +1043,8 @@ BEGIN
 			USING ERRCODE = '02000';
 	END IF;
 
+	PERFORM sys.ora_net_acl_bump_acl_version(v_acl_id);
+
 	DELETE FROM sys.network_acl_privileges
 	WHERE acl_id = v_acl_id
 		AND principal_oid IS NOT DISTINCT FROM v_prin_oid
@@ -953,18 +1079,19 @@ BEGIN
 	SELECT o_lower, o_upper INTO v_lower, v_upper
 	FROM sys.ora_net_acl_validate_ports(p_lower_port, p_upper_port);
 
-	PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ivorysql_ora_net_acl:' || v_host));
+	PERFORM sys.ora_net_acl_lock_host_version(v_host);
 
 	SELECT acl_id INTO v_acl_id
 	FROM sys.network_acls
 	WHERE acl_name = v_acl
-	FOR SHARE;
+	FOR UPDATE;
 	IF NOT FOUND THEN
 		RAISE EXCEPTION 'ORA-31001: resource handle or path name "%" not found', v_acl
 			USING ERRCODE = '02000';
 	END IF;
 
 	PERFORM sys.ora_net_acl_check_port_overlap(v_host, v_lower, v_upper);
+	PERFORM sys.ora_net_acl_bump_acl_version(v_acl_id);
 
 	INSERT INTO sys.network_acl_host_assignments (acl_id, host, lower_port, upper_port)
 	VALUES (v_acl_id, v_host, v_lower, v_upper)
@@ -1007,7 +1134,7 @@ BEGIN
 
 	IF p_host IS NOT NULL THEN
 		v_host := sys.ora_net_acl_norm_host(p_host);
-		PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ivorysql_ora_net_acl:' || v_host));
+		PERFORM sys.ora_net_acl_lock_host_version(v_host);
 	END IF;
 
 	IF p_lower_port IS NOT NULL OR p_upper_port IS NOT NULL THEN
@@ -1086,25 +1213,22 @@ BEGIN
 		v_priv_list := array_append(v_priv_list, v_priv);
 	END LOOP;
 
-	PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ivorysql_ora_net_acl:' || v_host));
+	PERFORM sys.ora_net_acl_lock_host_version(v_host);
 
-	-- Retry loop handles concurrent remove_empty_acl deleting the target ACL row
+	-- Lock parent ACL before host assignment (same order as DROP_ACL to prevent deadlocks),
+	-- and retry if concurrent remove_empty_acl or DROP_ACL removes the ACL row.
 	LOOP
 		SELECT ha.assign_id, ha.acl_id
 		INTO v_assign_id, v_acl_id
 		FROM sys.network_acl_host_assignments ha
 		WHERE ha.host = v_host
 			AND ha.lower_port IS NOT DISTINCT FROM v_lower
-			AND ha.upper_port IS NOT DISTINCT FROM v_upper
-		FOR UPDATE;
+			AND ha.upper_port IS NOT DISTINCT FROM v_upper;
 
 		IF NOT FOUND THEN
 			PERFORM sys.ora_net_acl_check_port_overlap(v_host, v_lower, v_upper);
 
-			v_new_id := nextval('sys.network_acls_acl_id_seq');
-			v_new_name := '/sys/acls/NETWORK_ACL_' || v_new_id::text;
-			INSERT INTO sys.network_acls (acl_id, acl_raw_id, acl_name, description)
-			VALUES (v_new_id, sys.ora_net_acl_new_raw_id(v_new_id), v_new_name, 'Auto-created host ACL for ' || v_host);
+			v_new_id := sys.ora_net_acl_alloc_auto_acl('Auto-created host ACL for ' || v_host);
 
 			INSERT INTO sys.network_acl_host_assignments (acl_id, host, lower_port, upper_port)
 			VALUES (v_new_id, v_host, v_lower, v_upper)
@@ -1112,16 +1236,41 @@ BEGIN
 			RETURNING assign_id, acl_id INTO v_assign_id, v_acl_id;
 
 			IF NOT FOUND THEN
-				-- Concurrent insert won; clean up unused ACL and adopt winner
 				DELETE FROM sys.network_acls WHERE acl_id = v_new_id;
 				CONTINUE;
 			END IF;
 		END IF;
 
-		-- Lock ACL row; if concurrently deleted, retry
+		-- Lock parent ACL first, then re-verify and lock the assignment row
 		PERFORM 1 FROM sys.network_acls WHERE acl_id = v_acl_id FOR UPDATE;
 		IF NOT FOUND THEN
 			CONTINUE;
+		END IF;
+
+		PERFORM 1
+		FROM sys.network_acl_host_assignments
+		WHERE assign_id = v_assign_id AND acl_id = v_acl_id
+		FOR UPDATE;
+		IF NOT FOUND THEN
+			CONTINUE;
+		END IF;
+
+		-- Skip copy-on-write if every requested privilege is already present on this ACL
+		IF NOT EXISTS (
+			SELECT 1
+			FROM unnest(v_priv_list) AS req_priv
+			WHERE NOT EXISTS (
+				SELECT 1
+				FROM sys.network_acl_privileges p
+				WHERE p.acl_id = v_acl_id
+					AND p.principal_oid IS NOT DISTINCT FROM v_prin_oid
+					AND p.is_public = v_is_public
+					AND p.is_grant = p_is_grant
+					AND p.privilege = req_priv
+					AND p.invert = COALESCE(p_invert, false)
+			)
+		) THEN
+			RETURN;
 		END IF;
 
 		-- Copy-on-write if this ACL is shared with another host/port assignment
@@ -1187,22 +1336,57 @@ BEGIN
 	SELECT o_lower, o_upper INTO v_lower, v_upper
 	FROM sys.ora_net_acl_validate_ports(p_lower_port, p_upper_port);
 
-	PERFORM pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtext('ivorysql_ora_net_acl:' || v_host));
+	PERFORM sys.ora_net_acl_lock_host_version(v_host);
 
-	SELECT ha.assign_id, ha.acl_id
-	INTO v_assign_id, v_acl_id
-	FROM sys.network_acl_host_assignments ha
-	WHERE ha.host = v_host
-		AND ha.lower_port IS NOT DISTINCT FROM v_lower
-		AND ha.upper_port IS NOT DISTINCT FROM v_upper
-	FOR UPDATE;
+	-- Lock parent ACL before host assignment (same order as DROP_ACL to prevent deadlocks)
+	LOOP
+		SELECT ha.assign_id, ha.acl_id
+		INTO v_assign_id, v_acl_id
+		FROM sys.network_acl_host_assignments ha
+		WHERE ha.host = v_host
+			AND ha.lower_port IS NOT DISTINCT FROM v_lower
+			AND ha.upper_port IS NOT DISTINCT FROM v_upper;
 
-	IF NOT FOUND THEN
-		RETURN;
-	END IF;
+		IF NOT FOUND THEN
+			RETURN;
+		END IF;
 
-	PERFORM 1 FROM sys.network_acls WHERE acl_id = v_acl_id FOR UPDATE;
-	IF NOT FOUND THEN
+		PERFORM 1 FROM sys.network_acls WHERE acl_id = v_acl_id FOR UPDATE;
+		IF NOT FOUND THEN
+			CONTINUE;
+		END IF;
+
+		PERFORM 1
+		FROM sys.network_acl_host_assignments
+		WHERE assign_id = v_assign_id AND acl_id = v_acl_id
+		FOR UPDATE;
+		IF NOT FOUND THEN
+			CONTINUE;
+		END IF;
+		EXIT;
+	END LOOP;
+
+	-- Keep shared ACL binding unchanged when no ACE matches and no empty-ACL cleanup applies
+	IF NOT EXISTS (
+		SELECT 1
+		FROM sys.network_acl_privileges
+		WHERE acl_id = v_acl_id
+			AND principal_oid IS NOT DISTINCT FROM v_prin_oid
+			AND is_public = v_is_public
+			AND (p_is_grant IS NULL OR is_grant = p_is_grant)
+			AND (v_priv_list IS NULL OR privilege = ANY(v_priv_list))
+			AND (p_invert IS NULL OR invert = p_invert)
+	) THEN
+		IF COALESCE(p_remove_empty_acl, false) THEN
+			SELECT count(*) INTO v_cnt
+			FROM sys.network_acl_privileges
+			WHERE acl_id = v_acl_id;
+
+			IF v_cnt = 0 THEN
+				v_acl_id := sys.ora_net_acl_cow_if_shared(v_acl_id, v_assign_id, v_host);
+				DELETE FROM sys.network_acls WHERE acl_id = v_acl_id;
+			END IF;
+		END IF;
 		RETURN;
 	END IF;
 
@@ -1408,7 +1592,7 @@ BEGIN
 	WITH privs(priv) AS (
 		VALUES ('connect'), ('resolve'), ('http'), ('http_proxy'), ('jdwp'), ('smtp')
 	),
-	evaluated AS (
+	evaluated AS MATERIALIZED (
 		SELECT
 			ha.host,
 			ha.lower_port,
@@ -1434,9 +1618,12 @@ $func$;
 REVOKE ALL ON FUNCTION sys.ora_net_acl_require_admin() FROM PUBLIC;
 REVOKE ALL ON FUNCTION sys.ora_net_acl_authorize_target(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION sys.ora_net_acl_eval_aclid(bigint, oid, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_net_acl_lock_host_version(text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_net_acl_bump_acl_version(bigint) FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_net_acl_alloc_auto_acl(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION sys.ora_net_acl_check_port_overlap(text, integer, integer) FROM PUBLIC;
 REVOKE ALL ON FUNCTION sys.ora_net_acl_cow_if_shared(bigint, bigint, text) FROM PUBLIC;
-REVOKE ALL ON FUNCTION sys.ora_net_acl_upsert_priv_locked(bigint, oid, boolean, text, boolean, text, integer, timestamptz, timestamptz, boolean) FROM PUBLIC;
+REVOKE ALL ON FUNCTION sys.ora_net_acl_upsert_priv_locked(bigint, oid, boolean, text, boolean, text, bigint, timestamptz, timestamptz, boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION sys.ora_dbms_network_acl_create_acl(text, text, text, boolean, text, timestamptz, timestamptz) FROM PUBLIC;
 REVOKE ALL ON FUNCTION sys.ora_dbms_network_acl_drop_acl(text) FROM PUBLIC;
 REVOKE ALL ON FUNCTION sys.ora_dbms_network_acl_add_privilege(text, text, boolean, text, integer, timestamptz, timestamptz) FROM PUBLIC;
@@ -1750,10 +1937,18 @@ CREATE OR REPLACE PACKAGE BODY dbms_network_acl_admin IS
 			RAISE EXCEPTION 'ORA-24244: ace cannot be NULL'
 				USING ERRCODE = '22023';
 		END IF;
+		IF ace.is_grant IS NULL THEN
+			RAISE EXCEPTION 'ORA-24244: ace.is_grant cannot be NULL'
+				USING ERRCODE = '22023';
+		END IF;
+		IF ace.privileges IS NULL OR COALESCE(array_length(ace.privileges, 1), 0) = 0 THEN
+			RAISE EXCEPTION 'ORA-24244: ace.privileges cannot be NULL or empty'
+				USING ERRCODE = '22023';
+		END IF;
 		PERFORM sys.ora_dbms_network_acl_remove_host_ace_arr(
 			host, lower_port, upper_port,
 			ace.principal, ace.is_grant, ace.privileges,
-			remove_empty_acl, ace.invert
+			remove_empty_acl, COALESCE(ace.invert, false)
 		);
 	END;
 
