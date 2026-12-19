@@ -519,6 +519,11 @@ SELECT to_date('2024-02-29', 'YYYY-MM-DD YYYY');
 SELECT to_timestamp('0000-02-29 2024 14:25', 'YYYY-MM-DD YYYY HH24:MI');
 SELECT to_timestamp_tz('24-02-29 2024 +00:00', 'RR-MM-DD YYYY TZH:TZM');
 SELECT to_date('2024 2024 01 1', 'IYYY IYYY IW ID');
+-- Mixed calendars take precedence, even if input ends before the second year.
+SELECT to_date('2024', 'YYYY IYYY YY');
+SELECT to_date('2024 2024 24', 'YYYY IYYY YY');
+SELECT to_date('01 2024 2024', 'MM IYYY IYYY');
+SELECT to_date('01 2024 2024', 'IW YYYY YYYY');
 SELECT to_char(to_date('2024-02-29 YYYY', 'YYYY-MM-DD "YYYY"'), 'YYYY-MM-DD');
 SELECT to_char(to_date('2024-02-29', 'YYYY-MM-DD'), 'YYYY YY');
 SET ivorysql.compatible_mode = pg;

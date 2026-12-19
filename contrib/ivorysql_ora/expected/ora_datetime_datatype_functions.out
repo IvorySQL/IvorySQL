@@ -1323,6 +1323,19 @@ SELECT to_timestamp_tz('24-02-29 2024 +00:00', 'RR-MM-DD YYYY TZH:TZM');
 ERROR:  year may only be specified once
 SELECT to_date('2024 2024 01 1', 'IYYY IYYY IW ID');
 ERROR:  year may only be specified once
+-- Mixed calendars take precedence, even if input ends before the second year.
+SELECT to_date('2024', 'YYYY IYYY YY');
+ERROR:  invalid combination of date conventions
+HINT:  Do not mix Gregorian and ISO week date conventions in a formatting template.
+SELECT to_date('2024 2024 24', 'YYYY IYYY YY');
+ERROR:  invalid combination of date conventions
+HINT:  Do not mix Gregorian and ISO week date conventions in a formatting template.
+SELECT to_date('01 2024 2024', 'MM IYYY IYYY');
+ERROR:  invalid combination of date conventions
+HINT:  Do not mix Gregorian and ISO week date conventions in a formatting template.
+SELECT to_date('01 2024 2024', 'IW YYYY YYYY');
+ERROR:  invalid combination of date conventions
+HINT:  Do not mix Gregorian and ISO week date conventions in a formatting template.
 SELECT to_char(to_date('2024-02-29 YYYY', 'YYYY-MM-DD "YYYY"'), 'YYYY-MM-DD');
 to_char
 2024-02-29

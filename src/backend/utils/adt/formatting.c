@@ -5571,13 +5571,13 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 /*
  * Check the input model independently of the values.  The integer parser
  * accepts equal fields and treats zero as unset, and input can end before
- * the last field.  Quoted text is not an action node.  Leave mixed calendar
- * conventions to from_char_set_mode().
+ * the last field.  Quoted text is not an action node.  Count both Gregorian
+ * and ISO years so a change of calendar cannot hide a repeated year.
  */
 static bool
-ora_has_duplicate_year(const FormatNode *format)
+ora_has_multiple_years(const FormatNode *format)
 {
-	FromCharDateMode year_mode = FROM_CHAR_DATE_NONE;
+	bool		seen_year = false;
 
 	for (const FormatNode *n = format; n->type != NODE_TYPE_END; n++)
 	{
@@ -5598,9 +5598,9 @@ ora_has_duplicate_year(const FormatNode *format)
 			case DCH_IY:
 			case DCH_IYY:
 			case DCH_IYYY:
-				if (year_mode != FROM_CHAR_DATE_NONE)
-					return year_mode == n->key->date_mode;
-				year_mode = n->key->date_mode;
+				if (seen_year)
+					return true;
+				seen_year = true;
 				break;
 		}
 	}
@@ -5675,9 +5675,21 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 #endif
 
 		if (compatible_db == ORA_PARSER && *date_str != '\0' &&
-			ora_has_duplicate_year(format))
+			ora_has_multiple_years(format))
 		{
 			pfree(fmt_str);
+
+			/*
+			 * Prefer the existing calendar diagnostic for mixed models.
+			 * Non-year fields such as MM and IW also set the date mode.
+			 */
+			for (const FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+			{
+				if (n->type == NODE_TYPE_ACTION &&
+					!from_char_set_mode(&tmfc, n->key->date_mode, escontext))
+					goto fail;
+			}
+
 			errsave(escontext,
 					(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 					 errmsg("year may only be specified once")));
