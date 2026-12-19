@@ -13,6 +13,7 @@
 #include "postgres.h"
 
 #include <signal.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <sys/file.h>
 
@@ -42,6 +43,7 @@ typedef int IpcSemaphoreId;	/* semaphore ID returned by semget(2) */
 StaticAssertDecl(PGSemaMagic < SEMVMX, "PGSemaMagic must be less than SEMVMX");
 #endif
 
+static pthread_mutex_t sema_create_mutex = PTHREAD_MUTEX_INITIALIZER;
 static IpcSemaphoreKey nextSemaKey;		/* next key to try */
 
 
@@ -98,7 +100,7 @@ InternalIpcSemaphoreCreate(IpcSemaphoreKey semKey, int numSems)
 				"semaphores (SEMMNS), would be exceeded.  You need to raise the "
 				"respective kernel parameter");
 
-		return -1;
+		return -2;
 	}
 
 	return semId;
@@ -181,6 +183,9 @@ IpcSemaphoreCreate(int numSems)
 	union semun semun;
 	PGSemaphoreData mysema;
 
+	/* Serialize key allocation and stale-set cleanup across threads */
+	(void) pthread_mutex_lock(&sema_create_mutex);
+
 	/* Loop till we find a free IPC key */
 	for (nextSemaKey++;; nextSemaKey++)
 	{
@@ -190,6 +195,11 @@ IpcSemaphoreCreate(int numSems)
 		semId = InternalIpcSemaphoreCreate(nextSemaKey, numSems + 1);
 		if (semId >= 0)
 			break;				/* successful create */
+		if (semId == -2)
+		{
+			(void) pthread_mutex_unlock(&sema_create_mutex);
+			return -1;			/* fatal semget error */
+		}
 
 		/* See if it looks to be leftover from a dead Postgres process */
 		semId = semget(nextSemaKey, numSems + 1, 0);
@@ -205,15 +215,13 @@ IpcSemaphoreCreate(int numSems)
 		creatorPID = IpcSemaphoreGetLastPID(semId, numSems);
 		if (creatorPID <= 0)
 			continue;			/* oops, GETPID failed */
-		if (creatorPID != getpid())
-		{
-			if (kill(creatorPID, 0) == 0 || errno != ESRCH)
-				continue;		/* sema belongs to a live process */
-		}
+		if (creatorPID == getpid() ||
+			kill(creatorPID, 0) == 0 || errno != ESRCH)
+			continue;			/* sema belongs to this or another live process */
 
 		/*
-		 * The sema set appears to be from a dead Postgres process, or from a
-		 * previous cycle of life in this same process.  Zap it, if possible.
+		 * The sema set appears to be from a dead Postgres process.  Zap it,
+		 * if possible.
 		 * This probably shouldn't fail, but if it does, assume the sema set
 		 * belongs to someone else after all, and continue quietly.
 		 */
@@ -227,6 +235,11 @@ IpcSemaphoreCreate(int numSems)
 		semId = InternalIpcSemaphoreCreate(nextSemaKey, numSems + 1);
 		if (semId >= 0)
 			break;				/* successful create */
+		if (semId == -2)
+		{
+			(void) pthread_mutex_unlock(&sema_create_mutex);
+			return -1;			/* fatal semget error */
+		}
 
 		/*
 		 * Can only get here if some other process managed to create the same
@@ -245,6 +258,8 @@ IpcSemaphoreCreate(int numSems)
 	mysema.semId = semId;
 	mysema.semNum = numSems;
 	PGSemaphoreUnlock(&mysema);
+
+	(void) pthread_mutex_unlock(&sema_create_mutex);
 
 	return semId;
 }
@@ -279,7 +294,7 @@ PGSemaphoreCreate(PGSemaphore sema)
 
 	/* Assign the next free semaphore in the current set */
 	sema->semId = id;
-	sema->semNum = 1;
+	sema->semNum = 0;
 	/* Initialize it to count 1 */
 	IpcSemaphoreInitialize(sema->semId, sema->semNum, 1);
 	return 1;
