@@ -1499,6 +1499,137 @@ select to_date(20111211, 'YYYYMMDD') from dual;
  2011-12-11 00:00:00
 (1 row)
 
+-- Julian day 2451545 is Saturday, 2000-01-01.  Redundant fields must agree.
+\pset format unaligned
+SELECT to_char(to_date('2451545 2000-01-01 SAT', 'J YYYY-MM-DD DY'), 'YYYY-MM-DD J');
+to_char
+2000-01-01 2451545
+(1 row)
+SELECT to_char(to_timestamp('2000-01-01 2451545 12:34', 'YYYY-MM-DD J HH24:MI'),
+               'YYYY-MM-DD HH24:MI');
+to_char
+2000-01-01 12:34
+(1 row)
+SELECT to_date('2451545 1999', 'J YYYY');
+ERROR:  year conflicts with Julian date
+SELECT to_date('02 2451545', 'MM J');
+ERROR:  month conflicts with Julian date
+SELECT to_timestamp('2451545 02 12:34', 'J DD HH24:MI');
+ERROR:  day of month conflicts with Julian date
+SELECT to_date('2451545 SUN', 'J DY');
+ERROR:  day of week conflicts with Julian date
+SELECT to_date('2451545 002', 'J DDD');
+ERROR:  day of year conflicts with Julian date
+-- Check both sides of an ISO year boundary and the end of a century.
+SELECT to_char(to_date('2459216 2020 53 5 369', 'J IYYY IW ID IDDD'), 'YYYY-MM-DD J');
+to_char
+2021-01-01 2459216
+(1 row)
+SELECT to_char(to_date('2459215 368', 'J IDDD'), 'YYYY-MM-DD J');
+to_char
+2020-12-31 2459215
+(1 row)
+SELECT to_char(to_date('2459215 366', 'J DDD'), 'YYYY-MM-DD J');
+to_char
+2020-12-31 2459215
+(1 row)
+SELECT to_char(to_date('2451545 20 001', 'J CC DDD'), 'YYYY-MM-DD J');
+to_char
+2000-01-01 2451545
+(1 row)
+-- A matching week alone must not move the date to the start of that week.
+SELECT to_char(to_date('2451546 1 01', 'J W WW'), 'YYYY-MM-DD J');
+to_char
+2000-01-02 2451546
+(1 row)
+SELECT to_char(to_date('2459216 53', 'J IW'), 'YYYY-MM-DD J');
+to_char
+2021-01-01 2459216
+(1 row)
+SELECT to_date('2459216 2021', 'J IYYY');
+ERROR:  year conflicts with Julian date
+SELECT to_date('2459215 366', 'J IDDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_date('2451545 21', 'J CC');
+ERROR:  century conflicts with Julian date
+SELECT to_date('2451545 3', 'J W');
+ERROR:  week of month conflicts with Julian date
+SELECT to_date('2451545 02', 'J WW');
+ERROR:  week of year conflicts with Julian date
+SELECT to_date('2459216 01', 'J IW');
+ERROR:  week of year conflicts with Julian date
+-- Zero is different from an omitted field. Check both era directions.
+SELECT to_date('2451545 0', 'J YYYY');
+ERROR:  year conflicts with Julian date
+SELECT to_date('2451545 0', 'J CC');
+ERROR:  century conflicts with Julian date
+SELECT to_date('2451545 0', 'J DD');
+ERROR:  day of month conflicts with Julian date
+SELECT to_date('2451545 0', 'J D');
+ERROR:  day of week conflicts with Julian date
+SELECT to_date('2451545 0', 'J DDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_date('2451545 0', 'J WW');
+ERROR:  week of year conflicts with Julian date
+SELECT to_date('2451545 0', 'J W');
+ERROR:  week of month conflicts with Julian date
+SELECT to_date('2451545 0', 'J IDDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_date('2451545 0', 'J IW');
+ERROR:  week of year conflicts with Julian date
+SELECT to_date('0 2451546', 'ID J');
+ERROR:  day of week conflicts with Julian date
+-- A later matching field must not hide an earlier zero, even before J.
+SELECT to_date('2451545 0 001', 'J DDD DDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_date('2451545 0 7', 'J D D');
+ERROR:  day of week conflicts with Julian date
+SELECT to_date('0 01 2451545', 'DD DD J');
+ERROR:  day of month conflicts with Julian date
+SELECT to_date('2451545 0 01', 'J WW WW');
+ERROR:  week of year conflicts with Julian date
+SELECT to_char(to_date('2451545 001 001 7 7', 'J DDD DDD D D'), 'YYYY-MM-DD');
+to_char
+2000-01-01
+(1 row)
+SELECT to_date('2451545 BC', 'J BC');
+ERROR:  era conflicts with Julian date
+SELECT to_date('A.D. 1721059', 'A.D. J');
+ERROR:  era conflicts with Julian date
+SELECT to_char(to_date('1721059 BC', 'J BC'), 'YYYY-MM-DD BC');
+to_char
+0002-12-31 BC
+(1 row)
+SELECT to_char(to_date('2451545 A.D.', 'J A.D.'), 'YYYY-MM-DD BC');
+to_char
+2000-01-01 AD
+(1 row)
+SELECT to_char(to_date('2451545', 'J'), 'YYYY-MM-DD');
+to_char
+2000-01-01
+(1 row)
+-- Matching ordinals must reach the same year check as the Julian day alone.
+SELECT to_date('1721060', 'J');
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('1721060 001', 'J DDD');
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('1721425 53', 'J WW');
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('1721060 52 363', 'J IW IDDD');
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('1721060 002', 'J DDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_char(to_date('1721426 001 01', 'J DDD WW'), 'YYYY-MM-DD J');
+to_char
+0001-01-01 1721426
+(1 row)
+SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_date('2451545 02', 'J MM'), 'YYYY-MM-DD');
+to_char
+2000-02-01
+(1 row)
+RESET ivorysql.compatible_mode;
+\pset format aligned
 -- bigint wrappers must not be immutable because they delegate to stable
 -- functions that depend on session settings or the current date.
 SELECT count(*) AS stable_bigint_to_date_overloads

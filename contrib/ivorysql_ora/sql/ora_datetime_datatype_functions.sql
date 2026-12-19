@@ -557,6 +557,64 @@ select to_date('07--2019-23', 'MM-SYYYY-DD') from dual;
 --select to_date('2019', 'syyyy') from dual;	--expect:2019-current month-01 00:00:00
 select to_date(20111211, 'YYYYMMDD') from dual;
 
+-- Julian day 2451545 is Saturday, 2000-01-01.  Redundant fields must agree.
+\pset format unaligned
+SELECT to_char(to_date('2451545 2000-01-01 SAT', 'J YYYY-MM-DD DY'), 'YYYY-MM-DD J');
+SELECT to_char(to_timestamp('2000-01-01 2451545 12:34', 'YYYY-MM-DD J HH24:MI'),
+               'YYYY-MM-DD HH24:MI');
+SELECT to_date('2451545 1999', 'J YYYY');
+SELECT to_date('02 2451545', 'MM J');
+SELECT to_timestamp('2451545 02 12:34', 'J DD HH24:MI');
+SELECT to_date('2451545 SUN', 'J DY');
+SELECT to_date('2451545 002', 'J DDD');
+-- Check both sides of an ISO year boundary and the end of a century.
+SELECT to_char(to_date('2459216 2020 53 5 369', 'J IYYY IW ID IDDD'), 'YYYY-MM-DD J');
+SELECT to_char(to_date('2459215 368', 'J IDDD'), 'YYYY-MM-DD J');
+SELECT to_char(to_date('2459215 366', 'J DDD'), 'YYYY-MM-DD J');
+SELECT to_char(to_date('2451545 20 001', 'J CC DDD'), 'YYYY-MM-DD J');
+-- A matching week alone must not move the date to the start of that week.
+SELECT to_char(to_date('2451546 1 01', 'J W WW'), 'YYYY-MM-DD J');
+SELECT to_char(to_date('2459216 53', 'J IW'), 'YYYY-MM-DD J');
+SELECT to_date('2459216 2021', 'J IYYY');
+SELECT to_date('2459215 366', 'J IDDD');
+SELECT to_date('2451545 21', 'J CC');
+SELECT to_date('2451545 3', 'J W');
+SELECT to_date('2451545 02', 'J WW');
+SELECT to_date('2459216 01', 'J IW');
+-- Zero is different from an omitted field. Check both era directions.
+SELECT to_date('2451545 0', 'J YYYY');
+SELECT to_date('2451545 0', 'J CC');
+SELECT to_date('2451545 0', 'J DD');
+SELECT to_date('2451545 0', 'J D');
+SELECT to_date('2451545 0', 'J DDD');
+SELECT to_date('2451545 0', 'J WW');
+SELECT to_date('2451545 0', 'J W');
+SELECT to_date('2451545 0', 'J IDDD');
+SELECT to_date('2451545 0', 'J IW');
+SELECT to_date('0 2451546', 'ID J');
+-- A later matching field must not hide an earlier zero, even before J.
+SELECT to_date('2451545 0 001', 'J DDD DDD');
+SELECT to_date('2451545 0 7', 'J D D');
+SELECT to_date('0 01 2451545', 'DD DD J');
+SELECT to_date('2451545 0 01', 'J WW WW');
+SELECT to_char(to_date('2451545 001 001 7 7', 'J DDD DDD D D'), 'YYYY-MM-DD');
+SELECT to_date('2451545 BC', 'J BC');
+SELECT to_date('A.D. 1721059', 'A.D. J');
+SELECT to_char(to_date('1721059 BC', 'J BC'), 'YYYY-MM-DD BC');
+SELECT to_char(to_date('2451545 A.D.', 'J A.D.'), 'YYYY-MM-DD BC');
+SELECT to_char(to_date('2451545', 'J'), 'YYYY-MM-DD');
+-- Matching ordinals must reach the same year check as the Julian day alone.
+SELECT to_date('1721060', 'J');
+SELECT to_date('1721060 001', 'J DDD');
+SELECT to_date('1721425 53', 'J WW');
+SELECT to_date('1721060 52 363', 'J IW IDDD');
+SELECT to_date('1721060 002', 'J DDD');
+SELECT to_char(to_date('1721426 001 01', 'J DDD WW'), 'YYYY-MM-DD J');
+SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_date('2451545 02', 'J MM'), 'YYYY-MM-DD');
+RESET ivorysql.compatible_mode;
+\pset format aligned
+
 -- bigint wrappers must not be immutable because they delegate to stable
 -- functions that depend on session settings or the current date.
 SELECT count(*) AS stable_bigint_to_date_overloads
