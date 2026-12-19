@@ -528,6 +528,14 @@ reset NLS_DATE_FORMAT;
 --select to_date('2020','RR') from dual; --expect:2020-current month-01 00:00:00
 select to_date(NULL) from dual;
 select to_date(NULL,NULL) from dual;
+
+-- Runtime empty strings are Oracle NULLs, even when produced by an expression.
+SELECT to_date(repeat('x', 0), 'YYYY-MM-DD') IS NULL AS empty_date_input;
+SELECT to_date('2024-06-15', repeat('x', 0)) IS NULL AS empty_date_format;
+SELECT to_timestamp(repeat('x', 0), 'YYYY-MM-DD') IS NULL AS empty_timestamp_input;
+SELECT to_timestamp('2024-06-15', repeat('x', 0)) IS NULL AS empty_timestamp_format;
+SELECT to_timestamp_tz(repeat('x', 0), 'YYYY-MM-DD HH24:MI:SS TZH:TZM') IS NULL AS empty_timestamptz_input;
+SELECT to_timestamp_tz('2024-06-15 00:00:00 +00:00', repeat('x', 0)) IS NULL AS empty_timestamptz_format;
 alter session set NLS_DATE_FORMAT='SYYYY-MM-DD HH24:MI:SS';
 select to_date('07--4712-23 14:31:23', 'MM-SYYYY-DD HH24:MI:SS') from dual;
 select to_date('07-2019-23 14:31:23', 'MM-SYYYY-DD HH24:MI:SS') from dual;

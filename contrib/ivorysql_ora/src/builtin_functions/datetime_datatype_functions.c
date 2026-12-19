@@ -814,6 +814,17 @@ ora_dbtimezone(PG_FUNCTION_ARGS)
 }
 
 /*
+ * Oracle treats a zero-length VARCHAR2 as NULL.  Expressions such as
+ * repeat('x', 0) reach these wrappers as a non-NULL empty text value, so
+ * handle that case before the formatter supplies default date fields.
+ */
+static inline bool
+ora_datetime_text_is_empty(text *value)
+{
+	return VARSIZE_ANY_EXHDR(value) == 0;
+}
+
+/*
  * Compatible with Oracle's to_date() function.
  *
  * Converts 'date_txt' to a value of DATE data type.
@@ -827,6 +838,8 @@ to_oradate1(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 
+	if (ora_datetime_text_is_empty(date_txt))
+		PG_RETURN_NULL();
 	ora_do_to_timestamp(date_txt, cstring_to_text(nls_date_format), collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no timezone and no fractional second */
@@ -849,6 +862,11 @@ to_oradate2(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 
+	if (ora_datetime_text_is_empty(date_txt))
+		PG_RETURN_NULL();
+
+	if (ora_datetime_text_is_empty(fmt))
+		PG_RETURN_NULL();
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no timezone and no fractional second */
@@ -872,6 +890,11 @@ to_oradate3(PG_FUNCTION_ARGS)
 	fsec_t		fsec;
 
 	/* nlsparam is not interpreted yet, but must not affect parsing. */
+	if (ora_datetime_text_is_empty(date_txt))
+		PG_RETURN_NULL();
+
+	if (ora_datetime_text_is_empty(fmt))
+		PG_RETURN_NULL();
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no timezone and no fractional second */
@@ -898,6 +921,8 @@ to_oratimestamp1(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 
+	if (ora_datetime_text_is_empty(date_txt))
+		PG_RETURN_NULL();
 	ora_do_to_timestamp(date_txt, cstring_to_text(nls_timestamp_format), collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no time zone */
@@ -919,6 +944,11 @@ to_oratimestamp2(PG_FUNCTION_ARGS)
 	struct pg_tm tm;
 	fsec_t		fsec;
 
+	if (ora_datetime_text_is_empty(date_txt))
+		PG_RETURN_NULL();
+
+	if (ora_datetime_text_is_empty(fmt))
+		PG_RETURN_NULL();
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no time zone */
@@ -941,6 +971,11 @@ to_oratimestamp3(PG_FUNCTION_ARGS)
 	fsec_t		fsec;
 
 	/* nlsparam is not interpreted yet, but must not affect parsing. */
+	if (ora_datetime_text_is_empty(date_txt))
+		PG_RETURN_NULL();
+
+	if (ora_datetime_text_is_empty(fmt))
+		PG_RETURN_NULL();
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	/* no time zone */
@@ -968,6 +1003,8 @@ to_oratimestamptz1(PG_FUNCTION_ARGS)
 	fsec_t		fsec;
 	DateTimeErrorExtra extra;
 
+	if (ora_datetime_text_is_empty(date_txt))
+		PG_RETURN_NULL();
 	ora_do_to_timestamp(date_txt, cstring_to_text(nls_timestamp_tz_format), collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	if (tm.tm_zone)
@@ -1000,6 +1037,11 @@ to_oratimestamptz2(PG_FUNCTION_ARGS)
 	fsec_t		fsec;
 	DateTimeErrorExtra extra;
 
+	if (ora_datetime_text_is_empty(date_txt))
+		PG_RETURN_NULL();
+
+	if (ora_datetime_text_is_empty(fmt))
+		PG_RETURN_NULL();
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	if (tm.tm_zone)
@@ -1034,6 +1076,11 @@ to_oratimestamptz3(PG_FUNCTION_ARGS)
 	DateTimeErrorExtra extra;
 
 	/* nlsparam is not interpreted yet, but must not affect parsing. */
+	if (ora_datetime_text_is_empty(date_txt))
+		PG_RETURN_NULL();
+
+	if (ora_datetime_text_is_empty(fmt))
+		PG_RETURN_NULL();
 	ora_do_to_timestamp(date_txt, fmt, collid, false, &tm, &fsec, NULL, NULL, NULL, true);
 
 	if (tm.tm_zone)
