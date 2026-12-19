@@ -1348,7 +1348,24 @@ SELECT to_char(to_date('2024-2-29', 'YYYY-MM-DD'), 'YYYY-MM-DD');
 to_char
 2024-02-29
 (1 row)
+-- Reuse the same cached, non-FX templates after a short Oracle input.
+SELECT to_char(to_date('2024', 'YYYYMMDD'), 'YYYY');
+to_char
+2024
+(1 row)
+SELECT to_char(to_date('24', 'YYMMDD'), 'YY');
+to_char
+24
+(1 row)
 SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_date('20240229', 'YYYYMMDD'), 'YYYY-MM-DD');
+to_char
+2024-02-29
+(1 row)
+SELECT to_char(to_date('240229', 'YYMMDD'), 'YYYY-MM-DD');
+to_char
+2024-02-29
+(1 row)
 SELECT to_char(to_date('20240229', 'FXYYYYMMDD'), 'YYYY-MM-DD');
 to_char
 2024-02-29

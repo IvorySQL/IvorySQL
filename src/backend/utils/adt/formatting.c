@@ -3388,9 +3388,9 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 	for (n = node, s = in; n->type != NODE_TYPE_END && *s != '\0'; n++)
 	{
+		/* A cached node can have been used in either compatibility mode. */
+		n->sep = false;
 
-		if(ORA_PARSER == compatible_db)
-			n->sep = false;
 		/*
 		 * Ignore spaces at the beginning of the string and before fields when
 		 * not in FX (fixed width) mode.

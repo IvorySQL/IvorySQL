@@ -531,7 +531,12 @@ SELECT to_date('202402290', 'FXYYYYMMDD');
 SELECT to_date('2024-2-29', 'FXYYYY-MM-DD');
 SELECT to_timestamp('20240229 23595', 'FXYYYYMMDD HH24MISS');
 SELECT to_char(to_date('2024-2-29', 'YYYY-MM-DD'), 'YYYY-MM-DD');
+-- Reuse the same cached, non-FX templates after a short Oracle input.
+SELECT to_char(to_date('2024', 'YYYYMMDD'), 'YYYY');
+SELECT to_char(to_date('24', 'YYMMDD'), 'YY');
 SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_date('20240229', 'YYYYMMDD'), 'YYYY-MM-DD');
+SELECT to_char(to_date('240229', 'YYMMDD'), 'YYYY-MM-DD');
 SELECT to_char(to_date('20240229', 'FXYYYYMMDD'), 'YYYY-MM-DD');
 RESET ivorysql.compatible_mode;
 SELECT to_char(to_date('20240229', 'FXYYYYMMDD'), 'YYYY-MM-DD');
