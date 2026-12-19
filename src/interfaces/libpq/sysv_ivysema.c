@@ -100,7 +100,7 @@ InternalIpcSemaphoreCreate(IpcSemaphoreKey semKey, int numSems)
 				"semaphores (SEMMNS), would be exceeded.  You need to raise the "
 				"respective kernel parameter");
 
-		return -1;
+		return -2;
 	}
 
 	return semId;
@@ -195,6 +195,11 @@ IpcSemaphoreCreate(int numSems)
 		semId = InternalIpcSemaphoreCreate(nextSemaKey, numSems + 1);
 		if (semId >= 0)
 			break;				/* successful create */
+		if (semId == -2)
+		{
+			(void) pthread_mutex_unlock(&sema_create_mutex);
+			return -1;			/* fatal semget error */
+		}
 
 		/* See if it looks to be leftover from a dead Postgres process */
 		semId = semget(nextSemaKey, numSems + 1, 0);
@@ -230,6 +235,11 @@ IpcSemaphoreCreate(int numSems)
 		semId = InternalIpcSemaphoreCreate(nextSemaKey, numSems + 1);
 		if (semId >= 0)
 			break;				/* successful create */
+		if (semId == -2)
+		{
+			(void) pthread_mutex_unlock(&sema_create_mutex);
+			return -1;			/* fatal semget error */
+		}
 
 		/*
 		 * Can only get here if some other process managed to create the same
