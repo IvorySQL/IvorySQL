@@ -1579,6 +1579,19 @@ SELECT to_date('2451545 0', 'J IW');
 ERROR:  week of year conflicts with Julian date
 SELECT to_date('0 2451546', 'ID J');
 ERROR:  day of week conflicts with Julian date
+-- A later matching field must not hide an earlier zero, even before J.
+SELECT to_date('2451545 0 001', 'J DDD DDD');
+ERROR:  day of year conflicts with Julian date
+SELECT to_date('2451545 0 7', 'J D D');
+ERROR:  day of week conflicts with Julian date
+SELECT to_date('0 01 2451545', 'DD DD J');
+ERROR:  day of month conflicts with Julian date
+SELECT to_date('2451545 0 01', 'J WW WW');
+ERROR:  week of year conflicts with Julian date
+SELECT to_char(to_date('2451545 001 001 7 7', 'J DDD DDD D D'), 'YYYY-MM-DD');
+to_char
+2000-01-01
+(1 row)
 SELECT to_date('2451545 BC', 'J BC');
 ERROR:  era conflicts with Julian date
 SELECT to_date('A.D. 1721059', 'A.D. J');

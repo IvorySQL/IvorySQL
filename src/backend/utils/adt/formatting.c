@@ -435,13 +435,17 @@ typedef struct
 	int			cc;
 	int			j;
 	int			us;
-	/* Distinguish fields supplied alongside J from their zero defaults. */
-	bool		has_era;
-	bool		has_cc;
-	bool		has_dd;
-	bool		has_ddd;
-	bool		has_w;
-	bool		has_ww;
+	/*
+	 * from_char_set_int() can replace a zero with a later value.  Remember
+	 * any explicit zero for the Julian date check, even if J comes last.
+	 */
+	bool		has_ad;
+	bool		zero_year;
+	bool		zero_cc;
+	bool		zero_dd;
+	bool		zero_ddd;
+	bool		zero_w;
+	bool		zero_ww;
 	bool		invalid_weekday;
 	int			yysz;			/* is it YY or YYYY ? */
 	bool		clock_12_hour;	/* 12 or 24 hour clock? */
@@ -3844,7 +3848,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					return;
 				if (!from_char_set_int(&out->bc, value % 2, n, escontext))
 					return;
-				out->has_era = true;
+				out->has_ad |= (out->bc == 0);
 				break;
 			case DCH_AD:
 			case DCH_BC:
@@ -3856,7 +3860,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					return;
 				if (!from_char_set_int(&out->bc, value % 2, n, escontext))
 					return;
-				out->has_era = true;
+				out->has_ad |= (out->bc == 0);
 				break;
 			case DCH_MONTH:
 			case DCH_Month:
@@ -3940,13 +3944,13 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				n->sep = true;
 				if (from_char_parse_int(&out->ddd, &s, n, escontext) < 0)
 					return;
-				out->has_ddd = true;
+				out->zero_ddd |= (out->ddd == 0);
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_IDDD:
 				if (from_char_parse_int_len(&out->ddd, &s, 3, n, escontext) < 0)
 					return;
-				out->has_ddd = true;
+				out->zero_ddd |= (out->ddd == 0);
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_DD:
@@ -3970,7 +3974,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				}
 				if (from_char_parse_int(&out->dd, &s, n, escontext) < 0)
 					return;
-				out->has_dd = true;
+				out->zero_dd |= (out->dd == 0);
 				SKIP_THth(s, n->suffix);
 				if (ORA_PARSER == compatible_db)
 				{
@@ -3989,13 +3993,13 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					n->sep = true;
 				if (from_char_parse_int(&out->d, &s, n, escontext) < 0)
 					return;
-				out->invalid_weekday = (out->d < 1 || out->d > 7);
+				out->invalid_weekday |= (out->d < 1 || out->d > 7);
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_ID:
 				if (from_char_parse_int_len(&out->d, &s, 1, n, escontext) < 0)
 					return;
-				out->invalid_weekday = (out->d < 1 || out->d > 7);
+				out->invalid_weekday |= (out->d < 1 || out->d > 7);
 				/* Shift numbering to match Gregorian where Sunday = 1 */
 				if (++out->d > 7)
 					out->d = 1;
@@ -4005,7 +4009,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 			case DCH_IW:
 				if (from_char_parse_int(&out->ww, &s, n, escontext) < 0)
 					return;
-				out->has_ww = true;
+				out->zero_ww |= (out->ww == 0);
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_Q:
@@ -4027,7 +4031,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 			case DCH_CC:
 				if (from_char_parse_int(&out->cc, &s, n, escontext) < 0)
 					return;
-				out->has_cc = true;
+				out->zero_cc |= (out->cc == 0);
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_Y_YYY:
@@ -4249,7 +4253,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 			case DCH_W:
 				if (from_char_parse_int(&out->w, &s, n, escontext) < 0)
 					return;
-				out->has_w = true;
+				out->zero_w |= (out->w == 0);
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_J:
@@ -4260,6 +4264,10 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				SKIP_THth(s, n->suffix);
 				break;
 		}
+
+		/* Record zero only after expanding short years such as YY = 00. */
+		if (out->yysz && !out->year)
+			out->zero_year = true;
 
 		if (ORA_PARSER == compatible_db && second)
 		{
@@ -5790,6 +5798,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 			int			y = tm->tm_year;
 			int			m = tm->tm_mon;
 			int			d = tm->tm_mday;
+			int			century = y > 0 ? (y - 1) / 100 + 1 : y / 100 - 1;
 			int			calyear;
 			int			expected_year = y;
 			int			yday;
@@ -5806,16 +5815,16 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 			if (iso && tmfc.year)
 				expected_year += date2isoyear(calyear, m, d) - calyear;
 
-			if (tmfc.yysz && (!tmfc.year || year != expected_year))
+			if (tmfc.zero_year || (tmfc.yysz && year != expected_year))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("year conflicts with Julian date")));
-			else if (!tmfc.year && tmfc.has_cc &&
-					 tmfc.cc != (y > 0 ? (y - 1) / 100 + 1 : y / 100 - 1))
+			else if (!tmfc.year &&
+					 (tmfc.zero_cc || (tmfc.cc && tmfc.cc != century)))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("century conflicts with Julian date")));
-			else if (tmfc.has_era && tmfc.bc != (y <= 0))
+			else if ((tmfc.has_ad && y <= 0) || (tmfc.bc && y > 0))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("era conflicts with Julian date")));
@@ -5823,7 +5832,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("month conflicts with Julian date")));
-			else if (tmfc.has_dd && tmfc.dd != d)
+			else if (tmfc.zero_dd || (tmfc.dd && tmfc.dd != d))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("day of month conflicts with Julian date")));
@@ -5832,17 +5841,17 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("day of week conflicts with Julian date")));
-			else if (tmfc.has_ddd &&
-					 tmfc.ddd != (iso ? date2isoyearday(calyear, m, d) : yday))
+			else if (tmfc.zero_ddd || (tmfc.ddd &&
+					 tmfc.ddd != (iso ? date2isoyearday(calyear, m, d) : yday)))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("day of year conflicts with Julian date")));
-			else if (tmfc.has_w && tmfc.w != (d - 1) / 7 + 1)
+			else if (tmfc.zero_w || (tmfc.w && tmfc.w != (d - 1) / 7 + 1))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("week of month conflicts with Julian date")));
-			else if (tmfc.has_ww &&
-					 tmfc.ww != (iso ? date2isoweek(calyear, m, d) : (yday - 1) / 7 + 1))
+			else if (tmfc.zero_ww || (tmfc.ww &&
+					 tmfc.ww != (iso ? date2isoweek(calyear, m, d) : (yday - 1) / 7 + 1)))
 				errsave(escontext,
 						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 						 errmsg("week of year conflicts with Julian date")));

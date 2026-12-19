@@ -592,6 +592,12 @@ SELECT to_date('2451545 0', 'J W');
 SELECT to_date('2451545 0', 'J IDDD');
 SELECT to_date('2451545 0', 'J IW');
 SELECT to_date('0 2451546', 'ID J');
+-- A later matching field must not hide an earlier zero, even before J.
+SELECT to_date('2451545 0 001', 'J DDD DDD');
+SELECT to_date('2451545 0 7', 'J D D');
+SELECT to_date('0 01 2451545', 'DD DD J');
+SELECT to_date('2451545 0 01', 'J WW WW');
+SELECT to_char(to_date('2451545 001 001 7 7', 'J DDD DDD D D'), 'YYYY-MM-DD');
 SELECT to_date('2451545 BC', 'J BC');
 SELECT to_date('A.D. 1721059', 'A.D. J');
 SELECT to_char(to_date('1721059 BC', 'J BC'), 'YYYY-MM-DD BC');
