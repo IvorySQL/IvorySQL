@@ -134,6 +134,22 @@ SELECT to_number('15', '99') AS decimal_format,
  15             | 12.34            | -1122.34
 (1 row)
 
+-- TO_BINARY_FLOAT and TO_BINARY_DOUBLE share TO_NUMBER's hexadecimal format model.
+SELECT to_binary_float('ff', 'XX') AS bf_hex,
+       to_binary_double('ff', 'XX') AS bd_hex,
+       to_binary_float('0f', '0X') AS bf_zero_prefix,
+       to_binary_double('aB', 'FMXXXX') AS bd_fill_mode,
+       to_binary_float('  f  ', 'XX') AS bf_blanks,
+       to_binary_double('  10  ', 'XX') AS bd_blanks;
+  bf_hex   |  bd_hex   | bf_zero_prefix | bd_fill_mode | bf_blanks | bd_blanks 
+-----------+-----------+----------------+--------------+-----------+-----------
+ 2.55E+002 | 2.55E+002 | 1.5E+001       | 1.71E+002    | 1.5E+001  | 1.6E+001
+(1 row)
+
+SELECT to_binary_float('g', 'XX');
+ERROR:  invalid number
+SELECT to_binary_double('fff', 'XX');
+ERROR:  invalid number
 SET ivorysql.compatible_mode = pg;
 -- Only the Oracle implementation gains hexadecimal format support.
 SELECT pg_catalog.to_number('15', '99') AS pg_decimal;
