@@ -86,8 +86,10 @@ plisql_lookup_exception(const char *name)
 
 	nse = plisql_ns_lookup(plisql_ns_top(), false, name, NULL, NULL, NULL);
 
-	if (nse == NULL)
+	if (nse == NULL || nse->itemtype != PLISQL_NSTYPE_VAR)
 		return NULL;
+
+	Assert(nse->itemno >= 0 && nse->itemno < plisql_nDatums);
 
 	if (plisql_Datums[nse->itemno]->dtype != PLISQL_DTYPE_EXCEPTION)
 		return NULL;
@@ -175,7 +177,19 @@ plisql_process_pragma_exception_init(const char *exc_name, int sqlcode,
 				 errmsg("exception \"%s\" does not exist", exc_name),
 				 plisql_scanner_errposition(location, yyscanner)));
 
-	/* Verify it's an exception variable */
+	/*
+	 * Verify it's an exception variable.  Only PLISQL_NSTYPE_VAR entries
+	 * store a plisql_Datums[] index in itemno; subprocedures/subfunctions
+	 * store a plisql_subprocFuncs[] index instead.
+	 */
+	if (nse->itemtype != PLISQL_NSTYPE_VAR)
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("\"%s\" is not an exception", exc_name),
+				 plisql_scanner_errposition(location, yyscanner)));
+
+	Assert(nse->itemno >= 0 && nse->itemno < plisql_nDatums);
+
 	if (plisql_Datums[nse->itemno]->dtype != PLISQL_DTYPE_EXCEPTION)
 		ereport(ERROR,
 				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
