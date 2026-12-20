@@ -140,6 +140,58 @@ BEGIN
 END;
 /
 
+-- Test 2.5: Empty NEW_LINE (with no pending PUT text) produces NULL line (status=0)
+DECLARE
+    line VARCHAR2(100);
+    status INTEGER;
+    lines VARCHAR2(100)[];
+    numlines INTEGER := 10;
+BEGIN
+    dbms_output.disable();
+    dbms_output.enable();
+    -- Standalone NEW_LINE via GET_LINE
+    dbms_output.new_line();
+    dbms_output.get_line(line, status);
+    RAISE NOTICE 'Test 2.5a - Empty NEW_LINE GET_LINE: [%] is_null=%, Status: %', line, (line IS NULL), status;
+    -- PUT(NULL) followed by NEW_LINE via GET_LINE
+    dbms_output.put(NULL);
+    dbms_output.new_line();
+    dbms_output.get_line(line, status);
+    RAISE NOTICE 'Test 2.5b - PUT(NULL)+NEW_LINE GET_LINE: [%] is_null=%, Status: %', line, (line IS NULL), status;
+    -- PUT('') followed by NEW_LINE via GET_LINE
+    dbms_output.put('');
+    dbms_output.new_line();
+    dbms_output.get_line(line, status);
+    RAISE NOTICE 'Test 2.5c - PUT('''')+NEW_LINE GET_LINE: [%] is_null=%, Status: %', line, (line IS NULL), status;
+    -- Whitespace-only PUT followed by NEW_LINE preserves spaces (not NULL)
+    dbms_output.put('   ');
+    dbms_output.new_line();
+    dbms_output.get_line(line, status);
+    RAISE NOTICE 'Test 2.5d - PUT(''   '')+NEW_LINE GET_LINE: [%] is_null=%, Status: %', line, (line IS NULL), status;
+    -- PUT('abc'); NEW_LINE(); NEW_LINE() ensures resetStringInfo returns to NULL line
+    dbms_output.put('abc');
+    dbms_output.new_line();
+    dbms_output.new_line();
+    dbms_output.get_line(line, status);
+    RAISE NOTICE 'Test 2.5e - PUT(''abc'')+NEW_LINE #1: [%] is_null=%, Status: %', line, (line IS NULL), status;
+    dbms_output.get_line(line, status);
+    RAISE NOTICE 'Test 2.5e - PUT(''abc'')+NEW_LINE #2: [%] is_null=%, Status: %', line, (line IS NULL), status;
+    -- Consecutive NEW_LINEs and consistency with PUT_LINE('')/PUT_LINE(NULL) via GET_LINES
+    dbms_output.new_line();
+    dbms_output.put_line('');
+    dbms_output.put_line(NULL);
+    dbms_output.new_line();
+    dbms_output.get_lines(lines, numlines);
+    RAISE NOTICE 'Test 2.5f - GET_LINES count: %, array_length: %', numlines, array_length(lines, 1);
+    FOR i IN 1..numlines LOOP
+        RAISE NOTICE '  Line %: [%] is_null=%', i, lines[i], (lines[i] IS NULL);
+    END LOOP;
+    -- Post-drain GET_LINE returns NULL with status=1 (empty buffer vs NULL line)
+    dbms_output.get_line(line, status);
+    RAISE NOTICE 'Test 2.5g - Post-drain GET_LINE: [%] is_null=%, Status: %', line, (line IS NULL), status;
+END;
+/
+
 -- =============================================================================
 -- Section 3: ENABLE and DISABLE behavior
 -- =============================================================================
