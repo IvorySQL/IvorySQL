@@ -1405,12 +1405,22 @@ SELECT i, to_timestamp('2018-11-02 12:34:56.123456', 'YYYY-MM-DD HH24:MI:SS.FF' 
 ERROR:  date format picture ends before converting entire input string.
 SELECT i, to_timestamp('2018-11-02 12:34:56.123456789', 'YYYY-MM-DD HH24:MI:SS.FF' || i) FROM generate_series(1, 6) i;
 ERROR:  date format picture ends before converting entire input string.
-SELECT to_date('1 4 1902', 'Q MM YYYY');  -- Q is ignored
-  to_date   
-------------
- 1902-04-01
+-- Q is output-only, even if the quarter agrees with the month or is omitted.
+SELECT to_date('1 4 1902', 'Q MM YYYY');
+ERROR:  quarter indicator is not allowed in a datetime input format
+SELECT to_timestamp('2024-04-10 2', 'YYYY-MM-DD q');
+ERROR:  quarter indicator is not allowed in a datetime input format
+SELECT to_timestamp_tz('2024-04-10 9', 'YYYY-MM-DD Q');
+ERROR:  quarter indicator is not allowed in a datetime input format
+SELECT to_date('2024-04-10', 'YYYY-MM-DD Q');
+ERROR:  quarter indicator is not allowed in a datetime input format
+-- A quoted Q is a literal.  The output format can still use Q.
+\pset format unaligned
+SELECT to_char(to_date('2024-Q04', 'YYYY-"Q"MM'), 'YYYY-MM-DD Q') AS quarter;
+quarter
+2024-04-01 2
 (1 row)
-
+\pset format aligned
 SELECT to_date('3 4 21 01', 'W MM CC YY');
   to_date   
 ------------
