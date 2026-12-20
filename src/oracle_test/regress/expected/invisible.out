@@ -139,6 +139,19 @@ SHOW ivorysql.compatible_mode;
 ivorysql.compatible_mode
 oracle
 (1 row)
+-- A line inside a pending SQL statement is not a client command.
+SELECT (SELECT
+show colinvisible
+FROM (SELECT 42 AS show) s) AS answer;
+answer
+42
+(1 row)
+SELECT 1 /* open comment
+SHOW COLINVISIBLE
+*/ AS commented;
+commented
+1
+(1 row)
 -- Dotted configuration names still go to the server.
 SET colinvisible.probe TO 'server';
 SHOW colinvisible.probe;

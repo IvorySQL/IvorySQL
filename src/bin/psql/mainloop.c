@@ -436,9 +436,9 @@ MainLoop(FILE *source)
 		}
 		/*
 		 * Currently, compatible-oracle client commands are all single-line
-		 * commands, so we only scan the input when stmt_lineno = 1, which can
-		 * avoid the performance loss caused by the parser invoked by multi-line
-		 * commands.
+		 * commands.  Only try them at the start of a statement.  An open
+		 * parenthesis or block comment can leave stmt_lineno at 1 even
+		 * though the query buffer already contains part of a statement.
 		 *
 		 * Note:
 		 * Oracle client commands can also extend over multiple lines, but
@@ -447,6 +447,7 @@ MainLoop(FILE *source)
 		 * temporarily assume that these client commands are all single-line.
 		 */
 		if (db_mode == DB_ORACLE &&
+			query_buf->len == 0 &&
 			pset.stmt_lineno == 1 &&
 			prompt_status != (promptStatus_t) ORAPROMPT_DOLLARQUOTE &&
 			prompt_status != (promptStatus_t) ORAPROMPT_SINGLEQUOTE &&
@@ -553,9 +554,14 @@ MainLoop(FILE *source)
 							{
 								if (cmd->show)
 								{
-									fprintf(pset.queryFout, "colinvisible %s\n",
-											pset.show_invisible_columns ? "ON" : "OFF");
-									fflush(pset.queryFout);
+									if (fprintf(pset.queryFout, "colinvisible %s\n",
+												pset.show_invisible_columns ? "ON" : "OFF") < 0 ||
+										fflush(pset.queryFout) != 0)
+									{
+										pg_log_error("could not write query result: %m");
+										if (die_on_error && !pset.cur_cmd_interactive)
+											successResult = EXIT_USER;
+									}
 								}
 								else
 								{
