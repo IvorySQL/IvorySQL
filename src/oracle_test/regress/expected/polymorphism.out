@@ -14,7 +14,7 @@ select polyf(42) as int, polyf(4.5) as num;
 (1 row)
 
 select polyf(point(3,4));  -- fail for lack of + operator
-ERROR:  operator does not exist: point + pg_catalog.int4
+ERROR:  operator does not exist: point + integer
 LINE 2:   select x + 1
                    ^
 DETAIL:  No operator of that name accepts the given argument types.
@@ -102,7 +102,7 @@ select polyf(int4range(42, 49), 11, 2::smallint) as int, polyf(float8range(4.5, 
 (1 row)
 
 select polyf(int4range(42, 49), 11, 4.5) as fail;  -- range type doesn't fit
-ERROR:  function polyf(int4range, pg_catalog.int4, pg_catalog.numeric) does not exist
+ERROR:  function polyf(int4range, integer, pg_catalog.numeric) does not exist
 LINE 1: select polyf(int4range(42, 49), 11, 4.5) as fail;
                ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -119,7 +119,7 @@ select polyf(multirange(int4range(42, 49)), 11, 2::smallint) as int, polyf(multi
 (1 row)
 
 select polyf(multirange(int4range(42, 49)), 11, 4.5) as fail;  -- range type doesn't fit
-ERROR:  function polyf(int4multirange, pg_catalog.int4, pg_catalog.numeric) does not exist
+ERROR:  function polyf(int4multirange, integer, pg_catalog.numeric) does not exist
 LINE 1: select polyf(multirange(int4range(42, 49)), 11, 4.5) as fail...
                ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -170,28 +170,28 @@ $$ language sql;
 /
 select x, pg_typeof(x), y, pg_typeof(y)
   from polyf(11, array[1, 2], 42, 34.5);
-    x     |     pg_typeof     |     y     |      pg_typeof       
-----------+-------------------+-----------+----------------------
- {11,1,2} | pg_catalog.int4[] | {42,34.5} | pg_catalog.numeric[]
+    x     | pg_typeof |     y     |      pg_typeof       
+----------+-----------+-----------+----------------------
+ {11,1,2} | integer[] | {42,34.5} | pg_catalog.numeric[]
 (1 row)
 
 select x, pg_typeof(x), y, pg_typeof(y)
   from polyf(11, array[1, 2], point(1,2), point(3,4));
-    x     |     pg_typeof     |         y         | pg_typeof 
-----------+-------------------+-------------------+-----------
- {11,1,2} | pg_catalog.int4[] | {"(1,2)","(3,4)"} | point[]
+    x     | pg_typeof |         y         | pg_typeof 
+----------+-----------+-------------------+-----------
+ {11,1,2} | integer[] | {"(1,2)","(3,4)"} | point[]
 (1 row)
 
 select x, pg_typeof(x), y, pg_typeof(y)
   from polyf(11, '{1,2}', point(1,2), '(3,4)');
-    x     |     pg_typeof     |         y         | pg_typeof 
-----------+-------------------+-------------------+-----------
- {11,1,2} | pg_catalog.int4[] | {"(1,2)","(3,4)"} | point[]
+    x     | pg_typeof |         y         | pg_typeof 
+----------+-----------+-------------------+-----------
+ {11,1,2} | integer[] | {"(1,2)","(3,4)"} | point[]
 (1 row)
 
 select x, pg_typeof(x), y, pg_typeof(y)
   from polyf(11, array[1, 2.2], 42, 34.5);  -- fail
-ERROR:  function polyf(pg_catalog.int4, pg_catalog.numeric[], pg_catalog.int4, pg_catalog.numeric) does not exist
+ERROR:  function polyf(integer, pg_catalog.numeric[], integer, pg_catalog.numeric) does not exist
 LINE 2:   from polyf(11, array[1, 2.2], 42, 34.5);
                ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -395,7 +395,7 @@ CREATE AGGREGATE myaggp06a(BASETYPE = int, SFUNC = tf2p, STYPE = int[],
 -- should ERROR: tfnp(int[], anyelement) not matched by tfnp(int[], int)
 CREATE AGGREGATE myaggp07a(BASETYPE = anyelement, SFUNC = tfnp, STYPE = int[],
   FINALFUNC = ffp, INITCOND = '{}');
-ERROR:  function tfnp(pg_catalog.int4[], anyelement) does not exist
+ERROR:  function tfnp(integer[], anyelement) does not exist
 --    N    N        P    P
 -- should CREATE
 CREATE AGGREGATE myaggp08a(BASETYPE = anyelement, SFUNC = tf2p, STYPE = int[],
@@ -416,18 +416,18 @@ CREATE AGGREGATE myaggp10b(BASETYPE = int, SFUNC = tfp, STYPE = int[],
 -- should ERROR: tf1p(int[],anyelement) not matched by tf1p(anyarray,int)
 CREATE AGGREGATE myaggp11a(BASETYPE = anyelement, SFUNC = tf1p, STYPE = int[],
   FINALFUNC = ffp, INITCOND = '{}');
-ERROR:  function tf1p(pg_catalog.int4[], anyelement) does not exist
+ERROR:  function tf1p(integer[], anyelement) does not exist
 CREATE AGGREGATE myaggp11b(BASETYPE = anyelement, SFUNC = tf1p, STYPE = int[],
   INITCOND = '{}');
-ERROR:  function tf1p(pg_catalog.int4[], anyelement) does not exist
+ERROR:  function tf1p(integer[], anyelement) does not exist
 --    N    P        P    P
 -- should ERROR: tfp(int[],anyelement) not matched by tfp(anyarray,anyelement)
 CREATE AGGREGATE myaggp12a(BASETYPE = anyelement, SFUNC = tfp, STYPE = int[],
   FINALFUNC = ffp, INITCOND = '{}');
-ERROR:  function tfp(pg_catalog.int4[], anyelement) does not exist
+ERROR:  function tfp(integer[], anyelement) does not exist
 CREATE AGGREGATE myaggp12b(BASETYPE = anyelement, SFUNC = tfp, STYPE = int[],
   INITCOND = '{}');
-ERROR:  function tfp(pg_catalog.int4[], anyelement) does not exist
+ERROR:  function tfp(integer[], anyelement) does not exist
 --    P    N        N    N
 -- should ERROR: tfnp(anyarray, int) not matched by tfnp(int[],int)
 CREATE AGGREGATE myaggp13a(BASETYPE = int, SFUNC = tfnp, STYPE = anyarray,
@@ -534,10 +534,10 @@ CREATE AGGREGATE myaggn06b(BASETYPE = int, SFUNC = tf2p, STYPE = int[],
 -- should ERROR: tfnp(int[], anyelement) not matched by tfnp(int[], int)
 CREATE AGGREGATE myaggn07a(BASETYPE = anyelement, SFUNC = tfnp, STYPE = int[],
   FINALFUNC = ffnp, INITCOND = '{}');
-ERROR:  function tfnp(pg_catalog.int4[], anyelement) does not exist
+ERROR:  function tfnp(integer[], anyelement) does not exist
 CREATE AGGREGATE myaggn07b(BASETYPE = anyelement, SFUNC = tfnp, STYPE = int[],
   INITCOND = '{}');
-ERROR:  function tfnp(pg_catalog.int4[], anyelement) does not exist
+ERROR:  function tfnp(integer[], anyelement) does not exist
 --    N    N        P    P
 -- should CREATE
 CREATE AGGREGATE myaggn08a(BASETYPE = anyelement, SFUNC = tf2p, STYPE = int[],
@@ -556,12 +556,12 @@ CREATE AGGREGATE myaggn10a(BASETYPE = int, SFUNC = tfp, STYPE = int[],
 -- should ERROR: tf1p(int[],anyelement) not matched by tf1p(anyarray,int)
 CREATE AGGREGATE myaggn11a(BASETYPE = anyelement, SFUNC = tf1p, STYPE = int[],
   FINALFUNC = ffnp, INITCOND = '{}');
-ERROR:  function tf1p(pg_catalog.int4[], anyelement) does not exist
+ERROR:  function tf1p(integer[], anyelement) does not exist
 --    N    P        P    P
 -- should ERROR: tfp(int[],anyelement) not matched by tfp(anyarray,anyelement)
 CREATE AGGREGATE myaggn12a(BASETYPE = anyelement, SFUNC = tfp, STYPE = int[],
   FINALFUNC = ffnp, INITCOND = '{}');
-ERROR:  function tfp(pg_catalog.int4[], anyelement) does not exist
+ERROR:  function tfp(integer[], anyelement) does not exist
 --    P    N        N    N
 -- should ERROR: tfnp(anyarray, int) not matched by tfnp(int[],int)
 CREATE AGGREGATE myaggn13a(BASETYPE = int, SFUNC = tfnp, STYPE = anyarray,
@@ -913,7 +913,7 @@ create aggregate build_group(int8, integer) (
   SFUNC = add_group,
   STYPE = int2[]
 );
-ERROR:  function add_group(pg_catalog.int2[], pg_catalog.int8, pg_catalog.int4) does not exist
+ERROR:  function add_group(pg_catalog.int2[], pg_catalog.int8, integer) does not exist
 -- but we can make a non-poly agg from a poly sfunc if types are OK
 create aggregate build_group(int8, integer) (
   SFUNC = add_group,
@@ -1105,13 +1105,13 @@ LINE 1: select formarray(1.1, array[1.2,55.5]);
 DETAIL:  No function of that name accepts the given argument types.
 HINT:  You might need to add explicit type casts.
 select formarray(1, 'x'::text); -- fail, type mismatch
-ERROR:  function formarray(pg_catalog.int4, text) does not exist
+ERROR:  function formarray(integer, text) does not exist
 LINE 1: select formarray(1, 'x'::text);
                ^
 DETAIL:  No function of that name accepts the given argument types.
 HINT:  You might need to add explicit type casts.
 select formarray(1, variadic array['x'::text]); -- fail, type mismatch
-ERROR:  function formarray(pg_catalog.int4, text[]) does not exist
+ERROR:  function formarray(integer, text[]) does not exist
 LINE 1: select formarray(1, variadic array['x'::text]);
                ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -1125,9 +1125,9 @@ select pg_typeof(null);           -- unknown
 (1 row)
 
 select pg_typeof(0);              -- integer
-    pg_typeof    
------------------
- pg_catalog.int4
+ pg_typeof 
+-----------
+ integer
 (1 row)
 
 select pg_typeof(0.0);            -- numeric
@@ -1167,9 +1167,9 @@ select pg_typeof(array[1.2,55.5]); -- numeric[]
 (1 row)
 
 select pg_typeof(myleast(10, 1, 20, 33));  -- polymorphic input
-    pg_typeof    
------------------
- pg_catalog.int4
+ pg_typeof 
+-----------
+ integer
 (1 row)
 
 -- test functions with default parameters
@@ -1197,14 +1197,14 @@ select dfunc(10, 20);
 (1 row)
 
 select dfunc(10, 20, 30);  -- fail
-ERROR:  function dfunc(pg_catalog.int4, pg_catalog.int4, pg_catalog.int4) does not exist
+ERROR:  function dfunc(integer, integer, integer) does not exist
 LINE 1: select dfunc(10, 20, 30);
                ^
 DETAIL:  No function of that name accepts the given number of arguments.
 drop function dfunc();  -- fail
 ERROR:  function dfunc() does not exist
 drop function dfunc(int);  -- fail
-ERROR:  function dfunc(pg_catalog.int4) does not exist
+ERROR:  function dfunc(integer) does not exist
 drop function dfunc(int, int);  -- ok
 -- fail: defaults must be at end of argument list
 create function dfunc(a int = 1, b int) returns int as $$
@@ -1227,10 +1227,10 @@ select dfunc();
 
 -- verify it lists properly
 \df dfunc
-                                                      List of functions
- Schema | Name  | Result data type |                                Argument data types                                | Type 
---------+-------+------------------+-----------------------------------------------------------------------------------+------
- public | dfunc | pg_catalog.int4  | a pg_catalog.int4 DEFAULT 1, OUT sum pg_catalog.int4, b pg_catalog.int4 DEFAULT 2 | func
+                                          List of functions
+ Schema | Name  | Result data type |                    Argument data types                    | Type 
+--------+-------+------------------+-----------------------------------------------------------+------
+ public | dfunc | integer          | a integer DEFAULT 1, OUT sum integer, b integer DEFAULT 2 | func
 (1 row)
 
 drop function dfunc(int, int);
@@ -1298,13 +1298,13 @@ LINE 1: select dfunc();
 DETAIL:  Could not choose a best candidate function.
 HINT:  You might need to add explicit type casts.
 select dfunc(1);  -- fail
-ERROR:  function dfunc(pg_catalog.int4) is not unique
+ERROR:  function dfunc(integer) is not unique
 LINE 1: select dfunc(1);
                ^
 DETAIL:  Could not choose a best candidate function.
 HINT:  You might need to add explicit type casts.
 select dfunc(1, 2);  -- fail
-ERROR:  function dfunc(pg_catalog.int4, pg_catalog.int4) is not unique
+ERROR:  function dfunc(integer, integer) is not unique
 LINE 1: select dfunc(1, 2);
                ^
 DETAIL:  Could not choose a best candidate function.
@@ -1342,13 +1342,13 @@ select xleast(1, variadic arr => array[2,3]);
 
 set search_path = pg_catalog;
 select xleast(1, variadic arr => array[2,3]);  -- wrong schema
-ERROR:  function xleast(pg_catalog.int4, arr => pg_catalog.int4[]) does not exist
+ERROR:  function xleast(integer, arr => integer[]) does not exist
 LINE 1: select xleast(1, variadic arr => array[2,3]);
                ^
 DETAIL:  A function of that name exists, but it is not in the search_path.
 reset search_path;
 select xleast(foo => 1, variadic arr => array[2,3]);  -- wrong argument name
-ERROR:  function xleast(foo => pg_catalog.int4, arr => pg_catalog.int4[]) does not exist
+ERROR:  function xleast(foo => integer, arr => integer[]) does not exist
 LINE 1: select xleast(foo => 1, variadic arr => array[2,3]);
                ^
 DETAIL:  No function of that name accepts the given argument names.
@@ -1357,22 +1357,22 @@ ERROR:  positional argument cannot follow named argument
 LINE 1: select xleast(x => 1, variadic array[2,3]);
                                        ^
 select xleast(1, variadic x => array[2,3]);  -- misuse of mixed notation
-ERROR:  function xleast(pg_catalog.int4, x => pg_catalog.int4[]) does not exist
+ERROR:  function xleast(integer, x => integer[]) does not exist
 LINE 1: select xleast(1, variadic x => array[2,3]);
                ^
 DETAIL:  In the closest available match, an argument was specified both positionally and by name.
 select xleast(arr => array[1], variadic x => 3);  -- wrong arg is VARIADIC
-ERROR:  function xleast(arr => pg_catalog.int4[], x => pg_catalog.int4) does not exist
+ERROR:  function xleast(arr => integer[], x => integer) does not exist
 LINE 1: select xleast(arr => array[1], variadic x => 3);
                ^
 HINT:  The VARIADIC parameter must be placed last, even when using argument names.
 select xleast(arr => array[1], x => 3);  -- failed to use VARIADIC
-ERROR:  function xleast(arr => pg_catalog.int4[], x => pg_catalog.int4) does not exist
+ERROR:  function xleast(arr => integer[], x => integer) does not exist
 LINE 1: select xleast(arr => array[1], x => 3);
                ^
 HINT:  This call would be correct if the variadic array were labeled VARIADIC and placed last.
 select xleast(arr => 1, variadic x => array[2,3]);  -- mixed-up args
-ERROR:  function xleast(arr => pg_catalog.int4, x => pg_catalog.int4[]) does not exist
+ERROR:  function xleast(arr => integer, x => integer[]) does not exist
 LINE 1: select xleast(arr => 1, variadic x => array[2,3]);
                ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -1463,12 +1463,12 @@ create or replace function dfunc(a variadic int[]) returns int as
 $$ select array_upper($1, 1) $$ language sql;
 /
 ERROR:  cannot remove parameter defaults from existing function
-HINT:  Use DROP FUNCTION dfunc(pg_catalog.int4[]) first.
+HINT:  Use DROP FUNCTION dfunc(integer[]) first.
 \df dfunc
-                                             List of functions
- Schema | Name  | Result data type |                       Argument data types                       | Type 
---------+-------+------------------+-----------------------------------------------------------------+------
- public | dfunc | pg_catalog.int4  | VARIADIC a pg_catalog.int4[] DEFAULT ARRAY[]::pg_catalog.int4[] | func
+                                     List of functions
+ Schema | Name  | Result data type |               Argument data types               | Type 
+--------+-------+------------------+-------------------------------------------------+------
+ public | dfunc | integer          | VARIADIC a integer[] DEFAULT ARRAY[]::integer[] | func
 (1 row)
 
 drop function dfunc(a variadic int[]);
@@ -1487,7 +1487,7 @@ $$ language sql;
 /
 -- dfunc(narg=2) and dfunc(narg=3) are ambiguous
 select dfunc(1);  -- fail
-ERROR:  function dfunc(pg_catalog.int4) is not unique
+ERROR:  function dfunc(integer) is not unique
 LINE 1: select dfunc(1);
                ^
 DETAIL:  Could not choose a best candidate function.
@@ -1535,7 +1535,7 @@ select * from dfunc(b := 10, a := 20);
 (1 row)
 
 select * from dfunc(0);  -- fail
-ERROR:  function dfunc(pg_catalog.int4) does not exist
+ERROR:  function dfunc(integer) does not exist
 LINE 1: select * from dfunc(0);
                       ^
 DETAIL:  No function of that name accepts the given number of arguments.
@@ -1566,17 +1566,17 @@ ERROR:  positional argument cannot follow named argument
 LINE 1: select * from dfunc(10, b := 20, 30);
                                          ^
 select * from dfunc(x := 10, b := 20, c := 30);  -- fail, unknown param
-ERROR:  function dfunc(x => pg_catalog.int4, b => pg_catalog.int4, c => pg_catalog.int4) does not exist
+ERROR:  function dfunc(x => integer, b => integer, c => integer) does not exist
 LINE 1: select * from dfunc(x := 10, b := 20, c := 30);
                       ^
 DETAIL:  No function of that name accepts the given argument names.
 select * from dfunc(10, 10, a := 20);  -- fail, a overlaps positional parameter
-ERROR:  function dfunc(pg_catalog.int4, pg_catalog.int4, a => pg_catalog.int4) does not exist
+ERROR:  function dfunc(integer, integer, a => integer) does not exist
 LINE 1: select * from dfunc(10, 10, a := 20);
                       ^
 DETAIL:  In the closest available match, an argument was specified both positionally and by name.
 select * from dfunc(1,c := 2,d := 3); -- fail, no value for b
-ERROR:  function dfunc(pg_catalog.int4, c => pg_catalog.int4, d => pg_catalog.int4) does not exist
+ERROR:  function dfunc(integer, c => integer, d => integer) does not exist
 LINE 1: select * from dfunc(1,c := 2,d := 3);
                       ^
 DETAIL:  In the closest available match, not all required arguments were supplied.
@@ -1618,7 +1618,7 @@ select * from dfunc('Hello World', c := '2009-07-25'::date, b := 20);
 (1 row)
 
 select * from dfunc('Hello World', c := 20, b := '2009-07-25'::date);  -- fail
-ERROR:  function dfunc(unknown, c => pg_catalog.int4, b => date) does not exist
+ERROR:  function dfunc(unknown, c => integer, b => date) does not exist
 LINE 1: select * from dfunc('Hello World', c := 20, b := '2009-07-25...
                       ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -1963,9 +1963,9 @@ returns anycompatible as $$
 $$ language sql;
 /
 select x, pg_typeof(x) from anyctest(11, 12) x;
- x  |    pg_typeof    
-----+-----------------
- 12 | pg_catalog.int4
+ x  | pg_typeof 
+----+-----------
+ 12 | integer
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, 12.3) x;
@@ -1975,7 +1975,7 @@ select x, pg_typeof(x) from anyctest(11, 12.3) x;
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, point(1,2)) x;  -- fail
-ERROR:  function anyctest(pg_catalog.int4, point) does not exist
+ERROR:  function anyctest(integer, point) does not exist
 LINE 1: select x, pg_typeof(x) from anyctest(11, point(1,2)) x;
                                     ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -1993,9 +1993,9 @@ returns anycompatiblearray as $$
 $$ language sql;
 /
 select x, pg_typeof(x) from anyctest(11, 12) x;
-    x    |     pg_typeof     
----------+-------------------
- {11,12} | pg_catalog.int4[]
+    x    | pg_typeof 
+---------+-----------
+ {11,12} | integer[]
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, 12.3) x;
@@ -2005,7 +2005,7 @@ select x, pg_typeof(x) from anyctest(11, 12.3) x;
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, array[1,2]) x;  -- fail
-ERROR:  function anyctest(pg_catalog.int4, pg_catalog.int4[]) does not exist
+ERROR:  function anyctest(integer, integer[]) does not exist
 LINE 1: select x, pg_typeof(x) from anyctest(11, array[1,2]) x;
                                     ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -2017,9 +2017,9 @@ returns anycompatiblearray as $$
 $$ language sql;
 /
 select x, pg_typeof(x) from anyctest(11, array[12]) x;
-    x    |     pg_typeof     
----------+-------------------
- {11,12} | pg_catalog.int4[]
+    x    | pg_typeof 
+---------+-----------
+ {11,12} | integer[]
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, array[12.3]) x;
@@ -2041,13 +2041,13 @@ select x, pg_typeof(x) from anyctest(12.3, '{13,14.4}') x;
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, array[point(1,2)]) x;  -- fail
-ERROR:  function anyctest(pg_catalog.int4, point[]) does not exist
+ERROR:  function anyctest(integer, point[]) does not exist
 LINE 1: select x, pg_typeof(x) from anyctest(11, array[point(1,2)]) ...
                                     ^
 DETAIL:  No function of that name accepts the given argument types.
 HINT:  You might need to add explicit type casts.
 select x, pg_typeof(x) from anyctest(11, 12) x;  -- fail
-ERROR:  function anyctest(pg_catalog.int4, pg_catalog.int4) does not exist
+ERROR:  function anyctest(integer, integer) does not exist
 LINE 1: select x, pg_typeof(x) from anyctest(11, 12) x;
                                     ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -2071,7 +2071,7 @@ select x, pg_typeof(x) from anyctest(11, numrange(4,7)) x;
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, 12) x;  -- fail
-ERROR:  function anyctest(pg_catalog.int4, pg_catalog.int4) does not exist
+ERROR:  function anyctest(integer, integer) does not exist
 LINE 1: select x, pg_typeof(x) from anyctest(11, 12) x;
                                     ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -2091,9 +2091,9 @@ returns anycompatible as $$
 $$ language sql;
 /
 select x, pg_typeof(x) from anyctest(int4range(11,12), int4range(4,7)) x;
- x  |    pg_typeof    
-----+-----------------
- 18 | pg_catalog.int4
+ x  | pg_typeof 
+----+-----------
+ 18 | integer
 (1 row)
 
 select x, pg_typeof(x) from anyctest(int4range(11,12), numrange(4,7)) x; -- fail
@@ -2129,7 +2129,7 @@ select x, pg_typeof(x) from anyctest(11, multirange(numrange(4,7))) x;
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, 12) x;  -- fail
-ERROR:  function anyctest(pg_catalog.int4, pg_catalog.int4) does not exist
+ERROR:  function anyctest(integer, integer) does not exist
 LINE 1: select x, pg_typeof(x) from anyctest(11, 12) x;
                                     ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -2149,9 +2149,9 @@ returns anycompatible as $$
 $$ language sql;
 /
 select x, pg_typeof(x) from anyctest(multirange(int4range(11,12)), multirange(int4range(4,7))) x;
- x  |    pg_typeof    
-----+-----------------
- 18 | pg_catalog.int4
+ x  | pg_typeof 
+----+-----------
+ 18 | integer
 (1 row)
 
 select x, pg_typeof(x) from anyctest(multirange(int4range(11,12)), multirange(numrange(4,7))) x; -- fail
@@ -2175,9 +2175,9 @@ returns anycompatiblearray as $$
 $$ language sql;
 /
 select x, pg_typeof(x) from anyctest(11, 12) x;
-    x    |     pg_typeof     
----------+-------------------
- {11,12} | pg_catalog.int4[]
+    x    | pg_typeof 
+---------+-----------
+ {11,12} | integer[]
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, 12.3) x;
@@ -2187,7 +2187,7 @@ select x, pg_typeof(x) from anyctest(11, 12.3) x;
 (1 row)
 
 select x, pg_typeof(x) from anyctest(array[11], array[1,2]) x;  -- fail
-ERROR:  function anyctest(pg_catalog.int4[], pg_catalog.int4[]) does not exist
+ERROR:  function anyctest(integer[], integer[]) does not exist
 LINE 1: select x, pg_typeof(x) from anyctest(array[11], array[1,2]) ...
                                     ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -2218,7 +2218,7 @@ select x, pg_typeof(x) from anyctest(11, '{1,2}', point(1,2), '(3,4)') x;
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, array[1, 2.2], 42, 34.5) x;  -- fail
-ERROR:  function anyctest(pg_catalog.int4, pg_catalog.numeric[], pg_catalog.int4, pg_catalog.numeric) does not exist
+ERROR:  function anyctest(integer, pg_catalog.numeric[], integer, pg_catalog.numeric) does not exist
 LINE 1: select x, pg_typeof(x) from anyctest(11, array[1, 2.2], 42, ...
                                     ^
 DETAIL:  No function of that name accepts the given argument types.
@@ -2231,9 +2231,9 @@ returns anycompatiblearray as $$
 $$ language sql;
 /
 select x, pg_typeof(x) from anyctest(11, 12) x;
-    x    |     pg_typeof     
----------+-------------------
- {11,12} | pg_catalog.int4[]
+    x    | pg_typeof 
+---------+-----------
+ {11,12} | integer[]
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, 12.2) x;
@@ -2243,9 +2243,9 @@ select x, pg_typeof(x) from anyctest(11, 12.2) x;
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, '12') x;
-    x    |     pg_typeof     
----------+-------------------
- {11,12} | pg_catalog.int4[]
+    x    | pg_typeof 
+---------+-----------
+ {11,12} | integer[]
 (1 row)
 
 select x, pg_typeof(x) from anyctest(11, '12.2') x;  -- fail
@@ -2253,9 +2253,9 @@ ERROR:  invalid input syntax for type integer: "12.2"
 LINE 1: select x, pg_typeof(x) from anyctest(11, '12.2') x;
                                                  ^
 select x, pg_typeof(x) from anyctest(variadic array[11, 12]) x;
-    x    |     pg_typeof     
----------+-------------------
- {11,12} | pg_catalog.int4[]
+    x    | pg_typeof 
+---------+-----------
+ {11,12} | integer[]
 (1 row)
 
 select x, pg_typeof(x) from anyctest(variadic array[11, 12.2]) x;

@@ -19,11 +19,11 @@ SELECT table_name, column_name, dependent_column FROM information_schema.column_
 (1 row)
 
 \d gtest1
-                        Table "generated_stored_tests.gtest1"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- a      | pg_catalog.int4 |           | not null | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2) stored
+                    Table "generated_stored_tests.gtest1"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ a      | integer |           | not null | 
+ b      | integer |           |          | generated always as (a * 2) stored
 Indexes:
     "gtest1_pkey" PRIMARY KEY, btree (a)
 
@@ -297,11 +297,11 @@ SELECT * FROM gtest1_1;
 (0 rows)
 
 \d gtest1_1
-                       Table "generated_stored_tests.gtest1_1"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- a      | pg_catalog.int4 |           | not null | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2) stored
+                   Table "generated_stored_tests.gtest1_1"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ a      | integer |           | not null | 
+ b      | integer |           |          | generated always as (a * 2) stored
 Inherits:
     gtest1
 
@@ -337,7 +337,7 @@ ERROR:  column "b" inherits from generated column but specifies default
 CREATE TABLE gtestx (x int, b int GENERATED ALWAYS AS IDENTITY) INHERITS (gtest1);  -- error
 NOTICE:  merging column "b" with inherited definition
 ERROR:  column "b" has a type conflict
-DETAIL:  pg_catalog.int4 versus pg_catalog.int8
+DETAIL:  integer versus pg_catalog.int8
 CREATE TABLE gtestx (x int, b int GENERATED ALWAYS AS (a * 22) VIRTUAL) INHERITS (gtest1);  -- error
 NOTICE:  merging column "b" with inherited definition
 ERROR:  column "b" inherits from generated column of different kind
@@ -345,12 +345,12 @@ DETAIL:  Parent column is STORED, child column is VIRTUAL.
 CREATE TABLE gtestx (x int, b int GENERATED ALWAYS AS (a * 22) STORED) INHERITS (gtest1);  -- ok, overrides parent
 NOTICE:  merging column "b" with inherited definition
 \d+ gtestx
-                                                  Table "generated_stored_tests.gtestx"
- Column |      Type       | Collation | Nullable |               Default               | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+-------------------------------------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |                                     |           | plain   |              | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 22) stored |           | plain   |              | 
- x      | pg_catalog.int4 |           |          |                                     |           | plain   |              | 
+                                              Table "generated_stored_tests.gtestx"
+ Column |  Type   | Collation | Nullable |               Default               | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+-------------------------------------+-----------+---------+--------------+-------------
+ a      | integer |           | not null |                                     |           | plain   |              | 
+ b      | integer |           |          | generated always as (a * 22) stored |           | plain   |              | 
+ x      | integer |           |          |                                     |           | plain   |              | 
 Not-null constraints:
     "gtest1_a_not_null" NOT NULL "a" (inherited)
 Inherits:
@@ -399,12 +399,12 @@ NOTICE:  merging multiple inherited definitions of column "b"
 NOTICE:  moving and merging column "b" with inherited definition
 DETAIL:  User-specified column moved to the position of the inherited column.
 \d gtest1_y
-                       Table "generated_stored_tests.gtest1_y"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- a      | pg_catalog.int4 |           | not null | 
- b      | pg_catalog.int4 |           |          | generated always as (x + 1) stored
- x      | pg_catalog.int4 |           |          | 
+                   Table "generated_stored_tests.gtest1_y"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ a      | integer |           | not null | 
+ b      | integer |           |          | generated always as (x + 1) stored
+ x      | integer |           |          | 
 Inherits:
     gtest1
     gtesty
@@ -587,10 +587,10 @@ HINT:  Use DROP ... CASCADE to drop the dependent objects too.
 ALTER TABLE gtest10 DROP COLUMN b CASCADE;  -- drops c too
 NOTICE:  drop cascades to column c of table gtest10
 \d gtest10
-          Table "generated_stored_tests.gtest10"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           | not null | 
+      Table "generated_stored_tests.gtest10"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ a      | integer |           | not null | 
 Indexes:
     "gtest10_pkey" PRIMARY KEY, btree (a)
 
@@ -631,8 +631,8 @@ SELECT a, c FROM gtest12;  -- allowed (does not actually invoke the function)
 
 RESET ROLE;
 DROP FUNCTION gf1(int);  -- fail
-ERROR:  cannot drop function gf1(pg_catalog.int4) because other objects depend on it
-DETAIL:  column c of table gtest12 depends on function gf1(pg_catalog.int4)
+ERROR:  cannot drop function gf1(integer) because other objects depend on it
+DETAIL:  column c of table gtest12 depends on function gf1(integer)
 HINT:  Use DROP ... CASCADE to drop the dependent objects too.
 DROP TABLE gtest11, gtest12;
 DROP FUNCTION gf1(int);
@@ -772,11 +772,11 @@ CREATE INDEX gtest22c_b_idx ON gtest22c (b);
 CREATE INDEX gtest22c_expr_idx ON gtest22c ((b * 3));
 CREATE INDEX gtest22c_pred_idx ON gtest22c (a) WHERE b > 0;
 \d gtest22c
-                       Table "generated_stored_tests.gtest22c"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2) stored
+                   Table "generated_stored_tests.gtest22c"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 2) stored
 Indexes:
     "gtest22c_b_idx" btree (b)
     "gtest22c_expr_idx" btree ((b * 3))
@@ -876,11 +876,11 @@ CREATE TABLE gtest23x (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STOR
 ERROR:  invalid ON DELETE action for foreign key constraint containing generated column
 CREATE TABLE gtest23b (a int PRIMARY KEY, b int GENERATED ALWAYS AS (a * 2) STORED REFERENCES gtest23a (x));
 \d gtest23b
-                       Table "generated_stored_tests.gtest23b"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- a      | pg_catalog.int4 |           | not null | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2) stored
+                   Table "generated_stored_tests.gtest23b"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ a      | integer |           | not null | 
+ b      | integer |           |          | generated always as (a * 2) stored
 Indexes:
     "gtest23b_pkey" PRIMARY KEY, btree (a)
 Foreign-key constraints:
@@ -1197,10 +1197,10 @@ SELECT * FROM gtest25 ORDER BY a;
                                   Table "generated_stored_tests.gtest25"
  Column |       Type        | Collation | Nullable |                        Default                        
 --------+-------------------+-----------+----------+-------------------------------------------------------
- a      | pg_catalog.int4   |           | not null | 
- b      | pg_catalog.int4   |           |          | generated always as (a * 3) stored
- c      | pg_catalog.int4   |           |          | 42
- x      | pg_catalog.int4   |           |          | generated always as (c * 4) stored
+ a      | integer           |           | not null | 
+ b      | integer           |           |          | generated always as (a * 3) stored
+ c      | integer           |           |          | 42
+ x      | integer           |           |          | generated always as (c * 4) stored
  d      | pg_catalog.float8 |           |          | 101
  y      | pg_catalog.float8 |           |          | generated always as (d * 4::pg_catalog.float8) stored
 Indexes:
@@ -1221,8 +1221,8 @@ ALTER TABLE gtest27 ALTER COLUMN x TYPE numeric;
                              Table "generated_stored_tests.gtest27"
  Column |        Type        | Collation | Nullable |                  Default                   
 --------+--------------------+-----------+----------+--------------------------------------------
- a      | pg_catalog.int4    |           |          | 
- b      | pg_catalog.int4    |           |          | 
+ a      | integer            |           |          | 
+ b      | integer            |           |          | 
  x      | pg_catalog.numeric |           |          | generated always as (((a + b) * 2)) stored
 
 SELECT * FROM gtest27;
@@ -1298,11 +1298,11 @@ SELECT * FROM gtest29;
 (2 rows)
 
 \d gtest29
-                        Table "generated_stored_tests.gtest29"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2) stored
+                    Table "generated_stored_tests.gtest29"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 2) stored
 
 ALTER TABLE gtest29 ALTER COLUMN a SET EXPRESSION AS (a * 3);  -- error
 ERROR:  column "a" of relation "gtest29" is not a generated column
@@ -1320,11 +1320,11 @@ SELECT * FROM gtest29;
 (2 rows)
 
 \d gtest29
-                        Table "generated_stored_tests.gtest29"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 3) stored
+                    Table "generated_stored_tests.gtest29"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 3) stored
 
 ALTER TABLE gtest29 ALTER COLUMN b DROP EXPRESSION;
 INSERT INTO gtest29 (a) VALUES (5);
@@ -1339,19 +1339,19 @@ SELECT * FROM gtest29;
 (4 rows)
 
 \d gtest29
-          Table "generated_stored_tests.gtest29"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | 
+      Table "generated_stored_tests.gtest29"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ a      | integer |           |          | 
+ b      | integer |           |          | 
 
 -- check that dependencies between columns have also been removed
 ALTER TABLE gtest29 DROP COLUMN a;  -- should not drop b
 \d gtest29
-          Table "generated_stored_tests.gtest29"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- b      | pg_catalog.int4 |           |          | 
+      Table "generated_stored_tests.gtest29"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ b      | integer |           |          | 
 
 -- with inheritance
 CREATE TABLE gtest30 (
@@ -1361,19 +1361,19 @@ CREATE TABLE gtest30 (
 CREATE TABLE gtest30_1 () INHERITS (gtest30);
 ALTER TABLE gtest30 ALTER COLUMN b DROP EXPRESSION;
 \d gtest30
-          Table "generated_stored_tests.gtest30"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | 
+      Table "generated_stored_tests.gtest30"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ a      | integer |           |          | 
+ b      | integer |           |          | 
 Number of child tables: 1 (Use \d+ to list them.)
 
 \d gtest30_1
-         Table "generated_stored_tests.gtest30_1"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | 
+     Table "generated_stored_tests.gtest30_1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ a      | integer |           |          | 
+ b      | integer |           |          | 
 Inherits:
     gtest30
 
@@ -1387,19 +1387,19 @@ CREATE TABLE gtest30_1 () INHERITS (gtest30);
 ALTER TABLE ONLY gtest30 ALTER COLUMN b DROP EXPRESSION;  -- error
 ERROR:  ALTER TABLE / DROP EXPRESSION must be applied to child tables too
 \d gtest30
-                        Table "generated_stored_tests.gtest30"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2) stored
+                    Table "generated_stored_tests.gtest30"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 2) stored
 Number of child tables: 1 (Use \d+ to list them.)
 
 \d gtest30_1
-                       Table "generated_stored_tests.gtest30_1"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2) stored
+                   Table "generated_stored_tests.gtest30_1"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 2) stored
 Inherits:
     gtest30
 
@@ -1580,19 +1580,19 @@ CREATE TABLE gtest28a (
 ALTER TABLE gtest28a DROP COLUMN a;
 CREATE TABLE gtest28b (LIKE gtest28a INCLUDING GENERATED);
 \d gtest28*
-                       Table "generated_stored_tests.gtest28a"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- b      | pg_catalog.int4 |           |          | 
- c      | pg_catalog.int4 |           |          | 
- x      | pg_catalog.int4 |           |          | generated always as (b * 2) stored
+                   Table "generated_stored_tests.gtest28a"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ b      | integer |           |          | 
+ c      | integer |           |          | 
+ x      | integer |           |          | generated always as (b * 2) stored
 
-                       Table "generated_stored_tests.gtest28b"
- Column |      Type       | Collation | Nullable |              Default               
---------+-----------------+-----------+----------+------------------------------------
- b      | pg_catalog.int4 |           |          | 
- c      | pg_catalog.int4 |           |          | 
- x      | pg_catalog.int4 |           |          | generated always as (b * 2) stored
+                   Table "generated_stored_tests.gtest28b"
+ Column |  Type   | Collation | Nullable |              Default               
+--------+---------+-----------+----------+------------------------------------
+ b      | integer |           |          | 
+ c      | integer |           |          | 
+ x      | integer |           |          | generated always as (b * 2) stored
 
 -- rule actions referring to generated columns:
 -- NEW.b in a rule action should reflect the generated column's new value
