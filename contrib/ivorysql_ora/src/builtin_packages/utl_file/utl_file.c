@@ -466,6 +466,55 @@ ora_utl_file_fclose_all(PG_FUNCTION_ARGS)
 	PG_RETURN_VOID();
 }
 
+static bool
+utl_file_same_file(const char *srcpath, const char *dstpath)
+{
+#ifdef WIN32
+	HANDLE		src_handle;
+	HANDLE		dst_handle;
+	BY_HANDLE_FILE_INFORMATION src_info;
+	BY_HANDLE_FILE_INFORMATION dst_info;
+	bool		same = false;
+
+	src_handle = CreateFileA(srcpath, 0,
+							 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+							 NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
+							 NULL);
+	if (src_handle == INVALID_HANDLE_VALUE)
+		return false;
+
+	dst_handle = CreateFileA(dstpath, 0,
+							 FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+							 NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS,
+							 NULL);
+	if (dst_handle == INVALID_HANDLE_VALUE)
+	{
+		CloseHandle(src_handle);
+		return false;
+	}
+
+	if (GetFileInformationByHandle(src_handle, &src_info) &&
+		GetFileInformationByHandle(dst_handle, &dst_info))
+	{
+		same = (src_info.dwVolumeSerialNumber == dst_info.dwVolumeSerialNumber &&
+				src_info.nFileIndexHigh == dst_info.nFileIndexHigh &&
+				src_info.nFileIndexLow == dst_info.nFileIndexLow);
+	}
+
+	CloseHandle(dst_handle);
+	CloseHandle(src_handle);
+	return same;
+#else
+	struct stat src_st;
+	struct stat dst_st;
+
+	return (stat(srcpath, &src_st) == 0 &&
+			stat(dstpath, &dst_st) == 0 &&
+			src_st.st_dev == dst_st.st_dev &&
+			src_st.st_ino == dst_st.st_ino);
+#endif
+}
+
 /*
  * CREATE FUNCTION utl_file.fcopy(
  *     src_location		text,
@@ -493,6 +542,10 @@ ora_utl_file_fcopy(PG_FUNCTION_ARGS)
 
 	srcpath = get_safe_path(PG_GETARG_TEXT_P(0), PG_GETARG_TEXT_P(1));
 	dstpath = get_safe_path(PG_GETARG_TEXT_P(2), PG_GETARG_TEXT_P(3));
+
+	if (utl_file_same_file(srcpath, dstpath))
+		CUSTOM_EXCEPTION(INVALID_OPERATION,
+						 "Source and destination files are the same.");
 
 	start_line = PG_GETARG_IF_EXISTS(4, INT32, 1);
 	if (start_line <= 0)

@@ -90,6 +90,17 @@ declare
 begin
     utl_file.fgetattr('data_directory', 'regress.txt', fexists, file_length, block_size);
     raise notice 'fexists = %, file_length = %, block_size = %', fexists, file_length, block_size;
+    begin
+        utl_file.fcopy('data_directory', 'regress.txt',
+                       'data_directory', 'regress.txt');
+        raise notice 'same-file fcopy unexpectedly succeeded';
+    exception
+        when others then
+            raise notice 'same-file fcopy rejected: %', sqlerrm;
+    end;
+    utl_file.fgetattr('data_directory', 'regress.txt', fexists, file_length, block_size);
+    raise notice 'same-file fcopy preserved file: %, length = %',
+                 fexists, file_length;
     utl_file.fcopy('data_directory', 'regress.txt', 'data_directory', 'regress2.txt');
     utl_file.fgetattr('data_directory', 'regress2.txt', fexists, file_length, block_size);
     raise notice 'fexists = %, file_length = %, block_size = %', fexists, file_length, block_size;
