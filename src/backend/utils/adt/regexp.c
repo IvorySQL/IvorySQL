@@ -460,6 +460,10 @@ ora_parse_re_flags(pg_re_flags *flags, text *opts)
 {
 	parse_re_flags(flags, opts);
 
+	/* Oracle's x option skips whitespace, but # is not a comment marker. */
+	if (flags->cflags & REG_EXPANDED)
+		flags->cflags |= REG_NOHASH;
+
 	/*
 	 * Oracle treats m and n as independent options: m changes the behavior of
 	 * line anchors, while n allows dot to match a newline.  PostgreSQL's

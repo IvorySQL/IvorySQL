@@ -988,7 +988,7 @@ skip(struct vars *v)
 	{
 		while (!ATEOS() && iscspace(*v->now))
 			v->now++;
-		if (ATEOS() || *v->now != CHR('#'))
+		if (ATEOS() || *v->now != CHR('#') || (v->cflags & REG_NOHASH))
 			break;				/* NOTE BREAK OUT */
 		assert(NEXT1('#'));
 		while (!ATEOS() && *v->now != CHR('\n'))

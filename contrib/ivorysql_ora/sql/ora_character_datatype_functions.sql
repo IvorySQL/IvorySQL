@@ -1014,6 +1014,23 @@ select regexp_count('a,b' || chr(10) || 'c', '[^,]+', 1, 'c')
        as negated_class
 from dual;
 
+-- Oracle's x option ignores whitespace but keeps # literal.
+select sys.regexp_like('A7', '^ A # [0-9] $', 'x') as ora_x,
+       sys.regexp_like('A#7', '^ A # [0-9] $', 'x') as with_hash,
+       pg_catalog.regexp_like('A7', '^ A # [0-9] $', 'x') as pg_x
+from dual;
+
+select sys.regexp_like('##', '^ \# [#] $', 'x') as escaped,
+       sys.regexp_like('#7', '^ # ' || chr(10) || '[0-9] $', 'x') as line_break,
+       sys.regexp_like('7', '^ # ' || chr(10) || '[0-9] $', 'x') as no_hash
+from dual;
+
+select sys.regexp_count('A7,A#1,A#2', 'A # [0-9]', 1, 'x') as matches,
+       sys.regexp_substr('A7,A#1,A#2', 'A # [0-9]', 1, 1, 'x') as first_hit,
+       sys.regexp_instr('A7,A#1,A#2', 'A # [0-9]', 1, 1, 0, 'x')::int as hit_pos,
+       sys.regexp_replace('A7,A#1,A#2', 'A # [0-9]', 'Z', 1, 0, 'x') as replaced
+from dual;
+
 -- Only the m option enables multiline anchors.
 select regexp_count('x' || chr(10) || 'b' || chr(10) || 'y',
                     '^b$', 1) as default_mode,
