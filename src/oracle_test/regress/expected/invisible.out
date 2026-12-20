@@ -132,6 +132,19 @@ SELECT * FROM htest1_1;
 (0 rows)
 
 \pset format unaligned
+-- SHOW reads the client setting without consuming the next SQL command.
+SHOW COLINVISIBLE
+colinvisible OFF
+SHOW ivorysql.compatible_mode;
+ivorysql.compatible_mode
+oracle
+(1 row)
+-- Dotted configuration names still go to the server.
+SET colinvisible.probe TO 'server';
+SHOW colinvisible.probe;
+colinvisible.probe
+server
+(1 row)
 \d htest1_1
 Table "public.htest1_1"
 Column|Type|Collation|Nullable|Default
@@ -139,6 +152,12 @@ b|text|||
 Inherits:
     htest1
 SET COLINVISIBLE ON
+\if false
+SET COLINVISIBLE OFF
+SHOW COLINVISIBLE
+\endif
+sho CoLiNvi;
+colinvisible ON
 \d htest1_1
 Table "public.htest1_1"
 Column|Type|Collation|Nullable|Default|Invisible
@@ -150,6 +169,10 @@ SELECT * FROM htest1_1;
 b
 (0 rows)
 SET colinvisible = off;
+SHOW COLINVISIBLE ON
+Usage: SHO[W] COLINVI[SIBLE]
+SHOW COLINVISIBLE;
+colinvisible OFF
 \d htest1_1
 Table "public.htest1_1"
 Column|Type|Collation|Nullable|Default

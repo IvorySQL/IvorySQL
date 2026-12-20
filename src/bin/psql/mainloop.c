@@ -551,9 +551,18 @@ MainLoop(FILE *source)
 
 							if (conditional_active(cond_stack))
 							{
-								pset.show_invisible_columns = cmd->enabled;
-								if (!pset.quiet)
-									printf("colinvisible %s\n", cmd->enabled ? "ON" : "OFF");
+								if (cmd->show)
+								{
+									fprintf(pset.queryFout, "colinvisible %s\n",
+											pset.show_invisible_columns ? "ON" : "OFF");
+									fflush(pset.queryFout);
+								}
+								else
+								{
+									pset.show_invisible_columns = cmd->enabled;
+									if (!pset.quiet)
+										printf("colinvisible %s\n", cmd->enabled ? "ON" : "OFF");
+								}
 							}
 							pg_free(cmd);
 							pstate->psqlpluscmd = NULL;
@@ -650,7 +659,12 @@ psqlplus_next:
 				{
 					if (conditional_active(cond_stack))
 					{
-						pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
+						psqlplus_cmd_colinvisible *cmd = (psqlplus_cmd_colinvisible *) pstate->psqlpluscmd;
+
+						if (cmd->show)
+							pg_log_error("Usage: SHO[W] COLINVI[SIBLE]");
+						else
+							pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
 						if (pset.on_error_stop && !pset.cur_cmd_interactive)
 							successResult = EXIT_USER;
 					}

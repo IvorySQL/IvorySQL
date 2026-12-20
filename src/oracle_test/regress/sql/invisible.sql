@@ -55,11 +55,24 @@ SELECT row_to_json(t) FROM htest0 t;
 CREATE TABLE htest1_1 () INHERITS (htest1);
 SELECT * FROM htest1_1;
 \pset format unaligned
+-- SHOW reads the client setting without consuming the next SQL command.
+SHOW COLINVISIBLE
+SHOW ivorysql.compatible_mode;
+-- Dotted configuration names still go to the server.
+SET colinvisible.probe TO 'server';
+SHOW colinvisible.probe;
 \d htest1_1
 SET COLINVISIBLE ON
+\if false
+SET COLINVISIBLE OFF
+SHOW COLINVISIBLE
+\endif
+sho CoLiNvi;
 \d htest1_1
 SELECT * FROM htest1_1;
 SET colinvisible = off;
+SHOW COLINVISIBLE ON
+SHOW COLINVISIBLE;
 \d htest1_1
 SET COLINVI ON;
 SET COLINVISI ON;
