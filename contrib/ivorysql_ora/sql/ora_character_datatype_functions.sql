@@ -1568,6 +1568,15 @@ select to_multi_byte('abc'::bpchar);
 select to_multi_byte(6.4);
 select to_multi_byte(NULL);
 
+-- Only printable ASCII expands.  Keep both mixed and unchanged cases small
+-- here, since crossing the allocation limit would require a 256 MiB input.
+\pset format unaligned
+select to_multi_byte(repeat('中' || chr(9), 16384)) =
+       repeat('中' || chr(9), 16384) as unchanged,
+       to_multi_byte(repeat('中A' || chr(9), 16384)) =
+       repeat('中Ａ' || chr(9), 16384) as mixed;
+\pset format aligned
+
 -- Tests for to_single_byte
 select to_single_byte('123$test');
 select to_single_byte('１２３＄ｔｅｓｔ');
