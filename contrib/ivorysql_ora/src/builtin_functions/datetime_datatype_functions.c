@@ -27,6 +27,7 @@
  *-------------------------------------------------------------------------
  */
 
+#include <math.h>
 #include <time.h>
 
 #include "postgres.h"
@@ -1483,6 +1484,9 @@ Datum
 numtodsinterval(PG_FUNCTION_ARGS)
 {
 	float8		interval_val = PG_GETARG_FLOAT8(0);
+	float8		unit_usecs;
+	float8		usecs;
+	float8		nearest;
 	text	   *interval_unit = PG_GETARG_TEXT_P(1);
 	char	   *interval_unit_str;
 	int			interval_unit_len = 0;
@@ -1502,19 +1506,19 @@ numtodsinterval(PG_FUNCTION_ARGS)
 
 	if (pg_strcasecmp(interval_unit_str, "day") == 0)
 	{
-		interval_val *= USECS_PER_DAY;
+		unit_usecs = USECS_PER_DAY;
 	}
 	else if (pg_strcasecmp(interval_unit_str, "hour") == 0)
 	{
-		interval_val *= USECS_PER_HOUR;
+		unit_usecs = USECS_PER_HOUR;
 	}
 	else if (pg_strcasecmp(interval_unit_str, "minute") == 0)
 	{
-		interval_val *= USECS_PER_MINUTE;
+		unit_usecs = USECS_PER_MINUTE;
 	}
 	else if (pg_strcasecmp(interval_unit_str, "second") == 0)
 	{
-		interval_val *= USECS_PER_SEC;
+		unit_usecs = USECS_PER_SEC;
 	}
 	else
 	{
@@ -1523,11 +1527,21 @@ numtodsinterval(PG_FUNCTION_ARGS)
 				 errmsg("illegal argument for function numtoyminterval")));
 	}
 
-	result = (Interval *) palloc(sizeof(Interval));
+	/*
+	 * Scaling a float8 can put a whole number of microseconds just below
+	 * its intended value (e.g. 0.000249 seconds).  Restore that integer
+	 * only if it converts back to the original input, so that genuine
+	 * sub-microsecond fractions still truncate toward zero.
+	 */
+	usecs = interval_val * unit_usecs;
+	nearest = rint(usecs);
+	if (nearest != usecs && nearest / unit_usecs == interval_val)
+		usecs = nearest;
 
+	result = (Interval *) palloc(sizeof(Interval));
 	result->month = 0;
-	result->day = (int) (interval_val / USECS_PER_DAY);
-	result->time = (interval_val - ((int) (interval_val / USECS_PER_DAY)) * USECS_PER_DAY);
+	result->day = (int) (usecs / USECS_PER_DAY);
+	result->time = usecs - result->day * USECS_PER_DAY;
 
 	PG_RETURN_INTERVAL_P(result);
 }

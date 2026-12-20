@@ -262,6 +262,19 @@ insert into datetest values (TRUNC(to_date('2018-7-25 13:29:31'),'mi'));
 select * from datetest;
 drop table datetest;
 
+-- Whole microseconds should survive scaling each NUMTODSINTERVAL unit.
+\pset format unaligned
+SELECT NUMTODSINTERVAL(0.000249, 'second') = TO_DSINTERVAL('0 00:00:00.000249') AS "seconds_ok",
+       NUMTODSINTERVAL(-0.000065, 'minute') = TO_DSINTERVAL('-0 00:00:00.003900') AS "minutes_ok",
+       NUMTODSINTERVAL(0.000035, 'hour') = TO_DSINTERVAL('0 00:00:00.126000') AS "hours_ok",
+       NUMTODSINTERVAL(1.000004, 'day') = TO_DSINTERVAL('1 00:00:00.345600') AS "days_ok";
+SELECT TIMESTAMP '2024-12-31 23:59:59.999751' + NUMTODSINTERVAL(0.000249, 'second')
+       = TIMESTAMP '2025-01-01 00:00:00' AS "midnight_ok";
+-- Genuine sub-microsecond fractions still truncate toward zero.
+SELECT NUMTODSINTERVAL(0.0000019, 'second') = TO_DSINTERVAL('0 00:00:00.000001') AS "positive_ok",
+       NUMTODSINTERVAL(-0.0000019, 'second') = TO_DSINTERVAL('-0 00:00:00.000001') AS "negative_ok";
+\pset format aligned
+
 --NUMTODSINTERVAL
 
 create table datetest (aa interval day(3) to second);
