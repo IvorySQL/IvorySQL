@@ -42,6 +42,11 @@ SELECT to_number(NULL, 'XX') IS NULL AS null_value,
        to_number('', 'XX') IS NULL AS empty_value,
        to_number('f', '') IS NULL AS empty_format;
 
+-- Exercise empty text produced by an expression, not a NULL literal.
+COPY (SELECT sys.to_number(repeat('x', 0)) IS NULL,
+             sys.to_number(repeat('x', 0), '99') IS NULL,
+             sys.to_number(repeat('x', 0), 'XX') IS NULL) TO STDOUT;
+
 -- Invalid data must not be accepted by numeric_in's more permissive syntax.
 SELECT to_number('g', 'XX');
 SELECT to_number('-f', 'XX');
