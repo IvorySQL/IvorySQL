@@ -1272,5 +1272,87 @@ end;');
  :4   |        4 | 
 (5 rows)
 
+-- STRICT PL/iSQL function with OUT / IN OUT parameters must not crash on NULL input
+create or replace function f_strict_out(a in int, b out int) return int
+is begin
+  b := a * 2;
+  return a + 1;
+end;
+/
+alter function f_strict_out(int, int) strict;
+-- uninitialized OUT variable (runtime NULL)
+declare
+  v_in int := 5;
+  v_out int;
+  v_ret int;
+begin
+  v_ret := f_strict_out(v_in, v_out);
+  raise notice 'uninit out: ret=%, out=%', v_ret, v_out;
+end;
+/
+NOTICE:  uninit out: ret=<NULL>, out=<NULL>
+-- runtime NULL IN variable (not constant-folded)
+declare
+  v_null int := null;
+  v_out int := 99;
+  v_ret int;
+begin
+  v_ret := f_strict_out(v_null, v_out);
+  raise notice 'runtime null in: ret=%, out=%', v_ret, v_out;
+end;
+/
+NOTICE:  runtime null in: ret=<NULL>, out=99
+-- repeated call: non-NULL call followed by runtime NULL call in the same
+-- expression slot (guards against stale *op->resvalue reuse)
+declare
+  v_in int;
+  v_out int;
+  v_ret int;
+begin
+  for i in 1..2 loop
+    if i = 1 then
+      v_in := 5;
+      v_out := 99;
+    else
+      v_in := null;
+      v_out := 99;
+    end if;
+    v_ret := f_strict_out(v_in, v_out);
+    raise notice 'loop iter %: ret=%, out=%', i, v_ret, v_out;
+  end loop;
+end;
+/
+NOTICE:  loop iter 1: ret=6, out=10
+NOTICE:  loop iter 2: ret=<NULL>, out=99
+-- STRICT PL/iSQL function with IN OUT parameter
+create or replace function f_strict_inout(a in int, b in out int) return int
+is begin
+  b := a + b;
+  return b * 2;
+end;
+/
+alter function f_strict_inout(int, int) strict;
+declare
+  v_in int := 5;
+  v_inout int := 10;
+  v_ret int;
+begin
+  v_ret := f_strict_inout(v_in, v_inout);
+  raise notice 'inout non-null: ret=%, inout=%', v_ret, v_inout;
+  v_in := null;
+  v_inout := 99;
+  v_ret := f_strict_inout(v_in, v_inout);
+  raise notice 'inout null in: ret=%, inout=%', v_ret, v_inout;
+  v_in := 5;
+  v_inout := null;
+  v_ret := f_strict_inout(v_in, v_inout);
+  raise notice 'inout null inout: ret=%, inout=%', v_ret, v_inout;
+end;
+/
+NOTICE:  inout non-null: ret=30, inout=15
+NOTICE:  inout null in: ret=<NULL>, inout=99
+NOTICE:  inout null inout: ret=<NULL>, inout=<NULL>
+drop function f_strict_inout(int, int);
+drop function f_strict_out(int, int);
 --clean data
 drop table books;
