@@ -5482,6 +5482,45 @@ fail:
 	return false;
 }
 
+/*
+ * Oracle allows each time zone field only once in an input format.
+ * Check the whole format before reading values.  A second TZH can replace
+ * the sign of the first, and a zero hour or minute looks like an unset field.
+ */
+static bool
+ora_check_timezone_fields(const FormatNode *format, Node *escontext)
+{
+	bool		seen_tzh = false;
+	bool		seen_tzm = false;
+
+	for (const FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+	{
+		if (n->type != NODE_TYPE_ACTION)
+			continue;
+
+		switch (n->key->id)
+		{
+			case DCH_TZH:
+			case DCH_tzh:
+				if (seen_tzh)
+					ereturn(escontext, false,
+							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+							 errmsg("time zone hour may only be specified once")));
+				seen_tzh = true;
+				break;
+			case DCH_TZM:
+			case DCH_tzm:
+				if (seen_tzm)
+					ereturn(escontext, false,
+							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+							 errmsg("time zone minute may only be specified once")));
+				seen_tzm = true;
+				break;
+		}
+	}
+	return true;
+}
+
 static void
 final_datetime_check(TmFromChar *out)
 {
@@ -5628,6 +5667,13 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 
 			incache = true;
 			format = ent->format;
+		}
+
+		if (ORA_PARSER == compatible_db &&
+			!ora_check_timezone_fields(format, escontext))
+		{
+			pfree(fmt_str);
+			goto fail;
 		}
 
 #ifdef DEBUG_TO_FROM_CHAR
