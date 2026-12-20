@@ -564,6 +564,25 @@ SELECT interval'10-11' year to month + timestamp '2016-12-12 14:41:11.123456'::t
 -- interval day to second + oratimestampltz
 SELECT interval'365 11:11:11' day(3) to second + timestamp '2016-12-12 14:41:11.123456'::timestamp with local time zone;
 
+-- Zoned interval arithmetic is independent of the session's DST rules.
+\pset format unaligned
+BEGIN;
+SET LOCAL TIME ZONE 'America/New_York';
+SELECT TIMESTAMP '2024-03-09 17:00:00.123456 +00:00' + INTERVAL '1' DAY
+       = TIMESTAMP '2024-03-10 17:00:00.123456 +00:00' AS spring_forward,
+       TIMESTAMP '2024-11-03 16:00:00 +00:00' - INTERVAL '1' DAY
+       = TIMESTAMP '2024-11-02 16:00:00 +00:00' AS fall_back;
+SELECT INTERVAL '1' MONTH + TIMESTAMP '2024-03-01 18:00:00 +00:00'
+       = TIMESTAMP '2024-04-01 18:00:00 +00:00' AS month_left,
+       TIMESTAMP '2024-11-15 16:00:00 +00:00' - INTERVAL '1' MONTH
+       = TIMESTAMP '2024-10-15 16:00:00 +00:00' AS month_right;
+SELECT INTERVAL '1' DAY + TIMESTAMP '2024-11-02 16:00:00 +00:00'::timestamp with local time zone
+       = TIMESTAMP '2024-11-03 16:00:00 +00:00' AS local_day,
+       TIMESTAMP '2024-03-01 18:00:00 +00:00'::timestamp with local time zone + INTERVAL '1' MONTH
+       = TIMESTAMP '2024-04-01 18:00:00 +00:00' AS local_month;
+ROLLBACK;
+\pset format aligned
+
 -- interval year to month * number
 SELECT interval'10-11' year to month * 12.34;
 
