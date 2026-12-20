@@ -139,3 +139,7 @@ ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
 endif
 
+
+# Track merge list and fragment SQL sources for VPATH and in-tree rebuilds
+# while keeping gensql.pl as the first prerequisite ($<).
+$(DATA_built): ivorysql_ora_merge_sqls $(wildcard $(srcdir)/src/*/*--*.sql $(srcdir)/src/*/*/*--*.sql)
