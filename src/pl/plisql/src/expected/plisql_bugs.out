@@ -126,3 +126,44 @@ SELECT test_bug1124_order() AS result FROM dual;
 (1 row)
 
 DROP FUNCTION test_bug1124_order;
+-- Failed package spec/body compiles must reset referenced-object state so
+-- subsequent inline parsing does not touch a freed plisql_referenced_objects.
+CREATE TABLE test_pkg_ref (id integer);
+DO $$
+BEGIN
+    BEGIN
+        EXECUTE 'CREATE OR REPLACE PACKAGE test_pkg_compile_error IS v test_pkg_ref.id%TYPE; PROCEDURE p( ; END;';
+    EXCEPTION WHEN OTHERS THEN
+        NULL;
+    END;
+END;
+$$;
+SELECT count(*) FROM get_parameter_description(
+    'DO LANGUAGE plisql $$ DECLARE v test_pkg_ref.id%TYPE; BEGIN NULL; END; $$');
+ count 
+-------
+     1
+(1 row)
+
+CREATE OR REPLACE PACKAGE test_pkg_body_err IS
+    PROCEDURE p;
+END;
+/
+DO $$
+BEGIN
+    BEGIN
+        EXECUTE 'CREATE OR REPLACE PACKAGE BODY test_pkg_body_err IS v test_pkg_ref.id%TYPE; PROCEDURE p( ; END;';
+    EXCEPTION WHEN OTHERS THEN
+        NULL;
+    END;
+END;
+$$;
+SELECT count(*) FROM get_parameter_description(
+    'DO LANGUAGE plisql $$ DECLARE v test_pkg_ref.id%TYPE; BEGIN NULL; END; $$');
+ count 
+-------
+     1
+(1 row)
+
+DROP PACKAGE test_pkg_body_err;
+DROP TABLE test_pkg_ref;
