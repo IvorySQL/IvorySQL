@@ -1,12 +1,12 @@
 /*-------------------------------------------------------------------------
  *
- * ora_stats_ttest--1.0--1.1.sql
+ * ora_stats_ttest--1.1--1.2.sql
  *
  * Oracle-compatible Student's t-test statistical aggregates:
  * STATS_T_TEST_ONE, STATS_T_TEST_PAIRED, STATS_T_TEST_INDEP,
  * and STATS_T_TEST_INDEPU.
  *
- * contrib/ivorysql_ora/src/builtin_functions/ora_stats_ttest--1.0--1.1.sql
+ * contrib/ivorysql_ora/src/builtin_functions/ora_stats_ttest--1.1--1.2.sql
  *
  *-------------------------------------------------------------------------
  */

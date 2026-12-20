@@ -55,11 +55,13 @@ ivorysql_ora_sql_dependencies = {
   '1.0': [],
   '1.0--1.1': files(
     'src/builtin_functions/builtin_functions--1.0--1.1.sql',
-    'src/builtin_functions/ora_stats_ttest--1.0--1.1.sql',
     'src/sysview/sysview--1.0--1.1.sql',
     'src/sysview/dual--1.0--1.1.sql',
   ),
-  '1.1--1.2': files('src/builtin_functions/builtin_functions--1.1--1.2.sql'),
+  '1.1--1.2': files(
+    'src/builtin_functions/builtin_functions--1.1--1.2.sql',
+    'src/builtin_functions/ora_stats_ttest--1.1--1.2.sql',
+  ),
 }
 
 foreach version, dependencies : ivorysql_ora_sql_dependencies
