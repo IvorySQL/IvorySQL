@@ -676,3 +676,27 @@ SET TIME ZONE '+2';
 SELECT to_char('2012-12-12 12:00'::timestamptz, 'YYYY-MM-DD HH:MI:SS TZ');
 
 RESET TIME ZONE;
+
+--
+-- Check 12-hour midnight/noon parsing with AM/PM and A.M./P.M. meridiem
+--
+SELECT to_char(to_date('2024-01-01 12:00:00 AM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS d_1200_am,
+       to_char(to_date('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS d_1230_am,
+       to_char(to_date('2024-01-01 12:30:00 am', 'YYYY-MM-DD HH12:MI:SS am'), 'YYYY-MM-DD HH24:MI:SS') AS d_1230_am_lo,
+       to_char(to_date('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH:MI:SS PM'), 'YYYY-MM-DD HH24:MI:SS') AS d_hh_pm_am;
+
+SELECT to_char(to_date('2024-01-01 12:00:00 PM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS d_1200_pm,
+       to_char(to_date('2024-01-01 12:30:00 PM', 'YYYY-MM-DD HH12:MI:SS PM'), 'YYYY-MM-DD HH24:MI:SS') AS d_1230_pm,
+       to_char(to_date('2024-01-01 12:30:00 A.M.', 'YYYY-MM-DD HH12:MI:SS A.M.'), 'YYYY-MM-DD HH24:MI:SS') AS d_1230_dots,
+       to_char(to_date('2024-01-01 12:30:00', 'YYYY-MM-DD HH12:MI:SS'), 'YYYY-MM-DD HH24:MI:SS') AS d_bare_12;
+
+SELECT to_char(to_date('2024-01-01 AM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS'), 'YYYY-MM-DD HH24:MI:SS') AS d_am_first,
+       to_char(to_date('2024-01-01 PM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS'), 'YYYY-MM-DD HH24:MI:SS') AS d_pm_first;
+
+SELECT to_char(to_timestamp('2024-01-01 12:00:00 AM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS ts_1200_am,
+       to_char(to_timestamp('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS ts_1230_am,
+       to_char(to_timestamp('2024-01-01 12:30:00 PM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS ts_1230_pm,
+       to_char(to_timestamp('2024-01-01 12:30:00', 'YYYY-MM-DD HH12:MI:SS'), 'YYYY-MM-DD HH24:MI:SS') AS ts_bare_12;
+
+SELECT to_char(to_timestamp_tz('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS tstz_1230_am,
+       to_char(to_timestamp_tz('2024-01-01 12:30:00 PM', 'YYYY-MM-DD HH12:MI:SS AM'), 'YYYY-MM-DD HH24:MI:SS') AS tstz_1230_pm;
