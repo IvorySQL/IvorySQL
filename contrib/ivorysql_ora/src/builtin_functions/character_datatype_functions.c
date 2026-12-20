@@ -1099,6 +1099,19 @@ ora_substr_no_length(PG_FUNCTION_ARGS)
 	PG_RETURN_TEXT_P(result);
 }
 
+/*
+ * Match SUBSTR and INSTRB by truncating the position before conversion.
+ * Using numeric_int4 alone rounds to the nearest integer.
+ */
+static int32
+substrb_position(Datum position)
+{
+	Datum		whole;
+
+	whole = DirectFunctionCall2(numeric_trunc, position, Int32GetDatum(0));
+	return DatumGetInt32(DirectFunctionCall1(numeric_int4, whole));
+}
+
 /***********************************************************************
  * ora_substrb
  *
@@ -1112,7 +1125,7 @@ ora_substrb(PG_FUNCTION_ARGS)
 {
 	text	*res;
 	int32	len;
-	int32 	start = DatumGetInt32(DirectFunctionCall1(numeric_int4, PG_GETARG_DATUM(1)));
+	int32	start = substrb_position(PG_GETARG_DATUM(1));
 	int32	length = DatumGetInt32(DirectFunctionCall1(numeric_int4, PG_GETARG_DATUM(2)));
 
 	res = text_substring_byte(PG_GETARG_DATUM(0), start, length, false);
@@ -1132,7 +1145,7 @@ ora_substrb_no_length(PG_FUNCTION_ARGS)
 {
 	text	*res;
 	int32	len;
-	int32	start = DatumGetInt32(DirectFunctionCall1(numeric_int4, PG_GETARG_DATUM(1)));
+	int32	start = substrb_position(PG_GETARG_DATUM(1));
 
 	res = text_substring_byte(PG_GETARG_DATUM(0), start, -1, true);
 	len = VARSIZE_ANY_EXHDR(res);

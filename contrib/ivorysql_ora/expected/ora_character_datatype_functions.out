@@ -1751,6 +1751,25 @@ SELECT SUBSTRB('ABCDEFG',5) "Substring with bytes" FROM DUAL;
  EFG
 (1 row)
 
+-- SUBSTRB truncates fractional byte positions before applying zero and
+-- negative-position rules, with or without an explicit length.
+\pset format unaligned
+SELECT sys.substrb('ABCDEFG', 1.9) AS "from_start",
+       sys.substrb('ABCDEFG', -1.9) AS "from_end",
+       sys.substrb('ABCDEFG', 2.9, 1) AS "one_byte",
+       sys.substrb('ABCDEFG', -0.9, 2) AS "zero_position",
+       sys.substrb('中AB', 4.9, 1) AS "after_multibyte";
+from_start|from_end|one_byte|zero_position|after_multibyte
+ABCDEFG|G|B|AB|A
+(1 row)
+SELECT sys.substrb('ABC', pos, 1) AS "from_number",
+       sys.substrb('ABC', NULL, 1) IS NULL AS "null_position",
+       sys.substrb('ABC', pos, NULL) IS NULL AS "null_length"
+FROM (SELECT CAST(-2.5 AS NUMBER) AS pos FROM dual) t;
+from_number|null_position|null_length
+B|t|t
+(1 row)
+\pset format aligned
 /*
  * instrb
  */
