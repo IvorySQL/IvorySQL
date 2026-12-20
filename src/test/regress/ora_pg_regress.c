@@ -2615,7 +2615,7 @@ regression_main(int argc, char *argv[],
 #define ULONGPID(x) (unsigned long) (x)
 #endif
 		note("using temp instance on port %d with PID %lu",
-			 oraPort, ULONGPID(postmaster_pid));
+			 port, ULONGPID(postmaster_pid));
 	}
 	else
 	{
