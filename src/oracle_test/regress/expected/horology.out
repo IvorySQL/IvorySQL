@@ -1814,3 +1814,29 @@ SELECT to_char(to_timestamp_tz('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH12:MI:SS 
  2024-01-01 00:30:00 | 2024-01-01 12:30:00
 (1 row)
 
+-- Reject repeated meridian or era indicators, regardless of order or spelling.
+SELECT to_date('2024-02-29 08 AM PM', 'YYYY-MM-DD HH12 AM PM');
+ERROR:  meridian indicator may only be specified once
+SELECT to_timestamp('2024-02-29 08 p.m. am', 'YYYY-MM-DD HH p.m. am');
+ERROR:  meridian indicator may only be specified once
+SELECT to_timestamp_tz('2024-02-29 08 AM AM', 'YYYY-MM-DD HH12 AM AM');
+ERROR:  meridian indicator may only be specified once
+SELECT to_timestamp('2023-01-15 AD BC', 'YYYY-MM-DD AD BC');
+ERROR:  era indicator may only be specified once
+SELECT to_date('2023-01-15 b.c. ad', 'YYYY-MM-DD b.c. ad');
+ERROR:  era indicator may only be specified once
+SELECT to_date('2023-01-15 AD AD', 'YYYY-MM-DD AD AD');
+ERROR:  era indicator may only be specified once
+-- The whole format must be valid even when the input ends early.
+SELECT to_date('2024-02-29 08 PM', 'YYYY-MM-DD HH12 PM PM');
+ERROR:  meridian indicator may only be specified once
+SELECT to_timestamp('2023-01-15 BC', 'YYYY-MM-DD BC BC');
+ERROR:  era indicator may only be specified once
+-- Quoted text does not count, and output formats can repeat indicators.
+\pset format unaligned
+SELECT to_char(to_date('2023 AD 08 PM AM BC', 'YYYY AD HH PM "AM BC"'),
+               'YYYY HH24 AM PM AD BC') AS repeated_output;
+repeated_output
+2023 20 PM PM AD AD
+(1 row)
+\pset format aligned

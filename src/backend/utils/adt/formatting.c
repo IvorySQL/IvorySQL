@@ -5569,6 +5569,57 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 }
 
 /*
+ * Oracle input formats allow only one meridian and one era indicator.
+ * Check the whole format, even if the input ends early.  The parsed values
+ * cannot tell us whether an indicator was present, since AM and AD are zero.
+ */
+static bool
+ora_check_datetime_indicators(const FormatNode *format, Node *escontext)
+{
+	bool		seen_meridian = false;
+	bool		seen_era = false;
+
+	for (const FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+	{
+		if (n->type != NODE_TYPE_ACTION)
+			continue;
+
+		switch (n->key->id)
+		{
+			case DCH_A_M:
+			case DCH_P_M:
+			case DCH_a_m:
+			case DCH_p_m:
+			case DCH_AM:
+			case DCH_PM:
+			case DCH_am:
+			case DCH_pm:
+				if (seen_meridian)
+					ereturn(escontext, false,
+							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+							 errmsg("meridian indicator may only be specified once")));
+				seen_meridian = true;
+				break;
+			case DCH_A_D:
+			case DCH_B_C:
+			case DCH_a_d:
+			case DCH_b_c:
+			case DCH_AD:
+			case DCH_BC:
+			case DCH_ad:
+			case DCH_bc:
+				if (seen_era)
+					ereturn(escontext, false,
+							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+							 errmsg("era indicator may only be specified once")));
+				seen_era = true;
+				break;
+		}
+	}
+	return true;
+}
+
+/*
  * ora_do_to_timestamp
  *	Oracle-compatible datetime datatype input and conversion functions copied from do_to_timestamp.
  */
@@ -5635,12 +5686,16 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 		/* dump_index(DCH_keywords, DCH_index); */
 #endif
 
+		pfree(fmt_str);
+
+		if (ORA_PARSER == compatible_db &&
+			!ora_check_datetime_indicators(format, escontext))
+			goto fail;
+
 		DCH_from_char(format, date_str, &tmfc, collid, std, escontext);
 
 		if (!is_conv_func)
 			final_datetime_check(&tmfc);
-
-		pfree(fmt_str);
 
 		if (flags)
 			*flags = DCH_datetime_type(format);
