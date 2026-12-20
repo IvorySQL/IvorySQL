@@ -32,6 +32,27 @@ select trap_zero_divide(0);
 select trap_zero_divide(100000);
 select trap_zero_divide(-100);
 
+-- Exercise named conditions without requiring XML support, a real timeout
+-- (which would terminate the session), or a platform-specific path limit.
+do language plisql $$
+begin
+  begin
+    raise invalid_argument_for_xquery;
+  exception when invalid_argument_for_xquery then
+    raise notice 'caught invalid_argument_for_xquery %', sqlstate;
+  end;
+  begin
+    raise transaction_timeout;
+  exception when transaction_timeout then
+    raise notice 'caught transaction_timeout %', sqlstate;
+  end;
+  begin
+    raise file_name_too_long;
+  exception when file_name_too_long then
+    raise notice 'caught file_name_too_long %', sqlstate;
+  end;
+end$$;
+
 create table match_source as
   select x as id, x*10 as data, x/10 as ten from generate_series(1,100) x;
 
