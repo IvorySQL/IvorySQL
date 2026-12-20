@@ -624,6 +624,20 @@ drop table inytom_tb;
 
 
 
+-- FM relaxes numeric widths under FX until the next FM.
+\pset format unaligned
+SELECT TO_CHAR(TO_DATE('1-JAN-1998', 'FXFMDD-MON-YYYY'), 'YYYY-MM-DD') AS "short_day" FROM dual;
+SELECT TO_CHAR(TO_TIMESTAMP('2024-2-9 1:2:3 PM', 'fxfmyyyy-mm-dd hh12:mi:ss PM'),
+               'YYYY-MM-DD HH24:MI:SS') AS "short_fields" FROM dual;
+SELECT TO_CHAR(TO_DATE('2024-2-09', 'FXYYYY-FMMM-FMDD'), 'YYYY-MM-DD') AS "toggle" FROM dual;
+SELECT TO_TIMESTAMP_TZ('2024-2-9 1:2:3 +00:00', 'FXFMYYYY-MM-DD HH24:MI:SS TZH:TZM')
+       = TO_TIMESTAMP_TZ('2024-02-09 01:02:03 +00:00', 'YYYY-MM-DD HH24:MI:SS TZH:TZM') AS "tz_ok" FROM dual;
+SELECT TO_DATE('1-JAN-1998', 'FXDD-MON-YYYY') FROM dual;
+SELECT TO_DATE('2024-2-9', 'FXYYYY-FMMM-FMDD') FROM dual;
+SELECT TO_DATE('2024/2/9', 'FXFMYYYY-MM-DD') FROM dual;
+SELECT TO_DATE('2024-002-9', 'FXFMYYYY-MM-DD') FROM dual;
+\pset format aligned
+
 alter session set NLS_DATE_FORMAT='D YYYY-MM-DD HH24.MI.SS';
 create table date_tb(date_clo date);
 insert into date_tb values('2022-08-22 11.11.11'); --err
