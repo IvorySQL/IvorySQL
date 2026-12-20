@@ -448,9 +448,10 @@ right_trim(char *str)
 	if(len == 0)
 		return str;
 
-	end = str + strlen(str) - 1;
-	while (isspace(*end)) end--;
-	*(end + 1) = '\0';
+	end = str + len;
+	while (end > str && isspace((unsigned char) end[-1]))
+		end--;
+	*end = '\0';
 
 	return str;
 }

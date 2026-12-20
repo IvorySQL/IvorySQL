@@ -69,6 +69,8 @@ SELECT extractvalue(data, 'soapenv:Envelope/soapenv:Body/web:BBB/typ:EEE', 'xmln
 --
 SELECT existsnode(XMLType('<a><b>d</b></a>'), '/a') from dual;
 
+SELECT existsnode(XMLType('<a/>'), '/a', '   ') from dual;
+
 SELECT existsnode(XMLType('<a><b>d</b></a>'), '/a/b') from dual;
 
 SELECT existsnode(XMLType('<a><b>d</b></a>'), '/a/b/c') from dual;
