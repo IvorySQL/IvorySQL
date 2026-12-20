@@ -129,3 +129,26 @@ END;
 
 SELECT test_bug1124_order() AS result FROM dual;
 DROP FUNCTION test_bug1124_order;
+
+-- Test 6: Empty nested function with OUT parameter
+CREATE OR REPLACE FUNCTION test_empty_out_subproc() RETURN NUMBER IS
+    v_out NUMBER;
+    v_res NUMBER;
+    FUNCTION helper(p_val OUT NUMBER) RETURN NUMBER IS
+    BEGIN
+    END;
+BEGIN
+    BEGIN
+        v_res := helper(v_out);
+        RETURN 0;
+    EXCEPTION
+        WHEN OTHERS THEN
+            IF SQLSTATE = '2F005' THEN
+                RETURN 1;
+            END IF;
+            RAISE;
+    END;
+END;
+/
+SELECT test_empty_out_subproc() AS result FROM dual;
+DROP FUNCTION test_empty_out_subproc;
