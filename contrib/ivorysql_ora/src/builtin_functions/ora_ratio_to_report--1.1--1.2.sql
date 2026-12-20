@@ -1,10 +1,10 @@
 /*-------------------------------------------------------------------------
  *
- * ora_ratio_to_report--1.0--1.1.sql
+ * ora_ratio_to_report--1.1--1.2.sql
  *
  * Oracle-compatible RATIO_TO_REPORT analytic window function.
  *
- * contrib/ivorysql_ora/src/builtin_functions/ora_ratio_to_report--1.0--1.1.sql
+ * contrib/ivorysql_ora/src/builtin_functions/ora_ratio_to_report--1.1--1.2.sql
  *
  *-------------------------------------------------------------------------
  */
