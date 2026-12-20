@@ -8420,6 +8420,27 @@ numeric_to_char(PG_FUNCTION_ARGS)
 }
 
 /*
+ * In Oracle mode, V scales the displayed value, which can be wider than
+ * the input integer type.  Append decimal zeroes instead of multiplying
+ * in that type.  Keep zero as a single digit so the formatter still
+ * controls padding and the sign.
+ */
+static char *
+ora_scaled_integer(int64 value, NUMDesc *num)
+{
+	int			scale = value == 0 ? 0 : num->multi;
+	char	   *digits = palloc(MAXINT8LEN + scale + 1);
+	int			len;
+
+	len = pg_lltoa(value, digits);
+	memset(digits + len, '0', scale);
+	digits[len + scale] = '\0';
+	num->pre += num->multi;
+
+	return digits;
+}
+
+/*
  * INT4 to_char()
  */
 Datum
@@ -8463,7 +8484,9 @@ int4_to_char(PG_FUNCTION_ARGS)
 	{
 		size_t		numstr_pre_len;
 
-		if (IS_MULTI(&Num))
+		if (IS_MULTI(&Num) && ORA_PARSER == compatible_db)
+			orgnum = ora_scaled_integer(value, &Num);
+		else if (IS_MULTI(&Num))
 		{
 			orgnum = DatumGetCString(DirectFunctionCall1(int4out,
 														 Int32GetDatum(value * ((int32) pow((double) 10, (double) Num.multi)))));
@@ -8574,19 +8597,24 @@ int8_to_char(PG_FUNCTION_ARGS)
 	{
 		size_t		numstr_pre_len;
 
-		if (IS_MULTI(&Num))
+		if (IS_MULTI(&Num) && ORA_PARSER == compatible_db)
+			orgnum = ora_scaled_integer(value, &Num);
+		else
 		{
-			double		multi = pow((double) 10, (double) Num.multi);
+			if (IS_MULTI(&Num))
+			{
+				double		multi = pow((double) 10, (double) Num.multi);
 
-			value = DatumGetInt64(DirectFunctionCall2(int8mul,
-													  Int64GetDatum(value),
-													  DirectFunctionCall1(dtoi8,
-																		  Float8GetDatum(multi))));
-			Num.pre += Num.multi;
+				value = DatumGetInt64(DirectFunctionCall2(int8mul,
+														  Int64GetDatum(value),
+														  DirectFunctionCall1(dtoi8,
+																			  Float8GetDatum(multi))));
+				Num.pre += Num.multi;
+			}
+
+			orgnum = DatumGetCString(DirectFunctionCall1(int8out,
+														 Int64GetDatum(value)));
 		}
-
-		orgnum = DatumGetCString(DirectFunctionCall1(int8out,
-													 Int64GetDatum(value)));
 
 		if (*orgnum == '-')
 		{

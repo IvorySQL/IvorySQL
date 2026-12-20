@@ -36,6 +36,19 @@ SELECT TO_CHAR(12345, '9,999') AS grp,
 SELECT TO_CHAR(1234, '99999') AS fits,
        TO_CHAR(1234, '9,999.99') AS fits_dec;
 
+-- V scales the displayed digits even when the result exceeds the input type.
+\pset format unaligned
+SELECT TO_CHAR(30000000::int4, 'FM99999999V99') AS cents,
+       TO_CHAR((-30000000)::int4, 'FM99999999V99') AS negative_cents,
+       TO_CHAR(50000000::int4, 'FM9999999V99') AS too_wide;
+SELECT TO_CHAR(100000000000000000::int8, 'FM999999999999999999V99') AS large_cents,
+       TO_CHAR('-9223372036854775808'::int8, 'FM9999999999999999999V99') AS min_scaled;
+-- Even the scale factor alone can be larger than a bigint.
+SELECT TO_CHAR(1::int8, 'FM9V9999999999999999999') AS large_scale,
+       TO_CHAR(0::int8, 'FM9V9999999999999999999') =
+       TO_CHAR(0::numeric, 'FM9V9999999999999999999') AS zero_matches_numeric;
+\pset format aligned
+
 -- The field width does not depend on the input type: int8, float4 and float8
 -- use the same format model, and a value that fits is still rendered normally
 SELECT TO_CHAR(12345::int8, '999') AS int8_over,
