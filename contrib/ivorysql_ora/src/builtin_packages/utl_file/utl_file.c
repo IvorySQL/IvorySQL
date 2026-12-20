@@ -788,6 +788,10 @@ ora_utl_file_get_line(PG_FUNCTION_ARGS)
 						errmsg("no data found")));
 	}
 
+	/* A blank line yields a NULL buffer without signaling end of file. */
+	if (VARSIZE_ANY_EXHDR(result) == 0)
+		PG_RETURN_NULL();
+
 	PG_RETURN_TEXT_P(result);
 }
 
