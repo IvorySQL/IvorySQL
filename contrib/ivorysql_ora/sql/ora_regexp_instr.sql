@@ -6,6 +6,23 @@ SELECT REGEXP_INSTR('abc', 'a', 1, 1, 2) AS after_match;
 SELECT REGEXP_INSTR('abc123def456', '[0-9]', 5) AS digit_start,
        REGEXP_INSTR('abc123def456', '[0-9]', 5, 2, 1) AS second_digit_end;
 
+-- Oracle calls return NUMBER for literals, VARCHAR2, zero and NULL.
+\pset format unaligned
+SELECT pg_typeof(REGEXP_INSTR('abc123def456', '[0-9]')) AS two_args,
+       pg_typeof(REGEXP_INSTR('abc123def456', '[0-9]', 5)) AS three_args,
+       pg_typeof(REGEXP_INSTR('abc'::varchar2, 'a'::varchar2)) AS varchar2_args,
+       pg_typeof(REGEXP_INSTR('abc', 'x')) AS zero_type,
+       pg_typeof(REGEXP_INSTR(NULL::text, 'a')) AS null_type;
+SELECT REGEXP_INSTR('abc123def456', '[0-9]', 5) = 5::sys.number AS match_is_five,
+       REGEXP_INSTR('abc', 'x') = 0::sys.number AS no_match_is_zero,
+       REGEXP_INSTR(NULL::text, 'a') IS NULL AS null_input_is_null;
+BEGIN;
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT pg_typeof(REGEXP_INSTR('abc', 'a')) AS pg_two_args,
+       pg_typeof(REGEXP_INSTR('abc', 'a', 1)) AS pg_three_args;
+ROLLBACK;
+\pset format aligned
+
 -- Oracle accepts nonnegative return_option values: zero selects the start,
 -- and positive values select the position immediately following the match.
 SELECT ret_opt, REGEXP_INSTR('abc', 'a', 1, 1, ret_opt) AS position
@@ -63,3 +80,34 @@ SELECT REGEXP_INSTR('abc', 'x', 1, 1, 1) AS no_match,
 SELECT pg_catalog.REGEXP_INSTR('abc', 'a', 1, 1, 0) AS pg_start,
        pg_catalog.REGEXP_INSTR('abc', 'a', 1, 1, 1) AS pg_end;
 SELECT pg_catalog.REGEXP_INSTR('abc', 'a', 1, 1, 2);
+
+-- Upgrade an old installation with a stored VARCHAR2 result and custom grants.
+BEGIN;
+SET LOCAL client_min_messages = warning;
+DROP EXTENSION ivorysql_ora CASCADE;
+SET LOCAL ivorysql.identifier_case_switch = interchange;
+CREATE EXTENSION ivorysql_ora VERSION '1.1';
+SET LOCAL ivorysql.identifier_case_switch = normal;
+CREATE VIEW regexp_instr_legacy_view AS
+  SELECT sys.REGEXP_INSTR('abc123def456', '[0-9]', 5) AS position;
+CREATE ROLE regress_regexp_instr_reader;
+CREATE ROLE regress_regexp_instr_denied;
+REVOKE EXECUTE ON FUNCTION sys.regexp_instr(text, text, integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION sys.regexp_instr(text, text, integer)
+  TO regress_regexp_instr_reader WITH GRANT OPTION;
+SET LOCAL ivorysql.compatible_mode = pg;
+ALTER EXTENSION ivorysql_ora UPDATE TO '1.2';
+SET LOCAL ivorysql.compatible_mode = oracle;
+\pset format unaligned
+SELECT position AS old_position, pg_typeof(position) AS old_type,
+       REGEXP_INSTR('abc123def456', '[0-9]', 5) AS new_position,
+       pg_typeof(REGEXP_INSTR('abc123def456', '[0-9]', 5)) AS new_type
+FROM regexp_instr_legacy_view;
+SELECT has_function_privilege('regress_regexp_instr_reader',
+                              'sys.regexp_instr(text,text,integer)',
+                              'EXECUTE WITH GRANT OPTION') AS grant_preserved,
+       NOT has_function_privilege('regress_regexp_instr_denied',
+                                  'sys.regexp_instr(text,text,integer)',
+                                  'EXECUTE') AS revoke_preserved;
+\pset format aligned
+ROLLBACK;
