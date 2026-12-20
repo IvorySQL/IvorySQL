@@ -1485,6 +1485,9 @@ numtodsinterval(PG_FUNCTION_ARGS)
 {
 	float8		interval_val = PG_GETARG_FLOAT8(0);
 	float8		unit_usecs;
+	float8		units_per_day;
+	float8		whole_units;
+	float8		remainder;
 	float8		usecs;
 	float8		nearest;
 	text	   *interval_unit = PG_GETARG_TEXT_P(1);
@@ -1528,20 +1531,36 @@ numtodsinterval(PG_FUNCTION_ARGS)
 	}
 
 	/*
+	 * The leading day field has at most nine digits.  Check in the input
+	 * unit before scaling or casting, then split off whole days.  Even a
+	 * valid day count can overflow int64 when expressed in microseconds.
+	 */
+	units_per_day = USECS_PER_DAY / unit_usecs;
+	if (!isfinite(interval_val) || fabs(interval_val) >= 1.0e9 * units_per_day)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("interval out of range")));
+
+	remainder = fmod(interval_val, units_per_day);
+	whole_units = interval_val - remainder;
+
+	/*
 	 * Scaling a float8 can put a whole number of microseconds just below
 	 * its intended value (e.g. 0.000249 seconds).  Restore that integer
 	 * only if it converts back to the original input, so that genuine
-	 * sub-microsecond fractions still truncate toward zero.
+	 * sub-microsecond fractions still truncate toward zero.  Recombine
+	 * in microseconds before dividing to avoid rounding twice.
 	 */
-	usecs = interval_val * unit_usecs;
+	usecs = remainder * unit_usecs;
 	nearest = rint(usecs);
-	if (nearest != usecs && nearest / unit_usecs == interval_val)
+	if (nearest != usecs &&
+		(whole_units * unit_usecs + nearest) / unit_usecs == interval_val)
 		usecs = nearest;
 
 	result = (Interval *) palloc(sizeof(Interval));
 	result->month = 0;
-	result->day = (int) (usecs / USECS_PER_DAY);
-	result->time = usecs - result->day * USECS_PER_DAY;
+	result->day = (int32) (whole_units / units_per_day);
+	result->time = (int64) usecs;
 
 	PG_RETURN_INTERVAL_P(result);
 }
