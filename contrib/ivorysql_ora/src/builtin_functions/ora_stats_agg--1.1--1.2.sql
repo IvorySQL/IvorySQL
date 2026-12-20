@@ -1,11 +1,11 @@
 /*-------------------------------------------------------------------------
  *
- * ora_stats_agg--1.0--1.1.sql
+ * ora_stats_agg--1.1--1.2.sql
  *
  * Oracle-compatible statistical distribution shape aggregates:
  * SKEWNESS_POP, SKEWNESS_SAMP, KURTOSIS_POP, and KURTOSIS_SAMP.
  *
- * contrib/ivorysql_ora/src/builtin_functions/ora_stats_agg--1.0--1.1.sql
+ * contrib/ivorysql_ora/src/builtin_functions/ora_stats_agg--1.1--1.2.sql
  *
  *-------------------------------------------------------------------------
  */
