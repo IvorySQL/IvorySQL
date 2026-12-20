@@ -76,6 +76,7 @@ ivorysql_ora_sql_dependencies = {
   '1.0--1.1': files(
     'gensql.pl',
     'ivorysql_ora_merge_sqls',
+    'src/datatype/datatype--1.0--1.1.sql',
     'src/builtin_functions/builtin_functions--1.0--1.1.sql',
     'src/sysview/sysview--1.0--1.1.sql',
     'src/sysview/dual--1.0--1.1.sql',
