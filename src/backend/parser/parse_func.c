@@ -1280,6 +1280,10 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 			else
 				funcexpr->function_name = nodeToString(funcname);
 		}
+		else if (function_from == FUNC_FROM_WITH_CLAUSE)
+		{
+			funcexpr->function_name = nodeToString(funcname);
+		}
 		else if (function_from == FUNC_FROM_PG_PROC)
 		{
 			char	  **p_argtypeNames = NULL;

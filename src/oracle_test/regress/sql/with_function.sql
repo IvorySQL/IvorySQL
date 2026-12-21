@@ -257,3 +257,16 @@ EXPLAIN (COSTS OFF, VERBOSE)
 WITH FUNCTION shows_body(n NUMBER) RETURN NUMBER IS
 BEGIN RETURN n + 100; END;
 SELECT shows_body(5) FROM dual;
+
+-- X04: EXPLAIN deparses WITH FUNCTION names in Filter and quoted identifiers
+CREATE TEMP TABLE wf_explain_t (val NUMBER);
+EXPLAIN (COSTS OFF)
+WITH FUNCTION is_even(n NUMBER) RETURN NUMBER IS
+BEGIN RETURN MOD(n, 2); END;
+SELECT val FROM wf_explain_t WHERE is_even(val) = 0;
+
+EXPLAIN (COSTS OFF, VERBOSE)
+WITH FUNCTION "MixedCase"(n NUMBER) RETURN NUMBER IS
+BEGIN RETURN n + 1; END;
+SELECT "MixedCase"(5) FROM dual;
+DROP TABLE wf_explain_t;
