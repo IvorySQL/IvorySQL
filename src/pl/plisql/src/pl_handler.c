@@ -36,6 +36,7 @@
 #include "oracle_parser/ora_with_function.h"
 #include "executor/executor.h"
 #include "nodes/params.h"
+#include "parser/parse_expr.h"
 #include "parser/parse_type.h"
 #include "utils/typcache.h"
 
@@ -319,7 +320,18 @@ buildParamListForFunc(List *args)
 		paramLI->params[i].pflags    = 0;
 		paramLI->params[i].ptype     = ptype;
 		paramLI->params[i].ptypmod   = ptypmod;
-		paramLI->params[i].pmode     = (char) fp->mode;
+		switch (fp->mode)
+		{
+			case FUNC_PARAM_OUT:
+				paramLI->params[i].pmode = PROARGMODE_OUT;
+				break;
+			case FUNC_PARAM_INOUT:
+				paramLI->params[i].pmode = PROARGMODE_INOUT;
+				break;
+			default:
+				paramLI->params[i].pmode = PROARGMODE_IN;
+				break;
+		}
 		i++;
 	}
 
@@ -341,6 +353,7 @@ buildWithFuncEntries(List *withFuncDefs)
 	List	   *result = NIL;
 	int			funcindex = 0;
 	ListCell   *lc;
+	ParseState *pstate = make_parsestate(NULL);
 
 	foreach(lc, withFuncDefs)
 	{
@@ -348,43 +361,52 @@ buildWithFuncEntries(List *withFuncDefs)
 		WithFuncEntry *entry;
 		List	   *argtypes = NIL;
 		List	   *analyzeddefaults = NIL;
+		int			ndefaults = 0;
+		bool		has_out_params = false;
 		ListCell   *alc;
 
 		foreach(alc, ifd->args)
 		{
 			FunctionParameter *fp = (FunctionParameter *) lfirst(alc);
 
-			if (fp->mode == FUNC_PARAM_OUT)
-				continue;
+			if (fp->mode == FUNC_PARAM_OUT || fp->mode == FUNC_PARAM_INOUT)
+				has_out_params = true;
 
 			argtypes = lappend_oid(argtypes,
-								   typenameTypeId(NULL, fp->argType));
+								   typenameTypeId(pstate, fp->argType));
 
-			/*
-			 * Default expressions are analyzed only at parse time
-			 * (transformWithFuncDefs) where a real ParseState exists.  Here
-			 * we have none, so record a NULL placeholder positionally aligned
-			 * with argtypes.  withFuncLookupHook indexes analyzeddefaults by
-			 * parameter position when nargs < nentryargs; without this the
-			 * field would be uninitialized and list_nth() would read garbage.
-			 */
-			analyzeddefaults = lappend(analyzeddefaults, NULL);
+			if (fp->defexpr != NULL)
+			{
+				Node	   *expr = transformExpr(pstate,
+												 copyObject(fp->defexpr),
+												 EXPR_KIND_FUNCTION_DEFAULT);
+
+				analyzeddefaults = lappend(analyzeddefaults, expr);
+				ndefaults++;
+			}
+			else
+				analyzeddefaults = lappend(analyzeddefaults, NULL);
 		}
 
 		entry = palloc(sizeof(WithFuncEntry));
 		entry->funcname  = pstrdup(ifd->funcname);
 		entry->argtypes  = argtypes;
-		entry->rettype   = (ifd->rettype != NULL)
-						   ? typenameTypeId(NULL, ifd->rettype)
-						   : InvalidOid;
+		if (ifd->rettype != NULL)
+			entry->rettype = typenameTypeId(pstate, ifd->rettype);
+		else if (ifd->is_proc)
+			entry->rettype = has_out_params ? RECORDOID : VOIDOID;
+		else
+			entry->rettype = InvalidOid;
 		entry->is_proc   = ifd->is_proc;
 		entry->funcindex = funcindex++;
 		entry->def       = ifd;
-		entry->ndefaults = 0;
+		entry->ndefaults = ndefaults;
 		entry->analyzeddefaults = analyzeddefaults;
 
 		result = lappend(result, entry);
 	}
+
+	free_parsestate(pstate);
 
 	return result;
 }
@@ -401,14 +423,36 @@ fixupCompiledReturnType(PLiSQL_function *func, Oid rettype, bool is_proc)
 	int16	typlen;
 	bool	typbyval;
 
-	if (is_proc || rettype == InvalidOid)
+	if (is_proc)
+	{
+		func->fn_prokind    = PROKIND_PROCEDURE;
+		func->fn_retset     = false;
+		func->fn_retisdomain = false;
+		if (func->out_param_varno != -1)
+		{
+			func->fn_rettype    = RECORDOID;
+			func->fn_retbyval   = false;
+			func->fn_rettyplen  = -1;
+			func->fn_retistuple = true;
+		}
+		else
+		{
+			func->fn_rettype    = VOIDOID;
+			func->fn_retbyval   = true;
+			func->fn_rettyplen  = sizeof(int32);
+			func->fn_retistuple = false;
+		}
+		return;
+	}
+
+	if (rettype == InvalidOid)
 	{
 		func->fn_rettype    = VOIDOID;
 		func->fn_retbyval   = true;
 		func->fn_rettyplen  = sizeof(int32);
 		func->fn_retistuple = false;
 		func->fn_retisdomain = false;
-		func->fn_prokind    = PROKIND_PROCEDURE;
+		func->fn_prokind    = PROKIND_FUNCTION;
 		return;
 	}
 
@@ -529,6 +573,41 @@ buildWithFuncContainer(EState *estate)
 		subprocfunc->object_method_kind = OBJECT_METHOD_NONE;
 		subprocfunc->function  = compiled;
 		subprocfunc->src       = pstrdup(ifd->src);
+		subprocfunc->rettype   = (!ifd->is_proc && rettype != InvalidOid)
+			? plisql_build_datatype(rettype, -1, InvalidOid, NULL)
+			: NULL;
+		{
+			ListCell   *alc;
+			int			noutargs = 0;
+
+			foreach(alc, ifd->args)
+			{
+				FunctionParameter *fp = (FunctionParameter *) lfirst(alc);
+				PLiSQL_function_argitem *argitem;
+				Oid			ptype;
+				int32		ptypmod;
+
+				typenameTypeIdAndMod(NULL, fp->argType, &ptype, &ptypmod);
+				argitem = palloc0(sizeof(PLiSQL_function_argitem));
+				argitem->argname = fp->name ? pstrdup(fp->name) : pstrdup("");
+				argitem->type = plisql_build_datatype(ptype, ptypmod, InvalidOid, NULL);
+				if (fp->mode == FUNC_PARAM_OUT)
+				{
+					argitem->argmode = ARGMODE_OUT;
+					noutargs++;
+				}
+				else if (fp->mode == FUNC_PARAM_INOUT)
+				{
+					argitem->argmode = ARGMODE_INOUT;
+					noutargs++;
+				}
+				else
+					argitem->argmode = ARGMODE_IN;
+
+				subprocfunc->arg = lappend(subprocfunc->arg, argitem);
+			}
+			subprocfunc->noutargs = noutargs;
+		}
 
 		container->funcs[i] = subprocfunc;
 		i++;

@@ -35,6 +35,7 @@
 #include "utils/guc.h"
 #include "commands/packagecmds.h"
 #include "parser/parse_package.h"
+#include "oracle_parser/ora_with_function.h"
 #include "commands/proclang.h"
 #include "executor/spi.h"
 #include "parser/parse_type.h"
@@ -1864,7 +1865,10 @@ get_internal_function_result_type(FuncExpr *fexpr,
 	 * call fall through to the PL/iSQL subproc machinery, which would surface
 	 * the confusing internal error "parent_func has not set".
 	 */
-	if (fexpr->function_from == FUNC_FROM_WITH_CLAUSE)
+	if (fexpr->function_from == FUNC_FROM_WITH_CLAUSE &&
+		(rsinfo != NULL ||
+		 fexpr->funcresulttype != RECORDOID ||
+		 plisql_active_with_func_estate == NULL))
 		ereport(ERROR,
 				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 				 errmsg("WITH clause function cannot be used as a table or set-returning function"),

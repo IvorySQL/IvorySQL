@@ -40,6 +40,7 @@
 #include "nodes/makefuncs.h"
 #include "nodes/nodeFuncs.h"
 #include "catalog/namespace.h"
+#include "catalog/pg_type_d.h"
 #include "oracle_parser/ora_with_function.h"
 #include "parser/parse_coerce.h"
 #include "parser/parse_expr.h"
@@ -273,6 +274,23 @@ transformWithFuncDefs(ParseState *pstate, List *plsql_defs)
 
 		if (ifd->rettype != NULL)
 			entry->rettype = typenameTypeId(pstate, ifd->rettype);
+		else if (ifd->is_proc)
+		{
+			bool		has_out_params = false;
+			ListCell   *plc;
+
+			foreach(plc, ifd->args)
+			{
+				FunctionParameter *fp = (FunctionParameter *) lfirst(plc);
+
+				if (fp->mode == FUNC_PARAM_OUT || fp->mode == FUNC_PARAM_INOUT)
+				{
+					has_out_params = true;
+					break;
+				}
+			}
+			entry->rettype = has_out_params ? RECORDOID : VOIDOID;
+		}
 		else
 			entry->rettype = InvalidOid;
 

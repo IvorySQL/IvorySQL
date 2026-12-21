@@ -42,6 +42,8 @@
 #include "utils/lsyscache.h"
 #include "commands/packagecmds.h"
 #include "catalog/pg_package.h"
+#include "executor/executor.h"
+#include "oracle_parser/ora_with_function.h"
 #include "miscadmin.h"
 #include "utils/guc.h"
 #include "utils/hsearch.h"
@@ -1029,16 +1031,32 @@ plisql_unregister_internal_func(void)
 
 
 /*
- * Get TupleDesc from internal function.
+ * Resolve a non-pg_proc FuncExpr to its PLiSQL_subproc_function metadata.
+ * Handles both FUNC_FROM_WITH_CLAUSE (via plisql_active_with_func_estate)
+ * and regular subproc/package functions (via fexpr->parent_func).
  */
-TupleDesc
-plisql_get_func_result_tupdesc(FuncExpr *fexpr)
+static PLiSQL_subproc_function *
+plisql_lookup_internal_subproc(FuncExpr *fexpr)
 {
 	PLiSQL_function *function;
-	PLiSQL_subproc_function *subprocfunc;
 
 	if (FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
 		elog(ERROR, "FuncExpr is not a internal function");
+
+	if (fexpr->function_from == FUNC_FROM_WITH_CLAUSE)
+	{
+		EState			  *estate = plisql_active_with_func_estate;
+		WithFuncContainer *container;
+
+		if (estate == NULL || estate->es_with_func_container == NULL)
+			elog(ERROR, "WITH clause subprogram has no active container");
+
+		container = (WithFuncContainer *) estate->es_with_func_container;
+		if (fexpr->funcid >= (Oid) container->nfuncs)
+			elog(ERROR, "invalid WITH function index %u", fexpr->funcid);
+
+		return container->funcs[fexpr->funcid];
+	}
 
 	if (fexpr->parent_func == NULL)
 		elog(ERROR, "parent_func has not set");
@@ -1048,7 +1066,16 @@ plisql_get_func_result_tupdesc(FuncExpr *fexpr)
 	if (fexpr->funcid < 0 || fexpr->funcid >= function->nsubprocfuncs)
 		elog(ERROR, "invalid fno %d", fexpr->funcid);
 
-	subprocfunc = function->subprocfuncs[fexpr->funcid];
+	return function->subprocfuncs[fexpr->funcid];
+}
+
+/*
+ * Get TupleDesc from internal function.
+ */
+TupleDesc
+plisql_get_func_result_tupdesc(FuncExpr *fexpr)
+{
+	PLiSQL_subproc_function *subprocfunc = plisql_lookup_internal_subproc(fexpr);
 
 	return build_subprocfunction_result_tupdesc_t(subprocfunc);
 }
@@ -1060,21 +1087,7 @@ int
 get_subprocfunc_arg_info(FuncExpr *funcexpr, Oid **p_argtypes,
 						 char ***p_argnames, char **p_argmodes)
 {
-	PLiSQL_function *function;
-	PLiSQL_subproc_function *subprocfunc;
-
-	if (FUNC_EXPR_FROM_PG_PROC(funcexpr->function_from))
-		elog(ERROR, "FuncExpr is not a internal function");
-
-	if (funcexpr->parent_func == NULL)
-		elog(ERROR, "parent_func has not set");
-
-	function = (PLiSQL_function *) funcexpr->parent_func;
-
-	if (funcexpr->funcid < 0 || funcexpr->funcid >= function->nsubprocfuncs)
-		elog(ERROR, "invalid fno %d", funcexpr->funcid);
-
-	subprocfunc = function->subprocfuncs[funcexpr->funcid];
+	PLiSQL_subproc_function *subprocfunc = plisql_lookup_internal_subproc(funcexpr);
 
 	return get_subprocfunc_arg_info_from_arguments(subprocfunc->arg, p_argtypes,
 												   p_argnames, p_argmodes);
@@ -1092,6 +1105,19 @@ plisql_get_func_name(FuncExpr *fexpr)
 
 	if (FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
 		elog(ERROR, "FuncExpr is not a internal function");
+
+	if (fexpr->function_from == FUNC_FROM_WITH_CLAUSE)
+	{
+		EState			  *estate = plisql_active_with_func_estate;
+		WithFuncContainer *container;
+
+		if (estate == NULL || estate->es_with_func_container == NULL)
+			return NULL;
+		container = (WithFuncContainer *) estate->es_with_func_container;
+		if (fexpr->funcid >= (Oid) container->nfuncs)
+			return NULL;
+		return container->funcs[fexpr->funcid]->func_name;
+	}
 
 	if (fexpr->parent_func == NULL)
 		return NULL;
@@ -1116,21 +1142,13 @@ plisql_get_subprocfunc_result_type(FuncExpr *fexpr,
 								   Oid *resultTypeId,
 								   TupleDesc *resultTupleDesc)
 {
-	PLiSQL_function *function;
-	PLiSQL_subproc_function *subprocfunc;
+	PLiSQL_subproc_function *subprocfunc = plisql_lookup_internal_subproc(fexpr);
 
-	if (FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
-		elog(ERROR, "FuncExpr is not a internal function");
-
-	if (fexpr->parent_func == NULL)
-		elog(ERROR, "parent_func has not set");
-
-	function = (PLiSQL_function *) fexpr->parent_func;
-
-	if (fexpr->funcid < 0 || fexpr->funcid >= function->nsubprocfuncs)
-		elog(ERROR, "invalid fno %d", fexpr->funcid);
-
-	subprocfunc = function->subprocfuncs[fexpr->funcid];
+	if (fexpr->function_from == FUNC_FROM_WITH_CLAUSE && !subprocfunc->is_proc)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("WITH clause function cannot be used as a table or set-returning function"),
+				 errhint("WITH FUNCTION/PROCEDURE definitions can only be invoked from scalar expression contexts.")));
 
 	return internal_get_subprocfunc_result_type(subprocfunc,
 												(Node *) fexpr,
@@ -1147,31 +1165,18 @@ plisql_get_subprocfunc_result_type(FuncExpr *fexpr,
 List *
 plisql_get_subprocfunc_outargs(FuncExpr *fexpr)
 {
-	PLiSQL_function *function;
-	PLiSQL_subproc_function *subprocfunc;
+	PLiSQL_subproc_function *subprocfunc = plisql_lookup_internal_subproc(fexpr);
 	ListCell   *lc;
 	List	   *outargs = NIL;
 	int			i = 0;
-
-	if (FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
-		elog(ERROR, "FuncExpr is not a internal function");
-
-	if (fexpr->parent_func == NULL)
-		elog(ERROR, "parent_func has not set");
-
-	function = (PLiSQL_function *) fexpr->parent_func;
-
-	if (fexpr->funcid < 0 || fexpr->funcid >= function->nsubprocfuncs)
-		elog(ERROR, "invalid fno %d", fexpr->funcid);
-
-	subprocfunc = function->subprocfuncs[fexpr->funcid];
 
 	foreach(lc, subprocfunc->arg)
 	{
 		PLiSQL_function_argitem *argitem = (PLiSQL_function_argitem *) lfirst(lc);
 
-		if (argitem->argmode == ARGMODE_OUT ||
-			argitem->argmode == ARGMODE_INOUT)
+		if ((argitem->argmode == ARGMODE_OUT ||
+			 argitem->argmode == ARGMODE_INOUT) &&
+			i < list_length(fexpr->args))
 		{
 			outargs = lappend(outargs, copyObject(list_nth(fexpr->args, i)));
 		}
@@ -1188,22 +1193,8 @@ plisql_get_subprocfunc_outargs(FuncExpr *fexpr)
 char *
 plisql_get_subprocfunc_result_name(FuncExpr *fexpr)
 {
-	PLiSQL_function *function;
-	PLiSQL_subproc_function *subprocfunc;
+	PLiSQL_subproc_function *subprocfunc = plisql_lookup_internal_subproc(fexpr);
 	ListCell   *lc;
-
-	if (FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
-		elog(ERROR, "FuncExpr is not a internal function");
-
-	if (fexpr->parent_func == NULL)
-		elog(ERROR, "parent_func has not set");
-
-	function = (PLiSQL_function *) fexpr->parent_func;
-
-	if (fexpr->funcid < 0 || fexpr->funcid >= function->nsubprocfuncs)
-		elog(ERROR, "invalid fno %d", fexpr->funcid);
-
-	subprocfunc = function->subprocfuncs[fexpr->funcid];
 
 	if (subprocfunc->noutargs != 1)
 		return NULL;
