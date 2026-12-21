@@ -978,6 +978,58 @@ SELECT rownum.id FROM alias_test rownum;
 DROP TABLE alias_test;
 
 --
+-- ROWNUM must be treated as parallel-unsafe
+-- Parallel workers would each maintain an independent es_rownum counter,
+-- causing duplicate ROWNUMs, per-worker ROWNUM <= N cutoffs, and wrong
+-- aggregate results.
+--
+
+CREATE TABLE rownum_parallel_test (id int, pad text);
+INSERT INTO rownum_parallel_test
+SELECT g, repeat('x', 200) FROM generate_series(1, 2000) g;
+ANALYZE rownum_parallel_test;
+
+BEGIN;
+SET LOCAL max_parallel_workers_per_gather = 4;
+SET LOCAL parallel_setup_cost = 0;
+SET LOCAL parallel_tuple_cost = 0;
+SET LOCAL min_parallel_table_scan_size = 0;
+SET LOCAL parallel_leader_participation = off;
+
+-- SELECT ROWNUM must stay serial and emit unique sequential values 1..2000
+EXPLAIN (COSTS OFF) SELECT ROWNUM, id FROM rownum_parallel_test;
+SELECT count(*) AS total_rows,
+       count(DISTINCT rn) AS distinct_rn,
+       min(rn) AS min_rn,
+       max(rn) AS max_rn
+FROM (SELECT ROWNUM AS rn, id FROM rownum_parallel_test) s;
+
+-- WHERE ROWNUM <= 5 with ORDER BY must stay serial and return exactly 5 rows
+EXPLAIN (COSTS OFF) SELECT id FROM rownum_parallel_test WHERE ROWNUM <= 5 ORDER BY id;
+SELECT count(*) AS ordered_rows
+FROM (SELECT id FROM rownum_parallel_test WHERE ROWNUM <= 5 ORDER BY id) s;
+
+-- WHERE ROWNUM <= 5 with DISTINCT must stay serial and return exactly 5 rows
+EXPLAIN (COSTS OFF) SELECT DISTINCT id FROM rownum_parallel_test WHERE ROWNUM <= 5;
+SELECT count(*) AS distinct_rows
+FROM (SELECT DISTINCT id FROM rownum_parallel_test WHERE ROWNUM <= 5) s;
+
+-- Aggregate over ROWNUM must not use partial parallel aggregation
+EXPLAIN (COSTS OFF) SELECT count(*), max(ROWNUM), sum(ROWNUM) FROM rownum_parallel_test;
+SELECT count(*), max(ROWNUM), sum(ROWNUM) FROM rownum_parallel_test;
+
+-- Subquery containing ROWNUM must keep the enclosing query serial
+EXPLAIN (COSTS OFF)
+SELECT count(*) FROM (SELECT ROWNUM AS rn, id FROM rownum_parallel_test) s;
+
+-- debug_parallel_query must not wrap a ROWNUM query in Gather
+SET LOCAL debug_parallel_query = on;
+EXPLAIN (COSTS OFF) SELECT ROWNUM, id FROM rownum_parallel_test;
+COMMIT;
+
+DROP TABLE rownum_parallel_test;
+
+--
 -- Cleanup
 --
 

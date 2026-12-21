@@ -908,6 +908,19 @@ max_parallel_hazard_walker(Node *node, max_parallel_hazard_context *context)
 	}
 
 	/*
+	 * RownumExpr depends on the per-EState sequential row counter (es_rownum)
+	 * maintained during scans.  Running it in parallel workers gives each
+	 * worker an independent counter starting at 1, producing duplicate ROWNUM
+	 * values, wrong aggregate results, and per-worker ROWNUM <= N cutoffs;
+	 * projecting it above Gather in the leader also skips scan increments.
+	 */
+	else if (IsA(node, RownumExpr))
+	{
+		if (max_parallel_hazard_test(PROPARALLEL_UNSAFE, context))
+			return true;
+	}
+
+	/*
 	 * Treat window functions as parallel-restricted because we aren't sure
 	 * whether the input row ordering is fully deterministic, and the output
 	 * of window functions might vary across workers if not.  (In some cases,
