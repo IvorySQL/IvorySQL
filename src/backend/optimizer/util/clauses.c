@@ -25,6 +25,7 @@
 #include "catalog/pg_class.h"
 #include "catalog/pg_inherits.h"
 #include "catalog/pg_language.h"
+#include "catalog/pg_namespace_d.h"
 #include "catalog/pg_operator.h"
 #include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
@@ -76,7 +77,7 @@ typedef struct
 	List	   *active_fns;
 	Node	   *case_val;
 	bool		estimate;
-	bool		defer_evaluation;	/* later arguments of an Oracle MinMaxExpr */
+	bool		defer_evaluation;	/* conditionally evaluated Oracle arguments */
 } eval_const_expressions_context;
 
 typedef struct
@@ -2723,6 +2724,38 @@ estimate_expression_value(PlannerInfo *root, Node *node)
 							exprCollation((Node *) (node))))
 
 /*
+ * makeIntervalConversionDefault builds COALESCE(sys.validator(input),
+ * ARRAY[fallback]).  The validators belong to the Oracle extension, so
+ * their OIDs are not fixed.  Leave ordinary COALESCE expressions alone.
+ */
+static bool
+is_interval_conversion_default(const CoalesceExpr *expr)
+{
+	FuncExpr   *validator;
+	HeapTuple	tuple;
+	Form_pg_proc proc;
+	bool		match;
+
+	if (expr->coalescetype != TEXTARRAYOID ||
+		list_length(expr->args) != 2 ||
+		!IsA(linitial(expr->args), FuncExpr) ||
+		!IsA(lsecond(expr->args), ArrayExpr))
+		return false;
+
+	validator = linitial_node(FuncExpr, expr->args);
+	tuple = SearchSysCache1(PROCOID, ObjectIdGetDatum(validator->funcid));
+	if (!HeapTupleIsValid(tuple))
+		elog(ERROR, "cache lookup failed for function %u", validator->funcid);
+	proc = (Form_pg_proc) GETSTRUCT(tuple);
+	match = proc->pronamespace == PG_SYS_NAMESPACE &&
+		proc->pronargs == 1 && proc->proargtypes.values[0] == TEXTOID &&
+		(strcmp(NameStr(proc->proname), "ora_validate_yminterval_input") == 0 ||
+		 strcmp(NameStr(proc->proname), "ora_validate_dsinterval_input") == 0);
+	ReleaseSysCache(tuple);
+	return match;
+}
+
+/*
  * Recursive guts of eval_const_expressions/estimate_expression_value
  */
 static Node *
@@ -3904,8 +3937,20 @@ eval_const_expressions_mutator(Node *node,
 				{
 					Node	   *e;
 
-					e = eval_const_expressions_mutator((Node *) lfirst(arg),
-													   context);
+					/*
+					 * A bound input may convert successfully. Process named
+					 * and default arguments in its fallback, but do not run
+					 * constant subexpressions until conversion actually fails.
+					 */
+					if (newargs != NIL && is_interval_conversion_default(coalesceexpr))
+					{
+						eval_const_expressions_context deferred = *context;
+
+						deferred.defer_evaluation = true;
+						e = eval_const_expressions_mutator(lfirst(arg), &deferred);
+					}
+					else
+						e = eval_const_expressions_mutator(lfirst(arg), context);
 
 					/*
 					 * We can remove null constants from the list.  For a

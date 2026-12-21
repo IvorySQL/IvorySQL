@@ -380,6 +380,23 @@ ym
 +000000001-03
 (1 row)
 \close_prepared interval_unused_default
+-- A generic plan must not fold a default expression before conversion.
+SELECT TO_YMINTERVAL($1 DEFAULT CAST(1 / 0 AS text) ON CONVERSION ERROR) AS ym
+\parse interval_ym_expr
+\bind_named interval_ym_expr '01-03' \g
+ym
++000000001-03
+(1 row)
+\bind_named interval_ym_expr 'bad' \g
+ERROR:  division by zero
+\close_prepared interval_ym_expr
+SELECT TO_DSINTERVAL($1 DEFAULT CAST(1 / 0 AS text) ON CONVERSION ERROR) AS ds
+\parse interval_ds_expr
+\bind_named interval_ds_expr '1 02:03:04' \g
+ds
++000000001 02:03:04.000000000
+(1 row)
+\close_prepared interval_ds_expr
 -- Test bound inputs and defaults, including a default that cannot be converted.
 SELECT TO_YMINTERVAL($1 DEFAULT $2 ON CONVERSION ERROR) AS ym
 \parse interval_default
@@ -412,3 +429,13 @@ DROP SEQUENCE interval_default_seq;
 -- Errors evaluating the input are outside the conversion attempt.
 SELECT TO_DSINTERVAL(CAST(1 / 0 AS text) DEFAULT '0 00:00:00' ON CONVERSION ERROR);
 ERROR:  division by zero
+-- A nonconstant input raises at execution time, outside the conversion.
+CREATE TEMP SEQUENCE interval_error_seq;
+SELECT TO_DSINTERVAL(CAST(1 / (nextval('interval_error_seq') - 1) AS text)
+                     DEFAULT '0 00:00:00' ON CONVERSION ERROR);
+ERROR:  division by zero
+SELECT currval('interval_error_seq') AS evaluations;
+evaluations
+1
+(1 row)
+DROP SEQUENCE interval_error_seq;
