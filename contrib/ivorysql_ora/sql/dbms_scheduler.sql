@@ -65,6 +65,13 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   ' freq = daily ; byhour = 7 ; byminute = 0 ; bysecond = 0 ',
   '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00') AS case_blank_insensitive;
+-- blanks around list separators and before a day name are accepted
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYHOUR=1 , 2',
+  '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00') AS blank_around_comma;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=MONTHLY;BYDAY=2 FRI;BYHOUR=10;BYMINUTE=0;BYSECOND=0',
+  '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00') AS blank_in_byday_ordinal;
 
 -- BYDATE: MMDD repeats every year, YYYYMMDD pins one absolute date
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
@@ -134,6 +141,17 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=WEEKLY;BYDAY=2FRI', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=WEEKLY;BYDAY=8', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+-- whitespace inside a token must not merge adjacent values
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYHOUR=1 2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYMINUTE=0 30', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYMONTH=1 2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;INTERVAL=1 2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=FORT NIGHTLY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 -- BYDATE errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;BYDATE=123', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');

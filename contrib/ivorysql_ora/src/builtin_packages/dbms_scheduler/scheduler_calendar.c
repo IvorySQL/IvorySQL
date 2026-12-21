@@ -166,18 +166,53 @@ calendar_error(const char *calendar, const char *detail)
 			 errdetail("%s", detail)));
 }
 
-/* Return an upper-cased copy of s with all whitespace removed. */
+/* Return an upper-cased copy of s with insignificant whitespace removed. */
 static char *
 normalize_calendar(const char *s)
 {
+	const char *orig = s;
 	char	   *out = palloc(strlen(s) + 1);
 	int			n = 0;
+	bool		saw_space = false;
 
 	for (; *s; s++)
 	{
-		if (*s == ' ' || *s == '\t' || *s == '\n' || *s == '\r')
+		unsigned char c = (unsigned char) *s;
+		unsigned char prev;
+		bool		prev_alnum;
+		bool		cur_alnum;
+
+		if (c == ' ' || c == '\t' || c == '\n' || c == '\r')
+		{
+			saw_space = true;
 			continue;
-		out[n++] = pg_toupper((unsigned char) *s);
+		}
+
+		c = (unsigned char) pg_toupper(c);
+
+		/*
+		 * Whitespace may separate syntax elements (around '=', ';', ',' and
+		 * clause names), but must not split a single token.  Removing it
+		 * between two alphanumeric characters would silently merge adjacent
+		 * tokens, e.g. "BYHOUR=1 2" would become "BYHOUR=12".
+		 *
+		 * Keep accepting an ordinal followed by its day name ("BYDAY=2 FRI"),
+		 * which is equivalent to the documented "2FRI" form.
+		 */
+		if (saw_space && n > 0)
+		{
+			prev = (unsigned char) out[n - 1];
+			prev_alnum = (prev >= '0' && prev <= '9') ||
+				(prev >= 'A' && prev <= 'Z');
+			cur_alnum = (c >= '0' && c <= '9') ||
+				(c >= 'A' && c <= 'Z');
+			if (prev_alnum && cur_alnum &&
+				!(prev >= '0' && prev <= '9' && c >= 'A' && c <= 'Z'))
+				calendar_error(orig, "whitespace is not allowed inside a token.");
+		}
+
+		out[n++] = c;
+		saw_space = false;
 	}
 	out[n] = '\0';
 	return out;
