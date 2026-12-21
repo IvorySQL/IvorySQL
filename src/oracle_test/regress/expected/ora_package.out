@@ -6505,6 +6505,120 @@ END victim_pkg;
 /
 ERROR:  must be owner of package body victim_pkg
 RESET ROLE;
+-- Test REASSIGN OWNED BY and DROP OWNED BY with Oracle packages and object types
+CREATE SCHEMA pkg_owned_ns;
+CREATE ROLE pkg_owned_r1 LOGIN;
+CREATE ROLE pkg_owned_r2 LOGIN;
+CREATE ROLE pkg_owned_r3 LOGIN;
+GRANT CREATE, USAGE ON SCHEMA pkg_owned_ns TO pkg_owned_r1, pkg_owned_r2, pkg_owned_r3;
+SET ROLE pkg_owned_r1;
+CREATE PACKAGE pkg_owned_ns.owned_pkg IS
+  FUNCTION get_val RETURN INTEGER;
+END owned_pkg;
+/
+CREATE PACKAGE BODY pkg_owned_ns.owned_pkg IS
+  FUNCTION get_val RETURN INTEGER IS
+  BEGIN
+    RETURN 42;
+  END;
+END owned_pkg;
+/
+GRANT EXECUTE ON PACKAGE pkg_owned_ns.owned_pkg TO pkg_owned_r2 WITH GRANT OPTION;
+SET ROLE pkg_owned_r2;
+GRANT EXECUTE ON PACKAGE pkg_owned_ns.owned_pkg TO pkg_owned_r3;
+RESET ROLE;
+SELECT pkgname, pg_get_userbyid(pkgowner) AS owner, pkgacl
+FROM pg_package
+WHERE pkgnamespace = 'pkg_owned_ns'::regnamespace
+ORDER BY pkgname;
+  pkgname  |    owner     |                                         pkgacl                                         
+-----------+--------------+----------------------------------------------------------------------------------------
+ owned_pkg | pkg_owned_r1 | {pkg_owned_r1=X/pkg_owned_r1,pkg_owned_r2=X*/pkg_owned_r1,pkg_owned_r3=X/pkg_owned_r2}
+(1 row)
+
+-- DROP OWNED BY revokes direct and cascaded package privileges
+DROP OWNED BY pkg_owned_r2;
+SELECT pkgname, pg_get_userbyid(pkgowner) AS owner, pkgacl
+FROM pg_package
+WHERE pkgnamespace = 'pkg_owned_ns'::regnamespace
+ORDER BY pkgname;
+  pkgname  |    owner     |            pkgacl             
+-----------+--------------+-------------------------------
+ owned_pkg | pkg_owned_r1 | {pkg_owned_r1=X/pkg_owned_r1}
+(1 row)
+
+-- REASSIGN OWNED BY transfers package ownership and updates pkgacl
+GRANT EXECUTE ON PACKAGE pkg_owned_ns.owned_pkg TO pkg_owned_r3;
+REASSIGN OWNED BY pkg_owned_r1 TO pkg_owned_r2;
+SELECT pkgname, pg_get_userbyid(pkgowner) AS owner, pkgacl
+FROM pg_package
+WHERE pkgnamespace = 'pkg_owned_ns'::regnamespace
+ORDER BY pkgname;
+  pkgname  |    owner     |                          pkgacl                           
+-----------+--------------+-----------------------------------------------------------
+ owned_pkg | pkg_owned_r2 | {pkg_owned_r2=X/pkg_owned_r2,pkg_owned_r3=X/pkg_owned_r2}
+(1 row)
+
+SELECT pkg_owned_ns.owned_pkg.get_val();
+ get_val 
+---------
+      42
+(1 row)
+
+-- Default package privileges + DROP OWNED BY allows dropping grantee role
+SET ROLE pkg_owned_r2;
+ALTER DEFAULT PRIVILEGES FOR ROLE pkg_owned_r2 IN SCHEMA pkg_owned_ns
+  GRANT EXECUTE ON PACKAGES TO pkg_owned_r3;
+RESET ROLE;
+DROP OWNED BY pkg_owned_r3;
+DROP ROLE pkg_owned_r3;
+-- REASSIGN OWNED BY also handles Oracle OBJECT TYPEs with companion packages
+SET ROLE pkg_owned_r1;
+CREATE TYPE pkg_owned_ns.owned_obj AS OBJECT (
+  x INTEGER,
+  MEMBER FUNCTION get_x RETURN INTEGER
+);
+/
+CREATE TYPE BODY pkg_owned_ns.owned_obj AS
+  MEMBER FUNCTION get_x RETURN INTEGER IS
+  BEGIN
+    RETURN SELF.x;
+  END;
+END;
+/
+RESET ROLE;
+REASSIGN OWNED BY pkg_owned_r1 TO pkg_owned_r2;
+SELECT typname, pg_get_userbyid(typowner) AS owner
+FROM pg_type
+WHERE typnamespace = 'pkg_owned_ns'::regnamespace AND typname = 'owned_obj';
+  typname  |    owner     
+-----------+--------------
+ owned_obj | pkg_owned_r2
+(1 row)
+
+SELECT pkgname, pg_get_userbyid(pkgowner) AS owner
+FROM pg_package
+WHERE pkgnamespace = 'pkg_owned_ns'::regnamespace
+ORDER BY pkgname;
+  pkgname  |    owner     
+-----------+--------------
+ owned_obj | pkg_owned_r2
+ owned_pkg | pkg_owned_r2
+(2 rows)
+
+-- DROP OWNED BY drops owned packages and object types cleanly
+DROP OWNED BY pkg_owned_r2;
+SELECT count(*) AS remaining_pkgs
+FROM pg_package
+WHERE pkgnamespace = 'pkg_owned_ns'::regnamespace;
+ remaining_pkgs 
+----------------
+              0
+(1 row)
+
+DROP SCHEMA pkg_owned_ns;
+DROP ROLE pkg_owned_r2;
+DROP ROLE pkg_owned_r1;
 --clean data
 RESET ivorysql.allow_out_parameter_const;
 DROP FUNCTION test_event_trigger;
