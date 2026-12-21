@@ -327,8 +327,21 @@ lmerge_matched:
 				}
 
 				result = ExecUpdateAct(context, resultRelInfo, tupleid, NULL,
-										 newslot, mtstate->canSetTag, &updateCxt);
-				if (result == TM_Ok)
+										 newslot, canSetTag, &updateCxt);
+				if (result != TM_Ok)
+					break;
+
+				if (updateCxt.crossPartUpdate)
+				{
+					/*
+					 * ExecCrossPartitionUpdate() already deleted from the
+					 * source partition, inserted into the destination
+					 * partition, ran triggers, and updated es_processed.
+					 */
+					if (updateCxt.cpDestRelInfo != NULL)
+						mtstate->mt_merge_updated += 1;
+				}
+				else
 				{
 					/* Fire row-level after update trigger */
 					ExecUpdateEpilogue(context, &updateCxt, resultRelInfo,
@@ -339,34 +352,54 @@ lmerge_matched:
 						(estate->es_processed)++;
 				}
 
-				if (ld)
+				if (ld && (!updateCxt.crossPartUpdate ||
+						   (updateCxt.cpDestRelInfo != NULL &&
+							updateCxt.cpInsertedTuple != NULL)))
 				{
 					del = (MergeActionState *) lfirst(ld);
 					if (del->mas_action->commandType == CMD_DELETE)
 					{
+						ResultRelInfo *delRelInfo = updateCxt.crossPartUpdate ?
+							updateCxt.cpDestRelInfo : resultRelInfo;
+						ItemPointer delTid = updateCxt.crossPartUpdate ?
+							&updateCxt.cpInsertedTuple->tts_tid : &newslot->tts_tid;
+
 						econtext->ecxt_scantuple = newslot;
 						if (ExecQual(del->mas_whenqual, econtext))
 						{
+							if (delRelInfo->ri_FdwRoutine != NULL)
+								ereport(ERROR,
+										(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+										 errmsg("DELETE WHERE in MERGE is not supported on foreign partitions")));
+
 							/* Fire row-level before delete trigger */
-							if (!ExecDeletePrologue(context, resultRelInfo, &newslot->tts_tid, NULL, NULL, &result))
+							if (!ExecDeletePrologue(context, delRelInfo, delTid, NULL, NULL, &result))
 							{
+								econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
 								if (result == TM_Ok)
+								{
+									if (updateCxt.crossPartUpdate)
+										rslot = context->cpUpdateReturningSlot;
 									goto out;	/* "do nothing" */
+								}
 								break;
 							}
-							result = execDelete4Merge(context, resultRelInfo, &newslot->tts_tid, false);
+							result = execDelete4Merge(context, delRelInfo, delTid, false);
 							if (result == TM_Ok)
 							{
 								/* Fire row-level after delete trigger */
-								ExecDeleteEpilogue(context, resultRelInfo, &newslot->tts_tid, NULL, false);
+								ExecDeleteEpilogue(context, delRelInfo, delTid, NULL, false);
 								mtstate->mt_merge_deleted += 1;
 							}
 						}
-						else
-						{
-							econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
-						}
+						econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
 					}
+				}
+
+				if (updateCxt.crossPartUpdate && result == TM_Ok)
+				{
+					rslot = context->cpUpdateReturningSlot;
+					goto out;
 				}
 			}
 				break;
