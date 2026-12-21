@@ -932,7 +932,8 @@ other			.
 						&& !identifier_case_from_pg_dump
 						/* The catalog spelling of @extowner@ is already final. */
 						&& !(creating_extension &&
-							 extension_owner_identifier(yyextra->scanorig, *yylloc)))
+							 extension_owner_identifier(yyextra->scanorig, *yylloc,
+														yytext + yyleng - yyextra->scanbuf)))
 					{
 						if (identifier_case_switch == LOWERCASE
 							 && is_all_upper(ident, strlen(ident)))

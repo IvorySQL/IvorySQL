@@ -56,34 +56,33 @@ mkdir "$dir/extension" or die "mkdir: $!";
 append_to_file("$dir/extension/owner_probe.control",
 	"default_version = '1.0'\nrequires = 'plpgsql'\nmodule_pathname = 'probe'\n");
 append_to_file("$dir/extension/owner_probe--1.0.sql", q{
-	-- "ci-runner" is also present literally. Other substitutions change offsets.
 	SELECT 'MODULE_PATHNAME', '@extschema:plpgsql@';
 	CREATE TABLE @extschema@.direct_owner AS SELECT '@extowner@'::text AS who;
+	ALTER TABLE @extschema@.direct_owner OWNER TO U&"CI-RUNNER";
 	ALTER TABLE @extschema@.direct_owner OWNER TO @extowner@;
-	CREATE TABLE sql_owner(i int);
-	CREATE FUNCTION set_owner() RETURNS void LANGUAGE sql AS $$
-		ALTER TABLE sql_owner OWNER TO @extowner@;
-	$$;
-	SELECT set_owner();
-	CREATE TABLE quoted_owner(i int);
-	CREATE FUNCTION set_quoted_owner() RETURNS void LANGUAGE sql AS
-		'SELECT ''before''; ALTER TABLE quoted_owner OWNER TO @extowner@;';
-	SELECT set_quoted_owner();
-	CREATE TABLE dynamic_owner(i int);
-	DO LANGUAGE plpgsql $$ BEGIN
-		EXECUTE 'ALTER TABLE dynamic_owner OWNER TO @extowner@';
-	END $$;
+	GRANT SELECT ON direct_owner TO "ci-runner";
 	GRANT @extowner@ TO keep_member;
 	GRANT U&"ci-runner" TO drop_member;
 	REVOKE @extowner@ FROM drop_member;
 	GRANT "ci-runner" TO literal_member;
+	-- The adjacent double quotes form one longer identifier.
+	CREATE TABLE joined_name AS SELECT 1 AS @extowner@"z";
 });
-append_to_file("$dir/extension/owner_explicit.control",
+# Separately parsed SQL must not inherit the outer script's substitutions.
+append_to_file("$dir/extension/owner_nested.control",
 	"default_version = '1.0'\nrelocatable = true\n");
-append_to_file("$dir/extension/owner_explicit--1.0.sql", q{
-	CREATE TABLE explicit_owner(i int);
-	ALTER TABLE explicit_owner OWNER TO @extowner@;
-	GRANT SELECT ON explicit_owner TO "ci-runner";
+append_to_file("$dir/extension/owner_nested--1.0.sql", q{
+	SELECT '@extowner@';
+	CREATE TABLE prior_result AS SELECT read_prior() AS val;
+	DO LANGUAGE plpgsql $$ BEGIN
+		EXECUTE 'CREATE TABLE "' || 'ci-runner' || '" (i int)';
+	END $$;
+});
+append_to_file("$dir/extension/owner_nested--1.0--1.1.sql", q{
+	-- SELECT @extowner@::text FROM source_table;
+	CREATE FUNCTION read_local() RETURNS text LANGUAGE sql AS
+		$$SELECT "ci-runner"::text FROM source_table;$$;
+	CREATE TABLE local_result AS SELECT read_local() AS val;
 });
 $dir =~ s!\\!/!g if $windows_os;
 my $port = $node->safe_psql('postgres', 'SHOW ivorysql.port', connstr => 'postgres');
@@ -97,41 +96,50 @@ my $result = $node->safe_psql(
 		CREATE ROLE drop_member;
 		CREATE ROLE literal_member;
 		SET ROLE U&"ci-runner";
+		CREATE TABLE source_table(U&"ci-runner" text, U&"CI-RUNNER" text);
+		INSERT INTO source_table VALUES ('lower', 'upper');
+		CREATE FUNCTION read_prior() RETURNS text LANGUAGE sql AS
+			$$SELECT "ci-runner"::text FROM source_table;$$;
 		CREATE EXTENSION owner_probe;
 		SELECT pg_get_userbyid(relowner) = current_user
+			AND has_table_privilege('CI-RUNNER', oid, 'SELECT')
 			AND (SELECT who = quote_ident(current_user) FROM direct_owner)
 		FROM pg_class WHERE oid = 'direct_owner'::regclass;
-		SELECT count(*) = 3 AND bool_and(pg_get_userbyid(relowner) = current_user)
-		FROM pg_class WHERE relname IN ('sql_owner', 'quoted_owner', 'dynamic_owner');
 		SELECT pg_has_role('keep_member', current_user, 'MEMBER')
 			AND NOT pg_has_role('keep_member', 'CI-RUNNER', 'MEMBER')
 			AND pg_has_role('literal_member', 'CI-RUNNER', 'MEMBER')
 			AND NOT pg_has_role('literal_member', current_user, 'MEMBER');
 		SELECT NOT pg_has_role('drop_member', current_user, 'MEMBER')
 			AND NOT pg_has_role('drop_member', 'CI-RUNNER', 'MEMBER');
-	},
-	connstr => 'postgres',
-	extra_params => [ '-p', $port, '--set', "dir=$dir" ]);
-my @checks = split /\r?\n/, $result;
-is($checks[0], 't', 'owner and literal data after schema and module substitutions');
-is($checks[1], 't', 'owner in SQL functions and DO blocks despite a same-name comment');
-is($checks[2], 't', 'grant the substituted role and the explicit role separately');
-is($checks[3], 't', 'revoke membership of the substituted role');
-
-# An explicit quoted role must still follow the session's case rules.
-$result = $node->safe_psql(
-	'postgres', q{
-		SET extension_control_path = :'dir';
-		SET ROLE U&"ci-runner";
-		CREATE EXTENSION owner_explicit;
-		SELECT pg_get_userbyid(relowner) = current_user
-			AND has_table_privilege('CI-RUNNER', oid, 'SELECT')
-		FROM pg_class WHERE oid = 'explicit_owner'::regclass;
+		CREATE EXTENSION owner_nested;
+		SELECT val FROM prior_result;
+		SELECT relname FROM pg_class WHERE relname IN ('ci-runner', 'CI-RUNNER');
+		SELECT attname FROM pg_attribute
+		WHERE attrelid = 'joined_name'::regclass AND attnum = 1;
 	},
 	connstr => 'postgres',
 	extra_params => [ '-p', $port, '--set', "dir=$dir" ]);
 $result =~ s/\r\z// if $windows_os;
-is($result, 't', 'do not change a literal grantee with the same spelling');
+my @checks = split /\r?\n/, $result;
+is($checks[0], 't', 'owner and explicit grantee after schema and module substitutions');
+is($checks[1], 't', 'grant the substituted role and the explicit role separately');
+is($checks[2], 't', 'revoke membership of the substituted role');
+is($checks[3], 'upper', 'an existing SQL function keeps its case rules');
+is($checks[4], 'CI-RUNNER', 'computed identifiers follow normal case conversion');
+is($checks[5], 'CI-RUNNER"Z', 'a partial token match does not suppress case conversion');
+
+# The function body matches the comment only after substitution.
+$result = $node->safe_psql(
+	'postgres', q{
+		SET extension_control_path = :'dir';
+		SET ROLE U&"ci-runner";
+		ALTER EXTENSION owner_nested UPDATE TO '1.1';
+		SELECT val FROM local_result;
+	},
+	connstr => 'postgres',
+	extra_params => [ '-p', $port, '--set', "dir=$dir" ]);
+$result =~ s/\r\z// if $windows_os;
+is($result, 'upper', 'a matching comment cannot affect a function body');
 $node->stop;
 
 done_testing();

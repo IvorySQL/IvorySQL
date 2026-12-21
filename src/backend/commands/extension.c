@@ -81,10 +81,6 @@ char	   *Extension_control_path;
 /* Globally visible state variables */
 bool		creating_extension = false;
 Oid			CurrentExtensionObject = InvalidOid;
-/* Expanded SQL and its byte-aligned copy marking quoted @extowner@ sites. */
-static const char *scriptSQL;
-static const char *ownerMap;
-static const char *quotedOwner;
 
 /*
  * IvorySQL: true while an extension script for a PG-dialect extension (see the
@@ -158,6 +154,28 @@ typedef struct ExtensionVersionInfo
 	int			distance;		/* current worst-case distance estimate */
 	struct ExtensionVersionInfo *previous;	/* current best predecessor */
 } ExtensionVersionInfo;
+
+/*
+ * Each source span is exactly "@extowner@".  The quoted replacement has
+ * the same byte length at every site, even after later substitutions
+ * move it.  Source offsets are relative to the script after removing \echo.
+ */
+typedef struct
+{
+	int			source;
+	int			dest;
+} OwnerSpan;
+
+typedef struct
+{
+	const char *sql;
+	List	   *spans;
+	int			length;
+	int			next;
+} ScriptOwners;
+
+/* Borrowed only during the top-level pg_parse_query call. */
+static ScriptOwners *parsingOwners;
 
 /*
  * Information for script_error_callback()
@@ -1136,7 +1154,7 @@ script_error_callback(void *arg)
  * could be very long.
  */
 static void
-execute_sql_string(const char *sql, const char *filename)
+execute_sql_string(const char *sql, const char *filename, ScriptOwners *owners)
 {
 	script_error_callback_arg callback_arg;
 	ErrorContextCallback scripterrcontext;
@@ -1160,7 +1178,10 @@ execute_sql_string(const char *sql, const char *filename)
 	/*
 	 * Parse the SQL string into a list of raw parse trees.
 	 */
+	owners->sql = sql;
+	parsingOwners = owners->spans ? owners : NULL;
 	raw_parsetree_list = pg_parse_query(sql);
+	parsingOwners = NULL;
 
 	/* All output from SELECTs goes to the bit bucket */
 	dest = CreateDestReceiver(DestNone);
@@ -1279,74 +1300,92 @@ extension_is_trusted(ExtensionControlFile *control)
 }
 
 /*
- * Keep the owner map aligned through schema and module substitutions.
- * The map is never parsed or executed.
+ * Record the byte ranges of quoted owner expansions, never their spelling.
+ * Later substitutions shift only the ranges in the unchanged chunks.
+ * Follow replace_text's non-overlapping C-locale matches at character
+ * boundaries.  In GB18030, even '@' can be part of a multibyte character.
  */
 static Datum
-replace_script_text(Datum sql, const char *token, const char *value, Datum *map)
+replace_script_text(Datum sql, const char *token, const char *value,
+					ScriptOwners *owners, bool record)
 {
-	Datum		from = CStringGetTextDatum(token);
-	Datum		to = CStringGetTextDatum(value);
 	Datum		result;
+	text	   *input;
+	const char *src;
+	const char *end;
+	const char *p;
+	int			fromlen = strlen(token);
+	int			tolen = strlen(value);
+	int			shift = 0;
+	int			chunk = 0;
+	ListCell   *lc = list_head(owners->spans);
 
-	result = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, sql, from, to);
-	if (*map && result != sql)
-		*map = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, *map, from, to);
+	result = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, sql,
+									 CStringGetTextDatum(token),
+									 CStringGetTextDatum(value));
+	if (result == sql || (!record && !lc))
+		return result;
+
+	input = DatumGetTextPP(sql);
+	src = VARDATA_ANY(input);
+	end = src + VARSIZE_ANY_EXHDR(input);
+	p = src;
+	while (record || lc)
+	{
+		CHECK_FOR_INTERRUPTS();
+		while (p < end && (end - p < fromlen || memcmp(p, token, fromlen)))
+			p += pg_mblen_range(p, end);
+
+		/* Move the spans in the bytes preceding this replacement. */
+		while (lc)
+		{
+			OwnerSpan  *span = lfirst(lc);
+
+			if (span->dest >= p - src)
+				break;
+			if (span->dest < chunk || span->dest + owners->length > p - src)
+				span->dest = -1;	/* overwritten by another substitution */
+			else
+				span->dest += shift;
+			lc = lnext(owners->spans, lc);
+		}
+		if (p == end)
+			break;
+		if (record)
+		{
+			OwnerSpan  *span = palloc_object(OwnerSpan);
+
+			span->source = p - src;
+			span->dest = span->source + shift;
+			owners->length = tolen;
+			owners->spans = lappend(owners->spans, span);
+		}
+		shift += tolen - fromlen;
+		p += fromlen;
+		chunk = p - src;
+	}
 	return result;
 }
 
-/*
- * Check the actual token before Oracle folds quoted identifiers.  This
- * covers both operands of role grants, even where the grammar cannot yet
- * distinguish a role from a privilege.
- */
+/* Only the original input of this raw parse can have owner spans. */
 bool
-extension_owner_identifier(const char *sql, int location)
+extension_owner_identifier(const char *sql, int start, int end)
 {
-	const char *match;
-	bool		owner;
-	Size		len;
+	ScriptOwners *owners = parsingOwners;
 
-	if (!ownerMap)
+	if (!owners || owners->sql != sql || end - start != owners->length)
 		return false;
-	if (sql == scriptSQL)
-		return ownerMap[location] != '"';
 
-	/* A function body can be parsed separately during installation. */
-	len = strlen(quotedOwner);
-	if (strncmp(sql + location, quotedOwner, len) != 0 ||
-		sql[location + len] == '"')
-		return false;
-	match = strstr(scriptSQL, sql);
-	/* A single-quoted body has already had its doubled quotes decoded. */
-	if (!match && strchr(sql, '\''))
+	/* The scanner visits tokens in byte order. */
+	while (owners->next < list_length(owners->spans))
 	{
-		const char *body = sql;
-		int			end = location;
+		OwnerSpan  *span = list_nth(owners->spans, owners->next);
 
-		sql = quote_literal_cstr(body);
-		match = strstr(scriptSQL, sql);
-		location += sql[0] == ESCAPE_STRING_SYNTAX ? 2 : 1;
-		for (int i = 0; i < end; i++)
-			if (SQL_STR_DOUBLE(body[i], true))
-				location++;
+		if (span->dest >= start)
+			return span->dest == start;
+		owners->next++;
 	}
-	if (!match)
-	{
-		/* A computed command has no offset. Only use unambiguous names. */
-		return strstr(ownerMap, quotedOwner) == NULL;
-	}
-
-	owner = ownerMap[match - scriptSQL + location] != '"';
-	while ((match = strstr(match + 1, sql)) != NULL)
-	{
-		if (owner != (ownerMap[match - scriptSQL + location] != '"'))
-			ereport(ERROR,
-					(errcode(ERRCODE_AMBIGUOUS_ALIAS),
-					 errmsg("ambiguous extension owner reference %s", quotedOwner),
-					 errhint("Use distinct SQL text for literal and substituted roles.")));
-	}
-	return owner;
+	return false;
 }
 
 /*
@@ -1511,7 +1550,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 	{
 		char	   *c_sql = read_extension_script_file(control, filename);
 		Datum		t_sql;
-		Datum		map = 0;
+		ScriptOwners owners = {0};
 
 		/*
 		 * We filter each substitution through quote_identifier().  When the
@@ -1547,27 +1586,9 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			const char *userName = GetUserNameFromId(uid, false);
 			const char *qUserName = quote_identifier(userName);
 
-			/*
-			 * Mark just the opening quote of each expansion in a separate
-			 * copy.  Literal mentions of the very same name retain both
-			 * quotes.  No special characters ever enter the SQL itself.
-			 */
-			if (DB_ORACLE == database_mode && qUserName[0] == '"')
-			{
-				char	   *marked = pstrdup(qUserName);
-
-				quotedOwner = qUserName;
-				marked[0] = ' ';
-				map = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID,
-											 t_sql, CStringGetTextDatum("@extowner@"),
-											 CStringGetTextDatum(marked));
-			}
-
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum("@extowner@"),
-											CStringGetTextDatum(qUserName));
+			t_sql = replace_script_text(t_sql, "@extowner@", qUserName,
+										&owners, DB_ORACLE == database_mode &&
+										qUserName[0] == '"');
 			if (strpbrk(userName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1587,7 +1608,8 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			Datum		old = t_sql;
 			const char *qSchemaName = quote_identifier(schemaName);
 
-			t_sql = replace_script_text(t_sql, "@extschema@", qSchemaName, &map);
+			t_sql = replace_script_text(t_sql, "@extschema@", qSchemaName,
+										&owners, false);
 			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1610,7 +1632,8 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			char	   *repltoken;
 
 			repltoken = psprintf("@extschema:%s@", reqextname);
-			t_sql = replace_script_text(t_sql, repltoken, qSchemaName, &map);
+			t_sql = replace_script_text(t_sql, repltoken, qSchemaName,
+										&owners, false);
 			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1624,26 +1647,20 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 		 */
 		if (control->module_pathname)
 		{
-			t_sql = replace_script_text(t_sql, "MODULE_PATHNAME", control->module_pathname, &map);
+			t_sql = replace_script_text(t_sql, "MODULE_PATHNAME",
+										control->module_pathname, &owners, false);
 		}
 
 		/* And now back to C string */
 		c_sql = text_to_cstring(DatumGetTextPP(t_sql));
 
-		if (map)
-		{
-			scriptSQL = c_sql;
-			ownerMap = TextDatumGetCString(map);
-			Assert(strlen(ownerMap) == strlen(scriptSQL));
-		}
-
-		execute_sql_string(c_sql, filename);
+		execute_sql_string(c_sql, filename, &owners);
 	}
 	PG_FINALLY();
 	{
 		creating_extension = false;
 		CurrentExtensionObject = InvalidOid;
-		scriptSQL = ownerMap = quotedOwner = NULL;
+		parsingOwners = NULL;	/* in case raw parsing failed */
 		extension_script_pg_dialect = false;	/* IvorySQL */
 	}
 	PG_END_TRY();
