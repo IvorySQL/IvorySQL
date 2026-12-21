@@ -1,0 +1,102 @@
+Parsed test spec with 2 sessions
+
+starting permutation: b1 b2_rr s2_snap u1 m2 c1 c2 s2_check
+step b1: BEGIN ISOLATION LEVEL READ COMMITTED;
+step b2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s2_snap: SELECT * FROM tgt;
+id|val
+--+---
+ 1| 10
+(1 row)
+
+step u1: UPDATE tgt SET val = 20 WHERE id = 1;
+step m2: MERGE INTO tgt t USING (SELECT 1 AS id, 5 AS delta) s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET val = t.val + s.delta; <waiting ...>
+step c1: COMMIT;
+step m2: <... completed>
+ERROR:  could not serialize access due to concurrent update
+step c2: COMMIT;
+step s2_check: SELECT * FROM tgt ORDER BY id;
+id|val
+--+---
+ 1| 20
+(1 row)
+
+
+starting permutation: b1 b2_rr s2_snap u1 c1 m2 c2 s2_check
+step b1: BEGIN ISOLATION LEVEL READ COMMITTED;
+step b2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s2_snap: SELECT * FROM tgt;
+id|val
+--+---
+ 1| 10
+(1 row)
+
+step u1: UPDATE tgt SET val = 20 WHERE id = 1;
+step c1: COMMIT;
+step m2: MERGE INTO tgt t USING (SELECT 1 AS id, 5 AS delta) s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET val = t.val + s.delta;
+ERROR:  could not serialize access due to concurrent update
+step c2: COMMIT;
+step s2_check: SELECT * FROM tgt ORDER BY id;
+id|val
+--+---
+ 1| 20
+(1 row)
+
+
+starting permutation: b1 b2_rr s2_snap u1 m2 a1 c2 s2_check
+step b1: BEGIN ISOLATION LEVEL READ COMMITTED;
+step b2_rr: BEGIN ISOLATION LEVEL REPEATABLE READ;
+step s2_snap: SELECT * FROM tgt;
+id|val
+--+---
+ 1| 10
+(1 row)
+
+step u1: UPDATE tgt SET val = 20 WHERE id = 1;
+step m2: MERGE INTO tgt t USING (SELECT 1 AS id, 5 AS delta) s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET val = t.val + s.delta; <waiting ...>
+step a1: ABORT;
+step m2: <... completed>
+step c2: COMMIT;
+step s2_check: SELECT * FROM tgt ORDER BY id;
+id|val
+--+---
+ 1| 15
+(1 row)
+
+
+starting permutation: b1 b2_ser s2_snap u1 m2 c1 c2 s2_check
+step b1: BEGIN ISOLATION LEVEL READ COMMITTED;
+step b2_ser: BEGIN ISOLATION LEVEL SERIALIZABLE;
+step s2_snap: SELECT * FROM tgt;
+id|val
+--+---
+ 1| 10
+(1 row)
+
+step u1: UPDATE tgt SET val = 20 WHERE id = 1;
+step m2: MERGE INTO tgt t USING (SELECT 1 AS id, 5 AS delta) s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET val = t.val + s.delta; <waiting ...>
+step c1: COMMIT;
+step m2: <... completed>
+ERROR:  could not serialize access due to concurrent update
+step c2: COMMIT;
+step s2_check: SELECT * FROM tgt ORDER BY id;
+id|val
+--+---
+ 1| 20
+(1 row)
+
+
+starting permutation: b1 b2_rc u1 m2 c1 c2 s2_check
+step b1: BEGIN ISOLATION LEVEL READ COMMITTED;
+step b2_rc: BEGIN ISOLATION LEVEL READ COMMITTED;
+step u1: UPDATE tgt SET val = 20 WHERE id = 1;
+step m2: MERGE INTO tgt t USING (SELECT 1 AS id, 5 AS delta) s ON (t.id = s.id) WHEN MATCHED THEN UPDATE SET val = t.val + s.delta; <waiting ...>
+step c1: COMMIT;
+step m2: <... completed>
+step c2: COMMIT;
+step s2_check: SELECT * FROM tgt ORDER BY id;
+id|val
+--+---
+ 1| 25
+(1 row)
+
