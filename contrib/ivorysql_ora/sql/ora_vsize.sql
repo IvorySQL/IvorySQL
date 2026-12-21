@@ -22,6 +22,16 @@ SELECT CAST('中' AS VARCHAR2(2 BYTE)) IS NULL AS empty_prefix,
        vsize(CAST('A中' AS VARCHAR2(2 BYTE))) AS ascii_prefix,
        vsize(CAST('中' AS VARCHAR2(1 CHAR))) AS char_semantics;
 
+-- COUNT skips only rows whose explicit cast leaves no complete character.
+SELECT count(CAST(v AS VARCHAR2(2 BYTE))) AS nonnull_prefixes
+FROM (VALUES ('中'::text), ('A中'::text)) AS t(v);
+
+-- Implicit assignment must still reject an oversized value.
+CREATE TEMP TABLE vsize_cast (v VARCHAR2(2 BYTE));
+INSERT INTO vsize_cast VALUES ('中'::text);
+\echo :SQLSTATE
+DROP TABLE vsize_cast;
+
 -- numeric data
 SELECT vsize(0::number);
 SELECT vsize(1::number);

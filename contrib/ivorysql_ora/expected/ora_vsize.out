@@ -58,6 +58,21 @@ SELECT CAST('中' AS VARCHAR2(2 BYTE)) IS NULL AS empty_prefix,
  t            | t         |         3 |            1 |              3
 (1 row)
 
+-- COUNT skips only rows whose explicit cast leaves no complete character.
+SELECT count(CAST(v AS VARCHAR2(2 BYTE))) AS nonnull_prefixes
+FROM (VALUES ('中'::text), ('A中'::text)) AS t(v);
+ nonnull_prefixes 
+------------------
+                1
+(1 row)
+
+-- Implicit assignment must still reject an oversized value.
+CREATE TEMP TABLE vsize_cast (v VARCHAR2(2 BYTE));
+INSERT INTO vsize_cast VALUES ('中'::text);
+ERROR:  value too long for type varchar2(2 byte)
+\echo :SQLSTATE
+22001
+DROP TABLE vsize_cast;
 -- numeric data
 SELECT vsize(0::number);
  vsize 
