@@ -88,12 +88,13 @@ ALTER TABLE ref_reg_blobs ALTER COLUMN payload SET STORAGE EXTERNAL;
 INSERT INTO ref_reg_blobs
     SELECT 1, NULL, string_agg(md5(g::text), '') FROM generate_series(1, 300) g;
 ALTER TABLE ref_reg_blobs ALTER COLUMN payload SET STORAGE EXTENDED;
-INSERT INTO ref_reg_blobs VALUES (2, NULL, repeat('A', 4000));
+INSERT INTO ref_reg_blobs VALUES (2, NULL, repeat('A', 10000));
 SELECT id, pg_column_compression(payload) IS NOT NULL AS is_compressed
   FROM ref_reg_blobs ORDER BY id;
 SELECT (DEREF(REF(b))).id,
        (DEREF(REF(b))).note IS NULL AS note_is_null,
-       length((DEREF(REF(b))).payload) AS payload_len
+       length((DEREF(REF(b))).payload) AS payload_len,
+       (DEREF(REF(b))).payload = b.payload AS payload_match
   FROM ref_reg_blobs b ORDER BY 1;
 
 DROP TABLE ref_reg_triple_holder;
