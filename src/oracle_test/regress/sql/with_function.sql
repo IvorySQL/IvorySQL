@@ -159,6 +159,36 @@ WITH FUNCTION abs(n NUMBER) RETURN NUMBER IS
 BEGIN RETURN 999; END;
 SELECT abs(-5) FROM dual;
 
+-- T18b: Boolean WITH FUNCTION and Oracle PACKAGE functions in WHERE on indexed
+-- tables must not abort index-qual matching in match_funcclause_to_indexcol()
+CREATE TABLE wf_idx_test (id int PRIMARY KEY, name varchar2(20), active boolean);
+CREATE INDEX wf_idx_test_name ON wf_idx_test (name);
+CREATE INDEX wf_idx_test_active ON wf_idx_test (active);
+INSERT INTO wf_idx_test VALUES (1, 'a', true), (2, 'b', false), (3, 'c', true), (4, 'd', true);
+
+WITH FUNCTION is_even(n NUMBER) RETURN BOOLEAN IS
+BEGIN RETURN (n % 2 = 0); END;
+SELECT id, name FROM wf_idx_test WHERE is_even(id) ORDER BY id;
+
+WITH FUNCTION is_even(n NUMBER) RETURN BOOLEAN IS
+BEGIN RETURN (n % 2 = 0); END;
+SELECT id, name FROM wf_idx_test WHERE id >= 2 AND is_even(id) ORDER BY id;
+
+CREATE OR REPLACE PACKAGE wf_idx_pkg AS
+  FUNCTION is_even(n NUMBER) RETURN BOOLEAN;
+END wf_idx_pkg;
+/
+CREATE OR REPLACE PACKAGE BODY wf_idx_pkg AS
+  FUNCTION is_even(n NUMBER) RETURN BOOLEAN IS
+  BEGIN RETURN (n % 2 = 0); END;
+END wf_idx_pkg;
+/
+SELECT id, name FROM wf_idx_test WHERE wf_idx_pkg.is_even(id) ORDER BY id;
+SELECT id, name FROM wf_idx_test WHERE active AND wf_idx_pkg.is_even(id) ORDER BY id;
+
+DROP PACKAGE wf_idx_pkg;
+DROP TABLE wf_idx_test;
+
 -- T19: WITH FUNCTION visible inside a subquery
 WITH FUNCTION add2(n NUMBER) RETURN NUMBER IS
 BEGIN RETURN n + 2; END;
