@@ -207,6 +207,71 @@ BEGIN
 END;
 SELECT nested_begin(5) FROM dual;
 
+-- T21: Non-pg_proc functions (WITH FUNCTION and package functions) must be
+-- treated as parallel-unsafe so parallel workers neither fail with
+-- "invalid WITH function index" nor lose session-local package state / fail
+-- on parallel-unsafe operations like sequence NEXTVAL.
+CREATE TABLE wf_par_test (id INT);
+INSERT INTO wf_par_test SELECT g FROM generate_series(1, 1000) g;
+CREATE SEQUENCE wf_par_seq;
+CREATE OR REPLACE PACKAGE wf_par_pkg IS
+  cnt NUMBER := 0;
+  FUNCTION bump(x NUMBER) RETURN NUMBER;
+  FUNCTION get_cnt RETURN NUMBER;
+  FUNCTION next_seq(x NUMBER) RETURN NUMBER;
+END;
+/
+CREATE OR REPLACE PACKAGE BODY wf_par_pkg IS
+  FUNCTION bump(x NUMBER) RETURN NUMBER IS
+  BEGIN
+    cnt := cnt + 1;
+    RETURN cnt;
+  END;
+  FUNCTION get_cnt RETURN NUMBER IS
+  BEGIN
+    RETURN cnt;
+  END;
+  FUNCTION next_seq(x NUMBER) RETURN NUMBER IS
+  BEGIN
+    RETURN wf_par_seq.NEXTVAL;
+  END;
+END;
+/
+SET max_parallel_workers_per_gather = 2;
+SET parallel_setup_cost = 0;
+SET parallel_tuple_cost = 0;
+SET min_parallel_table_scan_size = 0;
+SET parallel_leader_participation = off;
+
+EXPLAIN (COSTS OFF)
+WITH FUNCTION wf_double(x NUMBER) RETURN NUMBER IS
+BEGIN RETURN x * 2; END;
+SELECT wf_double(id) FROM wf_par_test;
+
+WITH FUNCTION wf_double(x NUMBER) RETURN NUMBER IS
+BEGIN RETURN x * 2; END;
+SELECT wf_double(id) FROM wf_par_test WHERE id <= 5 ORDER BY id;
+
+WITH FUNCTION wf_seq(x NUMBER) RETURN NUMBER IS
+BEGIN RETURN wf_par_seq.NEXTVAL; END;
+SELECT wf_seq(id) FROM wf_par_test WHERE id <= 3;
+
+EXPLAIN (COSTS OFF)
+SELECT wf_par_pkg.bump(id) FROM wf_par_test;
+
+SELECT wf_par_pkg.bump(id) FROM wf_par_test WHERE id <= 5;
+SELECT wf_par_pkg.get_cnt() FROM dual;
+SELECT wf_par_pkg.next_seq(id) FROM wf_par_test WHERE id <= 3;
+
+RESET parallel_leader_participation;
+RESET min_parallel_table_scan_size;
+RESET parallel_tuple_cost;
+RESET parallel_setup_cost;
+RESET max_parallel_workers_per_gather;
+DROP PACKAGE wf_par_pkg;
+DROP SEQUENCE wf_par_seq;
+DROP TABLE wf_par_test;
+
 -- E07: Qualified name in WITH FUNCTION declaration — expect clear error
 WITH FUNCTION public.qual_func(n NUMBER) RETURN NUMBER IS
 BEGIN RETURN n; END;
