@@ -71,6 +71,7 @@ ora_deref_internal(PG_FUNCTION_ARGS)
 	Datum		values[1];
 	int			spiResult;
 	Datum		result;
+	HeapTupleHeader detoasted;
 	HeapTupleHeader output;
 	Size		outputSize;
 
@@ -165,12 +166,24 @@ ora_deref_internal(PG_FUNCTION_ARGS)
 		relation_close(relation, AccessShareLock);
 		PG_RETURN_NULL();
 	}
-	outputSize = VARSIZE_ANY(DatumGetPointer(result));
+	/*
+	 * SPI_getbinval() may return a packed 1-byte short varlena or compressed
+	 * composite datum from SPI_tuptable.  Unpack/detoast it to a 4-byte-header
+	 * HeapTupleHeader before copying out of SPI and passing to
+	 * HeapTupleHeaderGetDatum().
+	 */
+	detoasted = DatumGetHeapTupleHeader(result);
+	outputSize = HeapTupleHeaderGetDatumLength(detoasted);
 	output = SPI_palloc(outputSize);
-	memcpy(output, DatumGetPointer(result), outputSize);
+	memcpy(output, detoasted, outputSize);
+	if ((Pointer) detoasted != DatumGetPointer(result))
+		pfree(detoasted);
 	SPI_finish();
+	result = HeapTupleHeaderGetDatum(output);
+	if (DatumGetPointer(result) != (Pointer) output)
+		pfree(output);
 	relation_close(relation, AccessShareLock);
-	PG_RETURN_HEAPTUPLEHEADER(output);
+	return result;
 }
 
 

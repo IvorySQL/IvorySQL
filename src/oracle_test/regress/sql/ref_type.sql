@@ -57,3 +57,44 @@ DROP TABLE ref_reg_people;
 DROP TABLE ref_reg_others;
 DROP TYPE ref_reg_person;
 DROP TYPE ref_reg_other;
+
+-- Short-varlena and toasted composite results from SPI in DEREF:
+-- rows with NULLs or dropped attributes (with a non-NULL 3rd attribute)
+-- set bit 0x04 in t_bits[0], which HeapTupleHeaderHasExternal() previously
+-- misread as HEAP_HASEXTERNAL on a packed 1-byte short varlena.
+CREATE TYPE ref_reg_triple AS OBJECT (a integer, b integer, c integer);
+CREATE TABLE ref_reg_triples OF ref_reg_triple;
+INSERT INTO ref_reg_triples VALUES
+    (1, 2, 3),
+    (1, NULL, 3),
+    (NULL, 2, 3),
+    (NULL, NULL, 3),
+    (1, 2, NULL);
+CREATE TABLE ref_reg_triple_holder (id integer, r REF ref_reg_triple);
+INSERT INTO ref_reg_triple_holder
+    SELECT ROWNUM, REF(t) FROM ref_reg_triples t;
+
+SELECT id, DEREF(r), DEREF(r) IS NULL AS is_null
+  FROM ref_reg_triple_holder ORDER BY id;
+
+ALTER TYPE ref_reg_triple DROP ATTRIBUTE b CASCADE;
+SELECT id, DEREF(r), (DEREF(r)).a AS a_val, (DEREF(r)).c AS c_val
+  FROM ref_reg_triple_holder ORDER BY id;
+
+-- Externally toasted and compressed object attributes through DEREF
+CREATE TYPE ref_reg_blob AS OBJECT (id integer, note varchar2(10), payload text);
+CREATE TABLE ref_reg_blobs OF ref_reg_blob;
+ALTER TABLE ref_reg_blobs ALTER COLUMN payload SET STORAGE EXTERNAL;
+INSERT INTO ref_reg_blobs
+    SELECT 1, NULL, string_agg(md5(g::text), '') FROM generate_series(1, 300) g;
+INSERT INTO ref_reg_blobs VALUES (2, NULL, repeat('A', 4000));
+SELECT (DEREF(REF(b))).id,
+       (DEREF(REF(b))).note IS NULL AS note_is_null,
+       length((DEREF(REF(b))).payload) AS payload_len
+  FROM ref_reg_blobs b ORDER BY 1;
+
+DROP TABLE ref_reg_triple_holder;
+DROP TABLE ref_reg_triples;
+DROP TYPE ref_reg_triple;
+DROP TABLE ref_reg_blobs;
+DROP TYPE ref_reg_blob;
