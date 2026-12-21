@@ -3360,6 +3360,38 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	int numlen = 0;
 	bool fx_mode1 = false;
 
+	/*
+	 * A zero value cannot distinguish an omitted field from an explicit 00.
+	 * Check the format itself, even if the input ends before the repeat.
+	 */
+	if (ORA_PARSER == compatible_db)
+	{
+		bool		seen_mi = false;
+		bool		seen_ss = false;
+
+		for (n = node; n->type != NODE_TYPE_END; n++)
+		{
+			if (n->type != NODE_TYPE_ACTION)
+				continue;
+			if (n->key->id == DCH_MI)
+			{
+				if (seen_mi)
+					ereturn(escontext,,
+							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+							 errmsg("minute may only be specified once")));
+				seen_mi = true;
+			}
+			else if (n->key->id == DCH_SS)
+			{
+				if (seen_ss)
+					ereturn(escontext,,
+							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+							 errmsg("second may only be specified once")));
+				seen_ss = true;
+			}
+		}
+	}
+
 	sep = ivy_getsep(in);
 
 	/* cache localized days and months */

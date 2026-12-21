@@ -1770,6 +1770,19 @@ SELECT to_char('2012-12-12 12:00'::timestamptz, 'YYYY-MM-DD HH:MI:SS TZ');
 (1 row)
 
 RESET TIME ZONE;
+-- Repeated minute and second fields are invalid even when the first is zero.
+SELECT to_date('2024-02-29 12:00 47', 'YYYY-MM-DD HH24:MI mi');
+ERROR:  minute may only be specified once
+SELECT to_timestamp('2024-02-29 12:30:00 59', 'YYYY-MM-DD HH24:MI:SS SS');
+ERROR:  second may only be specified once
+SELECT to_timestamp_tz('2024-02-29 12:15 15 +00:00', 'YYYY-MM-DD HH24:MI MI TZH:TZM');
+ERROR:  minute may only be specified once
+SELECT to_timestamp('2024-02-29 12:30:00', 'YYYY-MM-DD HH24:MI:SS ss');
+ERROR:  second may only be specified once
+COPY (SELECT to_char(to_timestamp('2024-02-29 12:00:00 MI SS',
+                                  'YYYY-MM-DD HH24:MI:SS "MI SS"'),
+                     'HH24:MI:SS MI SS')) TO STDOUT;
+12:00:00 00 00
 --
 -- Check 12-hour midnight/noon parsing with AM/PM and A.M./P.M. meridiem
 --
