@@ -1356,6 +1356,19 @@ contain_leaked_vars_walker(Node *node, void *context)
 			break;
 
 		case T_FuncExpr:
+			/*
+			 * Non-pg_proc functions (WITH FUNCTION, Oracle package functions,
+			 * PL/iSQL subprograms) are skipped by check_functions_in_node()
+			 * and are never marked leakproof; treat them as leaky whenever
+			 * they reference any Var.
+			 */
+			if (!FUNC_EXPR_FROM_PG_PROC(((FuncExpr *) node)->function_from))
+			{
+				if (contain_var_clause(node))
+					return true;
+				break;
+			}
+			pg_fallthrough;
 		case T_OpExpr:
 		case T_DistinctExpr:
 		case T_NullIfExpr:
