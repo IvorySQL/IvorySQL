@@ -390,6 +390,9 @@ lmerge_matched:
 								qualSlot = execute_attr_map_slot(convMap->attrMap,
 																 updateCxt.cpInsertedTuple,
 																 convSlot);
+								qualSlot->tts_tableOid = updateCxt.cpInsertedTuple->tts_tableOid;
+								ItemPointerCopy(&updateCxt.cpInsertedTuple->tts_tid,
+												&qualSlot->tts_tid);
 							}
 							else
 								qualSlot = updateCxt.cpInsertedTuple;
@@ -1585,6 +1588,21 @@ heapTupleSatisfiesUpdate4Merge(HeapTuple htup, CommandId curcid,
 		{
 			if (HeapTupleHeaderGetCmin(tuple) >= curcid)
 			{
+				/*
+				 * If a BEFORE DELETE trigger (or volatile function) already
+				 * modified or deleted this same-command tuple, report
+				 * TM_SelfModified so the caller rejects the conflicting
+				 * delete instead of overwriting xmax/t_ctid.
+				 */
+				if (!(tuple->t_infomask & HEAP_XMAX_INVALID) &&
+					!HEAP_XMAX_IS_LOCKED_ONLY(tuple->t_infomask))
+				{
+					TransactionId xmax = HeapTupleHeaderGetUpdateXid(tuple);
+
+					if (TransactionIdIsCurrentTransactionId(xmax))
+						return TM_SelfModified;
+				}
+
 				 /* Only for compatible oracle MERGE */
 				return TM_Ok;	/* inserted after scan started */
 			}

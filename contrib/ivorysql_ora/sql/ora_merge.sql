@@ -721,5 +721,44 @@ SELECT tableoid::regclass AS rel, id, part, val
 FROM ora_merge_reord ORDER BY id;
 SELECT ev FROM ora_merge_part_log ORDER BY seq;
 
+-- Converted predicate slot must preserve destination tableoid/ctid
+DROP TRIGGER ora_merge_reord_p2_bd ON ora_merge_reord_p2;
+DELETE FROM ora_merge_reord;
+INSERT INTO ora_merge_reord VALUES (1, 1, 10), (2, 1, 20);
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 1 AS id, 2 AS part, 99 AS val FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.tableoid = 'ora_merge_reord_p2'::regclass;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+
+-- Destination BEFORE DELETE trigger modifying the moved row must raise
+-- triggered_data_change_violation instead of overwriting the trigger's update
+CREATE OR REPLACE FUNCTION ora_merge_dest_bd_modify() RETURNS trigger
+AS $$
+BEGIN
+  UPDATE ora_merge_reord_p2 SET val = 777 WHERE id = OLD.id;
+  RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+/
+
+CREATE TRIGGER ora_merge_reord_p2_bd_mod BEFORE DELETE ON ora_merge_reord_p2
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_dest_bd_modify();
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 2 AS id, 2 AS part, 99 AS val FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.val = 99;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+
 DROP TABLE ora_merge_part, ora_merge_part_log, ora_merge_reord;
-DROP FUNCTION ora_merge_part_trig, ora_merge_skip_row, ora_merge_bi_rewrite, ora_merge_dest_bd;
+DROP FUNCTION ora_merge_part_trig, ora_merge_skip_row, ora_merge_bi_rewrite, ora_merge_dest_bd, ora_merge_dest_bd_modify;
