@@ -62,6 +62,21 @@ for my $settings (
 		'0',
 		"$mode/$encoding round-trips GB18030-2022 bytes");
 
+	# Preserve GB18030 character bytes even beside a real regexp backreference.
+	is(
+		$node->safe_psql('postgres', q{
+			SELECT encode(convert_to(
+				regexp_replace('x', 'x', U&'\4E57' || '1'), 'UTF8'), 'hex');
+			SELECT encode(convert_to(regexp_replace('xy', '(x)(y)',
+				U&'\4E57' || '1' || chr(92) || '2'), 'UTF8'), 'hex');
+			SELECT encode(convert_to(regexp_replace('x', '(x)',
+				chr(92) || U&'\4E57' || chr(92) || '1'), 'UTF8'), 'hex');
+			SELECT encode(convert_to(
+				regexp_replace('x', 'x', U&'\4E57'), 'UTF8'), 'hex');
+		}),
+		"e4b99731\ne4b9973179\n5ce4b99778\ne4b997",
+		"$mode/$encoding REGEXP_REPLACE preserves multibyte replacement text");
+
 	$node->stop;
 }
 
