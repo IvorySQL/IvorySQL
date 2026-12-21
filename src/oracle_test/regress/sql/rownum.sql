@@ -248,8 +248,43 @@ EXPLAIN (COSTS OFF) SELECT DISTINCT dept_id FROM rownum_test WHERE ROWNUM <= 5;
 -- ROWNUM with other clauses
 --
 
--- ROWNUM with OFFSET (not standard Oracle, but test interaction)
+-- ROWNUM with OFFSET: ROWNUM must apply before OFFSET, preserving Limit for constant OFFSET
 SELECT id, name FROM rownum_test WHERE ROWNUM <= 5 OFFSET 2;
+EXPLAIN (COSTS OFF) SELECT id, name FROM rownum_test WHERE ROWNUM <= 5 OFFSET 2;
+SELECT id, name FROM rownum_test WHERE ROWNUM <= 2 OFFSET 2 ROWS;
+EXPLAIN (COSTS OFF) SELECT id, name FROM rownum_test WHERE ROWNUM <= 2 OFFSET 2 ROWS;
+SELECT id, name FROM rownum_test WHERE ROWNUM < 4 OFFSET 2 ROWS;
+SELECT id, name FROM rownum_test WHERE ROWNUM = 1 OFFSET 1 ROWS;
+SELECT id, name FROM rownum_test WHERE ROWNUM <= 3 OFFSET 0;
+SELECT id, name FROM rownum_test WHERE ROWNUM <= 3 OFFSET NULL;
+SELECT id, name FROM rownum_test WHERE ROWNUM <= 3 OFFSET -1;
+SELECT id, name FROM rownum_test WHERE ROWNUM <= 5 OFFSET (1 + 1);
+SELECT id, name FROM rownum_test WHERE ROWNUM <= 5 OFFSET (SELECT 2);
+EXPLAIN (COSTS OFF) SELECT id, name FROM rownum_test WHERE ROWNUM <= 0 OFFSET 2;
+
+-- ROWNUM with OFFSET over join and parallel scan preserves query-wide Limit bound
+SELECT count(*) FROM (
+    SELECT a.id, b.id AS bid
+    FROM (VALUES (1), (2)) a(id), (VALUES (10), (20)) b(id)
+    WHERE ROWNUM <= 1 OFFSET 0
+) sub;
+BEGIN;
+SET LOCAL parallel_leader_participation = off;
+SET LOCAL parallel_setup_cost = 0;
+SET LOCAL parallel_tuple_cost = 0;
+SET LOCAL min_parallel_table_scan_size = 0;
+SET LOCAL max_parallel_workers_per_gather = 2;
+SELECT count(*) FROM (SELECT id FROM rownum_test WHERE ROWNUM <= 2 OFFSET 0) sub;
+SELECT count(*) FROM (SELECT id FROM rownum_test WHERE ROWNUM <= 2 OFFSET (SELECT 0)) sub;
+\set EXECUTE_RUN_PREPARE on
+SET LOCAL plan_cache_mode = force_generic_plan;
+PREPARE rn_off_par(bigint) AS
+    SELECT count(*) FROM (SELECT id FROM rownum_test WHERE ROWNUM <= 2 OFFSET $1) sub;
+EXECUTE rn_off_par(0);
+EXECUTE rn_off_par(1);
+DEALLOCATE rn_off_par;
+\unset EXECUTE_RUN_PREPARE
+ROLLBACK;
 
 -- ROWNUM with FETCH FIRST (should work together)
 SELECT id, name FROM rownum_test WHERE ROWNUM <= 8 FETCH FIRST 3 ROWS ONLY;

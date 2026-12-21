@@ -273,7 +273,7 @@ static Path *make_ordered_path(PlannerInfo *root,
 							   double limit_tuples);
 static void gather_grouping_paths(PlannerInfo *root, RelOptInfo *rel);
 static bool can_partial_agg(PlannerInfo *root);
-static void transform_rownum_to_limit(Query *parse);
+static void transform_rownum_to_limit(PlannerGlobal *glob, Query *parse);
 static void apply_scanjoin_target_to_paths(PlannerInfo *root,
 										   RelOptInfo *rel,
 										   List *scanjoin_targets,
@@ -766,7 +766,7 @@ standard_planner(Query *parse, const char *query_string, int cursorOptions,
  *--------------------
  */
 static void
-transform_rownum_to_limit(Query *parse)
+transform_rownum_to_limit(PlannerGlobal *glob, Query *parse)
 {
 	FromExpr   *jointree;
 	Node	   *quals;
@@ -774,7 +774,10 @@ transform_rownum_to_limit(Query *parse)
 	ListCell   *lc;
 	Node	   *rownum_qual = NULL;
 	int64		limit_value = 0;
+	int64		offset_value = 0;
 	bool		can_use_limit;
+	bool		offset_blocks_limit = false;
+	bool		kept_rownum_for_offset = false;
 
 	/* Only apply in Oracle compatibility mode */
 	if (compatible_db != ORA_PARSER)
@@ -791,7 +794,7 @@ transform_rownum_to_limit(Query *parse)
 		if (rte->rtekind == RTE_SUBQUERY && rte->subquery)
 		{
 			/* Recursively transform the subquery */
-			transform_rownum_to_limit(rte->subquery);
+			transform_rownum_to_limit(glob, rte->subquery);
 		}
 	}
 
@@ -837,6 +840,49 @@ transform_rownum_to_limit(Query *parse)
 					  parse->hasWindowFuncs ||
 					  parse->setOperations != NULL ||
 					  parse->hasTargetSRFs);
+
+	/*
+	 * Oracle evaluates WHERE ROWNUM <= N before OFFSET M, yielding at most
+	 * max(0, N - M) rows, whereas PostgreSQL applies OFFSET M before LIMIT N.
+	 * For a non-negative constant OFFSET (or NULL, which PostgreSQL treats as
+	 * 0), adjust the rewritten LIMIT to max(0, N - M) so exact semantics,
+	 * Limit early-termination, and query-wide bounds above joins/Gather are
+	 * preserved.  Skip the rewrite for negative or non-constant OFFSET.
+	 */
+	if (can_use_limit && parse->limitOffset != NULL)
+	{
+		Node	   *folded_offset = eval_const_expressions(NULL, parse->limitOffset);
+
+		if (IsA(folded_offset, Const))
+		{
+			Const	   *offset_const = (Const *) folded_offset;
+
+			if (offset_const->constisnull)
+				offset_value = 0;
+			else if (offset_const->consttype == INT8OID)
+			{
+				int64		val = DatumGetInt64(offset_const->constvalue);
+
+				if (val >= 0)
+					offset_value = val;
+				else
+				{
+					can_use_limit = false;
+					offset_blocks_limit = true;
+				}
+			}
+			else
+			{
+				can_use_limit = false;
+				offset_blocks_limit = true;
+			}
+		}
+		else
+		{
+			can_use_limit = false;
+			offset_blocks_limit = true;
+		}
+	}
 
 	/* Search for ROWNUM predicates in the AND list */
 	foreach(lc, andlist)
@@ -952,6 +998,8 @@ transform_rownum_to_limit(Query *parse)
 				limit_value = n;
 				rownum_qual = qual;
 			}
+			else if (offset_blocks_limit)
+				kept_rownum_for_offset = true;
 			pfree(opname);
 			break;
 		}
@@ -966,6 +1014,8 @@ transform_rownum_to_limit(Query *parse)
 				limit_value = n;
 				rownum_qual = qual;
 			}
+			else if (n == 1 && offset_blocks_limit)
+				kept_rownum_for_offset = true;
 			else if (n != 1)
 			{
 				/* ROWNUM = N where N != 1 is always false */
@@ -1040,6 +1090,8 @@ transform_rownum_to_limit(Query *parse)
 				limit_value = n - 1;
 				rownum_qual = qual;
 			}
+			else if (offset_blocks_limit)
+				kept_rownum_for_offset = true;
 			pfree(opname);
 			break;
 		}
@@ -1119,13 +1171,31 @@ transform_rownum_to_limit(Query *parse)
 		pfree(opname);
 	}
 
+	/*
+	 * If a ROWNUM upper-bound predicate was kept in WHERE because a
+	 * non-constant or negative OFFSET prevented rewriting it to LIMIT,
+	 * disable parallel execution for this query so worker-local es_rownum
+	 * counters cannot multiply the bound across parallel workers.
+	 */
+	if (kept_rownum_for_offset && glob != NULL)
+	{
+		glob->maxParallelHazard = PROPARALLEL_UNSAFE;
+		glob->parallelModeOK = false;
+		glob->parallelModeNeeded = false;
+	}
+
 	/* If we found a ROWNUM predicate, transform it */
 	if (rownum_qual != NULL && limit_value > 0)
 	{
+		int64		effective_limit;
+
+		effective_limit = (limit_value > offset_value) ?
+			(limit_value - offset_value) : 0;
+
 		/* Create the LIMIT constant */
 		parse->limitCount = (Node *) makeConst(INT8OID, -1, InvalidOid,
 											   sizeof(int64),
-											   Int64GetDatum(limit_value),
+											   Int64GetDatum(effective_limit),
 											   false, get_typbyval(INT8OID));
 
 		/* Remove the ROWNUM predicate from the WHERE clause */
@@ -1264,7 +1334,7 @@ subquery_planner(PlannerGlobal *glob, Query *parse, char *plan_name,
 	 * subquery processing. This ensures both the main query and any subqueries
 	 * get transformed.
 	 */
-	transform_rownum_to_limit(parse);
+	transform_rownum_to_limit(glob, parse);
 
 	/*
 	 * If there is a WITH list, process each WITH query and either convert it
