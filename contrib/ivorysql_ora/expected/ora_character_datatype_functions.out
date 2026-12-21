@@ -4117,6 +4117,8 @@ SELECT 'inline' AS storage, id, x.label, x.result
 FROM substrb_size_inline t CROSS JOIN LATERAL (VALUES
   ('tail4', sys.substrb(t.v, -4, 4)),
   ('tail10', sys.substrb(t.v, -10, 10)),
+  ('split_start', sys.substrb(t.v, -9, 9)),
+  ('split_end', sys.substrb(t.v, -10, 5)),
   ('tail_omitted', sys.substrb(t.v, -10)),
   ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
   ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
@@ -4127,6 +4129,8 @@ SELECT 'compressed', id, x.label, x.result
 FROM substrb_size_compressed t CROSS JOIN LATERAL (VALUES
   ('tail4', sys.substrb(t.v, -4, 4)),
   ('tail10', sys.substrb(t.v, -10, 10)),
+  ('split_start', sys.substrb(t.v, -9, 9)),
+  ('split_end', sys.substrb(t.v, -10, 5)),
   ('tail_omitted', sys.substrb(t.v, -10)),
   ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
   ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
@@ -4137,6 +4141,8 @@ SELECT 'external', id, x.label, x.result
 FROM substrb_size_external t CROSS JOIN LATERAL (VALUES
   ('tail4', sys.substrb(t.v, -4, 4)),
   ('tail10', sys.substrb(t.v, -10, 10)),
+  ('split_start', sys.substrb(t.v, -9, 9)),
+  ('split_end', sys.substrb(t.v, -10, 5)),
   ('tail_omitted', sys.substrb(t.v, -10)),
   ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
   ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
@@ -4151,6 +4157,8 @@ FROM substrb_size_results ORDER BY storage, id, label;
  compressed |  1 | before_start   | t       |       | 
  compressed |  1 | large_negative | t       |       | 
  compressed |  1 | positive       | f       |     6 | 616263646566
+ compressed |  1 | split_end      | f       |     5 | 6162636465
+ compressed |  1 | split_start    | f       |     9 | 62636465665441494c
  compressed |  1 | tail10         | f       |    10 | 6162636465665441494c
  compressed |  1 | tail4          | f       |     4 | 5441494c
  compressed |  1 | tail_omitted   | f       |    10 | 6162636465665441494c
@@ -4158,6 +4166,8 @@ FROM substrb_size_results ORDER BY storage, id, label;
  compressed |  2 | before_start   | t       |       | 
  compressed |  2 | large_negative | t       |       | 
  compressed |  2 | positive       | f       |     6 | e4b8ade69687
+ compressed |  2 | split_end      | f       |     5 | e4b8ad2020
+ compressed |  2 | split_start    | f       |     9 | 2020e696875441494c
  compressed |  2 | tail10         | f       |    10 | e4b8ade696875441494c
  compressed |  2 | tail4          | f       |     4 | 5441494c
  compressed |  2 | tail_omitted   | f       |    10 | e4b8ade696875441494c
@@ -4165,6 +4175,8 @@ FROM substrb_size_results ORDER BY storage, id, label;
  external   |  1 | before_start   | t       |       | 
  external   |  1 | large_negative | t       |       | 
  external   |  1 | positive       | f       |     6 | 616263646566
+ external   |  1 | split_end      | f       |     5 | 6162636465
+ external   |  1 | split_start    | f       |     9 | 62636465665441494c
  external   |  1 | tail10         | f       |    10 | 6162636465665441494c
  external   |  1 | tail4          | f       |     4 | 5441494c
  external   |  1 | tail_omitted   | f       |    10 | 6162636465665441494c
@@ -4172,6 +4184,8 @@ FROM substrb_size_results ORDER BY storage, id, label;
  external   |  2 | before_start   | t       |       | 
  external   |  2 | large_negative | t       |       | 
  external   |  2 | positive       | f       |     6 | e4b8ade69687
+ external   |  2 | split_end      | f       |     5 | e4b8ad2020
+ external   |  2 | split_start    | f       |     9 | 2020e696875441494c
  external   |  2 | tail10         | f       |    10 | e4b8ade696875441494c
  external   |  2 | tail4          | f       |     4 | 5441494c
  external   |  2 | tail_omitted   | f       |    10 | e4b8ade696875441494c
@@ -4179,6 +4193,8 @@ FROM substrb_size_results ORDER BY storage, id, label;
  inline     |  1 | before_start   | t       |       | 
  inline     |  1 | large_negative | t       |       | 
  inline     |  1 | positive       | f       |     6 | 616263646566
+ inline     |  1 | split_end      | f       |     5 | 6162636465
+ inline     |  1 | split_start    | f       |     9 | 62636465665441494c
  inline     |  1 | tail10         | f       |    10 | 6162636465665441494c
  inline     |  1 | tail4          | f       |     4 | 5441494c
  inline     |  1 | tail_omitted   | f       |    10 | 6162636465665441494c
@@ -4186,6 +4202,8 @@ FROM substrb_size_results ORDER BY storage, id, label;
  inline     |  2 | before_start   | t       |       | 
  inline     |  2 | large_negative | t       |       | 
  inline     |  2 | positive       | f       |     6 | e4b8ade69687
+ inline     |  2 | split_end      | f       |     5 | e4b8ad2020
+ inline     |  2 | split_start    | f       |     9 | 2020e696875441494c
  inline     |  2 | tail10         | f       |    10 | e4b8ade696875441494c
  inline     |  2 | tail4          | f       |     4 | 5441494c
  inline     |  2 | tail_omitted   | f       |    10 | e4b8ade696875441494c
@@ -4193,6 +4211,8 @@ FROM substrb_size_results ORDER BY storage, id, label;
  inline     |  3 | before_start   | t       |       | 
  inline     |  3 | large_negative | t       |       | 
  inline     |  3 | positive       | f       |     6 | 616263646566
+ inline     |  3 | split_end      | f       |     5 | 6162636465
+ inline     |  3 | split_start    | f       |     9 | 62636465665441494c
  inline     |  3 | tail10         | f       |    10 | 6162636465665441494c
  inline     |  3 | tail4          | f       |     4 | 5441494c
  inline     |  3 | tail_omitted   | f       |    10 | 6162636465665441494c
@@ -4200,10 +4220,12 @@ FROM substrb_size_results ORDER BY storage, id, label;
  inline     |  4 | before_start   | t       |       | 
  inline     |  4 | large_negative | t       |       | 
  inline     |  4 | positive       | f       |     6 | e4b8ade69687
+ inline     |  4 | split_end      | f       |     5 | e4b8ad2020
+ inline     |  4 | split_start    | f       |     9 | 2020e696875441494c
  inline     |  4 | tail10         | f       |    10 | e4b8ade696875441494c
  inline     |  4 | tail4          | f       |     4 | 5441494c
  inline     |  4 | tail_omitted   | f       |    10 | e4b8ade696875441494c
-(56 rows)
+(72 rows)
 
 DROP VIEW substrb_size_results;
 DROP TABLE substrb_size_inline, substrb_size_compressed, substrb_size_external;

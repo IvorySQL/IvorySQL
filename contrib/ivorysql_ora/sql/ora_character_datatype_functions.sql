@@ -1594,6 +1594,8 @@ SELECT 'inline' AS storage, id, x.label, x.result
 FROM substrb_size_inline t CROSS JOIN LATERAL (VALUES
   ('tail4', sys.substrb(t.v, -4, 4)),
   ('tail10', sys.substrb(t.v, -10, 10)),
+  ('split_start', sys.substrb(t.v, -9, 9)),
+  ('split_end', sys.substrb(t.v, -10, 5)),
   ('tail_omitted', sys.substrb(t.v, -10)),
   ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
   ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
@@ -1604,6 +1606,8 @@ SELECT 'compressed', id, x.label, x.result
 FROM substrb_size_compressed t CROSS JOIN LATERAL (VALUES
   ('tail4', sys.substrb(t.v, -4, 4)),
   ('tail10', sys.substrb(t.v, -10, 10)),
+  ('split_start', sys.substrb(t.v, -9, 9)),
+  ('split_end', sys.substrb(t.v, -10, 5)),
   ('tail_omitted', sys.substrb(t.v, -10)),
   ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
   ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
@@ -1614,6 +1618,8 @@ SELECT 'external', id, x.label, x.result
 FROM substrb_size_external t CROSS JOIN LATERAL (VALUES
   ('tail4', sys.substrb(t.v, -4, 4)),
   ('tail10', sys.substrb(t.v, -10, 10)),
+  ('split_start', sys.substrb(t.v, -9, 9)),
+  ('split_end', sys.substrb(t.v, -10, 5)),
   ('tail_omitted', sys.substrb(t.v, -10)),
   ('before_start', sys.substrb(t.v, -octet_length(t.v)-1, 10)),
   ('at_start', sys.substrb(t.v, -octet_length(t.v), 6)),
