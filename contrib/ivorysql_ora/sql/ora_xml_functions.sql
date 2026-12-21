@@ -469,3 +469,22 @@ SELECT updatexml(XMLType('<r><a><b/><c/></a><keep/></r>'),
 -- A failed later pair must not prevent subsequent updates.
 SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', 'ok', '/r/text()', chr(1));
 SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', 'new');
+
+-- Ignore prolog nodes when selecting the replacement document element.
+SELECT updatexml(XMLType('<r><x/></r>'), '/r/x', '<!--note--><b>target</b>');
+SELECT updatexml(XMLType('<r><x/></r>'), '/r/x', '<?item test?><b/>',
+                 '/r/b', '<done/>');
+-- A selected value is validated, but unused replacement markup is not parsed.
+SELECT updatexml(XMLType('<r/>'), '/r/missing', '<not-closed>');
+-- XMLType-to-text conversion would drop the encoding of raw SQL_ASCII bytes.
+WITH val(ch) AS (
+  SELECT CASE WHEN current_setting('server_encoding') = 'SQL_ASCII'
+              THEN chr(233) ELSE 'é' END
+)
+SELECT updatexml(XMLType('<?xml version="1.0" encoding="ISO-8859-1"?><r>' ||
+                         ch || '</r>'), '/r/text()', 'ok') AS declared_input,
+       updatexml(XMLType('<r/>'), '/r/@missing', ch) AS no_match FROM val;
+-- The serialized document must be readable by another XML function.
+SELECT existsnode(updatexml(XMLType('<r><x/></r>'), '/r/x',
+                            '<b a="&#x4E2D;">&#233;</b>'),
+                  '/r/b[string-length(@a)=1 and string-length(.)=1]') AS readable;

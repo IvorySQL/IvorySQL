@@ -33,6 +33,7 @@
 #include "access/htup_details.h"
 #include "catalog/pg_type.h"
 #include "funcapi.h"
+#include "common/string.h"
 #include "libpq/pqformat.h"
 #include "nodes/nodeFuncs.h"
 #include "nodes/supportnodes.h"
@@ -102,7 +103,7 @@ typedef struct xpath_ws
 	xmlXPathContextPtr 	xpathctx;
 	xmlXPathCompExprPtr xpathcomp;
 	xmlXPathObjectPtr 	xpathobj;
-	List	   *detached;		/* children removed by empty UPDATEXML values */
+	List	   *detached;		/* nodes removed by UPDATEXML */
 } xpath_ws;
 #endif
 
@@ -132,7 +133,7 @@ static void ivy_xml_delenode(xmlXPathObjectPtr xpathobj);
 static void ivy_xml_addchildnode(xmlXPathObjectPtr xpathobj, xmlNodePtr cnode);
 static void ivy_xml_addprevsiblingnode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node);
 static void ivy_xml_addnextsiblingnode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node);
-static void ivy_xml_replacenode(xpath_ws * ws, const xmlChar *new_node, int len);
+static text *updatexml_utf8(text *value);
 static xmlChar *ivy_xmlCharStrndup(const char *str, size_t len);
 #endif
 
@@ -307,8 +308,9 @@ init_ws_doc(xpath_ws *ws, xmltype *data)
 
 	PG_TRY();
 	{
-		/* updatexml_utf8 has already converted the declared source encoding. */
-		ws->doc = xmlReadMemory((const char *) string, len, NULL, "UTF-8",
+		/* Only SQL_ASCII still contains the original document bytes. */
+		ws->doc = xmlReadMemory((const char *) string, len, NULL,
+								GetDatabaseEncoding() == PG_SQL_ASCII ? NULL : "UTF-8",
 								XML_PARSE_NOBLANKS);
 		if (ws->doc == NULL)
 			ereport(ERROR,(errcode(ERRCODE_INVALID_XML_DOCUMENT),
@@ -886,9 +888,11 @@ valid_xml_value(const xmlChar *value, int len)
 }
 
 static void
-ivy_xml_replacenode(xpath_ws * ws, const xmlChar *new_node, int len)
+ivy_xml_replacenode(xpath_ws * ws, text *value, PgXmlErrorContext *errcxt)
 {
 	xmlXPathObjectPtr xpathobj = ws->xpathobj;
+	const xmlChar *new_node = NULL;
+	int			len = 0;
 	bool		checked = false;
 	int			num = 0;
 	int			i;
@@ -905,6 +909,20 @@ ivy_xml_replacenode(xpath_ws * ws, const xmlChar *new_node, int len)
 				cur = xpathobj->nodesetval->nodeTab[i];
 				if (cur->type == XML_NAMESPACE_DECL)
 					continue;
+
+				/* No match means no conversion, even for raw SQL_ASCII bytes. */
+				if (new_node == NULL)
+				{
+					if (value == NULL)
+						new_node = BAD_CAST "";
+					else
+					{
+						if (GetDatabaseEncoding() != PG_SQL_ASCII)
+							value = updatexml_utf8(value);
+						len = VARSIZE(value) - VARHDRSZ;
+						new_node = ivy_xmlCharStrndup(VARDATA(value), len);
+					}
+				}
 				if (cur->type == XML_ATTRIBUTE_NODE ||
 					cur->type == XML_TEXT_NODE ||
 					cur->type == XML_CDATA_SECTION_NODE)
@@ -918,7 +936,11 @@ ivy_xml_replacenode(xpath_ws * ws, const xmlChar *new_node, int len)
 					}
 					checked = true;
 					if (cur->type == XML_ATTRIBUTE_NODE)
-						xmlSetNsProp(cur->parent, cur->ns, cur->name, new_node);
+					{
+						if (xmlSetNsProp(cur->parent, cur->ns, cur->name, new_node) == NULL)
+							xml_ereport(errcxt, ERROR, ERRCODE_OUT_OF_MEMORY,
+										"could not set XML attribute");
+					}
 					else if (cur->type == XML_CDATA_SECTION_NODE &&
 							 xmlStrchr(new_node, '\r') != NULL)
 					{
@@ -929,18 +951,27 @@ ivy_xml_replacenode(xpath_ws * ws, const xmlChar *new_node, int len)
 						 */
 						xmlNodePtr	replacement = xmlNewDocText(cur->doc, new_node);
 
-						if (replacement == NULL)
+						if (replacement == NULL || pg_xml_error_occurred(errcxt))
 						{
-							ereport(ERROR,
-									(errcode(ERRCODE_OUT_OF_MEMORY),
-									 errmsg("could not allocate XML text node")));
+							xmlFreeNode(replacement);
+							xml_ereport(errcxt, ERROR, ERRCODE_OUT_OF_MEMORY,
+										"could not allocate XML text node");
 						}
-						xmlReplaceNode(cur, replacement);
+						if (xmlReplaceNode(cur, replacement) != cur)
+						{
+							xmlFreeNode(replacement);
+							ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
+											errmsg("could not replace XML text node")));
+						}
 						xpathobj->nodesetval->nodeTab[i] = replacement;
 						xmlFreeNode(cur);
 					}
 					else
 						xmlNodeSetContent(cur, new_node);
+					/* Older libxml2 setters do not return a status. */
+					if (pg_xml_error_occurred(errcxt))
+						xml_ereport(errcxt, ERROR, ERRCODE_OUT_OF_MEMORY,
+									"could not set XML node value");
 					continue;
 				}
 				if (len == 0)
@@ -969,17 +1000,35 @@ ivy_xml_replacenode(xpath_ws * ws, const xmlChar *new_node, int len)
 				}
 				else
 				{
+					xmlNodePtr	root;
+					xmlNodePtr	old;
+
 					/*
 					 * Moved nodes outlive the temporary document, so their
 					 * names must not depend on its string dictionary.
 					 */
-					n_node = xmlReadDoc(new_node, NULL, "UTF-8",
+					n_node = xmlReadDoc(new_node, NULL,
+										GetDatabaseEncoding() == PG_SQL_ASCII ? NULL : "UTF-8",
 										XML_PARSE_NODICT);
-					if (n_node == NULL)
-						ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
-								errmsg("could not parse XML new node")));
-					xmlReplaceNode(cur, (xmlNodePtr)n_node->children);
+					root = n_node ? xmlDocGetRootElement(n_node) : NULL;
+					if (root == NULL || pg_xml_error_occurred(errcxt))
+					{
+						xmlFreeDoc(n_node);
+						xml_ereport(errcxt, ERROR, ERRCODE_INVALID_XML_DOCUMENT,
+									"could not parse XML new node");
+					}
+					old = xmlReplaceNode(cur, root);
 					xmlFreeDoc(n_node);
+
+					/*
+					 * A later match may still point into the displaced
+					 * subtree.
+					 */
+					if (old != NULL && old->parent == NULL)
+						ws->detached = lappend(ws->detached, old);
+					if (old == NULL || pg_xml_error_occurred(errcxt))
+						xml_ereport(errcxt, ERROR, ERRCODE_INVALID_XML_DOCUMENT,
+									"could not replace XML node");
 				}
 			}
 		}
@@ -2376,6 +2425,55 @@ updatexml_utf8(text *value)
 	utf8 = pg_server_to_any(data, VARSIZE(value) - VARHDRSZ, PG_UTF8);
 	return utf8 == data ? value : cstring_to_text(utf8);
 }
+
+/*
+ * Save non-UTF8 results in the database encoding. libxml emits character
+ * references for unrepresentable text and an encoding declaration for
+ * readers that would otherwise assume UTF-8.
+ */
+static xmltype *
+updatexml_result(xmlDocPtr doc, PgXmlErrorContext *errcxt)
+{
+	const char *encoding = GetDatabaseEncodingName();
+	xmlChar    *buf = NULL;
+	int			len;
+	xmltype    *result;
+
+	if (GetDatabaseEncoding() == PG_UTF8 || GetDatabaseEncoding() == PG_SQL_ASCII ||
+		xmlDocGetRootElement(doc) == NULL)
+		return (xmltype *) ivy_xml_xmlnode2xmltype((xmlNodePtr) doc);
+
+	if (GetDatabaseEncoding() == PG_LATIN1)
+		encoding = "ISO-8859-1";
+	else if (strncmp(encoding, "WIN", 3) == 0)
+		encoding = psprintf("CP%s", encoding + 3);
+
+	xmlDocDumpFormatMemoryEnc(doc, &buf, &len, encoding, 1);
+	PG_TRY();
+	{
+		const char *start = (const char *) buf;
+
+		if (buf == NULL || len <= 0 || pg_xml_error_occurred(errcxt))
+			xml_ereport(errcxt, ERROR, ERRCODE_INVALID_XML_DOCUMENT,
+						"could not serialize XML in database encoding");
+
+		/* Keep plain ASCII results free of a redundant declaration. */
+		if (pg_is_ascii(start) && strncmp(start, "<?xml ", 6) == 0)
+		{
+			const char *body = strchr(start, '\n');
+
+			if (body != NULL)
+				start = body + 1;
+		}
+		result = (xmltype *) cstring_to_text(start);
+	}
+	PG_FINALLY();
+	{
+		xmlFree(buf);
+	}
+	PG_END_TRY();
+	return result;
+}
 #endif
 
 xmltype *
@@ -2386,6 +2484,7 @@ updatexml(List *args)
 	text	   *input;
 	char	   *ns = NULL;
 	xpath_ws   *ws;
+	PgXmlErrorContext *errcxt;
 	xmltype    *ret;
 
 	if (nargs < 3)
@@ -2405,18 +2504,21 @@ updatexml(List *args)
 		nargs--;
 	}
 
-	/* Keep the mutable workspace valid across error recovery. */
+	/*
+	 * Keep PostgreSQL's error and entity handlers active through
+	 * serialization.
+	 */
 	ws = palloc0(sizeof(*ws));
+	errcxt = pg_xml_init(PG_XML_STRICTNESS_ALL);
 	PG_TRY();
 	{
-		init_ws_doc(ws, (xmltype *) updatexml_utf8(input));
+		init_ws_doc(ws, GetDatabaseEncoding() == PG_SQL_ASCII ?
+					input : updatexml_utf8(input));
 		for (int i = 1; i < nargs; i += 2)
 		{
 			void	   *path = list_nth(args, i);
 			void	   *value = list_nth(args, i + 1);
 			text	   *xpath;
-			xmlChar    *string = (xmlChar *) "";
-			int			len = 0;
 
 			if (path == NULL)
 				ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
@@ -2426,41 +2528,30 @@ updatexml(List *args)
 				ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
 								errmsg("invalid XPath expression")));
 
-			if (value != NULL)
-			{
-				text	   *var = updatexml_utf8(DatumGetTextP(PointerGetDatum(value)));
-
-				len = VARSIZE(var) - VARHDRSZ;
-				string = ivy_xmlCharStrndup(VARDATA(var), len);
-			}
-
 			/* Namespace registration tokenizes its input in place. */
 			ivy_xml_xpath2(ws, xpath, ws->doc, ns ? pstrdup(ns) : NULL);
-			ivy_xml_replacenode(ws, string, len);
+			ivy_xml_replacenode(ws, value ? DatumGetTextP(PointerGetDatum(value)) : NULL,
+								errcxt);
 			cleanup_xpath(ws);
 		}
 
-		ret = (xmltype *) ivy_xml_xmlnode2xmltype((xmlNodePtr) ws->doc);
+		ret = updatexml_result(ws->doc, errcxt);
+		if (pg_xml_error_occurred(errcxt))
+			xml_ereport(errcxt, ERROR, ERRCODE_INVALID_XML_DOCUMENT,
+						"could not serialize updated XML");
 	}
-	PG_FINALLY();
+	PG_CATCH();
 	{
 		cleanup_ws(ws);
-		pfree(ws);
+		pg_xml_done(errcxt, true);
+		PG_RE_THROW();
 	}
 	PG_END_TRY();
 
-	ret = (xmltype *) rv_newline((text *) ret);
-	if (GetDatabaseEncoding() != PG_UTF8)
-	{
-		char	   *data = VARDATA(ret);
-		char	   *converted;
-
-		converted = pg_any_to_server(data, VARSIZE(ret) - VARHDRSZ, PG_UTF8);
-		if (converted != data)
-			ret = (xmltype *) cstring_to_text(converted);
-	}
-
-	return ret;
+	cleanup_ws(ws);
+	pfree(ws);
+	pg_xml_done(errcxt, false);
+	return (xmltype *) rv_newline((text *) ret);
 #else
 	NO_XML_SUPPORT();
 	return NULL;
