@@ -3319,6 +3319,25 @@ replace_text(PG_FUNCTION_ARGS)
 }
 
 /*
+ * Find the next backslash at a character boundary in replacement text.
+ */
+static const char *
+find_replace_text_escape(const char *p, const char *p_end)
+{
+	/* GB18030 is the only server encoding that can embed an ASCII byte. */
+	if (GetDatabaseEncoding() != PG_GB18030)
+		return memchr(p, '\\', p_end - p);
+
+	while (p < p_end)
+	{
+		if (*p == '\\')
+			return p;
+		p += pg_mblen_with_len(p, p_end - p);
+	}
+	return NULL;
+}
+
+/*
  * check_replace_text_has_escape
  *
  * Returns 0 if text contains no backslashes that need processing.
@@ -3335,7 +3354,7 @@ check_replace_text_has_escape(const text *replace_text)
 	while (p < p_end)
 	{
 		/* Find next escape char, if any. */
-		p = memchr(p, '\\', p_end - p);
+		p = find_replace_text_escape(p, p_end);
 		if (p == NULL)
 			break;
 		p++;
@@ -3345,7 +3364,7 @@ check_replace_text_has_escape(const text *replace_text)
 			if (*p >= '1' && *p <= '9')
 				return 2;		/* Found a submatch specifier, so done */
 			result = 1;			/* Found some other sequence, keep looking */
-			p++;
+			p += pg_mblen_with_len(p, p_end - p);
 		}
 	}
 	return result;
@@ -3373,7 +3392,7 @@ appendStringInfoRegexpSubstr(StringInfo str, text *replace_text,
 		int			eo;
 
 		/* Find next escape char, if any. */
-		p = memchr(p, '\\', p_end - p);
+		p = find_replace_text_escape(p, p_end);
 		if (p == NULL)
 			p = p_end;
 
