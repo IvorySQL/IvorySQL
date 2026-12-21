@@ -6127,11 +6127,16 @@ unistr(PG_FUNCTION_ARGS)
 		}
 		else
 		{
+			int			charlen;
+
 			if (pair_first)
 				goto invalid_pair;
 
-			appendStringInfoChar(&str, *instr++);
-			len--;
+			/* GB18030 can contain a backslash inside a multibyte character. */
+			charlen = pg_mblen_with_len(instr, len);
+			appendBinaryStringInfo(&str, instr, charlen);
+			instr += charlen;
+			len -= charlen;
 		}
 	}
 
