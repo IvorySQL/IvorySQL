@@ -476,3 +476,119 @@ select * from wq_target_TIMU048170046;
 DROP function merge_when_and_write_TIMU048170046;
 DROP table wq_target_TIMU048170046;
 DROP table wq_source_TIMU048170046;
+
+-- Multiple WHEN MATCHED clauses with DELETE WHERE
+CREATE TABLE ora_merge_multi_t (id integer PRIMARY KEY, val integer);
+INSERT INTO ora_merge_multi_t VALUES (1, 10), (2, 20), (3, 30);
+
+-- First WHEN MATCHED has DELETE WHERE; second WHEN MATCHED does not.
+-- Row 1 must be updated and deleted; row 2 must be updated and kept
+-- even though its updated value satisfies the first clause's DELETE WHERE;
+-- row 3 matches neither clause and must remain untouched.
+MERGE INTO ora_merge_multi_t t
+USING (SELECT 1 AS id UNION ALL SELECT 2 AS id UNION ALL SELECT 3 AS id) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+    UPDATE SET val = 100 WHERE t.id = 1
+    DELETE WHERE t.val = 100
+WHEN MATCHED THEN
+    UPDATE SET val = 100 WHERE t.id = 2;
+
+SELECT * FROM ora_merge_multi_t ORDER BY id;
+
+-- Two WHEN MATCHED clauses each with their own DELETE WHERE
+TRUNCATE ora_merge_multi_t;
+INSERT INTO ora_merge_multi_t VALUES (1, 10), (2, 20), (3, 30), (4, 40);
+
+MERGE INTO ora_merge_multi_t t
+USING (SELECT 1 AS id UNION ALL SELECT 2 AS id UNION ALL SELECT 3 AS id UNION ALL SELECT 4 AS id) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+    UPDATE SET val = t.val + 1 WHERE t.id IN (1, 2)
+    DELETE WHERE t.val = 11
+WHEN MATCHED THEN
+    UPDATE SET val = t.val + 2 WHERE t.id IN (3, 4)
+    DELETE WHERE t.val = 42;
+
+SELECT * FROM ora_merge_multi_t ORDER BY id;
+
+-- WHEN NOT MATCHED BY SOURCE with UPDATE ... DELETE WHERE
+TRUNCATE ora_merge_multi_t;
+INSERT INTO ora_merge_multi_t VALUES (1, 10), (2, 20), (3, 30);
+
+MERGE INTO ora_merge_multi_t t
+USING (SELECT 1 AS id) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+    UPDATE SET val = 11
+WHEN NOT MATCHED BY SOURCE THEN
+    UPDATE SET val = t.val + 100 WHERE t.id IN (2, 3)
+    DELETE WHERE t.val = 120;
+
+SELECT * FROM ora_merge_multi_t ORDER BY id;
+
+-- Unreachable WHEN NOT MATCHED after unconditional WHEN NOT MATCHED
+-- must still be rejected even when an earlier WHEN MATCHED has DELETE WHERE
+MERGE INTO ora_merge_multi_t t
+USING (SELECT 99 AS id) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+    UPDATE SET val = 0
+    DELETE WHERE t.val = 0
+WHEN NOT MATCHED THEN
+    INSERT VALUES (s.id, 1)
+WHEN NOT MATCHED THEN
+    INSERT VALUES (s.id, 2);
+
+-- Unreachable WHEN MATCHED after unconditional WHEN MATCHED with DELETE WHERE
+MERGE INTO ora_merge_multi_t t
+USING (SELECT 1 AS id) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+    UPDATE SET val = 0
+    DELETE WHERE t.val = 0
+WHEN MATCHED THEN
+    UPDATE SET val = 999 WHERE t.id = 1;
+
+DROP TABLE ora_merge_multi_t;
+
+-- Enforce DELETE RLS policy on attached MERGE DELETE WHERE
+CREATE ROLE ora_merge_rls_user;
+CREATE TABLE ora_merge_rls_t (id integer PRIMARY KEY, val integer);
+INSERT INTO ora_merge_rls_t VALUES (1, 10), (2, 20);
+GRANT SELECT, UPDATE, DELETE ON ora_merge_rls_t TO ora_merge_rls_user;
+ALTER TABLE ora_merge_rls_t ENABLE ROW LEVEL SECURITY;
+CREATE POLICY p_sel ON ora_merge_rls_t FOR SELECT TO ora_merge_rls_user USING (true);
+CREATE POLICY p_upd ON ora_merge_rls_t FOR UPDATE TO ora_merge_rls_user USING (true) WITH CHECK (true);
+CREATE POLICY p_del ON ora_merge_rls_t FOR DELETE TO ora_merge_rls_user USING (id = 1 AND val < 150);
+
+SET SESSION AUTHORIZATION ora_merge_rls_user;
+-- Row 2 is allowed by UPDATE policy but forbidden by DELETE policy -> must fail
+MERGE INTO ora_merge_rls_t t
+USING (SELECT 2 AS id) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+    UPDATE SET val = 200
+    DELETE WHERE t.val = 200;
+
+-- Row 1 starts with val = 10 (< 150), but UPDATE changes val to 200 (>= 150) ->
+-- DELETE RLS policy must evaluate the post-update row and reject deletion
+MERGE INTO ora_merge_rls_t t
+USING (SELECT 1 AS id) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+    UPDATE SET val = 200
+    DELETE WHERE t.val = 200;
+
+-- Row 1 is allowed by DELETE policy (id = 1 AND val = 100 < 150) -> succeeds and deletes row 1
+MERGE INTO ora_merge_rls_t t
+USING (SELECT 1 AS id) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+    UPDATE SET val = 100
+    DELETE WHERE t.val = 100;
+
+SELECT * FROM ora_merge_rls_t ORDER BY id;
+RESET SESSION AUTHORIZATION;
+DROP TABLE ora_merge_rls_t;
+DROP ROLE ora_merge_rls_user;

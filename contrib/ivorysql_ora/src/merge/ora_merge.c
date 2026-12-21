@@ -268,6 +268,16 @@ lmerge_matched:
 		IvyUpdateContext updateCxt = {0};
 
 		/*
+		 * In Oracle MERGE syntax, CMD_DELETE entries are always the DELETE
+		 * WHERE sub-clause attached to the immediately preceding CMD_UPDATE
+		 * and are evaluated inside the CMD_UPDATE branch.  Skip them here
+		 * when the preceding CMD_UPDATE's WHEN qual did not match, so that
+		 * subsequent WHEN clauses can still be evaluated.
+		 */
+		if (commandType == CMD_DELETE)
+			continue;
+
+		/*
 		 * Test condition, if any.
 		 *
 		 * In the absence of any condition, we perform the action
@@ -339,14 +349,25 @@ lmerge_matched:
 						(estate->es_processed)++;
 				}
 
-				if (ld)
+				if (result == TM_Ok && ld && !updateCxt.crossPartUpdate)
 				{
 					del = (MergeActionState *) lfirst(ld);
 					if (del->mas_action->commandType == CMD_DELETE)
 					{
+						bool		del_match;
+
 						econtext->ecxt_scantuple = newslot;
-						if (ExecQual(del->mas_whenqual, econtext))
+						del_match = ExecQual(del->mas_whenqual, econtext);
+						econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
+
+						if (del_match)
 						{
+							if (resultRelInfo->ri_WithCheckOptions)
+								ExecWithCheckOptions(WCO_RLS_MERGE_DELETE_CHECK,
+													 resultRelInfo,
+													 newslot,
+													 context->mtstate->ps.state);
+
 							/* Fire row-level before delete trigger */
 							if (!ExecDeletePrologue(context, resultRelInfo, &newslot->tts_tid, NULL, NULL, &result))
 							{
@@ -361,10 +382,6 @@ lmerge_matched:
 								ExecDeleteEpilogue(context, resultRelInfo, &newslot->tts_tid, NULL, false);
 								mtstate->mt_merge_deleted += 1;
 							}
-						}
-						else
-						{
-							econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
 						}
 					}
 				}
@@ -679,8 +696,8 @@ IvytransformMergeStmt(ParseState *pstate, MergeStmt *stmt)
 	bool		is_terminal[3];
 	Index		sourceRTI;
 	List	   *mergeActionList;
+	List	   *expandedClauses = NIL;
 	ParseNamespaceItem *nsitem;
-	int			delete_clause = -1;
 
 	/* There can't be any outer WITH to worry about */
 	Assert(pstate->p_ctenamespace == NIL);
@@ -729,14 +746,9 @@ IvytransformMergeStmt(ParseState *pstate, MergeStmt *stmt)
 				delstmt = mergeWhenClause->update_delete;
 				if (delstmt != NULL)
 				{
-					/*
-					 * Here we add the DELETE part of the syntax to MERGE statement's
-					 * WHEN/MATCHED list. Also ensure that the DELETE is added at the
-					 * end of WHEN/MATCHED lists.
-					 */
-					stmt->mergeWhenClauses = lappend(stmt->mergeWhenClauses, mergeWhenClause->update_delete);
+					delstmt->matchKind = mergeWhenClause->matchKind;
 					mergeWhenClause->update_delete = NULL;
-					delete_clause = 1;
+					targetPerms |= ACL_DELETE;
 				}
 				targetPerms |= ACL_UPDATE;
 				break;
@@ -757,9 +769,18 @@ IvytransformMergeStmt(ParseState *pstate, MergeStmt *stmt)
 			ereport(ERROR,
 					(errcode(ERRCODE_SYNTAX_ERROR),
 					 errmsg("unreachable WHEN clause specified after unconditional WHEN clause")));
-		if (mergeWhenClause->condition == NULL && delete_clause == -1)
+		if (mergeWhenClause->condition == NULL)
 			is_terminal[mergeWhenClause->matchKind] = true;
+
+		/*
+		 * Place any attached DELETE WHERE immediately after its owning
+		 * CMD_UPDATE so IvyExecMergeMatched() finds it via lnext().
+		 */
+		expandedClauses = lappend(expandedClauses, mergeWhenClause);
+		if (delstmt != NULL)
+			expandedClauses = lappend(expandedClauses, delstmt);
 	}
+	stmt->mergeWhenClauses = expandedClauses;
 
 	/*
 	 * Set up the MERGE target table.  The target table is added to the
