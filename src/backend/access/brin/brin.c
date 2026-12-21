@@ -1469,13 +1469,18 @@ brin_summarize_range(PG_FUNCTION_ARGS)
 						RelationGetRelationName(indexRel))));
 
 	/* see gin_clean_pending_list() */
-	if (indexRel->rd_index->indisvalid)
-		brinsummarize(indexRel, heapRel, heapBlk, true, &numSummarized, NULL);
-	else
+	if (!indexRel->rd_index->indisvalid)
 		ereport(DEBUG1,
 				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
 				 errmsg("index \"%s\" is not valid",
 						RelationGetRelationName(indexRel))));
+	else if (indexRel->rd_index->indisunusable)
+		ereport(DEBUG1,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("index \"%s\" is unusable",
+						RelationGetRelationName(indexRel))));
+	else
+		brinsummarize(indexRel, heapRel, heapBlk, true, &numSummarized, NULL);
 
 	/* Roll back any GUC changes executed by index functions */
 	AtEOXact_GUC(false, save_nestlevel);
@@ -1558,7 +1563,17 @@ brin_desummarize_range(PG_FUNCTION_ARGS)
 						RelationGetRelationName(indexRel))));
 
 	/* see gin_clean_pending_list() */
-	if (indexRel->rd_index->indisvalid)
+	if (!indexRel->rd_index->indisvalid)
+		ereport(DEBUG1,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("index \"%s\" is not valid",
+						RelationGetRelationName(indexRel))));
+	else if (indexRel->rd_index->indisunusable)
+		ereport(DEBUG1,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("index \"%s\" is unusable",
+						RelationGetRelationName(indexRel))));
+	else
 	{
 		/* the revmap does the hard work */
 		do
@@ -1567,11 +1582,6 @@ brin_desummarize_range(PG_FUNCTION_ARGS)
 		}
 		while (!done);
 	}
-	else
-		ereport(DEBUG1,
-				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-				 errmsg("index \"%s\" is not valid",
-						RelationGetRelationName(indexRel))));
 
 	index_close(indexRel, ShareUpdateExclusiveLock);
 	table_close(heapRel, ShareUpdateExclusiveLock);

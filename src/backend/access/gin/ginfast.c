@@ -1070,20 +1070,27 @@ gin_clean_pending_list(PG_FUNCTION_ARGS)
 	 * those a no-op, not an error, so users can just run this function on all
 	 * indexes of the access method.  Since an indisready&&!indisvalid index
 	 * is merely awaiting missed aminsert calls, we're capable of processing
-	 * it.  Decline to do so, out of an abundance of caution.
+	 * it.  Decline to do so, out of an abundance of caution.  Likewise skip
+	 * an index manually disabled via the Oracle-compatible ALTER INDEX ...
+	 * UNUSABLE (DML stops maintaining it, see BuildIndexInfo()).
 	 */
-	if (indexRel->rd_index->indisvalid)
+	if (!indexRel->rd_index->indisvalid)
+		ereport(DEBUG1,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("index \"%s\" is not valid",
+						RelationGetRelationName(indexRel))));
+	else if (indexRel->rd_index->indisunusable)
+		ereport(DEBUG1,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("index \"%s\" is unusable",
+						RelationGetRelationName(indexRel))));
+	else
 	{
 		GinState	ginstate;
 
 		initGinState(&ginstate, indexRel);
 		ginInsertCleanup(&ginstate, true, true, true, &stats);
 	}
-	else
-		ereport(DEBUG1,
-				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
-				 errmsg("index \"%s\" is not valid",
-						RelationGetRelationName(indexRel))));
 
 	index_close(indexRel, RowExclusiveLock);
 

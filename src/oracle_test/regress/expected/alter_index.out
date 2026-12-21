@@ -584,5 +584,80 @@ SELECT indexrelid <> :old_index_oid AS storage_was_rebuilt, indisunusable
 (1 row)
 
 DROP TABLE unusable_altertype;
+-- U23: BRIN and GIN maintenance functions must treat an unusable index as a
+-- no-op (matching !indisvalid) rather than modifying an unmaintained index
+CREATE TABLE unusable_brin (a int, pad text);
+INSERT INTO unusable_brin SELECT g, repeat('x', 200) FROM generate_series(1, 50) g;
+CREATE INDEX idx_unusable_brin ON unusable_brin USING brin (a)
+  WITH (pages_per_range = 1, autosummarize = off);
+ALTER INDEX idx_unusable_brin UNUSABLE;
+INSERT INTO unusable_brin SELECT g, repeat('x', 200) FROM generate_series(51, 500) g;
+SET client_min_messages = DEBUG1;
+SELECT brin_summarize_new_values('idx_unusable_brin');  -- 0 (skipped)
+DEBUG:  index "idx_unusable_brin" is unusable
+ brin_summarize_new_values 
+---------------------------
+                         0
+(1 row)
+
+SELECT brin_summarize_range('idx_unusable_brin', 0);    -- 0 (skipped)
+DEBUG:  index "idx_unusable_brin" is unusable
+ brin_summarize_range 
+----------------------
+                    0
+(1 row)
+
+SELECT brin_summarize_range('idx_unusable_brin', 2);    -- 0 (unsummarized range skipped)
+DEBUG:  index "idx_unusable_brin" is unusable
+ brin_summarize_range 
+----------------------
+                    0
+(1 row)
+
+SELECT brin_desummarize_range('idx_unusable_brin', 0);  -- no-op (skipped)
+DEBUG:  index "idx_unusable_brin" is unusable
+ brin_desummarize_range 
+------------------------
+ 
+(1 row)
+
+RESET client_min_messages;
+ALTER INDEX idx_unusable_brin REBUILD;
+-- After REBUILD, block 0 is summarized; desummarizing then resummarizing works
+SELECT brin_desummarize_range('idx_unusable_brin', 0);
+ brin_desummarize_range 
+------------------------
+ 
+(1 row)
+
+SELECT brin_summarize_range('idx_unusable_brin', 0);    -- 1
+ brin_summarize_range 
+----------------------
+                    1
+(1 row)
+
+DROP TABLE unusable_brin;
+CREATE TABLE unusable_gin (a int[]);
+CREATE INDEX idx_unusable_gin ON unusable_gin USING gin (a) WITH (fastupdate = on);
+INSERT INTO unusable_gin VALUES (ARRAY[1, 2, 3]);
+ALTER INDEX idx_unusable_gin UNUSABLE;
+SET client_min_messages = DEBUG1;
+SELECT gin_clean_pending_list('idx_unusable_gin');      -- 0 (skipped)
+DEBUG:  index "idx_unusable_gin" is unusable
+ gin_clean_pending_list 
+------------------------
+                      0
+(1 row)
+
+RESET client_min_messages;
+ALTER INDEX idx_unusable_gin REBUILD;
+INSERT INTO unusable_gin VALUES (ARRAY[4, 5, 6]);
+SELECT gin_clean_pending_list('idx_unusable_gin') > 0 AS cleaned_after_rebuild;
+ cleaned_after_rebuild 
+-----------------------
+ t
+(1 row)
+
+DROP TABLE unusable_gin;
 -- Cleanup GROUP 9
 DROP TABLE unusable_t CASCADE;
