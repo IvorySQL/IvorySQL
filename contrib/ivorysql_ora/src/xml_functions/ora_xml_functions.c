@@ -2434,21 +2434,55 @@ updatexml_utf8(text *value)
 static xmltype *
 updatexml_result(xmlDocPtr doc, PgXmlErrorContext *errcxt)
 {
-	const char *encoding = GetDatabaseEncodingName();
+	int			dbenc = GetDatabaseEncoding();
+	bool		rootless;
+	bool		use_encoding;
+	const char *encoding;
 	xmlChar    *buf = NULL;
-	int			len;
+	int			len = 0;
 	xmltype    *result;
 
-	if (GetDatabaseEncoding() == PG_UTF8 || GetDatabaseEncoding() == PG_SQL_ASCII ||
-		xmlDocGetRootElement(doc) == NULL)
+	if (dbenc == PG_UTF8 || dbenc == PG_SQL_ASCII)
 		return (xmltype *) ivy_xml_xmlnode2xmltype((xmlNodePtr) doc);
 
-	if (GetDatabaseEncoding() == PG_LATIN1)
-		encoding = "ISO-8859-1";
-	else if (strncmp(encoding, "WIN", 3) == 0)
-		encoding = psprintf("CP%s", encoding + 3);
+	rootless = xmlDocGetRootElement(doc) == NULL;
 
-	xmlDocDumpFormatMemoryEnc(doc, &buf, &len, encoding, 1);
+	/* Use external names such as ISO-8859-15 (LATIN9) and EUC-JP. */
+	encoding = get_encoding_name_for_icu(dbenc);
+	if (dbenc == PG_LATIN10)
+		encoding = "ISO-8859-16";
+	else if (dbenc == PG_WIN874)
+		encoding = "CP874";
+	else if (dbenc == PG_EUC_JIS_2004)
+		encoding = "EUC-JISX0213";
+	else if (encoding == NULL)
+		encoding = GetDatabaseEncodingName();
+
+	/*
+	 * Without iconv a converter may be absent, or ICU may lose the
+	 * character following an unrepresentable value (libxml 2.12).
+	 * An unspecified encoding lets libxml escape non-ASCII text and
+	 * attributes.  If names, comments or CDATA still need an encoding,
+	 * use the normal serializer so readers get a matching declaration.
+	 */
+	use_encoding = !rootless && (dbenc == PG_LATIN1 || xmlHasFeature(XML_WITH_ICONV));
+	if (!use_encoding)
+	{
+		const xmlChar *saved = doc->encoding;
+
+		doc->encoding = NULL;
+		xmlDocDumpFormatMemoryEnc(doc, &buf, &len, NULL, 1);
+		doc->encoding = saved;
+		if (!rootless && buf != NULL && !pg_xml_error_occurred(errcxt) &&
+			!pg_is_ascii((const char *) buf))
+		{
+			xmlFree(buf);
+			buf = NULL;
+			use_encoding = true;
+		}
+	}
+	if (use_encoding)
+		xmlDocDumpFormatMemoryEnc(doc, &buf, &len, encoding, 1);
 	PG_TRY();
 	{
 		const char *start = (const char *) buf;
@@ -2457,14 +2491,16 @@ updatexml_result(xmlDocPtr doc, PgXmlErrorContext *errcxt)
 			xml_ereport(errcxt, ERROR, ERRCODE_INVALID_XML_DOCUMENT,
 						"could not serialize XML in database encoding");
 
-		/* Keep plain ASCII results free of a redundant declaration. */
-		if (pg_is_ascii(start) && strncmp(start, "<?xml ", 6) == 0)
+		/* A rootless result may still contain non-ASCII comments. */
+		if ((!use_encoding || pg_is_ascii(start)) && strncmp(start, "<?xml ", 6) == 0)
 		{
 			const char *body = strchr(start, '\n');
 
 			if (body != NULL)
 				start = body + 1;
 		}
+		if (rootless)
+			start = pg_any_to_server(start, strlen(start), PG_UTF8);
 		result = (xmltype *) cstring_to_text(start);
 	}
 	PG_FINALLY();
