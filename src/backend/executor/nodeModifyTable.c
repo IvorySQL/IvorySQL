@@ -989,6 +989,11 @@ ExecInsert(IvyModifyTableContext *context,
 
 			MemoryContextSwitchTo(oldContext);
 
+			if (inserted_tuple)
+				*inserted_tuple = slot;
+			if (insert_destrel)
+				*insert_destrel = resultRelInfo;
+
 			return NULL;
 		}
 

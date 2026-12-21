@@ -649,5 +649,77 @@ WHEN MATCHED THEN
 SELECT tableoid::regclass AS rel, id, part, val
 FROM ora_merge_reord ORDER BY id;
 
+-- Destination BEFORE INSERT trigger rewriting values on a reordered partition
+-- must affect DELETE WHERE evaluation
+DROP TRIGGER ora_merge_reord_p1_bd ON ora_merge_reord_p1;
+
+CREATE OR REPLACE FUNCTION ora_merge_bi_rewrite() RETURNS trigger
+AS $$
+BEGIN
+  IF NEW.val = 99 THEN
+    NEW.val := 50;
+  ELSIF NEW.val = 50 THEN
+    NEW.val := 99;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+/
+
+CREATE TRIGGER ora_merge_reord_p2_bi_rw BEFORE INSERT ON ora_merge_reord_p2
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_bi_rewrite();
+
+DELETE FROM ora_merge_reord;
+INSERT INTO ora_merge_reord VALUES (1, 1, 10), (2, 1, 20), (3, 1, 30);
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 1 AS id, 2 AS part, 99 AS val FROM dual
+       UNION ALL
+       SELECT 2, 2, 50 FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.val = 99;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+
+-- Destination BEFORE DELETE trigger must fire on the moved same-command tuple
+-- (returning OLD permits delete; returning NULL preserves the moved row)
+DROP TRIGGER ora_merge_reord_p2_bi_rw ON ora_merge_reord_p2;
+DELETE FROM ora_merge_reord;
+DELETE FROM ora_merge_part_log;
+
+CREATE OR REPLACE FUNCTION ora_merge_dest_bd() RETURNS trigger
+AS $$
+BEGIN
+  INSERT INTO ora_merge_part_log(ev)
+  VALUES ('DEST_BD:' || OLD.id || ':' || OLD.part || ':' || OLD.val);
+  IF OLD.id = 20 THEN
+    RETURN NULL;
+  END IF;
+  RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+/
+
+CREATE TRIGGER ora_merge_reord_p2_bd BEFORE DELETE ON ora_merge_reord_p2
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_dest_bd();
+
+INSERT INTO ora_merge_reord VALUES (10, 1, 1), (20, 1, 2), (30, 1, 3);
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 10 AS id, 2 AS part, 99 AS val FROM dual
+       UNION ALL
+       SELECT 20, 2, 99 FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.val = 99;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+SELECT ev FROM ora_merge_part_log ORDER BY seq;
+
 DROP TABLE ora_merge_part, ora_merge_part_log, ora_merge_reord;
-DROP FUNCTION ora_merge_part_trig, ora_merge_skip_row;
+DROP FUNCTION ora_merge_part_trig, ora_merge_skip_row, ora_merge_bi_rewrite, ora_merge_dest_bd;

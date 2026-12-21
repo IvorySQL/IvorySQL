@@ -27,6 +27,7 @@
 
 #include "access/htup_details.h"
 #include "access/tableam.h"
+#include "access/tupconvert.h"
 #include "access/xact.h"
 #include "access/multixact.h"
 #include "access/subtrans.h"
@@ -363,19 +364,89 @@ lmerge_matched:
 							updateCxt.cpDestRelInfo : resultRelInfo;
 						ItemPointer delTid = updateCxt.crossPartUpdate ?
 							&updateCxt.cpInsertedTuple->tts_tid : &newslot->tts_tid;
+						TupleTableSlot *qualSlot = newslot;
+						TupleConversionMap *convMap = NULL;
+						TupleTableSlot *convSlot = NULL;
+						bool		delMatches;
 
-						econtext->ecxt_scantuple = newslot;
-						if (ExecQual(del->mas_whenqual, econtext))
+						/*
+						 * For cross-partition updates, evaluate DELETE WHERE
+						 * against the tuple actually inserted into the
+						 * destination partition (reflecting any destination
+						 * BEFORE INSERT trigger changes), mapped back to the
+						 * source partition's tuple layout expected by
+						 * del->mas_whenqual.
+						 */
+						if (updateCxt.crossPartUpdate)
 						{
+							convMap = convert_tuples_by_name(
+								RelationGetDescr(delRelInfo->ri_RelationDesc),
+								RelationGetDescr(resultRelInfo->ri_RelationDesc));
+							if (convMap != NULL)
+							{
+								convSlot = MakeSingleTupleTableSlot(
+									RelationGetDescr(resultRelInfo->ri_RelationDesc),
+									&TTSOpsVirtual);
+								qualSlot = execute_attr_map_slot(convMap->attrMap,
+																 updateCxt.cpInsertedTuple,
+																 convSlot);
+							}
+							else
+								qualSlot = updateCxt.cpInsertedTuple;
+						}
+
+						econtext->ecxt_scantuple = qualSlot;
+						delMatches = ExecQual(del->mas_whenqual, econtext);
+						econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
+
+						if (convSlot != NULL)
+							ExecDropSingleTupleTableSlot(convSlot);
+						if (convMap != NULL)
+							free_conversion_map(convMap);
+
+						if (delMatches)
+						{
+							bool		proceed;
+
 							if (delRelInfo->ri_FdwRoutine != NULL)
 								ereport(ERROR,
 										(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 										 errmsg("DELETE WHERE in MERGE is not supported on foreign partitions")));
 
-							/* Fire row-level before delete trigger */
-							if (!ExecDeletePrologue(context, delRelInfo, delTid, NULL, NULL, &result))
+							/*
+							 * Fire row-level before delete trigger.  For a
+							 * cross-partition move, the destination tuple was
+							 * just inserted with es_output_cid, so locking it
+							 * via GetTupleForTrigger() would see TM_Invisible.
+							 * Pass the already-inserted tuple directly instead.
+							 */
+							if (updateCxt.crossPartUpdate &&
+								delRelInfo->ri_TrigDesc &&
+								delRelInfo->ri_TrigDesc->trig_delete_before_row)
 							{
-								econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
+								bool		should_free = false;
+								HeapTuple	trigtuple;
+
+								trigtuple = ExecFetchSlotHeapTuple(updateCxt.cpInsertedTuple,
+																   true, &should_free);
+								ItemPointerCopy(delTid, &trigtuple->t_self);
+								trigtuple->t_tableOid = RelationGetRelid(delRelInfo->ri_RelationDesc);
+
+								proceed = ExecDeletePrologue(context, delRelInfo,
+															 NULL, trigtuple, NULL, &result);
+
+								ExecClearTuple(ExecGetTriggerOldSlot(estate, delRelInfo));
+								if (should_free)
+									heap_freetuple(trigtuple);
+							}
+							else
+							{
+								proceed = ExecDeletePrologue(context, delRelInfo,
+															 delTid, NULL, NULL, &result);
+							}
+
+							if (!proceed)
+							{
 								if (result == TM_Ok)
 								{
 									if (updateCxt.crossPartUpdate)
@@ -392,7 +463,6 @@ lmerge_matched:
 								mtstate->mt_merge_deleted += 1;
 							}
 						}
-						econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
 					}
 				}
 
