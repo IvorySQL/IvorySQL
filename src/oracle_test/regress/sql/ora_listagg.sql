@@ -169,6 +169,46 @@ FROM listagg_distinct_test WHERE n IS NULL;
 
 DROP TABLE listagg_distinct_test;
 
+-- Test 22: DISTINCT removes duplicates after DATE conversion
+BEGIN;
+SET LOCAL nls_date_format = 'YYYY-MM-DD';
+
+\pset format unaligned
+SELECT LISTAGG(DISTINCT d, ',') WITHIN GROUP (ORDER BY d) AS date_result
+FROM (
+    SELECT TO_DATE('2026-12-10 10:00:00', 'YYYY-MM-DD HH24:MI:SS') d FROM dual
+    UNION ALL
+    SELECT TO_DATE('2026-12-10 15:00:00', 'YYYY-MM-DD HH24:MI:SS') FROM dual
+    UNION ALL
+    SELECT TO_DATE('2026-12-11 10:00:00', 'YYYY-MM-DD HH24:MI:SS') FROM dual
+) sub;
+\pset format aligned
+
+ROLLBACK;
+
+
+-- Test 23: Non-adjacent duplicates and independent groups
+BEGIN;
+SET LOCAL nls_date_format = 'DD';
+
+\pset format unaligned
+SELECT grp, LISTAGG(DISTINCT d, ',') WITHIN GROUP (ORDER BY d) AS result
+FROM (
+    SELECT 1 grp, DATE '2026-01-31' d FROM dual
+    UNION ALL
+    SELECT 1, DATE '2026-02-01' FROM dual
+    UNION ALL
+    SELECT 1, DATE '2026-03-31' FROM dual
+    UNION ALL
+    SELECT 2, DATE '2026-01-31' FROM dual
+    UNION ALL
+    SELECT 2, DATE '2026-02-02' FROM dual
+) sub
+GROUP BY grp ORDER BY grp;
+\pset format aligned
+
+ROLLBACK;
+
 -- Cleanup
 DROP TABLE listagg_test;
 

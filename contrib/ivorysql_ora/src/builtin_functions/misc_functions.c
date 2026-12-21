@@ -31,6 +31,8 @@
 #include "fmgr.h"
 #include "miscadmin.h"
 #include "access/detoast.h"
+#include "common/hashfn.h"
+#include "utils/hsearch.h"
 #include "utils/formatting.h"
 #include "utils/lsyscache.h"
 #include "utils/numeric.h"
@@ -165,55 +167,125 @@ stragg_transfn(PG_FUNCTION_ARGS)
 }
 
 /*
- * Convert the measure after DISTINCT processing and ordering.
+ * Keep the StringInfo first so string_agg_finalfn can read the result.
+ * Each aggregate group tracks its own formatted values.
+ */
+typedef struct ListaggDistinctState
+{
+	StringInfoData result;
+	HTAB	   *seen;
+}			ListaggDistinctState;
+
+typedef struct ListaggDistinctEntry
+{
+	char	   *value;
+}			ListaggDistinctEntry;
+
+static uint32
+listagg_value_hash(const void *key, Size keysize)
+{
+	const char *str = *(char *const *) key;
+
+	return hash_bytes((const unsigned char *) str, strlen(str));
+}
+
+static int
+listagg_value_match(const void *key1, const void *key2, Size keysize)
+{
+	return strcmp(*(char *const *) key1, *(char *const *) key2);
+}
+
+/*
+ * Preserve the original sort order while removing duplicates
+ * introduced by conversion to text.
  */
 Datum
 ora_listagg_distinct_transfn(PG_FUNCTION_ARGS)
 {
-	LOCAL_FCINFO(callinfo, 3);
-	Datum		result;
-	text	   *value = NULL;
+	ListaggDistinctState *state;
+	ListaggDistinctEntry *entry;
+	MemoryContext aggcontext;
+	FmgrInfo   *outfunc;
+	char	   *str;
+	bool		found;
 
-	InitFunctionCallInfoData(*callinfo, fcinfo->flinfo, 3,
-							 fcinfo->fncollation, fcinfo->context,
-							 fcinfo->resultinfo);
+	if (!AggCheckCallContext(fcinfo, &aggcontext))
+		elog(ERROR, "ora_listagg_distinct_transfn called in non-aggregate context");
 
-	callinfo->args[0] = fcinfo->args[0];
-	callinfo->args[1] = fcinfo->args[1];
-	callinfo->args[2] = fcinfo->args[2];
+	state = PG_ARGISNULL(0) ? NULL :
+		(ListaggDistinctState *) PG_GETARG_POINTER(0);
 
-	if (!PG_ARGISNULL(1))
+	if (PG_ARGISNULL(1))
 	{
-		FmgrInfo   *outfunc = fcinfo->flinfo->fn_extra;
-		char	   *str;
-
-		if (outfunc == NULL)
-		{
-			Oid			argtype;
-			Oid			outoid;
-			bool		typisvarlena;
-
-			argtype = get_fn_expr_argtype(fcinfo->flinfo, 1);
-			getTypeOutputInfo(argtype, &outoid, &typisvarlena);
-
-			outfunc = MemoryContextAlloc(fcinfo->flinfo->fn_mcxt,
-										 sizeof(FmgrInfo));
-			fmgr_info_cxt(outoid, outfunc, fcinfo->flinfo->fn_mcxt);
-			fcinfo->flinfo->fn_extra = outfunc;
-		}
-
-		str = OutputFunctionCall(outfunc, PG_GETARG_DATUM(1));
-		value = cstring_to_text(str);
-		pfree(str);
-
-		callinfo->args[1].value = PointerGetDatum(value);
+		if (state)
+			PG_RETURN_POINTER(state);
+		PG_RETURN_NULL();
 	}
 
-	result = string_agg_transfn(callinfo);
+	if (state == NULL)
+	{
+		HASHCTL		ctl = {0};
+		MemoryContext oldcontext;
 
-	if (value != NULL)
-		pfree(value);
+		oldcontext = MemoryContextSwitchTo(aggcontext);
 
-	fcinfo->isnull = callinfo->isnull;
-	return result;
+		state = palloc0(sizeof(ListaggDistinctState));
+		initStringInfo(&state->result);
+
+		ctl.keysize = sizeof(char *);
+		ctl.entrysize = sizeof(ListaggDistinctEntry);
+		ctl.hash = listagg_value_hash;
+		ctl.match = listagg_value_match;
+		ctl.hcxt = aggcontext;
+
+		state->seen = hash_create("LISTAGG DISTINCT values", 32,
+								  &ctl, HASH_ELEM | HASH_FUNCTION |
+								  HASH_COMPARE | HASH_CONTEXT);
+
+		MemoryContextSwitchTo(oldcontext);
+	}
+
+	/* Cache the output function across calls. */
+	outfunc = fcinfo->flinfo->fn_extra;
+
+	if (outfunc == NULL)
+	{
+		Oid			argtype;
+		Oid			outoid;
+		bool		typisvarlena;
+
+		argtype = get_fn_expr_argtype(fcinfo->flinfo, 1);
+		getTypeOutputInfo(argtype, &outoid, &typisvarlena);
+
+		outfunc = MemoryContextAlloc(fcinfo->flinfo->fn_mcxt,
+									 sizeof(FmgrInfo));
+		fmgr_info_cxt(outoid, outfunc, fcinfo->flinfo->fn_mcxt);
+		fcinfo->flinfo->fn_extra = outfunc;
+	}
+
+	str = OutputFunctionCall(outfunc, PG_GETARG_DATUM(1));
+
+	entry = hash_search(state->seen, &str, HASH_ENTER, &found);
+
+	if (!found)
+	{
+		/* The key must survive until the group is complete. */
+		entry->value = MemoryContextStrdup(aggcontext, str);
+
+		if (hash_get_num_entries(state->seen) > 1 &&
+			!PG_ARGISNULL(2))
+		{
+			text	   *delim = PG_GETARG_TEXT_PP(2);
+
+			appendBinaryStringInfo(&state->result,
+								   VARDATA_ANY(delim),
+								   VARSIZE_ANY_EXHDR(delim));
+		}
+
+		appendStringInfoString(&state->result, str);
+	}
+
+	pfree(str);
+
+	PG_RETURN_POINTER(state);
 }
