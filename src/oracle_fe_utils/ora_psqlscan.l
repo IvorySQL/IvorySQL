@@ -1470,7 +1470,7 @@ ora_psql_scan(PsqlScanState state,
 					result = ORAPSCAN_INCOMPLETE;
 					*prompt = ORAPROMPT_DOLLARQUOTE;
 					break;
-				/* hanlde q escape */
+				/* handle q escape */
 				case xdq:
 					result = ORAPSCAN_INCOMPLETE;
 					*prompt = ORAPROMPT_QQUOTE;
@@ -1567,27 +1567,6 @@ ora_psql_scan_reset(PsqlScanState state)
 	state->literalbuf = NULL;
 	state->literallen= 0;
 	state->literalalloc = 0;
-}
-
-/*
- * Reselect this lexer (psqlscan.l) after using another one.
- *
- * Currently and for foreseeable uses, it's sufficient to reset to INITIAL
- * state, because we'd never switch to another lexer in a different state.
- * However, we don't want to reset e.g. paren_depth, so this can't be
- * the same as psql_scan_reset().
- *
- * Note: psql setjmp error recovery just calls psql_scan_reset(), so that
- * must be a superset of this.
- *
- * Note: it seems likely that other lexers could just assign INITIAL for
- * themselves, since that probably has the value zero in every flex-generated
- * lexer.  But let's not assume that.
- */
-void
-ora_psql_scan_reselect_sql_lexer(PsqlScanState state)
-{
-	state->start_state = INITIAL;
 }
 
 /*
