@@ -1921,61 +1921,86 @@ oracle_instr_4 (PG_FUNCTION_ARGS)
  *   Non-ASCII characters are converted to the form \xxxx, 
  *   where xxxx represents a UTF-16 code unit. 
  ********************************************************************/
-Datum 
-ora_asciistr(PG_FUNCTION_ARGS) {
-	StringInfoData 	output;
-	text 			*str_arg = NULL;
-	char 			*str = NULL;
-    char			*end = NULL;
-	
-	initStringInfo(&output);
-	str_arg = PG_GETARG_TEXT_PP(0);
-	str = VARDATA_ANY(str_arg);
-	end = str + VARSIZE_ANY_EXHDR(str_arg);
+/* Stop before a backslash or the first byte of a non-ASCII character. */
+static inline const char *
+asciistr_ascii_end(const char *p, const char *end)
+{
+	while (p < end && (unsigned char) *p < 0x80 && *p != '\\')
+		p++;
+	return p;
+}
 
-    while (str < end) {
-        unsigned char c = *str;
-        uint32_t codePoint;
-		
-		if (c == '\\') {
-			/* Handle backslash character */
-			appendUTF16Escape(&output, 0x005C);  // UTF-16 representation of backslash
+Datum
+ora_asciistr(PG_FUNCTION_ARGS)
+{
+	text	   *arg = PG_GETARG_TEXT_PP(0);
+	const char *start = VARDATA_ANY(arg);
+	const char *end = start + VARSIZE_ANY_EXHDR(arg);
+	const char *str = asciistr_ascii_end(start, end);
+	StringInfoData output;
+	text	   *result;
+
+	if (str == end)
+		PG_RETURN_TEXT_P(arg);
+
+	/* Build the varlena in place instead of copying the escaped string. */
+	initStringInfo(&output);
+	appendStringInfoSpaces(&output, VARHDRSZ);
+	appendBinaryStringInfo(&output, start, str - start);
+
+	while (str < end)
+	{
+		unsigned char c = *str;
+		uint32_t	codePoint;
+
+		if (c == '\\')
+		{
+			appendUTF16Escape(&output, 0x005C);
 			str++;
-        } 
-        else if (c < 0x80) {
-            /* ASCII character */
-            appendStringInfoChar(&output, c);
-            str++;
-        } else if ((c & 0xE0) == 0xC0) {
-            /* Two-byte UTF-8 sequence */
-            codePoint = ((c & 0x1F) << 6) | (str[1] & 0x3F);
-            appendUTF16Escape(&output, (uint16_t) codePoint);
-            str += 2;
-        } else if ((c & 0xF0) == 0xE0) {
-            /* Three-byte UTF-8 sequence */
-            codePoint = ((c & 0x0F) << 12) | ((str[1] & 0x3F) << 6) | (str[2] & 0x3F);
-            appendUTF16Escape(&output, (uint16_t) codePoint);
-            str += 3;
-        } else if ((c & 0xF8) == 0xF0) {
-            /* Four-byte UTF-8 sequence */
+		}
+		else if (c < 0x80)
+		{
+			const char *next = asciistr_ascii_end(str, end);
+
+			appendBinaryStringInfo(&output, str, next - str);
+			str = next;
+		}
+		else if ((c & 0xE0) == 0xC0)
+		{
+			/* Two-byte UTF-8 sequence */
+			codePoint = ((c & 0x1F) << 6) | (str[1] & 0x3F);
+			appendUTF16Escape(&output, (uint16_t) codePoint);
+			str += 2;
+		}
+		else if ((c & 0xF0) == 0xE0)
+		{
+			/* Three-byte UTF-8 sequence */
+			codePoint = ((c & 0x0F) << 12) | ((str[1] & 0x3F) << 6) | (str[2] & 0x3F);
+			appendUTF16Escape(&output, (uint16_t) codePoint);
+			str += 3;
+		}
+		else if ((c & 0xF8) == 0xF0)
+		{
+			/* Four-byte UTF-8 sequence */
 			uint16_t highSurrogate, lowSurrogate;
 
-            codePoint = ((c & 0x07) << 18) | ((str[1] & 0x3F) << 12) | ((str[2] & 0x3F) << 6) | (str[3] & 0x3F);
-            codePoint -= 0x10000;
-            highSurrogate = 0xD800 | (codePoint >> 10);
-            lowSurrogate = 0xDC00 | (codePoint & 0x3FF);
-            appendUTF16Escape(&output, highSurrogate);
-            appendUTF16Escape(&output, lowSurrogate);
-            str += 4;
-        } else {
-            /* Invalid UTF-8 byte */
+			codePoint = ((c & 0x07) << 18) | ((str[1] & 0x3F) << 12) | ((str[2] & 0x3F) << 6) | (str[3] & 0x3F);
+			codePoint -= 0x10000;
+			highSurrogate = 0xD800 | (codePoint >> 10);
+			lowSurrogate = 0xDC00 | (codePoint & 0x3FF);
+			appendUTF16Escape(&output, highSurrogate);
+			appendUTF16Escape(&output, lowSurrogate);
+			str += 4;
+		}
+		else
 			ereport(ERROR,
-			(errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("Invalid bytes")));
-            str++;
-        }
-    }
-	
-    PG_RETURN_TEXT_P(cstring_to_text_with_len(output.data, output.len));
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("Invalid bytes")));
+	}
+
+	result = (text *) output.data;
+	SET_VARSIZE(result, output.len);
+	PG_RETURN_TEXT_P(result);
 }
 
 

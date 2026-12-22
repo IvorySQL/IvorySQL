@@ -1596,3 +1596,12 @@ SELECT instr(repeat('x', 4096), repeat('x', 255) || 'y', -1),
        instrb(repeat('x', 4096), repeat('x', 255) || 'y', -1),
        instr('axabaca', 'aba', -1), instrb('axabaca', 'aba', -1);
 \pset format aligned
+
+-- ASCII spans on either side of escapes and a long, unchanged input.
+\pset format unaligned
+SELECT asciistr(repeat('ab', 4096)) = repeat('ab', 4096) AS unchanged,
+       asciistr(repeat('ab', 1024) || chr(92) || '你' || 'tail') =
+           repeat('ab', 1024) || chr(92) || '005C' || chr(92) || '4F60' || 'tail' AS mixed,
+       asciistr('😊' || repeat('a', 4096) || 'Ä') =
+           chr(92) || 'D83D' || chr(92) || 'DE0A' || repeat('a', 4096) || chr(92) || '00C4' AS pair;
+\pset format aligned
