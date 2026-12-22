@@ -41,6 +41,7 @@
 #include "utils/fmgrprotos.h"
 #include "utils/memutils.h"
 #include "utils/numeric.h"
+#include "utils/pg_locale.h"
 
 
 #include "../include/common_datatypes.h"
@@ -1164,33 +1165,49 @@ ora_substrb_no_length(PG_FUNCTION_ARGS)
 Datum
 ora_replace(PG_FUNCTION_ARGS)
 {
-	text	   *src_text;
+	Datum		src_text;
 	text	   *from_sub_text;
 	text	   *to_sub_text;
 	text	   *result;
 
-	/* A NULL search leaves the source unchanged; a NULL replacement deletes. */
 	if (PG_ARGISNULL(0))
 		PG_RETURN_NULL();
 
-	src_text = PG_GETARG_TEXT_PP(0);
-	if (VARSIZE_ANY_EXHDR(src_text) == 0)
+	/* Check for an empty source without fetching a TOASTed value. */
+	src_text = PG_GETARG_DATUM(0);
+	if (toast_raw_datum_size(src_text) == VARHDRSZ)
 		PG_RETURN_NULL();
-	if (PG_ARGISNULL(1))
-		PG_RETURN_TEXT_P(src_text);
 
+	/* A NULL or empty search leaves the source unchanged. */
+	if (PG_ARGISNULL(1))
+		PG_RETURN_DATUM(src_text);
 	from_sub_text = PG_GETARG_TEXT_PP(1);
+	if (VARSIZE_ANY_EXHDR(from_sub_text) == 0)
+		PG_RETURN_DATUM(src_text);
+
 	if (PG_ARGISNULL(2))
 		to_sub_text = cstring_to_text("");
 	else
 		to_sub_text = PG_GETARG_TEXT_PP(2);
 
-	/* Retain PostgreSQL's handling of deterministic and ICU collations. */
+	/*
+	 * An identical replacement is a no-op only under deterministic
+	 * collations.  Otherwise a match can have different bytes (e.g.,
+	 * replacing 'a' with 'a' may also change 'A').  Leave unresolved
+	 * collations to replace_text() for the usual error.
+	 */
+	if (VARSIZE_ANY_EXHDR(from_sub_text) == VARSIZE_ANY_EXHDR(to_sub_text) &&
+		memcmp(VARDATA_ANY(from_sub_text), VARDATA_ANY(to_sub_text),
+			   VARSIZE_ANY_EXHDR(from_sub_text)) == 0 &&
+		OidIsValid(PG_GET_COLLATION()) &&
+		pg_newlocale_from_collation(PG_GET_COLLATION())->deterministic)
+		PG_RETURN_DATUM(src_text);
+
 	result = DatumGetTextP(DirectFunctionCall3Coll(replace_text,
-												PG_GET_COLLATION(),
-												PointerGetDatum(src_text),
-												PointerGetDatum(from_sub_text),
-												PointerGetDatum(to_sub_text)));
+												 PG_GET_COLLATION(),
+												 src_text,
+												 PointerGetDatum(from_sub_text),
+												 PointerGetDatum(to_sub_text)));
 
 	/* Deleting the entire source produces Oracle's NULL string. */
 	if (VARSIZE_ANY_EXHDR(result) == 0)
