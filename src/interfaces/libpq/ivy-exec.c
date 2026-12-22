@@ -40,6 +40,7 @@
  */
 #define SetModeOut(typeoid) ((typeoid) |= 0x40000000)
 #define SetModeIn(typeoid) ((typeoid) |= 0x20000000)
+#define IsModeOut(typeoid) (((typeoid) & 0x40000000) != 0)
 #define UnSetModeOut(typeoid) ((typeoid) &= 0x1FFFFFFF)
 
 static void IvyassignOutParameters(const Ivyresult *res, IvyBindOutInfo *outbind);
@@ -1566,6 +1567,27 @@ typedef enum
 } IvyOutPositionScope;
 
 /*
+ * The temporary setting only affects OUT-column names.  Skipping it for
+ * input-only statements also keeps transaction-control commands from
+ * changing session state before they open a transaction.
+ */
+static bool
+IvyNeedsOutPositions(const IvyPreparedStatement *stmtHandle)
+{
+	const IvyBindOutInfo *bind;
+	const IvyBindOutNameInfo *namebind;
+
+	for (bind = stmtHandle->outbind; bind != NULL; bind = bind->next)
+		if (IsModeOut(bind->dtype))
+			return true;
+	for (namebind = stmtHandle->namebind; namebind != NULL;
+		 namebind = namebind->next)
+		if (IsModeOut(namebind->dtype))
+			return true;
+	return false;
+}
+
+/*
  * Leave an existing "on" setting alone.  Record the scope of our SET here,
  * since executing the statement can change the transaction status.
  */
@@ -2238,7 +2260,7 @@ IvyStmtExecute(Ivyconn *tconn,
 	int *paramLengths = NULL;
 	int *paramFormats = NULL;
 	bool	sendPrepare = true;
-	IvyOutPositionScope scope;
+	IvyOutPositionScope scope = IVY_OUT_UNCHANGED;
 	int	i = 0;
 	int resultFormat = 0;
 
@@ -2318,7 +2340,8 @@ IvyStmtExecute(Ivyconn *tconn,
 		return NULL;
 	}
 
-	if (!IvyEnableOutPositions(conn, &scope))
+	if (IvyNeedsOutPositions(stmtHandle) &&
+		!IvyEnableOutPositions(conn, &scope))
 	{
 		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 		PGSemaphoreUnlock(&tconn->self_lock);
@@ -2518,7 +2541,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 	PGconn *conn = NULL;
 	PGresult *presult = NULL;
 	bool	sendPrepare = true;
-	IvyOutPositionScope scope;
+	IvyOutPositionScope scope = IVY_OUT_UNCHANGED;
 	char 	**paramValues = NULL;
 	int *paramLengths = NULL;
 	int *paramFormats = NULL;
@@ -2590,7 +2613,8 @@ IvyStmtExecute2(Ivyconn *tconn,
 		return NULL;
 	}
 
-	if (!IvyEnableOutPositions(conn, &scope))
+	if (IvyNeedsOutPositions(stmtHandle) &&
+		!IvyEnableOutPositions(conn, &scope))
 	{
 		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 		PGSemaphoreUnlock(&tconn->self_lock);
