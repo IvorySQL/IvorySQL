@@ -355,6 +355,8 @@ buildWithFuncEntries(List *withFuncDefs)
 	ListCell   *lc;
 	ParseState *pstate = make_parsestate(NULL);
 
+	pstate->p_subprocfunc_hook = withFuncLookupHook;
+
 	foreach(lc, withFuncDefs)
 	{
 		InlineFunctionDef *ifd = (InlineFunctionDef *) lfirst(lc);
@@ -364,6 +366,13 @@ buildWithFuncEntries(List *withFuncDefs)
 		int			ndefaults = 0;
 		bool		has_out_params = false;
 		ListCell   *alc;
+
+		/*
+		 * Expose preceding WITH entries while analyzing DEFAULT expressions so
+		 * defaults referencing an earlier sibling WITH function resolve the
+		 * same way as during transformWithFuncDefs().
+		 */
+		pstate->p_with_func_list = result;
 
 		foreach(alc, ifd->args)
 		{
@@ -406,6 +415,7 @@ buildWithFuncEntries(List *withFuncDefs)
 		result = lappend(result, entry);
 	}
 
+	pstate->p_with_func_list = NIL;
 	free_parsestate(pstate);
 
 	return result;

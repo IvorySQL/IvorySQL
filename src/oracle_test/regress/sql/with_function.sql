@@ -231,6 +231,25 @@ WITH
   END;
 SELECT run_fact(5), fact(6) FROM dual;
 
+-- Self-recursive WITH FUNCTION omitting trailing DEFAULT parameter
+WITH
+  FUNCTION countdown(n NUMBER, step NUMBER DEFAULT 1) RETURN NUMBER IS
+  BEGIN
+    IF n <= 0 THEN RETURN 0; END IF;
+    RETURN n + countdown(n - step);
+  END;
+SELECT countdown(4), countdown(4, 2) FROM dual;
+
+-- DEFAULT expression referencing an earlier sibling WITH FUNCTION
+WITH
+  FUNCTION wf_seed RETURN NUMBER IS
+  BEGIN RETURN 7; END;
+  FUNCTION f_seed(x NUMBER DEFAULT wf_seed()) RETURN NUMBER IS
+  BEGIN RETURN x; END;
+  FUNCTION call_f_seed RETURN NUMBER IS
+  BEGIN RETURN f_seed(); END;
+SELECT f_seed(2), f_seed(), call_f_seed() FROM dual;
+
 -- T22: Calling WITH PROCEDURE (0-arg, IN, OUT, IN OUT, DEFAULT, nested, early RETURN)
 WITH
   PROCEDURE p_noop IS
