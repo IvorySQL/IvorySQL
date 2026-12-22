@@ -155,6 +155,9 @@ FROM (SELECT pg_catalog.statement_timestamp() AS stmt_time) s;
 SELECT current_timestamp(3) = stmt_time::pg_catalog.timestamptz(3) AS current_ms,
        localtimestamp(3) = stmt_time::pg_catalog.timestamp(3) AS local_ms
 FROM (SELECT pg_catalog.statement_timestamp() AS stmt_time) s;
+-- Exercise the shared Oracle precision helper on both sides of the cutoff.
+SELECT timestamp '2026-01-01 00:00:00.123499'::timestamp(3) = timestamp '2026-01-01 00:00:00.123' AS round_down,
+       timestamp '2026-01-01 00:00:00.123500'::timestamp(3) = timestamp '2026-01-01 00:00:00.124' AS round_up;
 ROLLBACK;
 
 --to_char
