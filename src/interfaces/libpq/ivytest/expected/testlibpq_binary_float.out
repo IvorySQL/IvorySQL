@@ -4,3 +4,4 @@ _RETVAL_
 0,0
 float4 input: 1
 float4 input: 2
+float4 inout: 1

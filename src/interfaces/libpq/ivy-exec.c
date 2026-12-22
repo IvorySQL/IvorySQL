@@ -1558,15 +1558,23 @@ IvyBindByPosInternel(IvyPreparedStatement *stmtHandle,
 	return 1;
 }
 
+typedef enum
+{
+	IVY_OUT_UNCHANGED,
+	IVY_OUT_LOCAL,
+	IVY_OUT_SESSION
+} IvyOutPositionScope;
+
 /*
- * The caller can already have positional OUT names enabled.  In that case
- * leave the setting alone.  Use SET LOCAL inside a transaction so a caller's
- * own local override cannot leak into the session after COMMIT.
+ * Leave an existing "on" setting alone.  Record the scope of our SET here,
+ * since executing the statement can change the transaction status.
  */
 static bool
-IvyEnableOutPositions(PGconn *conn, bool *changed)
+IvyEnableOutPositions(PGconn *conn, IvyOutPositionScope *scope)
 {
 	PGresult   *res;
+	bool		disabled;
+	bool		ok;
 
 	res = PQexec(conn, "SHOW ivorysql.out_parameter_column_position");
 	if (PQresultStatus(res) != PGRES_TUPLES_OK || PQntuples(res) != 1)
@@ -1575,31 +1583,54 @@ IvyEnableOutPositions(PGconn *conn, bool *changed)
 		return false;
 	}
 
-	*changed = strcmp(PQgetvalue(res, 0, 0), "off") == 0;
+	disabled = strcmp(PQgetvalue(res, 0, 0), "off") == 0;
 	PQclear(res);
-
-	if (*changed)
+	if (!disabled)
 	{
-		bool		ok;
-
-		res = PQexec(conn, PQtransactionStatus(conn) == PQTRANS_INTRANS ?
-					 "SET LOCAL ivorysql.out_parameter_column_position = on" :
-					 "SET ivorysql.out_parameter_column_position = on");
-		ok = PQresultStatus(res) == PGRES_COMMAND_OK;
-		PQclear(res);
-		return ok;
+		*scope = IVY_OUT_UNCHANGED;
+		return true;
 	}
-	return true;
+
+	*scope = PQtransactionStatus(conn) == PQTRANS_INTRANS ?
+		IVY_OUT_LOCAL : IVY_OUT_SESSION;
+	res = PQexec(conn, *scope == IVY_OUT_LOCAL ?
+				 "SET LOCAL ivorysql.out_parameter_column_position = on" :
+				 "SET ivorysql.out_parameter_column_position = on");
+	ok = PQresultStatus(res) == PGRES_COMMAND_OK;
+	PQclear(res);
+	return ok;
 }
 
-/* A failed transaction will roll back the local change itself. */
 static void
-IvyRestoreOutPositions(PGconn *conn, bool changed)
+IvyRestoreOutPositions(PGconn *conn, IvyOutPositionScope scope)
 {
-	if (changed && PQtransactionStatus(conn) != PQTRANS_INERROR)
-		PQclear(PQexec(conn, PQtransactionStatus(conn) == PQTRANS_INTRANS ?
-					   "SET LOCAL ivorysql.out_parameter_column_position = off" :
-					   "SET ivorysql.out_parameter_column_position = off"));
+	PGresult   *res;
+	const char *sql;
+
+	/* A completed or aborted transaction already undoes SET LOCAL. */
+	if (scope == IVY_OUT_UNCHANGED ||
+		(scope == IVY_OUT_LOCAL && PQtransactionStatus(conn) != PQTRANS_INTRANS))
+		return;
+
+	sql = scope == IVY_OUT_LOCAL ?
+		"SET LOCAL ivorysql.out_parameter_column_position = off" :
+		"SET ivorysql.out_parameter_column_position = off";
+	res = PQexec(conn, sql);
+
+	/*
+	 * Cancellation can interrupt a session SET.  Retry only the idempotent
+	 * cleanup, never the user's statement, which may already have committed.
+	 */
+	if (PQresultStatus(res) != PGRES_COMMAND_OK &&
+		scope == IVY_OUT_SESSION && PQtransactionStatus(conn) == PQTRANS_IDLE)
+	{
+		PQclear(res);
+		res = PQexec(conn, sql);
+	}
+	if (PQresultStatus(res) != PGRES_COMMAND_OK)
+		pqInternalNotice(&conn->noticeHooks,
+						 "could not restore ivorysql.out_parameter_column_position. Check the setting before reusing this connection.");
+	PQclear(res);
 }
 
 /*
@@ -2207,7 +2238,7 @@ IvyStmtExecute(Ivyconn *tconn,
 	int *paramLengths = NULL;
 	int *paramFormats = NULL;
 	bool	sendPrepare = true;
-	bool		changed;
+	IvyOutPositionScope scope;
 	int	i = 0;
 	int resultFormat = 0;
 
@@ -2287,7 +2318,7 @@ IvyStmtExecute(Ivyconn *tconn,
 		return NULL;
 	}
 
-	if (!IvyEnableOutPositions(conn, &changed))
+	if (!IvyEnableOutPositions(conn, &scope))
 	{
 		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 		PGSemaphoreUnlock(&tconn->self_lock);
@@ -2327,7 +2358,7 @@ IvyStmtExecute(Ivyconn *tconn,
 		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED &&
 			!IvyAssignParameterTypes(errhp, stmtHandle))
 		{
-			IvyRestoreOutPositions(conn, changed);
+			IvyRestoreOutPositions(conn, scope);
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
 			PGSemaphoreUnlock(&tconn->lock);
@@ -2355,7 +2386,7 @@ IvyStmtExecute(Ivyconn *tconn,
 			 */
 			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 
-			IvyRestoreOutPositions(conn, changed);
+			IvyRestoreOutPositions(conn, scope);
 
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
@@ -2378,7 +2409,7 @@ IvyStmtExecute(Ivyconn *tconn,
 			 */
 			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 
-			IvyRestoreOutPositions(conn, changed);
+			IvyRestoreOutPositions(conn, scope);
 
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
@@ -2396,7 +2427,7 @@ IvyStmtExecute(Ivyconn *tconn,
 
 	if (!IvyhandleParamsValues(stmtHandle, &paramValues, &paramLengths, &paramFormats))
 	{
-		IvyRestoreOutPositions(conn, changed);
+		IvyRestoreOutPositions(conn, scope);
 		PGSemaphoreUnlock(&tconn->self_lock);
 		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
@@ -2446,7 +2477,7 @@ IvyStmtExecute(Ivyconn *tconn,
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 
 ERROR_HANDLE:
-	IvyRestoreOutPositions(conn, changed);
+	IvyRestoreOutPositions(conn, scope);
 	PGSemaphoreUnlock(&tconn->self_lock);
 
 	for (i = 0; i < stmtHandle->nParams; i++)
@@ -2487,7 +2518,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 	PGconn *conn = NULL;
 	PGresult *presult = NULL;
 	bool	sendPrepare = true;
-	bool		changed;
+	IvyOutPositionScope scope;
 	char 	**paramValues = NULL;
 	int *paramLengths = NULL;
 	int *paramFormats = NULL;
@@ -2559,7 +2590,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 		return NULL;
 	}
 
-	if (!IvyEnableOutPositions(conn, &changed))
+	if (!IvyEnableOutPositions(conn, &scope))
 	{
 		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 		PGSemaphoreUnlock(&tconn->self_lock);
@@ -2597,7 +2628,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED &&
 			!IvyAssignParameterTypes(errhp, stmtHandle))
 		{
-			IvyRestoreOutPositions(conn, changed);
+			IvyRestoreOutPositions(conn, scope);
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
 			PGSemaphoreUnlock(&tconn->lock);
@@ -2616,7 +2647,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 							stmtHandle->nParams, stmtHandle->paramTypes))
 		{
 			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
-			IvyRestoreOutPositions(conn, changed);
+			IvyRestoreOutPositions(conn, scope);
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
 			PGSemaphoreUnlock(&tconn->lock);
@@ -2628,7 +2659,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 		{
 			/* failed */
 			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
-			IvyRestoreOutPositions(conn, changed);
+			IvyRestoreOutPositions(conn, scope);
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
 			PGSemaphoreUnlock(&tconn->lock);
@@ -2646,7 +2677,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 
 	if (!IvyhandleParamsValues(stmtHandle, &paramValues, &paramLengths, &paramFormats))
 	{
-		IvyRestoreOutPositions(conn, changed);
+		IvyRestoreOutPositions(conn, scope);
 		PGSemaphoreUnlock(&tconn->self_lock);
 		PGSemaphoreUnlock(&stmtHandle->lock);
 
@@ -2706,7 +2737,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 
 ERROR_HANDLE:
-	IvyRestoreOutPositions(conn, changed);
+	IvyRestoreOutPositions(conn, scope);
 	PGSemaphoreUnlock(&tconn->self_lock);
 
 	for (i = 0; i < stmtHandle->nParams; i++)
@@ -3531,7 +3562,11 @@ assign_value_internel(PGresult *res, char *column,
 				float float_value;
 				unsigned int diff = sizeof(float) - bindvar_size;
 
-				float_value = atof(attrvalue->value);
+				/* Avoid double rounding of a FLOAT4 result via double. */
+				if (UnSetModeOut(dtype) == 700)
+					float_value = strtof(attrvalue->value, NULL);
+				else
+					float_value = atof(attrvalue->value);
 				if (indp != NULL)
 					*indp = diff;
 				*((float *) bindvar) = float_value;
