@@ -1468,7 +1468,6 @@ IvyBindByPosInternel(IvyPreparedStatement *stmtHandle,
 		free_bind = true;
 	}
 
-	(*bindinfo)->next = NULL;
 	(*bindinfo)->indp = indp;
 	(*bindinfo)->val_size = value_sz;
 	(*bindinfo)->position = position;
@@ -1543,6 +1542,8 @@ IvyBindByPosInternel(IvyPreparedStatement *stmtHandle,
 		prebind->next = *bindinfo;
 	}
 
+	/* Only a newly inserted binding ends the list. */
+	(*bindinfo)->next = NULL;
 	(*bindinfo)->resultcolumnno = -1;
 
 	if (stmtHandle->do_using_query)
