@@ -2496,6 +2496,501 @@ rowtype_field_matches(Oid rowtypeid, int fieldnum,
 
 
 /*--------------------
+ * In Oracle mode, yminterval and dsinterval values are printed with the
+ * precision of their type: INTERVAL '5' DAY is '+05 00:00:00', while the
+ * result of a function such as NUMTODSINTERVAL() has no declared precision
+ * and is printed with nine digits for the day and nine for the fraction of
+ * a second.  The precision is the typmod of the expression.  It reaches
+ * the output function when a row is sent to the client, but neither when
+ * the value is cast to a character type nor in TO_CHAR() or ||, which
+ * printed every value with nine digits.
+ *
+ * In Oracle mode, parse analysis therefore replaces such a conversion with
+ * a call of sys.dsinterval_text() or sys.yminterval_text(), which take the
+ * typmod as their second argument, followed by the conversion of that text
+ * to the target type.  Doing this during parse analysis keeps the choice
+ * tied to the mode that parsed a stored expression; index keys and queries
+ * parsed in different modes will not be treated as the same expression.
+ *--------------------
+ */
+
+/*
+ * Return the typmod with which an expression is printed, or -1 if the
+ * expression is neither dsinterval nor yminterval or its typmod is unknown.
+ */
+static int32
+interval_text_typmod(Node *expr)
+{
+	Oid			exprtype;
+
+	if (expr == NULL)
+		return -1;
+
+	exprtype = exprType(expr);
+
+	if (exprtype == DSINTERVALOID || exprtype == YMINTERVALOID)
+		return exprTypmod(expr);
+
+	return -1;
+}
+
+/*
+ * Build a call of the function that prints an interval with the given
+ * typmod.  Returns NULL if the function is not installed.
+ */
+static Node *
+make_interval_text_func(Node *arg, int32 typmod)
+{
+	Oid			argtypes[2];
+	Oid			textfunc;
+	Oid			texttype;
+	Const	   *typmodarg;
+
+	argtypes[0] = exprType(arg);
+	argtypes[1] = INT4OID;
+	textfunc = LookupFuncName(list_make2(makeString("sys"),
+										 makeString(argtypes[0] == DSINTERVALOID ?
+													"dsinterval_text" : "yminterval_text")),
+							  2, argtypes,
+							  true);
+	if (!OidIsValid(textfunc))
+		return NULL;
+
+	texttype = get_func_rettype(textfunc);
+	typmodarg = makeConst(INT4OID, -1, InvalidOid, sizeof(int32),
+						  Int32GetDatum(typmod), false, true);
+
+	return (Node *) makeFuncExpr(textfunc, texttype,
+								 list_make2(arg, typmodarg),
+								 get_typcollation(texttype),
+								 InvalidOid,
+								 COERCE_EXPLICIT_CALL);
+}
+
+/*
+ * Build the conversion of an interval to resulttype, printed with its
+ * typmod: sys.*interval_text() first, then on to resulttype.
+ */
+static Node *
+make_interval_text_conversion(Node *arg, int32 typmod, Oid resulttype,
+							  Oid resultcollid, CoercionForm format,
+							  int location)
+{
+	Node	   *textarg;
+	Node	   *result;
+
+	textarg = make_interval_text_func(arg, typmod);
+	if (textarg == NULL)
+		return NULL;
+
+	if (IsBinaryCoercible(exprType(textarg), resulttype))
+	{
+		RelabelType *relabel = makeNode(RelabelType);
+
+		relabel->arg = (Expr *) textarg;
+		relabel->resulttype = resulttype;
+		relabel->resulttypmod = -1;
+		relabel->resultcollid = resultcollid;
+		relabel->relabelformat = format;
+		relabel->location = location;
+		result = (Node *) relabel;
+	}
+	else
+	{
+		CoerceViaIO *newio = makeNode(CoerceViaIO);
+
+		newio->arg = (Expr *) textarg;
+		newio->resulttype = resulttype;
+		newio->resultcollid = resultcollid;
+		newio->coerceformat = format;
+		newio->location = location;
+		result = (Node *) newio;
+	}
+
+	return result;
+}
+
+/*
+ * Is the function TO_CHAR() of an interval, without a format model?
+ */
+static bool
+is_interval_to_char(FuncExpr *funcexpr, Node *arg)
+{
+	Oid			argtype = exprType(arg);
+
+	return funcexpr->funcid == LookupFuncName(list_make2(makeString("sys"),
+														 makeString("to_char")),
+											  1, &argtype,
+											  true);
+}
+
+/*
+ * Context for rewrite_interval_text_mutator().  If srf points to a
+ * set-returning function or operator in the original tree and rewriting
+ * copies that node, new_srf receives the replacement so the parser can
+ * update p_last_srf.
+ */
+typedef struct
+{
+	Node	   *srf;
+	Node	   *new_srf;
+} rewrite_interval_text_context;
+
+static Node *rewrite_interval_text_mutator(Node *node, void *context);
+static Node *rewrite_interval_text_children(Node *node, void *context);
+static bool has_interval_text_rewrite(Node *node, void *context);
+
+/*
+ * Recurse into a node with expression_tree_mutator() and record the new
+ * pointer if this node is the tracked set-returning expression.
+ */
+static Node *
+rewrite_interval_text_children(Node *node, void *context)
+{
+	rewrite_interval_text_context *ctx = (rewrite_interval_text_context *) context;
+	Node	   *newnode;
+
+	newnode = expression_tree_mutator(node, rewrite_interval_text_mutator,
+									  context);
+	if (node == ctx->srf)
+		ctx->new_srf = newnode;
+	return newnode;
+}
+
+/*
+ * Replace the conversions of an interval with a known typmod to text by
+ * conversions that print the typmod.  Only the conversions that print the
+ * value without the precision are replaced: I/O casts, TO_CHAR() without a
+ * format model, and the "any" operand of ||.
+ *
+ * Callers may keep the tree that was passed for rewriting, for example as
+ * the definition of an index, so this must not change it in place: a node
+ * is copied only when one of its children was replaced.
+ */
+static Node *
+rewrite_interval_text_mutator(Node *node, void *context)
+{
+	rewrite_interval_text_context *ctx = (rewrite_interval_text_context *) context;
+
+	if (node == NULL)
+		return NULL;
+
+	/* Leave untouched subtrees (and their node identities) alone. */
+	if (!has_interval_text_rewrite(node, NULL))
+		return node;
+
+	if (IsA(node, Query))
+		return (Node *) query_tree_mutator((Query *) node,
+										   rewrite_interval_text_mutator,
+										   context, 0);
+
+	if (IsA(node, CoerceViaIO))
+	{
+		CoerceViaIO *iocoerce = (CoerceViaIO *) node;
+		Node	   *arg;
+		int32		typmod;
+
+		arg = rewrite_interval_text_mutator((Node *) iocoerce->arg, context);
+		typmod = interval_text_typmod(arg);
+
+		/*
+		 * A cast to the interval's own type only applies a typmod, so it must
+		 * keep the value.
+		 */
+		if (typmod >= 0 && iocoerce->resulttype != exprType(arg))
+		{
+			Node	   *newnode;
+
+			newnode = make_interval_text_conversion(arg, typmod,
+													iocoerce->resulttype,
+													iocoerce->resultcollid,
+													iocoerce->coerceformat,
+													iocoerce->location);
+			if (newnode)
+			{
+				if (node == ctx->srf)
+					ctx->new_srf = newnode;
+				return newnode;
+			}
+		}
+
+		if (arg == (Node *) iocoerce->arg)
+			return node;
+
+		iocoerce = copyObject(iocoerce);
+		iocoerce->arg = (Expr *) arg;
+		if (node == ctx->srf)
+			ctx->new_srf = (Node *) iocoerce;
+		return (Node *) iocoerce;
+	}
+
+	if (IsA(node, OpExpr))
+	{
+		OpExpr	   *op = (OpExpr *) node;
+		Oid			opfuncid = op->opfuncid;
+		List	   *newargs = NIL;
+		bool		changed = false;
+		ListCell   *lc;
+
+		/*
+		 * The polymorphic concatenation operators print their "any" operand
+		 * themselves, so an interval operand is converted to text here.
+		 */
+		if (!OidIsValid(opfuncid))
+			opfuncid = get_opcode(op->opno);
+		if (opfuncid != F_ANYTEXTCAT && opfuncid != F_TEXTANYCAT)
+			return rewrite_interval_text_children(node, context);
+
+		foreach(lc, op->args)
+		{
+			Node	   *arg;
+			int32		typmod;
+
+			arg = rewrite_interval_text_mutator(lfirst(lc), context);
+			typmod = interval_text_typmod(arg);
+			if (typmod >= 0)
+			{
+				Node	   *newnode;
+
+				newnode = make_interval_text_conversion(arg, typmod, TEXTOID,
+														InvalidOid,
+														COERCE_IMPLICIT_CAST,
+														exprLocation(arg));
+				if (newnode)
+					arg = newnode;
+			}
+			changed |= (arg != lfirst(lc));
+			newargs = lappend(newargs, arg);
+		}
+
+		if (!changed)
+			return node;
+
+		op = copyObject(op);
+		op->args = newargs;
+		if (node == ctx->srf)
+			ctx->new_srf = (Node *) op;
+		return (Node *) op;
+	}
+
+	if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *funcexpr = (FuncExpr *) node;
+		Node	   *arg;
+		Node	   *newnode;
+		int32		typmod;
+
+		/* Only TO_CHAR(interval) without a format model prints the value */
+		if (list_length(funcexpr->args) != 1)
+			return rewrite_interval_text_children(node, context);
+
+		arg = rewrite_interval_text_mutator(linitial(funcexpr->args), context);
+		typmod = interval_text_typmod(arg);
+
+		if (typmod >= 0 && is_interval_to_char(funcexpr, arg))
+		{
+			newnode = make_interval_text_conversion(arg, typmod,
+													funcexpr->funcresulttype,
+													funcexpr->funccollid,
+													COERCE_IMPLICIT_CAST,
+													funcexpr->location);
+			if (newnode)
+			{
+				if (node == ctx->srf)
+					ctx->new_srf = newnode;
+				return newnode;
+			}
+		}
+
+		if (arg == linitial(funcexpr->args))
+			return node;
+
+		funcexpr = copyObject(funcexpr);
+		funcexpr->args = list_make1(arg);
+		if (node == ctx->srf)
+			ctx->new_srf = (Node *) funcexpr;
+		return (Node *) funcexpr;
+	}
+
+	return rewrite_interval_text_children(node, context);
+}
+
+/*
+ * Return whether an expression contains a conversion that
+ * rewrite_interval_text_mutator() would replace.  This lets
+ * rewrite_interval_text() return the original node unchanged otherwise,
+ * preserving node identities relied on by parser checks such as
+ * set-returning-function placement, and prevents unrelated subtrees from
+ * being copied.
+ */
+static bool
+has_interval_text_rewrite(Node *node, void *context)
+{
+	if (node == NULL)
+		return false;
+
+	if (IsA(node, Query))
+		return query_tree_walker((Query *) node,
+								 has_interval_text_rewrite, context, 0);
+
+	if (IsA(node, CoerceViaIO))
+	{
+		CoerceViaIO *iocoerce = (CoerceViaIO *) node;
+
+		if (interval_text_typmod((Node *) iocoerce->arg) >= 0 &&
+			iocoerce->resulttype != exprType((Node *) iocoerce->arg))
+			return true;
+	}
+	else if (IsA(node, OpExpr))
+	{
+		OpExpr	   *op = (OpExpr *) node;
+		Oid			opfuncid = op->opfuncid;
+
+		if (!OidIsValid(opfuncid))
+			opfuncid = get_opcode(op->opno);
+		if (opfuncid == F_ANYTEXTCAT || opfuncid == F_TEXTANYCAT)
+		{
+			ListCell   *lc;
+
+			foreach(lc, op->args)
+			{
+				if (interval_text_typmod((Node *) lfirst(lc)) >= 0)
+					return true;
+			}
+		}
+	}
+	else if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *funcexpr = (FuncExpr *) node;
+
+		if (list_length(funcexpr->args) == 1 &&
+			interval_text_typmod((Node *) linitial(funcexpr->args)) >= 0 &&
+			is_interval_to_char(funcexpr, (Node *) linitial(funcexpr->args)))
+			return true;
+	}
+	else if (IsA(node, CaseWhen))
+	{
+		CaseWhen   *casewhen = (CaseWhen *) node;
+
+		if (has_interval_text_rewrite((Node *) casewhen->expr, context) ||
+			has_interval_text_rewrite((Node *) casewhen->orig_expr, context) ||
+			has_interval_text_rewrite((Node *) casewhen->result, context))
+			return true;
+		return false;
+	}
+
+	return expression_tree_walker(node, has_interval_text_rewrite, context);
+}
+
+static Node *
+rewrite_interval_text_internal(Node *node, Node *srf, Node **new_srf)
+{
+	rewrite_interval_text_context context;
+
+	if (new_srf)
+		*new_srf = NULL;
+	if (node == NULL || ORA_PARSER != compatible_db)
+		return node;
+	if (!has_interval_text_rewrite(node, NULL))
+		return node;
+
+	context.srf = srf;
+	context.new_srf = NULL;
+	node = rewrite_interval_text_mutator(node, &context);
+	if (new_srf)
+		*new_srf = context.new_srf;
+	return node;
+}
+
+/*
+ * Rewrite Oracle interval-to-text conversions for a freshly parsed
+ * expression.  Doing this at parse time, instead of in
+ * eval_const_expressions(), keeps stored expressions (views and index
+ * definitions) tied to the compatibility mode that created them.
+ */
+Node *
+rewrite_interval_text(Node *node)
+{
+	return rewrite_interval_text_internal(node, NULL, NULL);
+}
+
+/*
+ * Same as rewrite_interval_text(), but if the tree contains the
+ * set-returning expression srf and rewriting copies it, return the
+ * replacement through new_srf so callers can update p_last_srf.
+ */
+Node *
+rewrite_interval_text_remap_srf(Node *node, Node *srf, Node **new_srf)
+{
+	return rewrite_interval_text_internal(node, srf, new_srf);
+}
+
+/*
+ * Rewrite only a conversion introduced by a new coercion on top of
+ * oldnode, leaving the existing subtree (oldnode) unchanged.  ALTER TABLE
+ * uses this so stored defaults and generation expressions keep the
+ * compatibility-mode semantics they were created with.
+ */
+Node *
+rewrite_interval_text_new_coercion(Node *node, Node *oldnode)
+{
+	if (node == NULL || node == oldnode || ORA_PARSER != compatible_db)
+		return node;
+
+	if (IsA(node, CoerceViaIO))
+	{
+		CoerceViaIO *iocoerce = (CoerceViaIO *) node;
+		int32		typmod = interval_text_typmod((Node *) iocoerce->arg);
+
+		if (typmod >= 0 &&
+			iocoerce->resulttype != exprType((Node *) iocoerce->arg))
+		{
+			Node	   *newnode;
+
+			newnode = make_interval_text_conversion((Node *) iocoerce->arg,
+													typmod,
+													iocoerce->resulttype,
+													iocoerce->resultcollid,
+													iocoerce->coerceformat,
+													iocoerce->location);
+			if (newnode)
+				return newnode;
+		}
+		return node;
+	}
+
+	if (IsA(node, CoerceToDomain))
+	{
+		CoerceToDomain *cdomain = (CoerceToDomain *) node;
+		Node	   *arg;
+
+		arg = rewrite_interval_text_new_coercion((Node *) cdomain->arg,
+												 oldnode);
+		if (arg == (Node *) cdomain->arg)
+			return node;
+		cdomain = copyObject(cdomain);
+		cdomain->arg = (Expr *) arg;
+		return (Node *) cdomain;
+	}
+
+	if (IsA(node, RelabelType))
+	{
+		RelabelType *relabel = (RelabelType *) node;
+		Node	   *arg;
+
+		arg = rewrite_interval_text_new_coercion((Node *) relabel->arg,
+												 oldnode);
+		if (arg == (Node *) relabel->arg)
+			return node;
+		relabel = copyObject(relabel);
+		relabel->arg = (Expr *) arg;
+		return (Node *) relabel;
+	}
+
+	return node;
+}
+
+/*--------------------
  * eval_const_expressions
  *
  * Reduce any recognizably constant subexpressions of the given

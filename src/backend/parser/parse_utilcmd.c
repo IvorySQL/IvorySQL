@@ -50,6 +50,7 @@
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
 #include "nodes/nodeFuncs.h"
+#include "optimizer/clauses.h"
 #include "optimizer/optimizer.h"
 #include "parser/analyze.h"
 #include "parser/parse_clause.h"
@@ -5467,6 +5468,9 @@ transformPartitionBoundValue(ParseState *pstate, Node *val,
 				 errmsg("specified value cannot be cast to type %s for column \"%s\"",
 						format_type_be(colType), colName),
 				 parser_errposition(pstate, exprLocation(val))));
+
+	/* Rewrite conversions chosen in the current compatibility mode. */
+	value = rewrite_interval_text(value);
 
 	/*
 	 * Evaluate the expression, if needed, assigning the partition key's data
