@@ -1,3 +1,30 @@
+-- Oracle disallows a leading comma and group separators after the decimal point.
+SELECT TO_CHAR(123, ',999') FROM dual;
+ERROR:  invalid number format model
+SELECT TO_CHAR(12.345, '99.9,99') FROM dual;
+ERROR:  invalid number format model
+SELECT TO_CHAR(12.345, '99D9G99') FROM dual;
+ERROR:  invalid number format model
+SELECT TO_CHAR(12.345, '99.9g99') FROM dual;
+ERROR:  invalid number format model
+SELECT TO_NUMBER('12.3,45', '99d9,99') FROM dual;
+ERROR:  invalid number format model
+\pset format unaligned
+SELECT TO_CHAR(12345.67, 'FM99,999.99'), TO_CHAR(1234567, 'FM9,999,999'),
+       TO_CHAR(123, 'FM999","') FROM dual;
+to_char|to_char|to_char
+12,345.67|1,234,567|123,
+(1 row)
+-- The same cached format is valid under PostgreSQL rules.
+SET ivorysql.compatible_mode = pg;
+SELECT pg_catalog.to_char(12.345, 'FM99.9,99');
+to_char
+12.3,45
+(1 row)
+RESET ivorysql.compatible_mode;
+SELECT TO_CHAR(12.345, 'FM99.9,99') FROM dual;
+ERROR:  invalid number format model
+\pset format aligned
 -- NUMBER's precision and scale do not fix the default output width.
 SELECT CAST(5 AS NUMBER(5,2)) AS n1,
        CAST(123.5 AS NUMBER(5,2)) AS n2,
