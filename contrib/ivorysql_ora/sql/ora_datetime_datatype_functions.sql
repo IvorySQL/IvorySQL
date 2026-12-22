@@ -151,6 +151,10 @@ SELECT systimestamp = stmt_time AS sys_ok,
        localtimestamp = stmt_time::pg_catalog.timestamp AS local_ok,
        localtimestamp(6) = stmt_time::pg_catalog.timestamp AS local_p_ok
 FROM (SELECT pg_catalog.statement_timestamp() AS stmt_time) s;
+-- Check rounding from the same statement clock at millisecond precision.
+SELECT current_timestamp(3) = stmt_time::pg_catalog.timestamptz(3) AS current_ms,
+       localtimestamp(3) = stmt_time::pg_catalog.timestamp(3) AS local_ms
+FROM (SELECT pg_catalog.statement_timestamp() AS stmt_time) s;
 ROLLBACK;
 
 --to_char
