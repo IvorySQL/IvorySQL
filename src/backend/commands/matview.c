@@ -36,7 +36,9 @@
 #include "storage/lmgr.h"
 #include "tcop/tcopprot.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "utils/lsyscache.h"
+#include "utils/ora_compatible.h"
 #include "utils/rel.h"
 #include "utils/snapmgr.h"
 #include "utils/syscache.h"
@@ -61,6 +63,7 @@ static void transientrel_shutdown(DestReceiver *self);
 static void transientrel_destroy(DestReceiver *self);
 static uint64 refresh_matview_datafill(DestReceiver *dest, Query *query,
 									   const char *queryString, bool is_create);
+static int	exec_catalog_name_query(const char *src);
 static void refresh_by_match_merge(Oid matviewOid, Oid tempOid, Oid relowner,
 								   int save_sec_context);
 static void refresh_by_heap_swap(Oid matviewOid, Oid OIDNewHeap, char relpersistence);
@@ -556,6 +559,40 @@ transientrel_destroy(DestReceiver *self)
 }
 
 /*
+ * exec_catalog_name_query
+ *
+ * SPI_exec() for a query built from quoted catalog names.
+ *
+ * In Oracle mode the parser may change the case of quoted identifiers, which
+ * would make a catalog name fail to resolve or, worse, resolve to a different
+ * relation.  Catalog names must be taken literally, so disable that while the
+ * query is parsed.  Do not extend this to execution, since user-defined
+ * functions called by the query must see the user's setting.
+ */
+static int
+exec_catalog_name_query(const char *src)
+{
+	SPIPlanPtr	plan;
+	int			save_nestlevel;
+
+	if (compatible_db != ORA_PARSER)
+		return SPI_exec(src, 0);
+
+	save_nestlevel = NewGUCNestLevel();
+	(void) set_config_option("ivorysql.identifier_case_switch", "normal",
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	plan = SPI_prepare(src, 0, NULL);
+	AtEOXact_GUC(false, save_nestlevel);
+
+	if (plan == NULL)
+		elog(ERROR, "SPI_prepare returned %s for %s",
+			 SPI_result_code_string(SPI_result), src);
+
+	return SPI_execute_plan(plan, NULL, NULL, false, 0);
+}
+
+/*
  * refresh_by_match_merge
  *
  * Refresh a materialized view with transactional semantics, while allowing
@@ -832,7 +869,7 @@ refresh_by_match_merge(Oid matviewOid, Oid tempOid, Oid relowner,
 						   "ORDER BY tid");
 
 	/* Populate the temporary "diff" table. */
-	if (SPI_exec(querybuf.data, 0) != SPI_OK_INSERT)
+	if (exec_catalog_name_query(querybuf.data) != SPI_OK_INSERT)
 		elog(ERROR, "SPI_exec failed: %s", querybuf.data);
 
 	/*
@@ -856,7 +893,7 @@ refresh_by_match_merge(Oid matviewOid, Oid tempOid, Oid relowner,
 					 "WHERE diff.tid IS NOT NULL "
 					 "AND diff.newdata IS NULL)",
 					 matviewname, diffname);
-	if (SPI_exec(querybuf.data, 0) != SPI_OK_DELETE)
+	if (exec_catalog_name_query(querybuf.data) != SPI_OK_DELETE)
 		elog(ERROR, "SPI_exec failed: %s", querybuf.data);
 
 	/* Inserts go last. */
@@ -865,7 +902,7 @@ refresh_by_match_merge(Oid matviewOid, Oid tempOid, Oid relowner,
 					 "INSERT INTO %s SELECT (diff.newdata).* "
 					 "FROM %s diff WHERE tid IS NULL",
 					 matviewname, diffname);
-	if (SPI_exec(querybuf.data, 0) != SPI_OK_INSERT)
+	if (exec_catalog_name_query(querybuf.data) != SPI_OK_INSERT)
 		elog(ERROR, "SPI_exec failed: %s", querybuf.data);
 
 	/* We're done maintaining the materialized view. */
