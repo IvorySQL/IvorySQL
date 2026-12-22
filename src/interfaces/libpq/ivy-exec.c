@@ -2054,6 +2054,20 @@ IvyBindByPos(IvyPreparedStatement *stmtHandle,
 }
 
 
+static const char *
+ivy_bind_name_error(const char *name, size_t name_len)
+{
+	if (name == NULL)
+		return "bind name is NULL";
+	if (name_len == 0)
+		return "bind name is empty";
+	if (name_len > INT_MAX)
+		return "bind name is too long";
+	if (memchr(name, '\0', name_len) != NULL)
+		return "bind name contains a NUL byte";
+	return NULL;
+}
+
 /*
  * Bind placeholdvar by its name
  */
@@ -2074,6 +2088,7 @@ IvyBindByName(IvyPreparedStatement *stmtHandle,
 		int  mode)
 {
 	IvyBindNameInfo *bindname = NULL;
+	const char *name_error;
 
 	if (NULL == stmtHandle || NULL == stmtHandle->query)
 	{
@@ -2081,10 +2096,10 @@ IvyBindByName(IvyPreparedStatement *stmtHandle,
 		return 0;
 	}
 
-	if (name == NULL || name_len == 0 || name_len > INT_MAX ||
-		memchr(name, '\0', name_len) != NULL)
+	name_error = ivy_bind_name_error(name, name_len);
+	if (name_error != NULL)
 	{
-		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", "bind name is NULL");
+		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", name_error);
 		return 0;
 	}
 
@@ -2789,6 +2804,7 @@ IvybindOutParameterByName(IvyPreparedStatement *stmthandle,
 				size_t size_error_buf)
 {
 	IvyBindOutNameInfo *bindname = NULL;
+	const char *name_error;
 
 	if (NULL == stmthandle || NULL == stmthandle->query)
 	{
@@ -2797,11 +2813,10 @@ IvybindOutParameterByName(IvyPreparedStatement *stmthandle,
 		return 0;
 	}
 
-	if (NULL == name || name_len == 0 || name_len > INT_MAX ||
-		memchr(name, '\0', name_len) != NULL)
+	name_error = ivy_bind_name_error(name, name_len);
+	if (name_error != NULL)
 	{
-		snprintf(errormsg, size_error_buf, "%s", 
-			"bind name is wrong");
+		snprintf(errormsg, size_error_buf, "%s", name_error);
 		return 0;
 	}
 
