@@ -520,6 +520,21 @@ SELECT timestamp '2016-12-12 14:41:11.123456000'::timestamp with local time zone
 -- oratimestampltz - oratimestamptz
 SELECT timestamp '2016-10-20 13:45:45.123456'::timestamp with local time zone - timestamp'2015-9-20 13:45:45.111111 +06:30';
 
+-- Mixed timestamp subtraction measures elapsed time across DST changes.
+BEGIN;
+SET LOCAL TIME ZONE 'America/New_York';
+\pset format unaligned
+SELECT TIMESTAMP '2024-03-10 03:30:00' - TIMESTAMP '2024-03-10 06:30:00 +00:00'
+         = TO_DSINTERVAL('0 01:00:00') AS spring_forward,
+       TIMESTAMP '2024-11-03 07:30:00 +00:00' - TIMESTAMP '2024-11-03 00:30:00'
+         = TO_DSINTERVAL('0 03:00:00') AS fall_back;
+SELECT DATE '2024-03-11' - CAST(TIMESTAMP '2024-03-10 05:00:00 +00:00' AS TIMESTAMP WITH LOCAL TIME ZONE)
+         = TO_DSINTERVAL('0 23:00:00') AS short_day,
+       CAST(TIMESTAMP '2024-11-04 05:00:00 +00:00' AS TIMESTAMP WITH LOCAL TIME ZONE) - DATE '2024-11-03'
+         = TO_DSINTERVAL('1 01:00:00') AS long_day;
+\pset format aligned
+ROLLBACK;
+
 -- oratimestampltz - interval year to month
 SELECT timestamp '2016-11-26 23:30:59.123456'::timestamp with local time zone - interval'10-11' year to month;
 
