@@ -89,6 +89,19 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;BYDATE=0101,0102;BYMONTHDAY=2;BYHOUR=0;BYMINUTE=0;BYSECOND=0',
   '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00') AS bydate_intersects;
 
+-- The next February 29 that falls on a Monday is 6633 days away.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYDATE=0229;BYDAY=MON',
+  '2026-01-01 09:15:00+00', '2026-01-01 00:00:00+00') AS leap_monday;
+-- The list is unordered.  January 1 is off the two-day grid; January 2
+-- and 4 are on it.  A probe at the January 2 run must advance to the 4th.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;INTERVAL=2;BYDATE=20480104,20480101,20480102',
+  '2026-01-01 09:15:00+00', probe) AS on_grid
+FROM (VALUES ('2026-01-01 00:00:00+00'::timestamptz),
+             ('2048-01-02 09:15:00+00'::timestamptz)) AS probes(probe)
+ORDER BY probe;
+
 -- an ordinal on BYDAY narrows a BYMONTHDAY candidate set as well: the second
 -- Monday falls on the 8th only in a month that starts on a Monday, so the
 -- first match after the probe is 2027-02-08
@@ -154,6 +167,10 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;BYDATE=20200101',
   '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+-- No more dates once the only on-grid run has passed.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;INTERVAL=2;BYDATE=20480102,20480103',
+  '2026-01-01 09:15:00+00', '2048-01-02 09:15:00+00');
 
 -- package-level OUT parameter form
 DECLARE
