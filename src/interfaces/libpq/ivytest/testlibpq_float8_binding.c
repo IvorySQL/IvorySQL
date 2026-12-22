@@ -15,6 +15,7 @@
 int
 main(void)
 {
+	const char *conninfo = getenv("IVY_TEST_CONNINFO");
 	const char *numeric_locale = getenv("IVY_TEST_NUMERIC_LOCALE");
 	char	   *decimal_point;
 	Ivyconn    *conn;
@@ -29,8 +30,15 @@ main(void)
 	decimal_point = strdup(localeconv()->decimal_point);
 	if (!decimal_point)
 		return EXIT_FAILURE;
-	conn = Ivyconnectdb(getenv("IVY_TEST_CONNINFO") ? getenv("IVY_TEST_CONNINFO") :
-						"user=system dbname=postgres port=1521");
+	if (conninfo == NULL)
+	{
+		if (setenv("PGUSER", "system", 0) != 0 ||
+			setenv("PGDATABASE", "postgres", 0) != 0 ||
+			setenv("PGPORT", "1521", 0) != 0)
+			return EXIT_FAILURE;
+		conninfo = "";
+	}
+	conn = Ivyconnectdb(conninfo);
 
 	if (!conn || Ivystatus(conn) != CONNECTION_OK ||
 		!IvyHandleAlloc(NULL, (void **) &err, IVY_HANDLE_ERROR, 0, NULL))

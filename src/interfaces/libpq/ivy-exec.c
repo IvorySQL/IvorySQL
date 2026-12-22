@@ -3732,7 +3732,7 @@ IvyhandleParamsValues(IvyPreparedStatement *stmtHandle,
 				case IVY_VALUE_DOUBLE:
 					len = ivy_format_double(*((double *)tmp->var), buf, sizeof(buf));
 					if (len < 0)
-						return 0;
+						goto ERROR_HANDLE;
 					(*paramValuesp)[i] = (char *) malloc(len + 1);
 
 					if ((*paramValuesp)[i] == NULL)
@@ -3819,7 +3819,7 @@ IvyhandleParamsValues(IvyPreparedStatement *stmtHandle,
 				case IVY_VALUE_DOUBLE:
 					len = ivy_format_double(*((double *)tmp1->var), buf, sizeof(buf));
 					if (len < 0)
-						return 0;
+						goto ERROR_HANDLE;
 					(*paramValuesp)[i] = (char *) malloc(len + 1);
 
 					if ((*paramValuesp)[i] == NULL)

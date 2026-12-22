@@ -145,6 +145,10 @@ export PGDATA
 standard_initdb
 pg_ctl start -l "$logdir/postmaster1.log" -o "$POSTMASTER_OPTS" -w
 
+# Connect Ivy clients to the Oracle listener of the test cluster.
+PGPORT=$(postgres -D "$PGDATA" -C ivorysql.port)
+export PGPORT
+
 #test regression
 if [ ! -d results ] ; then
 	mkdir results
