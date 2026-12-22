@@ -836,6 +836,18 @@ IsIndexUsableForReplicaIdentityFull(Relation idxrel, AttrMap *attrmap)
 	AttrNumber	keycol;
 	oidvector  *indclass;
 
+	/*
+	 * Do not use an index manually disabled via the Oracle-compatible
+	 * ALTER INDEX ... UNUSABLE.  DML stops maintaining such an index (see
+	 * BuildIndexInfo()), so it may be missing entries for rows inserted or
+	 * updated since it was disabled; using it to locate target tuples would
+	 * cause replicated UPDATE/DELETE operations to silently miss rows.
+	 * Unconditional on indisunusable (not gated on compatible_db), matching
+	 * plancat.c and relcache.c.
+	 */
+	if (idxrel->rd_index->indisunusable)
+		return false;
+
 	/* The index must not be a partial index */
 	if (!heap_attisnull(idxrel->rd_indextuple, Anum_pg_index_indpred, NULL))
 		return false;

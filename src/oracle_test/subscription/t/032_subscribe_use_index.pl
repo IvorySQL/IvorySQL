@@ -545,6 +545,156 @@ $node_subscriber->safe_psql('postgres', "DROP TABLE test_replica_id_full");
 # Testcase end: Subscription can use hash index
 # =============================================================================
 
+# =============================================================================
+# Testcase start: Subscription skips UNUSABLE indexes with REPLICA IDENTITY FULL
+#
+# Verify that:
+# 1. An UNUSABLE index on the subscriber is not used to locate tuples during
+#    UPDATE/DELETE apply (falling back to seq scan so no changes are lost).
+# 2. If another usable index exists, the apply worker selects the usable index
+#    instead of the UNUSABLE one.
+# 3. After ALTER INDEX ... REBUILD, the rebuilt index becomes eligible again.
+
+$node_publisher->safe_psql('postgres',
+	"CREATE TABLE test_unusable_idx (x int, y text)");
+$node_publisher->safe_psql('postgres',
+	"ALTER TABLE test_unusable_idx REPLICA IDENTITY FULL");
+
+$node_subscriber->safe_psql('postgres',
+	"CREATE TABLE test_unusable_idx (x int, y text)");
+$node_subscriber->safe_psql('postgres',
+	"CREATE INDEX test_unusable_idx_x ON test_unusable_idx(x)");
+$node_subscriber->safe_psql(
+	'postgres',
+	"ALTER INDEX test_unusable_idx_x UNUSABLE",
+	connect_to_oraport => 1);
+
+$node_publisher->safe_psql('postgres',
+	"CREATE PUBLICATION tap_pub_unusable FOR TABLE test_unusable_idx");
+$node_subscriber->safe_psql('postgres',
+	"CREATE SUBSCRIPTION tap_sub_unusable CONNECTION '$publisher_connstr application_name=$appname' PUBLICATION tap_pub_unusable"
+);
+$node_subscriber->wait_for_subscription_sync($node_publisher, $appname);
+
+# Insert rows while the subscriber index is UNUSABLE, then UPDATE and DELETE
+$node_publisher->safe_psql('postgres',
+	"INSERT INTO test_unusable_idx VALUES (1, 'v1'), (2, 'v2')");
+$node_publisher->safe_psql('postgres',
+	"UPDATE test_unusable_idx SET y = 'v1_updated' WHERE x = 1");
+$node_publisher->safe_psql('postgres',
+	"DELETE FROM test_unusable_idx WHERE x = 2");
+$node_publisher->wait_for_catchup($appname);
+
+$result = $node_subscriber->safe_psql('postgres',
+	"SELECT x, y FROM test_unusable_idx ORDER BY x");
+is($result, qq(1|v1_updated),
+	'replicated UPDATE and DELETE succeed when subscriber index is UNUSABLE');
+
+# Wait until the apply worker flushes its table/index stats (they flush
+# together) before asserting idx_scan = 0 on the UNUSABLE index.
+$node_subscriber->poll_query_until('postgres',
+	q{SELECT n_tup_upd >= 1 AND n_tup_del >= 1 FROM pg_stat_all_tables WHERE relname = 'test_unusable_idx';}
+  )
+  or die
+  "Timed out waiting for subscriber table stats after UPDATE and DELETE";
+
+$result = $node_subscriber->safe_psql('postgres',
+	"SELECT idx_scan FROM pg_stat_all_indexes WHERE indexrelname = 'test_unusable_idx_x'"
+);
+is($result, qq(0),
+	'UNUSABLE index is not scanned by logical replication apply worker');
+
+# Add a second usable index; apply worker should skip the UNUSABLE index and
+# use the usable index instead.
+$node_subscriber->safe_psql('postgres',
+	"CREATE INDEX test_unusable_idx_y ON test_unusable_idx(y)");
+$node_publisher->safe_psql('postgres',
+	"UPDATE test_unusable_idx SET y = 'v1_via_second_idx' WHERE x = 1");
+$node_publisher->wait_for_catchup($appname);
+
+$node_subscriber->poll_query_until('postgres',
+	q{SELECT idx_scan >= 1 FROM pg_stat_all_indexes WHERE indexrelname = 'test_unusable_idx_y';}
+  )
+  or die
+  "Timed out waiting for subscriber to use the second usable index";
+
+$result = $node_subscriber->safe_psql('postgres',
+	"SELECT idx_scan FROM pg_stat_all_indexes WHERE indexrelname = 'test_unusable_idx_x'"
+);
+is($result, qq(0),
+	'UNUSABLE index remains unused when a second usable index is present');
+
+# Drop the second index and apply an update while test_unusable_idx_x is still
+# UNUSABLE so the apply worker caches InvalidOid before REBUILD runs; this
+# isolates REBUILD's own relcache invalidation from DROP INDEX's invalidation.
+$node_subscriber->safe_psql('postgres', "DROP INDEX test_unusable_idx_y");
+$node_publisher->safe_psql('postgres',
+	"UPDATE test_unusable_idx SET y = 'v1_before_rebuild' WHERE x = 1");
+$node_publisher->wait_for_catchup($appname);
+
+$node_subscriber->poll_query_until('postgres',
+	q{SELECT n_tup_upd >= 3 FROM pg_stat_all_tables WHERE relname = 'test_unusable_idx';}
+  )
+  or die
+  "Timed out waiting for subscriber table stats after DROP INDEX update";
+
+$result = $node_subscriber->safe_psql('postgres',
+	"SELECT idx_scan FROM pg_stat_all_indexes WHERE indexrelname = 'test_unusable_idx_x'"
+);
+is($result, qq(0),
+	'UNUSABLE index stays unused after dropping the second index');
+
+# Rebuild the first index and verify REBUILD invalidates cached state so it is
+# used again.
+$node_subscriber->safe_psql(
+	'postgres',
+	"ALTER INDEX test_unusable_idx_x REBUILD",
+	connect_to_oraport => 1);
+$node_publisher->safe_psql('postgres',
+	"UPDATE test_unusable_idx SET y = 'v1_after_rebuild' WHERE x = 1");
+$node_publisher->wait_for_catchup($appname);
+
+$node_subscriber->poll_query_until('postgres',
+	q{SELECT idx_scan >= 1 FROM pg_stat_all_indexes WHERE indexrelname = 'test_unusable_idx_x';}
+  )
+  or die
+  "Timed out waiting for subscriber to use rebuilt index";
+
+$result = $node_subscriber->safe_psql('postgres',
+	"SELECT x, y FROM test_unusable_idx ORDER BY x");
+is($result, qq(1|v1_after_rebuild),
+	'subscriber data matches publisher after rebuilding UNUSABLE index');
+
+# Mark the index UNUSABLE again while the subscription is actively using it;
+# relcache invalidation must drop the cached localindexoid so subsequent
+# updates/deletes do not miss rows inserted after UNUSABLE.
+$node_subscriber->safe_psql(
+	'postgres',
+	"ALTER INDEX test_unusable_idx_x UNUSABLE",
+	connect_to_oraport => 1);
+$node_publisher->safe_psql('postgres',
+	"INSERT INTO test_unusable_idx VALUES (3, 'v3')");
+$node_publisher->safe_psql('postgres',
+	"UPDATE test_unusable_idx SET y = 'v3_after_live_unusable' WHERE x = 3");
+$node_publisher->safe_psql('postgres',
+	"DELETE FROM test_unusable_idx WHERE x = 1");
+$node_publisher->wait_for_catchup($appname);
+
+$result = $node_subscriber->safe_psql('postgres',
+	"SELECT x, y FROM test_unusable_idx ORDER BY x");
+is($result, qq(3|v3_after_live_unusable),
+	'replicated UPDATE and DELETE succeed after live ALTER INDEX UNUSABLE');
+
+# cleanup pub
+$node_publisher->safe_psql('postgres', "DROP PUBLICATION tap_pub_unusable");
+$node_publisher->safe_psql('postgres', "DROP TABLE test_unusable_idx");
+# cleanup sub
+$node_subscriber->safe_psql('postgres', "DROP SUBSCRIPTION tap_sub_unusable");
+$node_subscriber->safe_psql('postgres', "DROP TABLE test_unusable_idx");
+
+# Testcase end: Subscription skips UNUSABLE indexes with REPLICA IDENTITY FULL
+# =============================================================================
+
 $node_subscriber->stop('fast');
 $node_publisher->stop('fast');
 
