@@ -22,7 +22,7 @@ use PostgreSQL::Test::Utils;
 use Test::More;
 
 my $node = PostgreSQL::Test::Cluster->new('characters');
-$node->init(extra => ['--no-locale', '--encoding=LATIN1']);
+$node->init(extra => ['-m', 'oracle', '--no-locale', '--encoding=LATIN1']);
 $node->start;
 
 my $db = 'ivorysql';
