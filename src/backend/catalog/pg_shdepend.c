@@ -37,6 +37,7 @@
 #include "catalog/pg_opclass.h"
 #include "catalog/pg_operator.h"
 #include "catalog/pg_opfamily.h"
+#include "catalog/pg_package.h"
 #include "catalog/pg_proc.h"
 #include "catalog/pg_shdepend.h"
 #include "catalog/pg_statistic_ext.h"
@@ -1702,6 +1703,7 @@ shdepReassignOwned_Owner(Form_pg_shdepend sdepForm, Oid newrole)
 		case CollationRelationId:
 		case ConversionRelationId:
 		case OperatorRelationId:
+		case PackageRelationId:
 		case ProcedureRelationId:
 		case LanguageRelationId:
 		case LargeObjectRelationId:

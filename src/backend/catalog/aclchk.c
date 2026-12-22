@@ -1591,6 +1591,9 @@ RemoveRoleFromObjectACL(Oid roleid, Oid classid, Oid objid)
 			case ProcedureRelationId:
 				istmt.objtype = OBJECT_ROUTINE;
 				break;
+			case PackageRelationId:
+				istmt.objtype = OBJECT_PACKAGE;
+				break;
 			case LanguageRelationId:
 				istmt.objtype = OBJECT_LANGUAGE;
 				break;
