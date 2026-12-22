@@ -3512,7 +3512,11 @@ assign_value_internel(PGresult *res, char *column,
 				int int_value;
 				unsigned int diff = sizeof(int) - bindvar_size;
 
-				int_value = atoi(attrvalue->value);
+				/* Boolean text output is t/f, not a decimal integer. */
+				if (UnSetModeOut(dtype) == 16)
+					int_value = attrvalue->value[0] == 't' || attrvalue->value[0] == '1';
+				else
+					int_value = atoi(attrvalue->value);
 				if (indp != NULL)
 					*indp = diff;
 				*((int *) bindvar) = int_value;

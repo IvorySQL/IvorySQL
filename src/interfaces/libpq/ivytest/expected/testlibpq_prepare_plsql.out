@@ -8,3 +8,5 @@ y:125:0
 z:this is a test ok:0
 f:23:0
 m:345:0
+bool inout: 1, indicator: 0
+bool inout: 0, indicator: 0

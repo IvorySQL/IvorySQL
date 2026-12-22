@@ -244,6 +244,40 @@ exec_prepare(Ivyconn *conn, int byname)
 	return;
 }
 
+/* PL/iSQL returns booleans as t/f, while Ivy binds them as C ints. */
+static void
+check_bool_inout(Ivyconn *conn)
+{
+	const char *sql = "begin :x := not :x; end;";
+	IvyPreparedStatement *stmt = NULL;
+	IvyError   *err = NULL;
+	IvyBindInfo *bind = NULL;
+	Ivyresult  *res;
+	int			ind = 0;
+	int			x = 0;
+
+	if (!IvyHandleAlloc(NULL, (void **) &stmt, IVY_HANDLE_STMT, 4, NULL) ||
+		!IvyHandleAlloc(NULL, (void **) &err, IVY_HANDLE_ERROR, 4, NULL) ||
+		!IvyStmtPrepare(stmt, err, sql, strlen(sql), 0, 0))
+		exit(EXIT_FAILURE);
+
+	if (!IvyBindByName(stmt, &bind, err, ":x", 2, &x, sizeof(x),
+					   16 | 0x60000000, &ind, NULL, NULL, 0, NULL, 0))
+		exit(EXIT_FAILURE);
+
+	for (int i = 0; i < 2; i++)
+	{
+		res = IvyStmtExecute(conn, stmt, err);
+		if (!res || Ivyntuples(res) != 1)
+			exit(EXIT_FAILURE);
+		printf("bool inout: %d, indicator: %d\n", x, ind);
+		Ivyclear(res);
+	}
+
+	IvyFreeHandle(stmt, IVY_HANDLE_STMT);
+	IvyFreeHandle(err, IVY_HANDLE_ERROR);
+}
+
 int
 main()
 {
@@ -284,6 +318,7 @@ main()
 	res = Ivyexec(conn, "END");
 	Ivyclear(res);
 
+	check_bool_inout(conn);
 	Ivyfinish(conn);
 	return 0;
 }
