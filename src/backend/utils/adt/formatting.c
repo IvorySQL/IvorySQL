@@ -389,6 +389,7 @@ typedef struct
 	FormatNode	format[DCH_CACHE_SIZE + 1];
 	char		str[DCH_CACHE_SIZE + 1];
 	bool		std;
+	bool		ora;			/* parsed under Oracle parser mode? */
 	bool		valid;
 	int			age;
 } DCHCacheEntry;
@@ -920,7 +921,7 @@ static const KeyWord DCH_keywords[] = {
 	{"ssss", 4, DCH_SSSS, true, FROM_CHAR_DATE_NONE},
 	{"ss", 2, DCH_SS, true, FROM_CHAR_DATE_NONE},
 	{"syyyy", 5, DCH_SYYYY, true, FROM_CHAR_DATE_GREGORIAN},
-{"scc", 3, DCH_SCC, true, FROM_CHAR_DATE_GREGORIAN},
+	{"scc", 3, DCH_SCC, true, FROM_CHAR_DATE_GREGORIAN},
 	{"tzh", 3, DCH_tzh, false, FROM_CHAR_DATE_NONE},
 	{"tzm", 3, DCH_tzm, true, FROM_CHAR_DATE_NONE},
 	{"tz", 2, DCH_tz, false, FROM_CHAR_DATE_NONE},
@@ -1453,8 +1454,15 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 
 		/*
 		 * Keyword
+		 *
+		 * SCC/scc is an Oracle-compatibility extension: outside Oracle
+		 * parser mode we leave the token unrecognized, so that "SCC" keeps
+		 * its historical meaning there (literal 'S' followed by the
+		 * century), matching the output of Oracle-unaware PostgreSQL.
 		 */
-		if (*str && (n->key = index_seq_search(str, kw, index)) != NULL)
+		if (*str &&
+			(n->key = index_seq_search(str, kw, index)) != NULL &&
+			(n->key->id != DCH_SCC || ORA_PARSER == compatible_db))
 		{
 			n->type = NODE_TYPE_ACTION;
 			n->suffix = suffix;
@@ -3176,15 +3184,21 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				else
 				{
 					if (tm->tm_year > 0)
+						/* Century 20 == 1901 - 2000 */
 						i = (tm->tm_year - 1) / 100 + 1;
 					else
+						/* Century 6BC == 600BC - 501BC */
 						i = tm->tm_year / 100 - 1;
 				}
 				/* Oracle puts a space for AD and a minus sign for BC here */
 				if (i <= 99 && i >= -99)
-					sprintf(s, "%c%02d", (i < 0) ? '-' : ' ', abs(i));
+					sprintf(s, "%c%0*d",
+							(i < 0) ? '-' : ' ',
+							IS_SUFFIX_FM(n->suffix) ? 0 : 2, abs(i));
 				else
 					sprintf(s, "%c%d", (i < 0) ? '-' : ' ', abs(i));
+				if (IS_SUFFIX_THth(n->suffix))
+					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
 				s += strlen(s);
 				break;
 			case DCH_SYYYY:
@@ -4072,6 +4086,10 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_CC:
+			case DCH_SCC:
+				if (n->key->id == DCH_SCC && ORA_PARSER == compatible_db
+					&& (*s == ' ' || *s == '-'))
+					s += pg_mblen(s);	/* skip the sign position */
 				if (from_char_parse_int(&out->cc, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
@@ -4481,6 +4499,7 @@ DCH_datetime_type(FormatNode *node)
 			case DCH_WW:
 			case DCH_Q:
 			case DCH_CC:
+			case DCH_SCC:
 			case DCH_Y_YYY:
 			case DCH_YYYY:
 			case DCH_IYYY:
@@ -4555,6 +4574,7 @@ DCH_cache_getnew(const char *str, bool std)
 		ent->valid = false;
 		strlcpy(ent->str, str, DCH_CACHE_SIZE + 1);
 		ent->std = std;
+		ent->ora = (ORA_PARSER == compatible_db);
 		ent->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		++n_DCHCache;
@@ -4573,7 +4593,8 @@ DCH_cache_search(const char *str, bool std)
 	{
 		DCHCacheEntry *ent = DCHCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std)
+		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std &&
+			ent->ora == (ORA_PARSER == compatible_db))
 		{
 			ent->age = (++DCHCounter);
 			return ent;

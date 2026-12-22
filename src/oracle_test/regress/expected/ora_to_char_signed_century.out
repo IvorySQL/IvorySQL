@@ -53,3 +53,50 @@ SELECT TO_CHAR(DATE '-0044-03-15', 'scc') AS bc_lower;
  -01
 (1 row)
 
+-- unsigned CC for a BC date keeps the plain negative output
+SELECT TO_CHAR(DATE '-0044-03-15', 'CC') AS bc_unsigned;
+ bc_unsigned 
+-------------
+ -01
+(1 row)
+
+-- year 9999 lies in century 100 (no zero padding branch)
+SELECT TO_CHAR(DATE '9999-12-31', 'SCC') AS century_100;
+ century_100 
+-------------
+  100
+(1 row)
+
+-- FM removes the zero padding but not the sign position
+SELECT TO_CHAR(DATE '0050-01-01', 'SCC') AS ad_padded,
+       TO_CHAR(DATE '0050-01-01', 'FMSCC') AS ad_fm;
+ ad_padded | ad_fm 
+-----------+-------
+  01       |  1
+(1 row)
+
+-- the ordinal suffix works like it does for CC
+SELECT TO_CHAR(DATE '2024-02-29', 'SCCth') AS ord_lower,
+       TO_CHAR(DATE '2024-02-29', 'SCCTH') AS ord_upper;
+ ord_lower | ord_upper 
+-----------+-----------
+  21st     |  21ST
+(1 row)
+
+-- SCC is recognized by TO_DATE as well
+SELECT TO_CHAR(TO_DATE('21 2024-02-29', 'SCC YYYY-MM-DD'), 'YYYY-MM-DD') AS from_char;
+ from_char  
+------------
+ 2024-02-29
+(1 row)
+
+-- in PostgreSQL-compatible mode the token keeps its historical meaning
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR(DATE '2024-02-29', 'SCC') AS pg_upper,
+       TO_CHAR(DATE '2024-02-29', 'scc') AS pg_lower;
+ pg_upper | pg_lower 
+----------+----------
+ S21      | s21
+(1 row)
+
+RESET ivorysql.compatible_mode;
