@@ -663,6 +663,18 @@ insert into ts_tb values('2022-08-19 11.11.11');          --err
 select * from ts_tb;
 drop table ts_tb;
 
+-- FF and FF1 through FF9 represent one fractional-seconds field on input.
+SELECT TO_TIMESTAMP('2024-02-29 12:34:56.000 777', 'YYYY-MM-DD HH24:MI:SS.FF3 FF3') FROM dual;
+SELECT TO_TIMESTAMP('2024-02-29 12:34:56.123456 123456', 'YYYY-MM-DD HH24:MI:SS.FF6 FF6') FROM dual;
+SELECT TO_TIMESTAMP_TZ('2024-02-29 12:34:56.000 999 +08:00',
+                       'YYYY-MM-DD HH24:MI:SS.FF ff3 TZH:TZM') FROM dual;
+SELECT TO_TIMESTAMP('2024-02-29 12:34:56.000', 'YYYY-MM-DD HH24:MI:SS.FF3 FF9') FROM dual;
+-- Quoted literals and repeated output fields are allowed.
+\pset format unaligned
+SELECT TO_CHAR(TO_TIMESTAMP('2024-02-29 12:34:56.123 FF3', 'YYYY-MM-DD HH24:MI:SS.FF3 "FF3"'),
+               'HH24:MI:SS.FF3 FF6') FROM dual;
+\pset format aligned
+
 --timestamptz:
 alter session set NLS_TIMESTAMP_TZ_FORMAT='YYYY-MM-DD HH24.MI.SS.FF TZH:TZM';
 create table tswtz_tb(a timestamp with time zone);
