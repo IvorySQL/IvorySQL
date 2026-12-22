@@ -1614,21 +1614,24 @@ get_result_off(PGresult *res)
 {
 	int i;
 	int ret = 0;
-	const char *extral_column = "_column_";
-	size_t check_extral_column_len = strlen(extral_column);
+	static const char prefix[] = "_column_";
 
 	if (res == NULL)
 		return -1;
 
 	for (i = 0; i <  res->numAttributes; i++)
 	{
-		char *column = res->attDescs[i].name;
+		const char *column = res->attDescs[i].name;
+		const char *suffix;
 
-		if (strlen(column) > check_extral_column_len &&
-			strncmp(column, extral_column, check_extral_column_len) == 0)
-			ret++;
-		else
+		/* funcapi.c generates _column_ followed by a one-based position. */
+		if (strncmp(column, prefix, sizeof(prefix) - 1) != 0)
 			break;
+		suffix = column + sizeof(prefix) - 1;
+		if (*suffix < '1' || *suffix > '9' ||
+			suffix[strspn(suffix, "0123456789")] != '\0')
+			break;
+		ret++;
 	}
 
 	return ret;
