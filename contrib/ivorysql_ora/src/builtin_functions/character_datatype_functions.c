@@ -266,6 +266,7 @@ ora_lengthc(PG_FUNCTION_ARGS)
 	const unsigned char *str = (const unsigned char *) VARDATA_ANY(arg);
 	int			nbytes = VARSIZE_ANY_EXHDR(arg);
 	int			nchars;
+	int			ascii_chars;
 	int			result;
 	char32_t   *input_chars;
 	char32_t   *output_chars;
@@ -311,6 +312,21 @@ ora_lengthc(PG_FUNCTION_ARGS)
 	if (i == nbytes)
 		PG_RETURN_INT32(nbytes);
 
+	/*
+	 * Leave runs of ASCII at the ends out of the normalization buffer.
+	 * Keep the last ASCII starter before the first non-ASCII byte: a
+	 * following combining mark can still compose with it (e.g., e + U+0301).
+	 * Trailing ASCII starts a new segment and cannot compose backwards.
+	 */
+	ascii_chars = Max(i - 1, 0);
+	str += ascii_chars;
+	nbytes -= ascii_chars;
+	while (str[nbytes - 1] < 0x80)
+	{
+		nbytes--;
+		ascii_chars++;
+	}
+
 	nchars = pg_mbstrlen_with_len((const char *) str, nbytes);
 
 	/*
@@ -345,13 +361,13 @@ ora_lengthc(PG_FUNCTION_ARGS)
 	if (unicode_is_normalized_quickcheck(UNICODE_NFC, input_chars) == UNICODE_NORM_QC_YES)
 	{
 		pfree(input_chars);
-		PG_RETURN_INT32(nchars);
+		PG_RETURN_INT32(ascii_chars + nchars);
 	}
 
 	output_chars = unicode_normalize(UNICODE_NFC, input_chars);
 	pfree(input_chars);
 
-	result = 0;
+	result = ascii_chars;
 	for (char32_t *wp = output_chars; *wp; wp++)
 		result++;
 
