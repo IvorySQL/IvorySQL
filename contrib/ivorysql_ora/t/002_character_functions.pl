@@ -38,10 +38,10 @@ is( $node->safe_psql(
 
 SKIP:
 {
+	# The built-in unicode collation exists even in builds without ICU.
 	skip 'ICU collations unavailable', 1
 	  unless $node->safe_psql($db,
-		q{SELECT count(*) FROM pg_catalog.pg_collation
-		  WHERE collprovider = 'i' AND collencoding IN (-1, pg_char_to_encoding('LATIN1'))});
+		q{SELECT pg_catalog.icu_unicode_version() IS NOT NULL}) eq 't';
 
 	$node->safe_psql($db,
 		q{CREATE COLLATION replace_ci
