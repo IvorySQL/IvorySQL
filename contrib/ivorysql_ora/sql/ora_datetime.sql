@@ -472,6 +472,14 @@ SELECT timestamp'2016-11-26 23:30:59.123456' + interval'10-11' year to month;
 -- oratimestamp + interval day to second 
 SELECT timestamp'2016-11-26 23:30:59.123456' + interval'365 11:11:11' day(3) to second;
 
+-- overflowing timestamp plus time-only interval
+SELECT (timestamp '294276-12-31 23:59:59.999999' +
+        make_interval(secs => 1000000)) > timestamp '2000-01-01';
+
+-- overflowing oratimestamp plus Oracle day-to-second interval
+SELECT timestamp '294276-12-31 23:59:59.999999' +
+       interval '0 00:00:01' day to second;
+
 -- oratimestamp + number
 SELECT timestamp'2016-11-26 23:30:59.123456' + 11.11;
 
