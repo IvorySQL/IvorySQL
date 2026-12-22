@@ -6,6 +6,28 @@
 -- and integration with SYS_CONTEXT (incl. row-level security).
 --
 
+-- USERENV should follow session changes inside a transaction.
+BEGIN;
+CREATE SCHEMA "Ctx.Test A";
+CREATE SCHEMA "987654321";
+SET LOCAL search_path = "987654321", sys, public;
+SELECT sys_context('USERENV', 'CURRENT_SCHEMAID')::text = n.oid::text AS numeric_schema
+FROM pg_catalog.pg_namespace n WHERE n.nspname = '987654321';
+SET LOCAL search_path = "Ctx.Test A", sys, public;
+SELECT sys_context('USERENV', 'CURRENT_SCHEMAID')::text = n.oid::text AS quoted_schema
+FROM pg_catalog.pg_namespace n WHERE n.nspname = 'Ctx.Test A';
+SET LOCAL search_path = '';
+SELECT sys.sys_context('USERENV', 'CURRENT_SCHEMAID') IS NULL AS no_schema;
+ROLLBACK;
+
+BEGIN;
+SET LOCAL application_name = 'context_first';
+SELECT sys_context('USERENV', 'CLIENT_PROGRAM_NAME') AS first_program;
+SET LOCAL application_name = 'context_second';
+SELECT sys_context('USERENV', 'CLIENT_PROGRAM_NAME') AS second_program,
+       sys_context('USERENV', 'CLIENT_PROGRAM_NAME', 9) AS short_program;
+ROLLBACK;
+
 --
 -- SET_CONTEXT + SYS_CONTEXT read-back
 --

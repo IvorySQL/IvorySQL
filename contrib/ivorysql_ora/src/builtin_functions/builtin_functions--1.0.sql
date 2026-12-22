@@ -1650,7 +1650,9 @@ BEGIN
 		  WHEN 'CURRENT_SCHEMA' THEN
 			SELECT current_schema() INTO res;
 		  WHEN 'CURRENT_SCHEMAID' THEN
-			SELECT current_schema()::regnamespace::oid INTO res;
+			-- A schema name can contain punctuation or look like an OID.
+			SELECT n.oid INTO res FROM pg_catalog.pg_namespace n
+			WHERE n.nspname = pg_catalog.current_schema();
 		  WHEN 'SESSION_USER' THEN
 			SELECT session_user INTO res;
 		  WHEN 'SESSION_USERID' THEN
@@ -1666,7 +1668,8 @@ BEGIN
 		  WHEN 'CURRENT_EDITION_NAME' THEN
 			SELECT version() INTO res;
 		  WHEN 'CLIENT_PROGRAM_NAME' THEN
-			SELECT application_name INTO res FROM pg_stat_activity WHERE pid = pg_backend_pid();
+			-- A cached statistics snapshot can predate SET application_name.
+			SELECT pg_catalog.current_setting('application_name') INTO res;
 		  WHEN 'IP_ADDRESS' THEN
 		    SELECT client_addr INTO res FROM pg_stat_activity WHERE pid = pg_backend_pid();
 		  WHEN 'HOST' THEN
