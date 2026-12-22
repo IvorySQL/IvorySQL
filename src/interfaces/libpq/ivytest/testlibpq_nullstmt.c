@@ -26,6 +26,57 @@ exit_nicely(Ivyconn *conn)
 	exit(EXIT_SUCCESS);
 }
 
+/* Preparing and reusing a statement must preserve the caller setting. */
+static void
+check_out_position(Ivyconn *conn)
+{
+	const char *sql = "select :x + 1 as num";
+	IvyPreparedStatement *stmt = NULL;
+	IvyError   *err = NULL;
+	IvyBindInfo *bind = NULL;
+	Ivyresult  *res;
+	int			ind = 0;
+	int			x = 4;
+	HostVariableEntry entry = {":x", 1};
+	HostVariable host = {&entry, 1, 0, 0, NULL};
+
+	if (!IvyHandleAlloc(NULL, (void **) &stmt, IVY_HANDLE_STMT, 4, NULL) ||
+		!IvyHandleAlloc(NULL, (void **) &err, IVY_HANDLE_ERROR, 4, NULL) ||
+		!IvyStmtPrepare(stmt, err, sql, strlen(sql), 0, 0))
+		exit(EXIT_FAILURE);
+
+	if (!IvyBindByName(stmt, &bind, err, ":x", 2, &x, sizeof(x),
+					   23 | 0x20000000, &ind, NULL, NULL, 0, NULL, 0))
+		exit(EXIT_FAILURE);
+
+	for (int i = 0; i < 4; i++)
+	{
+		res = Ivyexec(conn, i % 2 == 0 ?
+					  "SET ivorysql.out_parameter_column_position = on" :
+					  "SET ivorysql.out_parameter_column_position = off");
+		if (!res || IvyresultStatus(res) != PGRES_COMMAND_OK)
+			exit(EXIT_FAILURE);
+		Ivyclear(res);
+
+		if (i < 2)
+			res = IvyStmtExecute(conn, stmt, err);
+		else
+			res = IvyStmtExecute2(conn, stmt, err, &host);
+		if (!res || Ivyntuples(res) != 1)
+			exit(EXIT_FAILURE);
+		Ivyclear(res);
+
+		res = Ivyexec(conn, "SHOW ivorysql.out_parameter_column_position");
+		if (!res || Ivyntuples(res) != 1)
+			exit(EXIT_FAILURE);
+		printf("out position: %s\n", Ivygetvalue(res, 0, 0));
+		Ivyclear(res);
+	}
+
+	IvyFreeHandle(stmt, IVY_HANDLE_STMT);
+	IvyFreeHandle(err, IVY_HANDLE_ERROR);
+}
+
 int
 main()
 {
@@ -196,6 +247,7 @@ main()
 
 	/* looking for cached status of prepared statements */
 	IvyFreePreparedStatement(stmthandle);
+	check_out_position(conn);
 	Ivyfinish(conn);
 	return 0;
 }
