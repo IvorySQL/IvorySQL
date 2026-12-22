@@ -4923,7 +4923,7 @@ exec_stmt_execsql(PLiSQL_execstate * estate,
 		 */
 		if (n == 0)
 		{
-			if (stmt->strict || (ora_select && !stmt->mod_stmt))
+			if (stmt->strict || ora_select)
 			{
 				char	   *errdetail;
 
