@@ -284,11 +284,14 @@ ora_current_date(PG_FUNCTION_ARGS)
 /*
  * Returns the current date and time in the session time zone,
  * in a value of data type TIMESTAMP WITH TIME ZONE.
+ *
+ * Oracle's SYSTIMESTAMP, CURRENT_TIMESTAMP and LOCALTIMESTAMP share a
+ * statement clock, even when several statements run in one transaction.
  */
 Datum
 ora_current_timestamp(PG_FUNCTION_ARGS)
 {
-	TimestampTz timestamp = GetCurrentTransactionStartTimestamp();
+	TimestampTz timestamp = GetCurrentStatementStartTimestamp();
 	int			argsnum = PG_NARGS();
 
 	if (argsnum == 1)
@@ -315,7 +318,7 @@ ora_current_timestamp(PG_FUNCTION_ARGS)
 Datum
 ora_local_timestamp(PG_FUNCTION_ARGS)
 {
-	Timestamp	timestamp = GetCurrentTransactionStartTimestamp();
+	Timestamp	timestamp = GetCurrentStatementStartTimestamp();
 	int			argsnum = PG_NARGS();
 	struct pg_tm tt,
 			   *tm = &tt;

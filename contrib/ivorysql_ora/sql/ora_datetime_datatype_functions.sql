@@ -141,6 +141,18 @@ select attname, typname from pg_attribute, pg_type where attrelid in (select oid
 
 drop table datetest;
 
+-- Oracle timestamps follow each statement, even in one transaction.
+-- A non-UTC zone also exercises the conversion to local wall time.
+BEGIN;
+SET LOCAL TIME ZONE 'Asia/Kathmandu';
+SELECT systimestamp = stmt_time AS sys_ok,
+       current_timestamp = stmt_time AS current_ok,
+       current_timestamp(6) = stmt_time AS current_p_ok,
+       localtimestamp = stmt_time::pg_catalog.timestamp AS local_ok,
+       localtimestamp(6) = stmt_time::pg_catalog.timestamp AS local_p_ok
+FROM (SELECT pg_catalog.statement_timestamp() AS stmt_time) s;
+ROLLBACK;
+
 --to_char
 create table datetest (aa varchar2(100),bb number);
 
