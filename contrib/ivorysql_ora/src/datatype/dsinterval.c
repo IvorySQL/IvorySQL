@@ -38,11 +38,13 @@
 #include "access/hash.h"
 #include "access/xact.h"
 #include "catalog/pg_type.h"
+#include "common/int.h"
 #include "common/int128.h"
 #include "funcapi.h"
 #include "libpq/pqformat.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
+#include "nodes/miscnodes.h"
 #include "nodes/nodeFuncs.h"
 #include "parser/scansup.h"
 #include "utils/array.h"
@@ -2269,101 +2271,96 @@ dsinterval_mi(PG_FUNCTION_ARGS)
 }
 
 /*
- * '*' operator function
- * left operand = interval day to second
- * right operand = number
+ * Scale the entire day-to-second value in decimal microseconds.  Converting
+ * NUMBER to float8 first loses precision on large day counts, and rounding
+ * the day and time products separately can introduce a second rounding.
  */
+static Interval *
+dsinterval_scale(const Interval *span, Numeric factor, bool divide)
+{
+	Numeric		day = int64_to_numeric(USECS_PER_DAY);
+	Numeric		total;
+	Numeric		divisor;
+	Numeric		whole;
+	Numeric		days;
+	Numeric		remainder;
+	Numeric		zero = int64_to_numeric(0);
+	ErrorSaveContext escontext = {T_ErrorSaveContext};
+	Interval   *result;
+
+	if (numeric_is_nan(factor) || (!divide && numeric_is_inf(factor)))
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("interval out of range")));
+
+	total = numeric_mul_safe(int64_to_numeric(span->day), day, NULL);
+	total = numeric_add_safe(total, int64_to_numeric(span->time), NULL);
+	if (divide)
+		divisor = factor;
+	else
+	{
+		total = numeric_mul_safe(total, factor, NULL);
+		divisor = int64_to_numeric(1);
+	}
+
+	/*
+	 * Ordinary numeric division can round a large quotient before we see
+	 * its fractional part.  Use the integer quotient and exact remainder
+	 * instead.  numeric_div_trunc also checks for division by zero.
+	 */
+	whole = DatumGetNumeric(DirectFunctionCall2(numeric_div_trunc,
+												NumericGetDatum(total),
+												NumericGetDatum(divisor)));
+	days = DatumGetNumeric(DirectFunctionCall2(numeric_div_trunc,
+											   NumericGetDatum(whole),
+											   NumericGetDatum(day)));
+	result = (Interval *) palloc(sizeof(Interval));
+	result->month = 0;
+	result->day = numeric_int4_safe(days, (Node *) &escontext);
+	if (SOFT_ERROR_OCCURRED(&escontext))
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("interval out of range")));
+	result->time = numeric_int8_safe(numeric_mod_safe(whole, day, NULL), NULL);
+
+	/* Keep rint's nearest-even rule, including for negative intervals. */
+	remainder = numeric_mod_safe(total, divisor, NULL);
+	if (DatumGetBool(DirectFunctionCall2(numeric_ne, NumericGetDatum(remainder),
+										 NumericGetDatum(zero))))
+	{
+		Numeric		twice = numeric_add_safe(remainder, remainder, NULL);
+		Datum		magnitude = DirectFunctionCall1(numeric_abs, NumericGetDatum(twice));
+		Datum		unit = DirectFunctionCall1(numeric_abs, NumericGetDatum(divisor));
+		int			cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp, magnitude, unit));
+
+		if (cmp > 0 || (cmp == 0 && result->time % 2 != 0))
+		{
+			bool		negative = DatumGetBool(DirectFunctionCall2(numeric_lt,
+																	NumericGetDatum(remainder),
+																	NumericGetDatum(zero)));
+			bool		invert = DatumGetBool(DirectFunctionCall2(numeric_lt,
+																  NumericGetDatum(divisor),
+																  NumericGetDatum(zero)));
+
+			result->time += (negative != invert) ? -1 : 1;
+		}
+	}
+
+	/* Rounding can carry into the adjacent day. */
+	if (pg_add_s32_overflow(result->day, result->time / USECS_PER_DAY, &result->day))
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("interval out of range")));
+	result->time %= USECS_PER_DAY;
+
+	return result;
+}
+
 Datum
 dsinterval_mul(PG_FUNCTION_ARGS)
 {
-	Interval   *span = PG_GETARG_INTERVAL_P(0);
-	Numeric		num = PG_GETARG_NUMERIC(1);
-	float8		factor;
-	double		month_remainder_days,
-				sec_remainder,
-				result_double;
-	int32		orig_month = span->month,
-				orig_day = span->day;
-	Interval   *result;
-
-	factor = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-	result = (Interval *) palloc(sizeof(Interval));
-
-	result_double = span->month * factor;
-	if (isnan(result_double) || !FLOAT8_FITS_IN_INT32(result_double))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-	result->month = (int32) result_double;
-
-	result_double = span->day * factor;
-	if (isnan(result_double) || !FLOAT8_FITS_IN_INT32(result_double))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-	result->day = (int32) result_double;
-
-	/*
-	 * The above correctly handles the whole-number part of the month and day
-	 * products, but we have to do something with any fractional part
-	 * resulting when the factor is nonintegral.  We cascade the fractions
-	 * down to lower units using the conversion factors DAYS_PER_MONTH and
-	 * SECS_PER_DAY.  Note we do NOT cascade up, since we are not forced to do
-	 * so by the representation.  The user can choose to cascade up later,
-	 * using justify_hours and/or justify_days.
-	 */
-
-	/*
-	 * Fractional months full days into days.
-	 *
-	 * Floating point calculation are inherently inprecise, so these
-	 * calculations are crafted to produce the most reliable result possible.
-	 * TSROUND() is needed to more accurately produce whole numbers where
-	 * appropriate.
-	 */
-	month_remainder_days = (orig_month * factor - result->month) * DAYS_PER_MONTH;
-	month_remainder_days = TSROUND(month_remainder_days);
-	sec_remainder = (orig_day * factor - result->day +
-					 month_remainder_days - (int) month_remainder_days) * SECS_PER_DAY;
-	sec_remainder = TSROUND(sec_remainder);
-
-	/*
-	 * Might have 24:00:00 hours due to rounding, or >24 hours because of time
-	 * cascade from months and days.  It might still be >24 if the combination
-	 * of cascade and the seconds factor operation itself.
-	 */
-	if (Abs(sec_remainder) >= SECS_PER_DAY)
-	{
-		result->day += (int) (sec_remainder / SECS_PER_DAY);
-		sec_remainder -= (int) (sec_remainder / SECS_PER_DAY) * SECS_PER_DAY;
-	}
-
-	/* cascade units down */
-	result->day += (int32) month_remainder_days;
-#ifdef HAVE_INT64_TIMESTAMP
-	result_double = rint(span->time * factor + sec_remainder * USECS_PER_SEC);
-	if (isnan(result_double) || !FLOAT8_FITS_IN_INT64(result_double))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-	result->time = (int64) result_double;
-#else
-	result->time = span->time * factor + sec_remainder;
-#endif
-
-	/*
-	 * compatible oracle
-	 * For Interval day to second, the field of datetime 'year' 'month' will be truncated.
-	 */
-	result->month = 0;
-	result->day += result->time / USECS_PER_DAY;
-	if (result->day > INT_MAX || result->day < INT_MIN)
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-	result->time = result->time % USECS_PER_DAY;
-
-	PG_RETURN_INTERVAL_P(result);
+	PG_RETURN_INTERVAL_P(dsinterval_scale(PG_GETARG_INTERVAL_P(0),
+										  PG_GETARG_NUMERIC(1), false));
 }
 
 /*
@@ -2389,79 +2386,8 @@ mul_d_dsinterval(PG_FUNCTION_ARGS)
 Datum
 dsinterval_div(PG_FUNCTION_ARGS)
 {
-	Interval   *span = PG_GETARG_INTERVAL_P(0);
-	Numeric		num = PG_GETARG_NUMERIC(1);
-	float8		factor;
-	double		month_remainder_days,
-				sec_remainder,
-				result_double;
-	int32		orig_month = span->month,
-				orig_day = span->day;
-	Interval   *result;
-
-	factor = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-	result = (Interval *) palloc(sizeof(Interval));
-
-	if (factor == 0.0)
-		ereport(ERROR,
-				(errcode(ERRCODE_DIVISION_BY_ZERO),
-				 errmsg("division by zero")));
-
-	result_double = span->month / factor;
-	if (isnan(result_double) || !FLOAT8_FITS_IN_INT32(result_double))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-	result->month = (int32) result_double;
-
-	result_double = span->day / factor;
-	if (isnan(result_double) || !FLOAT8_FITS_IN_INT32(result_double))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-	result->day = (int32) result_double;
-
-	/*
-	 * Fractional months full days into days.  See comment in interval_mul().
-	 */
-	month_remainder_days = (orig_month / factor - result->month) * DAYS_PER_MONTH;
-	month_remainder_days = TSROUND(month_remainder_days);
-	sec_remainder = (orig_day / factor - result->day +
-					 month_remainder_days - (int) month_remainder_days) * SECS_PER_DAY;
-	sec_remainder = TSROUND(sec_remainder);
-	if (Abs(sec_remainder) >= SECS_PER_DAY)
-	{
-		result->day += (int) (sec_remainder / SECS_PER_DAY);
-		sec_remainder -= (int) (sec_remainder / SECS_PER_DAY) * SECS_PER_DAY;
-	}
-
-	/* cascade units down */
-	result->day += (int32) month_remainder_days;
-#ifdef HAVE_INT64_TIMESTAMP
-	result_double = rint(span->time / factor + sec_remainder * USECS_PER_SEC);
-	if (isnan(result_double) || !FLOAT8_FITS_IN_INT64(result_double))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-	result->time = (int64) result_double;
-#else
-	/* See TSROUND comment in interval_mul(). */
-	result->time = span->time / factor + sec_remainder;
-#endif
-
-	/*
-	 * compatible oracle
-	 * For Interval day to second, the field of datetime 'year' 'month' will be truncated.
-	 */
-	result->month = 0;
-	result->day += result->time / USECS_PER_DAY;
-	if (result->day > INT_MAX || result->day < INT_MIN)
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-	result->time = result->time % USECS_PER_DAY;
-
-	PG_RETURN_INTERVAL_P(result);
+	PG_RETURN_INTERVAL_P(dsinterval_scale(PG_GETARG_INTERVAL_P(0),
+										  PG_GETARG_NUMERIC(1), true));
 }
 
 
