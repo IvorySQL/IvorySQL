@@ -2135,6 +2135,9 @@ IvyBindByName(IvyPreparedStatement *stmtHandle,
 				serbind->name_len = name_len;
 				serbind->bindinfo = bindinfo;
 				serbind->replace = 0;
+
+				/* Refresh the positional binding on the next execution. */
+				stmtHandle->name_replace = 0;
 				serbind->dtype = dty;
 				serbind->mode = mode;
 				serbind->alenp = alenp;
