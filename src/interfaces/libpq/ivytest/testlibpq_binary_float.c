@@ -146,6 +146,42 @@ exec_prepare(Ivyconn *conn)
 	return;
 }
 
+/* Both values lose precision when printed with six fractional digits. */
+static void
+check_float4_input(Ivyconn *conn)
+{
+	const char *sql = "select case when :x = cast(0.000000125 as real) then 1 "
+		"when :x = cast(-1.00000012 as real) then 2 else 0 end";
+	IvyPreparedStatement *stmt = NULL;
+	IvyError   *err = NULL;
+	IvyBindInfo *bind = NULL;
+	Ivyresult  *res;
+	int			ind = 0;
+	float		x = 0.000000125f;
+
+	if (!IvyHandleAlloc(NULL, (void **) &stmt, IVY_HANDLE_STMT, 4, NULL) ||
+		!IvyHandleAlloc(NULL, (void **) &err, IVY_HANDLE_ERROR, 4, NULL) ||
+		!IvyStmtPrepare(stmt, err, sql, strlen(sql), 0, 0))
+		exit(EXIT_FAILURE);
+
+	if (!IvyBindByName(stmt, &bind, err, ":x", 2, &x, sizeof(x),
+					   700 | 0x20000000, &ind, NULL, NULL, 0, NULL, 0))
+		exit(EXIT_FAILURE);
+
+	for (int i = 0; i < 2; i++)
+	{
+		res = IvyStmtExecute(conn, stmt, err);
+		if (!res || Ivyntuples(res) != 1)
+			exit(EXIT_FAILURE);
+		printf("float4 input: %s\n", Ivygetvalue(res, 0, 0));
+		Ivyclear(res);
+		x = -1.00000012f;
+	}
+
+	IvyFreeHandle(stmt, IVY_HANDLE_STMT);
+	IvyFreeHandle(err, IVY_HANDLE_ERROR);
+}
+
 int
 main()
 {
@@ -190,6 +226,7 @@ main()
 	res = Ivyexec(conn, "drop function test_binary_float(integer, binary_float, binary_float[], binary_float);");
 	Ivyclear(res);
 
+	check_float4_input(conn);
 	Ivyfinish(conn);
 	return 0;
 }

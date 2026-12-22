@@ -3303,6 +3303,16 @@ IvyAssignPLISQLOutParameter(const Ivyresult *tres,
 	destroyPQExpBuffer(column_buf);
 }
 
+/* Nine significant decimal digits suffice to round-trip an IEEE float4. */
+static int
+IvyFormatFloat(int dtype, float value, char *buf, size_t size)
+{
+	if (UnSetModeOut(dtype) == 700)
+		return snprintf(buf, size, "%.9g", value);
+
+	return snprintf(buf, size, "%f", value);
+}
+
 /*
  * get bind variable value type
  */
@@ -3635,7 +3645,8 @@ IvyhandleParamsValues(IvyPreparedStatement *stmtHandle,
 					break;
 
 				case IVY_VALUE_FLOAT:
-					len = snprintf(buf, 256, "%f", *((float *)tmp->var));
+					len = IvyFormatFloat(tmp->dtype, *((float *) tmp->var),
+										 buf, sizeof(buf));
 					(*paramValuesp)[i] = (char *) malloc(len + 1);
 
 					if ((*paramValuesp)[i] == NULL)
@@ -3709,7 +3720,8 @@ IvyhandleParamsValues(IvyPreparedStatement *stmtHandle,
 					break;
 
 				case IVY_VALUE_FLOAT:
-					len = snprintf(buf, 256, "%f", *((float *)tmp1->var));
+					len = IvyFormatFloat(tmp1->dtype, *((float *) tmp1->var),
+										 buf, sizeof(buf));
 					(*paramValuesp)[i] = (char *) malloc(len + 1);
 
 					if ((*paramValuesp)[i] == NULL)
