@@ -17,6 +17,19 @@ SELECT to_char(
 	to_date('2001-02-03', 'YYYY-MM-DD', repeat('x', 0)),
 	'YYYY-MM-DD HH24:MI:SS') AS empty_nls_to_date FROM DUAL;
 
+-- D, DY and DAY describe one weekday, even if the input ends early.
+SELECT to_date('2024-02-29 5 5', 'YYYY-MM-DD D D') FROM DUAL;
+SELECT to_date('2024-02-29 5', 'YYYY-MM-DD D DY') FROM DUAL;
+SELECT to_timestamp('2024-02-29 Thu Friday', 'YYYY-MM-DD Dy DAY') FROM DUAL;
+SELECT to_timestamp_tz('2024-02-29 Thursday 5 +08:00',
+	'YYYY-MM-DD day d TZH:TZM') FROM DUAL;
+
+-- Quoted text and day-of-month are distinct.  Output can repeat weekdays.
+\pset format unaligned
+SELECT to_char(to_date('2024-02-29 D Thu', 'YYYY-MM-DD "D" Dy'),
+	'YYYY-MM-DD DY D') AS weekday FROM DUAL;
+\pset format aligned
+
 /*
  * to_timestamp
  */

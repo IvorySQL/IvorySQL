@@ -5569,6 +5569,41 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 }
 
 /*
+ * Oracle allows only one of D, DY and DAY in an input format.  Inspect the
+ * whole model, since DCH_from_char stops when it runs out of input and its
+ * value checks can accept duplicate fields that happen to agree.
+ */
+static bool
+ora_check_weekday_format(const FormatNode *format, Node *escontext)
+{
+	bool		seen_weekday = false;
+
+	for (const FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+	{
+		if (n->type != NODE_TYPE_ACTION)
+			continue;
+
+		switch (n->key->id)
+		{
+			case DCH_D:
+			case DCH_DY:
+			case DCH_Dy:
+			case DCH_dy:
+			case DCH_DAY:
+			case DCH_Day:
+			case DCH_day:
+				if (seen_weekday)
+					ereturn(escontext, false,
+							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+							 errmsg("day of week may only be specified once")));
+				seen_weekday = true;
+				break;
+		}
+	}
+	return true;
+}
+
+/*
  * ora_do_to_timestamp
  *	Oracle-compatible datetime datatype input and conversion functions copied from do_to_timestamp.
  */
@@ -5634,6 +5669,13 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 		/* dump_node(format, fmt_len); */
 		/* dump_index(DCH_keywords, DCH_index); */
 #endif
+
+		if (compatible_db == ORA_PARSER && *date_str != '\0' &&
+			!ora_check_weekday_format(format, escontext))
+		{
+			pfree(fmt_str);
+			goto fail;
+		}
 
 		DCH_from_char(format, date_str, &tmfc, collid, std, escontext);
 
