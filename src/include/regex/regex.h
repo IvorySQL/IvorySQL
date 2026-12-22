@@ -76,6 +76,7 @@
 #undef REG_NEWLINE
 #undef REG_PEND
 #undef REG_EXPECT
+#undef REG_ORAEND
 #undef REG_BOSONLY
 #undef REG_DUMP
 #undef REG_FAKE
@@ -193,6 +194,7 @@ typedef struct
 #define REG_NEWLINE 000300		/* newlines are line terminators */
 #define REG_PEND	000400		/* ugh -- backward-compatibility hack */
 #define REG_EXPECT	001000		/* report details on partial/limited matches */
+#define REG_ORAEND	0400000		/* Oracle \Z and \z anchors */
 #define REG_BOSONLY 002000		/* temporary kludge for BOS-only matches */
 #define REG_DUMP	004000		/* none of your business :-) */
 #define REG_FAKE	010000		/* none of your business :-) */

@@ -893,6 +893,27 @@ parseqatom(struct vars *v,
 		case SEND:
 			ARCV('$', 1);		/* EOL */
 			ARCV('$', 0);		/* or EOS */
+			if (v->nextvalue)
+			{
+				struct state *mid;
+
+				/*
+				 * Oracle \Z also matches immediately before a final newline.
+				 * Assert the newline and end without consuming either.
+				 */
+				s = newstate(v->nfa);
+				mid = newstate(v->nfa);
+				s2 = newstate(v->nfa);
+				NOERRN();
+				onechr(v, newline(), s, mid);
+				okcolors(v->nfa, v->cm);
+				NOERRN();
+				newarc(v->nfa, '$', 1, mid, s2);
+				newarc(v->nfa, '$', 0, mid, s2);
+				NOERRN();
+				NOTE(REG_ULOOKAROUND);
+				processlacon(v, s, s2, LATYPE_AHEAD_POS, lp, rp);
+			}
 			NEXT();
 			return top;
 			break;
