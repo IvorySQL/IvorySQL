@@ -106,7 +106,8 @@ typedef struct
 
 static text *ora_substr_internal(Datum str, int32 start, int32 length, bool length_not_specified);
 static text *text_substring_byte(Datum str, int32 start, int32 length, bool length_not_specified);
-static void text_position_setup(text *t1, text *t2, TextPositionState *state, bool isbyte);
+static void text_position_setup(text *t1, text *t2, TextPositionState *state,
+								bool isbyte, bool forward);
 static void text_position_cleanup(TextPositionState *state);
 static int	text_position_next(int start_pos, TextPositionState *state);
 static int text_instring(text *str, text *search_str, int32 position, int32 occurrence, bool isByte);
@@ -1458,7 +1459,8 @@ text_substring_byte(Datum str, int32 start, int32 length, bool length_not_specif
  *  in single byte encoding.
  */
 static void
-text_position_setup(text *t1, text *t2, TextPositionState *state, bool isbyte)
+text_position_setup(text *t1, text *t2, TextPositionState *state,
+					bool isbyte, bool forward)
 {
 	int			len1 = VARSIZE_ANY_EXHDR(t1);
 	int			len2 = VARSIZE_ANY_EXHDR(t2);
@@ -1492,16 +1494,16 @@ text_position_setup(text *t1, text *t2, TextPositionState *state, bool isbyte)
 	}
 
 	/*
-	 * Prepare the skip table for Boyer-Moore-Horspool searching.  In these
-	 * notes we use the terminology that the "haystack" is the string to be
-	 * searched (t1) and the "needle" is the pattern being sought (t2).
+	 * Only forward searches use the Boyer-Moore-Horspool skip table.
+	 * The "haystack" is the string to be searched (t1) and the "needle"
+	 * is the pattern being sought (t2).
 	 *
 	 * If the needle is empty or bigger than the haystack then there is no
 	 * point in wasting cycles initializing the table.  We also choose not to
 	 * use B-M-H for needles of length 1, since the skip table can't possibly
 	 * save anything in that case.
 	 */
-	if (len1 >= len2 && len2 > 1)
+	if (forward && len1 >= len2 && len2 > 1)
 	{
 		int			searchlength = len1 - len2;
 		int			skiptablemask;
@@ -1728,7 +1730,7 @@ text_instring(text *str, text *search_str, int32 position, int32 occurrence, boo
 	int32	result;
 	TextPositionState	state = {0};
 
-	text_position_setup(str, search_str, &state, isByte);
+	text_position_setup(str, search_str, &state, isByte, position > 0);
 
 	src_text_len = state.len1;
 	sub_text_len = state.len2;
@@ -1795,111 +1797,64 @@ text_instring(text *str, text *search_str, int32 position, int32 occurrence, boo
 }
 
 /*
- *	text_position_prev - 
- *	searches substring backward from specify position.
+ * Search backwards from a one-based candidate start.  After a match at
+ * position one the caller may ask for an earlier match with start_pos = 0.
  *
- *	This function is used to implement oracle 'instr' function,
- *	when the instr function's position parameter is negative.
+ * Check both ends of the window before comparing its contents.  Otherwise
+ * a repeated prefix can force a full comparison at every position.  Both
+ * representations use fixed-size units, so memcmp suffices for equality.
  */
 static int
 text_position_prev(int start_pos, TextPositionState *state)
 {
-	int			pos = 0,
-				p,
-				px;
+	int			p = Min(start_pos - 1, state->len1 - state->len2);
+	int			last = state->len2 - 1;
 
-	/* start_pos is one-based */
-	Assert(start_pos > 0);
-
-	if (state->len2 <= 0)
-		return start_pos;	/* result for empty pattern */
+	Assert(start_pos >= 0);
+	Assert(state->len2 > 0);
 
 	if (!state->use_wchar)
 	{
-		/* simple case - single byte encoding */
-		char	   *p1 = state->str1;
-		char	   *p2 = state->str2;
+		const char *haystack = state->str1;
+		const char *needle = state->str2;
 
-		/*
-		 *	Assuming that the end of the string is a matching substring,
-		 *	calculate the start of the last substring, that is the value
-		 *	of 'px'. If the specified starting position(start_pos) is
-		 *	greater than 'px', then 'px' equal to the position of the
-		 *	last substring. otherwise 'px' equal to the specified start
-		 *	position(start_pos).
-		 *
-		 *	Note that 'p' and 'px' is zero-based.
-		 */
-		px = (state->len1 - state->len2);
-		if (start_pos - 1 < px)
-			px = start_pos - 1;
-
-		p1 += px;
-
-		if (state->len2 == 1)
+		if (last == 0)
 		{
-			for (p = px; p >= 0; p--)
-			{
-				if (*p1 == *p2)
-				{
-					pos = p + 1;
-					break;
-				}
-				p1--;
-			}
+			for (; p >= 0; p--)
+				if (haystack[p] == needle[0])
+					return p + 1;
 		}
 		else
 		{
-			for (p = px; p >= 0; p--)
-			{
-				if ((*p1 == *p2) && (strncmp(p1, p2, state->len2) == 0))
-				{
-					pos = p + 1;
-					break;
-				}
-				p1--;
-			}
+			for (; p >= 0; p--)
+				if (haystack[p] == needle[0] &&
+					haystack[p + last] == needle[last] &&
+					memcmp(haystack + p, needle, state->len2) == 0)
+					return p + 1;
 		}
 	}
 	else
 	{
-		/* not as simple - multibyte encoding */
-		pg_wchar   *p1 = state->wstr1;
-		pg_wchar   *p2 = state->wstr2;
+		const pg_wchar *haystack = state->wstr1;
+		const pg_wchar *needle = state->wstr2;
 
-		px = (state->len1 - state->len2);
-		if (start_pos - 1 < px)
-			px = start_pos - 1;
-
-		p1 += px;
-
-		if (state->len2 == 1)
+		if (last == 0)
 		{
-			for (p = px; p >= 0; p--)
-			{
-				if (*p1 == *p2)
-				{
-					pos = p + 1;
-					break;
-				}
-				p1--;
-			}
+			for (; p >= 0; p--)
+				if (haystack[p] == needle[0])
+					return p + 1;
 		}
 		else
 		{
-			for (p = px; p >= 0; p--)
-			{
-				if ((*p1 == *p2) && (pg_wchar_strncmp(p1, p2, state->len2) == 0))
-				{
-					pos = p + 1;
-					break;
-				}
-				p1--;
-			}
+			for (; p >= 0; p--)
+				if (haystack[p] == needle[0] &&
+					haystack[p + last] == needle[last] &&
+					memcmp(haystack + p, needle,
+						   state->len2 * sizeof(pg_wchar)) == 0)
+					return p + 1;
 		}
 	}
-
-	return pos;
+	return 0;
 }
 
 /*

@@ -1580,3 +1580,15 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+-- Reverse matches may overlap, but must start at or before the requested
+-- position. Check both ends and the interior of each candidate window.
+\pset format unaligned
+SELECT instr('aaaaa', 'aaa', -1, 3), instr('aaaaa', 'aaa', -2, 2),
+       instr('ababa', 'aba', -4, 1), instr('abcabc', 'abc', -1, 3);
+SELECT instr('甲乙甲乙甲', '甲乙甲', -1, 2), instr('甲乙甲', '甲', -2),
+       instrb('甲乙甲乙甲', '甲乙甲', -1), instrb('甲乙甲乙甲', '甲乙甲', -1, 2);
+SELECT instr(repeat('x', 4096), repeat('x', 255) || 'y', -1),
+       instrb(repeat('x', 4096), repeat('x', 255) || 'y', -1),
+       instr('axabaca', 'aba', -1), instrb('axabaca', 'aba', -1);
+\pset format aligned
