@@ -1953,22 +1953,29 @@ ora_asciistr(PG_FUNCTION_ARGS)
 	text	   *arg = PG_GETARG_TEXT_PP(0);
 	const char *start = VARDATA_ANY(arg);
 	const char *end = start + VARSIZE_ANY_EXHDR(arg);
-	const char *str = asciistr_ascii_end(start, end);
+	const char *suffix = asciistr_ascii_end(start, end);
+	const char *str;
+	char	   *utf8;
 	StringInfoData output;
 	text	   *result;
 
-	if (str == end)
+	if (suffix == end)
 		PG_RETURN_TEXT_P(arg);
 
 	/* Build the varlena in place instead of copying the escaped string. */
 	initStringInfo(&output);
 	appendStringInfoSpaces(&output, VARHDRSZ);
-	appendBinaryStringInfo(&output, start, str - start);
+	appendBinaryStringInfo(&output, start, suffix - start);
+
+	/* Only a converted buffer is guaranteed to be NUL-terminated. */
+	utf8 = pg_server_to_any(suffix, end - suffix, PG_UTF8);
+	if (utf8 != suffix)
+		end = utf8 + strlen(utf8);
+	str = utf8;
 
 	while (str < end)
 	{
 		unsigned char c = *str;
-		uint32_t	codePoint;
 
 		if (c == '\\')
 		{
@@ -1982,38 +1989,27 @@ ora_asciistr(PG_FUNCTION_ARGS)
 			appendBinaryStringInfo(&output, str, next - str);
 			str = next;
 		}
-		else if ((c & 0xE0) == 0xC0)
-		{
-			/* Two-byte UTF-8 sequence */
-			codePoint = ((c & 0x1F) << 6) | (str[1] & 0x3F);
-			appendUTF16Escape(&output, (uint16_t) codePoint);
-			str += 2;
-		}
-		else if ((c & 0xF0) == 0xE0)
-		{
-			/* Three-byte UTF-8 sequence */
-			codePoint = ((c & 0x0F) << 12) | ((str[1] & 0x3F) << 6) | (str[2] & 0x3F);
-			appendUTF16Escape(&output, (uint16_t) codePoint);
-			str += 3;
-		}
-		else if ((c & 0xF8) == 0xF0)
-		{
-			/* Four-byte UTF-8 sequence */
-			uint16_t highSurrogate, lowSurrogate;
-
-			codePoint = ((c & 0x07) << 18) | ((str[1] & 0x3F) << 12) | ((str[2] & 0x3F) << 6) | (str[3] & 0x3F);
-			codePoint -= 0x10000;
-			highSurrogate = 0xD800 | (codePoint >> 10);
-			lowSurrogate = 0xDC00 | (codePoint & 0x3FF);
-			appendUTF16Escape(&output, highSurrogate);
-			appendUTF16Escape(&output, lowSurrogate);
-			str += 4;
-		}
 		else
-			ereport(ERROR,
-					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-					 errmsg("Invalid bytes")));
+		{
+			int			len = pg_encoding_verifymbchar(PG_UTF8, str, end - str);
+			char32_t	code;
+
+			if (unlikely(len < 0))
+				report_invalid_encoding(PG_UTF8, str, end - str);
+			code = utf8_to_unicode((const unsigned char *) str);
+			str += len;
+			if (code <= 0xFFFF)
+				appendUTF16Escape(&output, (uint16_t) code);
+			else
+			{
+				code -= 0x10000;
+				appendUTF16Escape(&output, 0xD800 | (code >> 10));
+				appendUTF16Escape(&output, 0xDC00 | (code & 0x3FF));
+			}
+		}
 	}
+	if (utf8 != suffix)
+		pfree(utf8);
 
 	result = (text *) output.data;
 	SET_VARSIZE(result, output.len);
