@@ -2157,6 +2157,33 @@ good', '.', 1, 'n') from dual;
            23
 (1 row)
 
+-- Oracle treats backslashes literally inside bracket expressions.
+\pset format unaligned
+SELECT sys.regexp_like('7','^[\d]$') AS "digit",
+       sys.regexp_like('d','^[\d]$') AS "letter",
+       sys.regexp_like(chr(92),'^[\d]$') AS "slash",
+       sys.regexp_like('7','^\d$') AS "outside",
+       pg_catalog.regexp_like('7','^[\d]$') AS "pg_digit"
+FROM dual;
+digit|letter|slash|outside|pg_digit
+f|t|t|t|t
+(1 row)
+SELECT sys.regexp_replace('7d' || chr(92) || '5', '[\d]', '_') AS "replaced",
+       sys.regexp_count('AB_w', '[\w]') AS "cnt",
+       sys.regexp_instr('32d', '[\d]') AS "pos",
+       sys.regexp_substr('3bw', '[\w]') AS "first_hit"
+FROM dual;
+replaced|cnt|pos|first_hit
+7__5|1|3|w
+(1 row)
+SELECT sys.regexp_like('7', '[^\d]') AS "negated",
+       sys.regexp_like('7', '[[:digit:]]') AS "posix_digit",
+       sys.regexp_like('X', '[\w]', 'x') AS "expanded"
+FROM dual;
+negated|posix_digit|expanded
+t|t|f
+(1 row)
+\pset format aligned
 -- Newlines outside the matches must not change the count.
 select regexp_count('bX' || 'cX', '.X', 1, 'c') as no_newline,
        regexp_count(chr(10) || 'bX' || 'cX', '.X', 1, 'c') as one_newline,
