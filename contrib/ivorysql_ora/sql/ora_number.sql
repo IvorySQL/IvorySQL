@@ -746,7 +746,7 @@ SELECT '' AS to_char_3, to_char(val, '9999999999999999.999999999999999PR')
 SELECT '' AS to_char_4, to_char(val, '9999999999999999.999999999999999S')
 	FROM num_data;
 
-SELECT '' AS to_char_5,  to_char(val, 'MI9999999999999999.999999999999999')     FROM num_data;
+SELECT '' AS to_char_5,  to_char(val, 'S9999999999999999.999999999999999')     FROM num_data;
 SELECT '' AS to_char_6,  to_char(val, 'FMS9999999999999999.999999999999999')    FROM num_data;
 SELECT '' AS to_char_7,  to_char(val, 'FM9999999999999999.999999999999999THPR') FROM num_data;
 SELECT '' AS to_char_8,  to_char(val, 'SG9999999999999999.999999999999999th')   FROM num_data;

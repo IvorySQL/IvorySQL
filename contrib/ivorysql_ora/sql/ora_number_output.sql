@@ -74,6 +74,22 @@ SELECT CAST(1.23E-100 AS pg_catalog.numeric);
 COPY (SELECT CAST(1.23E-100 AS sys.number)) TO STDOUT;
 \pset format unaligned
 SELECT TO_NUMBER(1.23E-100) FROM dual;
+
+-- MI and PR must end an Oracle number format. Quoted text is literal.
+SELECT TO_CHAR(-123, '9MI99') FROM dual;
+SELECT TO_CHAR(-123, 'mi999') FROM dual;
+SELECT TO_CHAR(-123, '999MIMI') FROM dual;
+SELECT TO_CHAR(-123, '999pr.') FROM dual;
+SELECT TO_CHAR(-123, '999PRPR') FROM dual;
+SELECT TO_CHAR(-123, 'FM999mi'), TO_CHAR(-123, '999PR'),
+       TO_CHAR(123, 'FM"MI"999'), TO_CHAR(123, 'FM"PR"999') FROM dual;
+
+-- Check the same cached format in both modes.
+SET ivorysql.compatible_mode = pg;
+SELECT pg_catalog.to_char(-123::numeric, 'FM9MI99');
+RESET ivorysql.compatible_mode;
+SELECT TO_CHAR(-123, 'FM9MI99') FROM dual;
+
 \pset format csv
 SELECT TO_NUMBER(1.23E-100) FROM dual;
 \pset format aligned

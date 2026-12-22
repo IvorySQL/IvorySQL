@@ -980,7 +980,7 @@ SELECT to_char(val, '9999999999999999.999999999999999PR')
 SELECT to_char(val, '9999999999999999.999999999999999S')
 	FROM num_data;
 
-SELECT to_char(val, 'MI9999999999999999.999999999999999')     FROM num_data;
+SELECT to_char(val, '9999999999999999.999999999999999MI')     FROM num_data;
 SELECT to_char(val, 'FMS9999999999999999.999999999999999')    FROM num_data;
 SELECT to_char(val, 'FM9999999999999999.999999999999999THPR') FROM num_data;
 SELECT to_char(val, 'SG9999999999999999.999999999999999th')   FROM num_data;
@@ -1019,17 +1019,17 @@ FROM v;
 WITH v(val) AS
   (VALUES('0'::numeric),('-4.2'),('4.2e9'),('1.2e-5'),('inf'),('-inf'),('nan'))
 SELECT val,
-  to_char(val, 'MI9999999999.99') as numeric,
-  to_char(val::float8, 'MI9999999999.99') as float8,
-  to_char(val::float4, 'MI9999999999.99') as float4
+  to_char(val, 'S9999999999.99') as numeric,
+  to_char(val::float8, 'S9999999999.99') as float8,
+  to_char(val::float4, 'S9999999999.99') as float4
 FROM v;
 
 WITH v(val) AS
   (VALUES('0'::numeric),('-4.2'),('4.2e9'),('1.2e-5'),('inf'),('-inf'),('nan'))
 SELECT val,
-  to_char(val, 'MI99.99') as numeric,
-  to_char(val::float8, 'MI99.99') as float8,
-  to_char(val::float4, 'MI99.99') as float4
+  to_char(val, 'S99.99') as numeric,
+  to_char(val::float8, 'S99.99') as float8,
+  to_char(val::float4, 'S99.99') as float4
 FROM v;
 
 SELECT to_char('100'::numeric, 'FM999.9');
