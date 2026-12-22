@@ -179,16 +179,15 @@ ora_like_escape(PG_FUNCTION_ARGS)
 Datum
 oracharlen(PG_FUNCTION_ARGS)
 {
-	BpChar	   *arg = PG_GETARG_BPCHAR_PP(0);
-	int			len;
+	text	   *arg;
 
-	len = VARSIZE_ANY_EXHDR(arg);
+	/* All character types count padding, including fixed-width CHAR. */
+	if (pg_database_encoding_max_length() == 1)
+		PG_RETURN_INT32(toast_raw_datum_size(PG_GETARG_DATUM(0)) - VARHDRSZ);
 
-	/* in multibyte encoding, convert to number of characters */
-	if (pg_database_encoding_max_length() != 1)
-		len = pg_mbstrlen_with_len(VARDATA_ANY(arg), len);
-
-	PG_RETURN_INT32(len);
+	arg = PG_GETARG_TEXT_PP(0);
+	PG_RETURN_INT32(pg_mbstrlen_with_len(VARDATA_ANY(arg),
+									   VARSIZE_ANY_EXHDR(arg)));
 }
 
 Datum
@@ -206,18 +205,7 @@ oracharoctetlen(PG_FUNCTION_ARGS)
 Datum
 oravarcharlen(PG_FUNCTION_ARGS)
 {
-	Datum	   str = PG_GETARG_DATUM(0);
-
-	/* fastpath when max encoding length is one */
-	if (pg_database_encoding_max_length() == 1)
-		PG_RETURN_INT32(toast_raw_datum_size(str) - VARHDRSZ);
-	else
-	{
-		VarChar	   *t = DatumGetVarCharPP(str);
-
-		PG_RETURN_INT32(pg_mbstrlen_with_len(VARDATA_ANY(t),
-									 VARSIZE_ANY_EXHDR(t)));
-	}
+	return oracharlen(fcinfo);
 }
 
 Datum
@@ -262,9 +250,9 @@ oravarcharoctetlen(PG_FUNCTION_ARGS)
 Datum
 ora_lengthc(PG_FUNCTION_ARGS)
 {
-	text	   *arg = PG_GETARG_TEXT_PP(0);
-	const unsigned char *str = (const unsigned char *) VARDATA_ANY(arg);
-	int			nbytes = VARSIZE_ANY_EXHDR(arg);
+	text	   *arg;
+	const unsigned char *str;
+	int			nbytes;
 	int			nchars;
 	int			ascii_chars;
 	int			result;
@@ -274,28 +262,16 @@ ora_lengthc(PG_FUNCTION_ARGS)
 	int			i;
 
 	/*
-	 * Single-byte server encodings: one byte is one character, and a
-	 * decomposed sequence is not even representable, so every string is
-	 * already in NFC and LENGTHC == LENGTH == LENGTHB.
-	 */
-	if (pg_database_encoding_max_length() == 1)
-		PG_RETURN_INT32(nbytes);
-
-	/*
-	 * Canonical composition is only defined for Unicode.  The legacy
-	 * multibyte server encodings (EUC_*, MULE_INTERNAL) have no standalone
-	 * combining marks in their repertoire, so again every string is already
-	 * in NFC and the plain character count is the right answer.
-	 *
-	 * Note we intentionally do not raise an error the way
-	 * pg_catalog.normalize() does: Oracle's LENGTHC is perfectly usable in a
-	 * non-Unicode database character set, where it simply behaves like
-	 * LENGTH, and failing here would make the function unusable on such
-	 * clusters -- including the SQL_ASCII cluster that "make oracle-check"
-	 * produces under LANG=C.
+	 * Preserve LENGTH semantics for non-UTF8 databases.  Delegate before
+	 * fetching the payload so single-byte encodings (including SQL_ASCII)
+	 * can use the raw size of compressed and external values.
 	 */
 	if (GetDatabaseEncoding() != PG_UTF8)
-		PG_RETURN_INT32(pg_mbstrlen_with_len((const char *) str, nbytes));
+		return oracharlen(fcinfo);
+
+	arg = PG_GETARG_TEXT_PP(0);
+	str = (const unsigned char *) VARDATA_ANY(arg);
+	nbytes = VARSIZE_ANY_EXHDR(arg);
 
 	/*
 	 * Fast path: a pure ASCII string needs no work at all.  Every ASCII code
