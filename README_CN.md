@@ -69,6 +69,9 @@ make oracle-check
 ### Meson 构建（备选）
 
 ```bash
+# Start the development containers
+docker compose up -d
+
 # Enter the development container
 docker compose exec dev bash
 
@@ -82,7 +85,7 @@ ninja -C build
 ./build/src/backend/postgres --version
 ```
 
-注意：Meson 要求源码树保持干净。如果此前运行过 `./configure`，请先运行 `make distclean`。
+注意：Meson 要求源码树保持干净。如果此前运行过 `./configure`，请先运行 `make maintainer-clean`（`make distclean` 会残留生成的 Oracle 解析器文件，导致 Meson 报源码树冲突）。
 
 ## 为IvorySQL做贡献
 有许多方式可以为 IvorySQL 做出贡献。您可以通过更新文档或提供文档翻译来贡献。如果您具备设计技能，还可以参与 IvorySQL 官网项目的建设。
