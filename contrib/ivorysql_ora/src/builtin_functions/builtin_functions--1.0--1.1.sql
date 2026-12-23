@@ -92,3 +92,14 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+/*
+ * Resolve two-argument text and literal calls to Oracle's REGEXP_SUBSTR,
+ * which returns NULL for a zero-length match, as the VARCHAR2 pair does.
+ */
+CREATE FUNCTION sys.regexp_substr(text, text)
+RETURNS varchar2
+AS 'MODULE_PATHNAME','ora_regexp_substr'
+LANGUAGE C
+PARALLEL SAFE
+IMMUTABLE;
