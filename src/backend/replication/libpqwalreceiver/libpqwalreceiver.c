@@ -193,9 +193,17 @@ libpqrcv_connect(const char *conninfo, bool replication, bool logical,
 			 * GUC settings, since that might surprise user-defined code
 			 * running in the subscriber, such as triggers.)  This should
 			 * match what pg_dump does.
+			 *
+			 * The queries we send are written in PostgreSQL's dialect, but
+			 * the publisher parses them with the Oracle grammar if conninfo
+			 * points to its Oracle port.  Keep that grammar from switching
+			 * the case of quoted identifiers and from reading '' as NULL.
+			 * Servers without these parameters accept them as placeholders.
 			 */
 			opt = libpqrcv_get_option_from_conninfo(conninfo, "options");
-			options_val = psprintf("%s -c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=3",
+			options_val = psprintf("%s -c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=3"
+								   " -c ivorysql.identifier_case_switch=normal"
+								   " -c ivorysql.enable_emptystring_to_NULL=off",
 								   (opt == NULL) ? "" : opt);
 			keys[++i] = "options";
 			vals[i] = options_val;

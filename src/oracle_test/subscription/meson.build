@@ -49,6 +49,7 @@ tests += {
       't/037_except.pl',
       't/038_walsnd_shutdown_timeout.pl',
       't/039_oracle_builtin_oid.pl',
+      't/040_oracle_port_publisher.pl',
       't/100_bugs.pl',
     ],
   },
