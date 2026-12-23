@@ -1111,6 +1111,17 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 	PG_CATCH();
 	{
 		list_free(plisql_referenced_objects);
+		plisql_referenced_objects = NIL;
+		error_context_stack = plerrcontext.previous;
+		plisql_error_funcname = NULL;
+		plisql_check_syntax = false;
+		check_referenced_objects = false;
+		plisql_scanner_finish(scanner);
+		pfree(body_source);
+		MemoryContextSwitchTo(plisql_compile_tmp_cxt);
+		plisql_compile_tmp_cxt = NULL;
+		if (OidIsValid(define_useid))
+			SetUserIdAndSecContext(save_userid, save_sec_context);
 
 		/*
 		 * package body compile failed, we drop package cache at best
@@ -1398,11 +1409,26 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 		}
 
 		plisql_scanner_finish(scanner);
+		scanner = NULL;
 		pfree(pkg_source);
+		pkg_source = NULL;
 	}
 	PG_CATCH();
 	{
 		list_free(plisql_referenced_objects);
+		plisql_referenced_objects = NIL;
+		error_context_stack = plerrcontext.previous;
+		plisql_error_funcname = NULL;
+		plisql_check_syntax = false;
+		check_referenced_objects = false;
+		if (scanner != NULL)
+			plisql_scanner_finish(scanner);
+		if (pkg_source != NULL)
+			pfree(pkg_source);
+		MemoryContextSwitchTo(plisql_compile_tmp_cxt);
+		plisql_compile_tmp_cxt = NULL;
+		if (OidIsValid(define_useid))
+			SetUserIdAndSecContext(save_userid, save_sec_context);
 		plisql_free_package_function(item);
 		PG_RE_THROW();
 	}
