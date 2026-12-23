@@ -629,6 +629,63 @@ transformIndirection(ParseState *pstate, A_Indirection *ind)
 }
 
 /*
+ * Transform an Oracle sequence pseudocolumn reference
+ * "[schema.]sequence.NEXTVAL" / "[schema.]sequence.CURRVAL" into a call to
+ * nextval()/currval().
+ *
+ * The sequence is looked up from the name parts exactly as the parser
+ * produced them, so quoted (case-sensitive) names and a schema qualifier are
+ * honoured.  The resolved OID is passed as a regclass constant; converting
+ * the name back to text and re-parsing it through regclassin would apply
+ * case folding a second time and lose the schema.
+ *
+ * A missing sequence is reported as before, with the reference's position.
+ */
+static Node *
+transformSequencePseudoColumn(ParseState *pstate, char *nspname,
+							  char *relname, const char *funcname,
+							  int location)
+{
+	RangeVar   *rv = makeRangeVar(nspname, relname, location);
+	Oid			relid;
+	A_Const    *n;
+	TypeCast   *castnode;
+	FuncCall   *seq_func;
+
+	relid = RangeVarGetRelid(rv, NoLock, true);
+	if (!OidIsValid(relid))
+	{
+		if (nspname)
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_TABLE),
+					 errmsg("relation \"%s.%s\" does not exist",
+							nspname, relname),
+					 parser_errposition(pstate, location)));
+		else
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_TABLE),
+					 errmsg("relation \"%s\" does not exist", relname),
+					 parser_errposition(pstate, location)));
+	}
+
+	n = makeNode(A_Const);
+	n->val.node.type = T_String;
+	n->val.sval.sval = psprintf("%u", relid);
+	n->location = location;
+
+	castnode = makeNode(TypeCast);
+	castnode->typeName = SystemTypeName("regclass");
+	castnode->arg = (Node *) n;
+	castnode->location = location;
+
+	seq_func = makeFuncCall(list_make2(makeString("pg_catalog"),
+									   makeString(pstrdup(funcname))),
+							list_make1(castnode),
+							COERCE_EXPLICIT_CALL, location);
+	return transformFuncCall(pstate, seq_func);
+}
+
+/*
  * Transform a ColumnRef.
  *
  * If you find yourself changing this code, see also ExpandColumnRefStar.
@@ -842,24 +899,16 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 											  &levels_up);
 				if (nsitem == NULL)
 				{
-					if(IsA(field2, String) && (!pg_strcasecmp(strVal(field2), "nextval") ||
-							!pg_strcasecmp(strVal(field2), "currval")))
+					if (IsA(field2, String) &&
+						(pg_strcasecmp(strVal(field2), "nextval") == 0 ||
+						 pg_strcasecmp(strVal(field2), "currval") == 0))
 					{
-						TypeCast *castnode = NULL;
-						FuncCall *seq_func = NULL;
-						A_Const *n = makeNode(A_Const);
+						const char *funcname;
 
-						n->val.node.type = T_String;
-						n->val.sval.sval = strVal(field1);
-						n->location = cref->location;
-						castnode = makeNode(TypeCast);
-						castnode->typeName = SystemTypeName("regclass");
-						castnode->arg = (Node *) n;
-						castnode->location = cref->location;
-
-						seq_func = makeFuncCall(list_make2(makeString("pg_catalog"),
-							makeString(strVal(field2))), list_make1(castnode), COERCE_EXPLICIT_CALL, cref->location);
-						return transformFuncCall(pstate, seq_func);
+						funcname = pg_strcasecmp(strVal(field2), "nextval") == 0 ?
+							"nextval" : "currval";
+						return transformSequencePseudoColumn(pstate, nspname, relname,
+																	 funcname, cref->location);
 					}
 
 					crerr = CRERR_NO_RTE;
@@ -913,24 +962,16 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 											  &levels_up);
 				if (nsitem == NULL)
 				{
-					if(IsA(field3, String) && (!pg_strcasecmp(strVal(field3), "nextval") ||
-							!pg_strcasecmp(strVal(field3), "currval")))
+					if (IsA(field3, String) &&
+						(pg_strcasecmp(strVal(field3), "nextval") == 0 ||
+						 pg_strcasecmp(strVal(field3), "currval") == 0))
 					{
-						TypeCast *castnode = NULL;
-						FuncCall *seq_func = NULL;
-						A_Const *n = makeNode(A_Const);
+						const char *funcname;
 
-						n->val.node.type = T_String;
-						n->val.sval.sval = strVal(field1);
-						n->location = cref->location;
-						castnode = makeNode(TypeCast);
-						castnode->typeName = SystemTypeName("regclass");
-						castnode->arg = (Node *) n;
-						castnode->location = cref->location;
-
-						seq_func = makeFuncCall(list_make2(makeString("pg_catalog"),
-							makeString(strVal(field3))), list_make1(castnode), COERCE_EXPLICIT_CALL, cref->location);
-						return transformFuncCall(pstate, seq_func);
+						funcname = pg_strcasecmp(strVal(field3), "nextval") == 0 ?
+							"nextval" : "currval";
+						return transformSequencePseudoColumn(pstate, nspname, relname,
+																	 funcname, cref->location);
 					}
 
 					crerr = CRERR_NO_RTE;
@@ -996,24 +1037,16 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 											  &levels_up);
 				if (nsitem == NULL)
 				{
-					if(IsA(field4, String) && (!pg_strcasecmp(strVal(field4), "nextval") ||
-							!pg_strcasecmp(strVal(field4), "currval")))
+					if (IsA(field4, String) &&
+						(pg_strcasecmp(strVal(field4), "nextval") == 0 ||
+						 pg_strcasecmp(strVal(field4), "currval") == 0))
 					{
-						TypeCast *castnode = NULL;
-						FuncCall *seq_func = NULL;
-						A_Const *n = makeNode(A_Const);
+						const char *funcname;
 
-						n->val.node.type = T_String;
-						n->val.sval.sval = strVal(field1);
-						n->location = cref->location;
-						castnode = makeNode(TypeCast);
-						castnode->typeName = SystemTypeName("regclass");
-						castnode->arg = (Node *) n;
-						castnode->location = cref->location;
-
-						seq_func = makeFuncCall(list_make2(makeString("pg_catalog"),
-							makeString(strVal(field4))), list_make1(castnode), COERCE_EXPLICIT_CALL, cref->location);
-						return transformFuncCall(pstate, seq_func);
+						funcname = pg_strcasecmp(strVal(field4), "nextval") == 0 ?
+							"nextval" : "currval";
+						return transformSequencePseudoColumn(pstate, nspname, relname,
+																	 funcname, cref->location);
 					}
 
 					crerr = CRERR_NO_RTE;
