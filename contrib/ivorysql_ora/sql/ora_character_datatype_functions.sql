@@ -1067,12 +1067,19 @@ select regexp_count(c, ' ') as padded,
        regexp_count(c::text, ' ') as as_text,
        regexp_count(c::varchar2, '$', 3) as as_varchar
 from rc_pad_src;
+-- Later overloads must not capture calls when the view is restored.
+create function public.regexp_count(char, text) returns integer
+language sql as 'select 77';
+create function public.regexp_count(char, text, integer) returns integer
+language sql as 'select 99';
 select * from rc_pad_view;
 select 'create view rc_pad_copy as ' || pg_get_viewdef('rc_pad_view'::regclass) \gexec
 select * from rc_pad_copy;
 drop view rc_pad_copy;
 drop view rc_pad_view;
 drop table rc_pad_src;
+drop function public.regexp_count(char, text);
+drop function public.regexp_count(char, text, integer);
 
 -- Invalid patterns are still rejected when position is past the end.
 select regexp_count('abc', '[', 4) from dual;
