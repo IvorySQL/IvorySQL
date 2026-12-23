@@ -1044,6 +1044,19 @@ select regexp_count(unistr('\4E2D\6587'), '$', 2) as mb_pos2,
        regexp_count(pg_catalog.substr('a', 1, 0), '$', 1) as empty_text_dollar
 from dual;
 
+-- A fixed-width source includes its blank padding when checking position.
+select regexp_count(cast('ab' as char(3)), '$', 3) as char_last,
+       regexp_count(cast('ab' as char(3)), '$', 4) as char_past,
+       regexp_count(cast('ab' as varchar2(3)), '$', 3) as varchar_past,
+       regexp_count(cast('中文' as char(3 char)), '$', 3) as mb_last
+from dual;
+
+select regexp_count(cast('ab' as char(3 byte)), ' ') as padded_space,
+       regexp_count(cast('ab' as char(3 char)), '$', 3, 'i') as char_flags,
+       regexp_count(cast('ab' as char(3 byte)), '$', 3.9) as char_frac,
+       regexp_count(cast('中文' as char(3 char)), '$', 4) as mb_past
+from dual;
+
 -- Invalid patterns are still rejected when position is past the end.
 select regexp_count('abc', '[', 4) from dual;
 

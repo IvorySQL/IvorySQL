@@ -17,6 +17,7 @@
 
 #include "access/htup_details.h"
 #include "catalog/pg_aggregate.h"
+#include "catalog/pg_namespace.h"
 #include "catalog/pg_package.h"
 #include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
@@ -35,6 +36,7 @@
 #include "parser/parse_type.h"
 #include "parser/parse_package.h"
 #include "utils/builtins.h"
+#include "utils/fmgroids.h"
 #include "utils/guc.h"
 #include "utils/lsyscache.h"
 #include "utils/ora_compatible.h"
@@ -792,6 +794,33 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 			if (HeapTupleIsValid(tup))
 			{
 				procstruct = (Form_pg_proc) GETSTRUCT(tup);
+
+				/*
+				 * Oracle REGEXP_COUNT includes CHAR padding in the source.
+				 * An implicit cast to text or VARCHAR2 would trim the blanks
+				 * before the function checks the starting position.  Relabel
+				 * the binary-compatible source only after overload resolution.
+				 * The unqualified two-argument form resolves to pg_catalog.
+				 */
+				if (fdresult == FUNCDETAIL_NORMAL &&
+					nargs >= 2 && nargs <= 4 && argnames == NIL &&
+					(actual_arg_types[0] == ORACHARBYTEOID ||
+					 actual_arg_types[0] == ORACHARCHAROID) &&
+					(declared_arg_types[0] == TEXTOID ||
+					 declared_arg_types[0] == ORAVARCHARBYTEOID ||
+					 declared_arg_types[0] == ORAVARCHARCHAROID) &&
+					((procstruct->pronamespace == PG_SYS_NAMESPACE &&
+					  strcmp(NameStr(procstruct->proname), "regexp_count") == 0) ||
+					 (funcid == F_REGEXP_COUNT_TEXT_TEXT &&
+					  list_length(funcname) == 1)))
+				{
+					Expr	   *source = linitial(fargs);
+
+					linitial(fargs) = makeRelabelType(source, declared_arg_types[0],
+													 -1, exprCollation((Node *) source),
+													 COERCE_IMPLICIT_CAST);
+					actual_arg_types[0] = declared_arg_types[0];
+				}
 
 				if (procstruct->prolang == LANG_PLISQL_OID &&
 					procstruct->prostatus == PROSTATUS_INVALID &&

@@ -2239,6 +2239,27 @@ from dual;
        1 |                0 |                  0 |                 0
 (1 row)
 
+-- A fixed-width source includes its blank padding when checking position.
+select regexp_count(cast('ab' as char(3)), '$', 3) as char_last,
+       regexp_count(cast('ab' as char(3)), '$', 4) as char_past,
+       regexp_count(cast('ab' as varchar2(3)), '$', 3) as varchar_past,
+       regexp_count(cast('中文' as char(3 char)), '$', 3) as mb_last
+from dual;
+ char_last | char_past | varchar_past | mb_last 
+-----------+-----------+--------------+---------
+         1 |         0 |            0 |       1
+(1 row)
+
+select regexp_count(cast('ab' as char(3 byte)), ' ') as padded_space,
+       regexp_count(cast('ab' as char(3 char)), '$', 3, 'i') as char_flags,
+       regexp_count(cast('ab' as char(3 byte)), '$', 3.9) as char_frac,
+       regexp_count(cast('中文' as char(3 char)), '$', 4) as mb_past
+from dual;
+ padded_space | char_flags | char_frac | mb_past 
+--------------+------------+-----------+---------
+            1 |          1 |         1 |       0
+(1 row)
+
 -- Invalid patterns are still rejected when position is past the end.
 select regexp_count('abc', '[', 4) from dual;
 ERROR:  invalid regular expression: brackets [] not balanced
