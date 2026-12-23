@@ -139,6 +139,7 @@ ivorysql_utl_encode_base64_decode(PG_FUNCTION_ARGS)
 	char	   *clean_buf;
 	int			clean_len;
 	int			i;
+	int			padding;
 	int			dec_buf_len;
 	int			decoded_len;
 	bytea	   *result;
@@ -177,6 +178,27 @@ ivorysql_utl_encode_base64_decode(PG_FUNCTION_ARGS)
 		PG_RETURN_BYTEA_P(result);
 	}
 
+	/*
+	 * PostgreSQL's base64 decoder accepts alphabet characters after a padded
+	 * quartet.  Padding is only valid at the end of a complete encoding, so
+	 * validate its position before calling the permissive decoder.  Permit at
+	 * most two '=' bytes, and only in the final two positions.  The decoder
+	 * still checks quartet length and whether the '=' count is valid for the
+	 * final quartet.
+	 */
+	padding = 0;
+	for (i = 0; i < clean_len; i++)
+	{
+		if (clean_buf[i] == '=')
+		{
+			padding++;
+			if (i < clean_len - 2 || padding > 2)
+				goto invalid_base64;
+		}
+		else if (padding > 0)
+			goto invalid_base64;
+	}
+
 	/* Allocate output buffer (pg_b64_dec_len gives an upper bound) */
 	dec_buf_len = pg_b64_dec_len(clean_len);
 	result = (bytea *) palloc(VARHDRSZ + dec_buf_len);
@@ -184,13 +206,20 @@ ivorysql_utl_encode_base64_decode(PG_FUNCTION_ARGS)
 
 	decoded_len = pg_b64_decode(clean_buf, clean_len, dst, dec_buf_len);
 	pfree(clean_buf);
+	clean_buf = NULL;
 
 	if (decoded_len < 0)
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("UTL_ENCODE.BASE64_DECODE: invalid base64 input")));
+		goto invalid_base64;
 
 	SET_VARSIZE(result, VARHDRSZ + decoded_len);
 
 	PG_RETURN_BYTEA_P(result);
+
+invalid_base64:
+	if (clean_buf != NULL)
+		pfree(clean_buf);
+	ereport(ERROR,
+			(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+			 errmsg("UTL_ENCODE.BASE64_DECODE: invalid base64 input")));
+	PG_RETURN_NULL();
 }
