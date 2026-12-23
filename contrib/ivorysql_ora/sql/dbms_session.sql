@@ -155,4 +155,43 @@ call dbms_session.set_context('rp_ns', 'key', 'preserved');
 call dbms_session.reset_package();
 select sys_context('rp_ns', 'key') as ctx_after_reset;
 
+-- reset_package must also reset C-backed DBMS_OUTPUT package state:
+-- buffered lines and pending PUT text are discarded and output is disabled.
+DO $$
+BEGIN
+    dbms_output.enable();
+    dbms_output.put_line('buffered before reset');
+    dbms_output.put('pending put before reset');
+END;
+$$;
+
+call dbms_session.reset_package();
+
+DO $$
+DECLARE
+    v_line   TEXT;
+    v_status INTEGER;
+BEGIN
+    dbms_output.get_line(v_line, v_status);
+    RAISE NOTICE 'after reset get_line: line=[%], status=%', v_line, v_status;
+    dbms_output.put_line('ignored while disabled');
+    dbms_output.get_line(v_line, v_status);
+    RAISE NOTICE 'after reset put_line: line=[%], status=%', v_line, v_status;
+    dbms_output.enable();
+    dbms_output.put_line('fresh after re-enable');
+    dbms_output.get_line(v_line, v_status);
+    RAISE NOTICE 'after re-enable: line=[%], status=%', v_line, v_status;
+END;
+$$;
+
+-- reset_package must also reset C-backed DBMS_RANDOM package state
+call dbms_random.seed(cast(42 as number));
+call dbms_session.reset_package();
+select (dbms_random.random(), dbms_random.random(), dbms_random.random())
+       is distinct from (1776835382, 1002646612, 1043717732) as random_reset;
+-- DBMS_RANDOM remains re-seedable after reset_package
+call dbms_random.seed(cast(42 as number));
+select dbms_random.random() as reseeded_r1;
+
+call dbms_session.clear_all_context('rp_ns');
 DROP PACKAGE rp_pkg;
