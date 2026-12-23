@@ -131,7 +131,8 @@ $(DATA_built): gensql.pl
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
-install-data: installdirs
+install-data:
+	$(MKDIR_P) '$(DESTDIR)$(datadir)'
 	$(INSTALL_DATA) $(srcdir)/preload_ora_misc.sql '$(DESTDIR)$(datadir)/preload_ora_misc.sql'
 
 # Clean the generated SQL(s).
