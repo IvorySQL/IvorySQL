@@ -476,3 +476,289 @@ select * from wq_target_TIMU048170046;
 DROP function merge_when_and_write_TIMU048170046;
 DROP table wq_target_TIMU048170046;
 DROP table wq_source_TIMU048170046;
+
+--
+-- Cross-partition MERGE UPDATE and DELETE WHERE
+--
+CREATE TABLE ora_merge_part (
+  id   integer,
+  part integer,
+  val  integer
+) PARTITION BY LIST (part);
+CREATE TABLE ora_merge_p1 PARTITION OF ora_merge_part FOR VALUES IN (1);
+CREATE TABLE ora_merge_p2 PARTITION OF ora_merge_part FOR VALUES IN (2);
+CREATE INDEX ora_merge_part_val_idx ON ora_merge_part (val);
+
+-- Seed p2 so a moved row lands at the same ctid offset as an updated p1 row;
+-- DELETE WHERE must delete the migrated row in p2, not an unrelated p1 row.
+INSERT INTO ora_merge_part VALUES (1, 1, 10), (2, 1, 20), (100, 2, 100), (101, 2, 101);
+
+DO $$
+DECLARE
+  row_cnt integer;
+BEGIN
+  MERGE INTO ora_merge_part t
+  USING (SELECT 1 AS id, 1 AS part, 100 AS val FROM dual
+         UNION ALL
+         SELECT 2, 2, 99 FROM dual) s
+  ON (t.id = s.id)
+  WHEN MATCHED THEN
+    UPDATE SET part = s.part, val = s.val
+    DELETE WHERE t.val = 99;
+  GET DIAGNOSTICS row_cnt = ROW_COUNT;
+  RAISE NOTICE 'multi-row cross-part ROW_COUNT = %', row_cnt;
+END;
+$$;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_part ORDER BY id;
+
+-- Verify triggers and ROW_COUNT for cross-partition UPDATE (with and without DELETE WHERE)
+CREATE TABLE ora_merge_part_log (seq serial, ev text);
+CREATE OR REPLACE FUNCTION ora_merge_part_trig() RETURNS trigger
+AS $$
+BEGIN
+  IF TG_OP = 'DELETE' THEN
+    INSERT INTO ora_merge_part_log(ev)
+      VALUES (TG_RELNAME || ':AFTER_DELETE:' || OLD.id || ':' || OLD.part || ':' || OLD.val);
+  ELSIF TG_OP = 'INSERT' THEN
+    INSERT INTO ora_merge_part_log(ev)
+      VALUES (TG_RELNAME || ':AFTER_INSERT:' || NEW.id || ':' || NEW.part || ':' || NEW.val);
+  ELSIF TG_OP = 'UPDATE' THEN
+    INSERT INTO ora_merge_part_log(ev)
+      VALUES (TG_RELNAME || ':AFTER_UPDATE:' || OLD.id || ':' || NEW.part);
+  END IF;
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+/
+
+CREATE TRIGGER ora_merge_part_au AFTER UPDATE ON ora_merge_part
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_part_trig();
+CREATE TRIGGER ora_merge_part_ad AFTER DELETE ON ora_merge_part
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_part_trig();
+CREATE TRIGGER ora_merge_part_ai AFTER INSERT ON ora_merge_part
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_part_trig();
+
+DELETE FROM ora_merge_part;
+INSERT INTO ora_merge_part VALUES (10, 1, 5);
+TRUNCATE ora_merge_part_log RESTART IDENTITY;
+
+DO $$
+DECLARE
+  row_cnt integer;
+BEGIN
+  MERGE INTO ora_merge_part t
+  USING (SELECT 10 AS id, 2 AS part, 50 AS val FROM dual) s
+  ON (t.id = s.id)
+  WHEN MATCHED THEN UPDATE SET part = s.part, val = s.val;
+  GET DIAGNOSTICS row_cnt = ROW_COUNT;
+  RAISE NOTICE 'cross-part update ROW_COUNT = %', row_cnt;
+END;
+$$;
+
+SELECT tableoid::regclass AS rel, id, part, val FROM ora_merge_part ORDER BY id;
+SELECT ev FROM ora_merge_part_log ORDER BY seq;
+
+DELETE FROM ora_merge_part;
+INSERT INTO ora_merge_part VALUES (20, 1, 5);
+TRUNCATE ora_merge_part_log RESTART IDENTITY;
+
+DO $$
+DECLARE
+  row_cnt integer;
+BEGIN
+  MERGE INTO ora_merge_part t
+  USING (SELECT 20 AS id, 2 AS part, 99 AS val FROM dual) s
+  ON (t.id = s.id)
+  WHEN MATCHED THEN
+    UPDATE SET part = s.part, val = s.val
+    DELETE WHERE t.val = 99;
+  GET DIAGNOSTICS row_cnt = ROW_COUNT;
+  RAISE NOTICE 'cross-part update+delete ROW_COUNT = %', row_cnt;
+END;
+$$;
+
+SELECT tableoid::regclass AS rel, id, part, val FROM ora_merge_part ORDER BY id;
+SELECT ev FROM ora_merge_part_log ORDER BY seq;
+
+-- Destination partition with reordered and dropped columns, plus trigger suppression
+CREATE TABLE ora_merge_reord (
+  id   integer,
+  part integer,
+  val  integer
+) PARTITION BY LIST (part);
+CREATE TABLE ora_merge_reord_p1 PARTITION OF ora_merge_reord FOR VALUES IN (1);
+CREATE TABLE ora_merge_reord_p2 (val integer, drop_me text, part integer, id integer);
+ALTER TABLE ora_merge_reord_p2 DROP COLUMN drop_me;
+ALTER TABLE ora_merge_reord ATTACH PARTITION ora_merge_reord_p2 FOR VALUES IN (2);
+
+INSERT INTO ora_merge_reord VALUES (1, 1, 10), (2, 1, 20), (3, 1, 30);
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 1 AS id, 2 AS part, 99 AS val FROM dual
+       UNION ALL
+       SELECT 2, 2, 50 FROM dual
+       UNION ALL
+       SELECT 3, 1, 99 FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.val = 99;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+
+-- BEFORE INSERT trigger returning NULL on destination partition must not error
+CREATE OR REPLACE FUNCTION ora_merge_skip_row() RETURNS trigger
+AS $$
+BEGIN
+  RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+/
+
+CREATE TRIGGER ora_merge_reord_p2_bi BEFORE INSERT ON ora_merge_reord_p2
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_skip_row();
+
+DELETE FROM ora_merge_reord;
+INSERT INTO ora_merge_reord VALUES (1, 1, 10), (2, 1, 20);
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 1 AS id, 2 AS part, 99 AS val FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.val = 99;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+
+-- BEFORE DELETE trigger returning NULL on source partition must keep row intact
+DROP TRIGGER ora_merge_reord_p2_bi ON ora_merge_reord_p2;
+CREATE TRIGGER ora_merge_reord_p1_bd BEFORE DELETE ON ora_merge_reord_p1
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_skip_row();
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 2 AS id, 2 AS part, 99 AS val FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.val = 99;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+
+-- Destination BEFORE INSERT trigger rewriting values on a reordered partition
+-- must affect DELETE WHERE evaluation
+DROP TRIGGER ora_merge_reord_p1_bd ON ora_merge_reord_p1;
+
+CREATE OR REPLACE FUNCTION ora_merge_bi_rewrite() RETURNS trigger
+AS $$
+BEGIN
+  IF NEW.val = 99 THEN
+    NEW.val := 50;
+  ELSIF NEW.val = 50 THEN
+    NEW.val := 99;
+  END IF;
+  RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+/
+
+CREATE TRIGGER ora_merge_reord_p2_bi_rw BEFORE INSERT ON ora_merge_reord_p2
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_bi_rewrite();
+
+DELETE FROM ora_merge_reord;
+INSERT INTO ora_merge_reord VALUES (1, 1, 10), (2, 1, 20), (3, 1, 30);
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 1 AS id, 2 AS part, 99 AS val FROM dual
+       UNION ALL
+       SELECT 2, 2, 50 FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.val = 99;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+
+-- Destination BEFORE DELETE trigger must fire on the moved same-command tuple
+-- (returning OLD permits delete; returning NULL preserves the moved row)
+DROP TRIGGER ora_merge_reord_p2_bi_rw ON ora_merge_reord_p2;
+DELETE FROM ora_merge_reord;
+DELETE FROM ora_merge_part_log;
+
+CREATE OR REPLACE FUNCTION ora_merge_dest_bd() RETURNS trigger
+AS $$
+BEGIN
+  INSERT INTO ora_merge_part_log(ev)
+  VALUES ('DEST_BD:' || OLD.id || ':' || OLD.part || ':' || OLD.val);
+  IF OLD.id = 20 THEN
+    RETURN NULL;
+  END IF;
+  RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+/
+
+CREATE TRIGGER ora_merge_reord_p2_bd BEFORE DELETE ON ora_merge_reord_p2
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_dest_bd();
+
+INSERT INTO ora_merge_reord VALUES (10, 1, 1), (20, 1, 2), (30, 1, 3);
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 10 AS id, 2 AS part, 99 AS val FROM dual
+       UNION ALL
+       SELECT 20, 2, 99 FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.val = 99;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+SELECT ev FROM ora_merge_part_log ORDER BY seq;
+
+-- Converted predicate slot must preserve destination tableoid/ctid
+DROP TRIGGER ora_merge_reord_p2_bd ON ora_merge_reord_p2;
+DELETE FROM ora_merge_reord;
+INSERT INTO ora_merge_reord VALUES (1, 1, 10), (2, 1, 20);
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 1 AS id, 2 AS part, 99 AS val FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.tableoid = 'ora_merge_reord_p2'::regclass;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+
+-- Destination BEFORE DELETE trigger modifying the moved row must raise
+-- triggered_data_change_violation instead of overwriting the trigger's update
+CREATE OR REPLACE FUNCTION ora_merge_dest_bd_modify() RETURNS trigger
+AS $$
+BEGIN
+  UPDATE ora_merge_reord_p2 SET val = 777 WHERE id = OLD.id;
+  RETURN OLD;
+END;
+$$ LANGUAGE plpgsql;
+/
+
+CREATE TRIGGER ora_merge_reord_p2_bd_mod BEFORE DELETE ON ora_merge_reord_p2
+  FOR EACH ROW EXECUTE FUNCTION ora_merge_dest_bd_modify();
+
+MERGE INTO ora_merge_reord t
+USING (SELECT 2 AS id, 2 AS part, 99 AS val FROM dual) s
+ON (t.id = s.id)
+WHEN MATCHED THEN
+  UPDATE SET part = s.part, val = s.val
+  DELETE WHERE t.val = 99;
+
+SELECT tableoid::regclass AS rel, id, part, val
+FROM ora_merge_reord ORDER BY id;
+
+DROP TABLE ora_merge_part, ora_merge_part_log, ora_merge_reord;
+DROP FUNCTION ora_merge_part_trig, ora_merge_skip_row, ora_merge_bi_rewrite, ora_merge_dest_bd, ora_merge_dest_bd_modify;

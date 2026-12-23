@@ -69,6 +69,13 @@ typedef struct IvyUpdateContext
 	 * EvalPlanQual on it
 	 */
 	LockTupleMode lockmode;
+
+	/*
+	 * Destination leaf partition and inserted tuple slot when crossPartUpdate
+	 * is true (NULL if the row move was suppressed by a trigger).
+	 */
+	ResultRelInfo *cpDestRelInfo;
+	TupleTableSlot *cpInsertedTuple;
 } IvyUpdateContext;
 
 extern void ExecInitGenerated(ResultRelInfo *resultRelInfo,

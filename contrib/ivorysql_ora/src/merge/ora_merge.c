@@ -27,6 +27,7 @@
 
 #include "access/htup_details.h"
 #include "access/tableam.h"
+#include "access/tupconvert.h"
 #include "access/xact.h"
 #include "access/multixact.h"
 #include "access/subtrans.h"
@@ -327,8 +328,21 @@ lmerge_matched:
 				}
 
 				result = ExecUpdateAct(context, resultRelInfo, tupleid, NULL,
-										 newslot, mtstate->canSetTag, &updateCxt);
-				if (result == TM_Ok)
+										 newslot, canSetTag, &updateCxt);
+				if (result != TM_Ok)
+					break;
+
+				if (updateCxt.crossPartUpdate)
+				{
+					/*
+					 * ExecCrossPartitionUpdate() already deleted from the
+					 * source partition, inserted into the destination
+					 * partition, ran triggers, and updated es_processed.
+					 */
+					if (updateCxt.cpDestRelInfo != NULL)
+						mtstate->mt_merge_updated += 1;
+				}
+				else
 				{
 					/* Fire row-level after update trigger */
 					ExecUpdateEpilogue(context, &updateCxt, resultRelInfo,
@@ -339,34 +353,126 @@ lmerge_matched:
 						(estate->es_processed)++;
 				}
 
-				if (ld)
+				if (ld && (!updateCxt.crossPartUpdate ||
+						   (updateCxt.cpDestRelInfo != NULL &&
+							updateCxt.cpInsertedTuple != NULL)))
 				{
 					del = (MergeActionState *) lfirst(ld);
 					if (del->mas_action->commandType == CMD_DELETE)
 					{
-						econtext->ecxt_scantuple = newslot;
-						if (ExecQual(del->mas_whenqual, econtext))
+						ResultRelInfo *delRelInfo = updateCxt.crossPartUpdate ?
+							updateCxt.cpDestRelInfo : resultRelInfo;
+						ItemPointer delTid = updateCxt.crossPartUpdate ?
+							&updateCxt.cpInsertedTuple->tts_tid : &newslot->tts_tid;
+						TupleTableSlot *qualSlot = newslot;
+						TupleConversionMap *convMap = NULL;
+						TupleTableSlot *convSlot = NULL;
+						bool		delMatches;
+
+						/*
+						 * For cross-partition updates, evaluate DELETE WHERE
+						 * against the tuple actually inserted into the
+						 * destination partition (reflecting any destination
+						 * BEFORE INSERT trigger changes), mapped back to the
+						 * source partition's tuple layout expected by
+						 * del->mas_whenqual.
+						 */
+						if (updateCxt.crossPartUpdate)
 						{
-							/* Fire row-level before delete trigger */
-							if (!ExecDeletePrologue(context, resultRelInfo, &newslot->tts_tid, NULL, NULL, &result))
+							convMap = convert_tuples_by_name(
+								RelationGetDescr(delRelInfo->ri_RelationDesc),
+								RelationGetDescr(resultRelInfo->ri_RelationDesc));
+							if (convMap != NULL)
+							{
+								convSlot = MakeSingleTupleTableSlot(
+									RelationGetDescr(resultRelInfo->ri_RelationDesc),
+									&TTSOpsVirtual);
+								qualSlot = execute_attr_map_slot(convMap->attrMap,
+																 updateCxt.cpInsertedTuple,
+																 convSlot);
+								qualSlot->tts_tableOid = updateCxt.cpInsertedTuple->tts_tableOid;
+								ItemPointerCopy(&updateCxt.cpInsertedTuple->tts_tid,
+												&qualSlot->tts_tid);
+							}
+							else
+								qualSlot = updateCxt.cpInsertedTuple;
+						}
+
+						econtext->ecxt_scantuple = qualSlot;
+						delMatches = ExecQual(del->mas_whenqual, econtext);
+						econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
+
+						if (convSlot != NULL)
+							ExecDropSingleTupleTableSlot(convSlot);
+						if (convMap != NULL)
+							free_conversion_map(convMap);
+
+						if (delMatches)
+						{
+							bool		proceed;
+
+							if (delRelInfo->ri_FdwRoutine != NULL)
+								ereport(ERROR,
+										(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+										 errmsg("DELETE WHERE in MERGE is not supported on foreign partitions")));
+
+							/*
+							 * Fire row-level before delete trigger.  For a
+							 * cross-partition move, the destination tuple was
+							 * just inserted with es_output_cid, so locking it
+							 * via GetTupleForTrigger() would see TM_Invisible.
+							 * Pass the already-inserted tuple directly instead.
+							 */
+							if (updateCxt.crossPartUpdate &&
+								delRelInfo->ri_TrigDesc &&
+								delRelInfo->ri_TrigDesc->trig_delete_before_row)
+							{
+								bool		should_free = false;
+								HeapTuple	trigtuple;
+
+								trigtuple = ExecFetchSlotHeapTuple(updateCxt.cpInsertedTuple,
+																   true, &should_free);
+								ItemPointerCopy(delTid, &trigtuple->t_self);
+								trigtuple->t_tableOid = RelationGetRelid(delRelInfo->ri_RelationDesc);
+
+								proceed = ExecDeletePrologue(context, delRelInfo,
+															 NULL, trigtuple, NULL, &result);
+
+								ExecClearTuple(ExecGetTriggerOldSlot(estate, delRelInfo));
+								if (should_free)
+									heap_freetuple(trigtuple);
+							}
+							else
+							{
+								proceed = ExecDeletePrologue(context, delRelInfo,
+															 delTid, NULL, NULL, &result);
+							}
+
+							if (!proceed)
 							{
 								if (result == TM_Ok)
+								{
+									if (updateCxt.crossPartUpdate)
+										rslot = context->cpUpdateReturningSlot;
 									goto out;	/* "do nothing" */
+								}
 								break;
 							}
-							result = execDelete4Merge(context, resultRelInfo, &newslot->tts_tid, false);
+							result = execDelete4Merge(context, delRelInfo, delTid, false);
 							if (result == TM_Ok)
 							{
 								/* Fire row-level after delete trigger */
-								ExecDeleteEpilogue(context, resultRelInfo, &newslot->tts_tid, NULL, false);
+								ExecDeleteEpilogue(context, delRelInfo, delTid, NULL, false);
 								mtstate->mt_merge_deleted += 1;
 							}
 						}
-						else
-						{
-							econtext->ecxt_scantuple = resultRelInfo->ri_oldTupleSlot;
-						}
 					}
+				}
+
+				if (updateCxt.crossPartUpdate && result == TM_Ok)
+				{
+					rslot = context->cpUpdateReturningSlot;
+					goto out;
 				}
 			}
 				break;
@@ -1482,6 +1588,21 @@ heapTupleSatisfiesUpdate4Merge(HeapTuple htup, CommandId curcid,
 		{
 			if (HeapTupleHeaderGetCmin(tuple) >= curcid)
 			{
+				/*
+				 * If a BEFORE DELETE trigger (or volatile function) already
+				 * modified or deleted this same-command tuple, report
+				 * TM_SelfModified so the caller rejects the conflicting
+				 * delete instead of overwriting xmax/t_ctid.
+				 */
+				if (!(tuple->t_infomask & HEAP_XMAX_INVALID) &&
+					!HEAP_XMAX_IS_LOCKED_ONLY(tuple->t_infomask))
+				{
+					TransactionId xmax = HeapTupleHeaderGetUpdateXid(tuple);
+
+					if (TransactionIdIsCurrentTransactionId(xmax))
+						return TM_SelfModified;
+				}
+
 				 /* Only for compatible oracle MERGE */
 				return TM_Ok;	/* inserted after scan started */
 			}
