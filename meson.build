@@ -4075,7 +4075,7 @@ foreach test_dir : tests
   testwrap_base = [
     testwrap,
     '--basedir', meson.project_build_root(),
-    '--srcdir', test_dir['sd'],
+    '--srcdir', test_dir.get('workdir', test_dir['sd']),
     # Some test suites are not run by default but can be run if selected by the
     # user via variable PG_TEST_EXTRA. Pass configuration time value of
     # PG_TEST_EXTRA as an argument to testwrap so that it can be overridden by
@@ -4084,7 +4084,7 @@ foreach test_dir : tests
   ]
 
   foreach kind, v : test_dir
-    if kind in ['sd', 'bd', 'name']
+    if kind in ['sd', 'bd', 'name', 'workdir']
       continue
     endif
 
