@@ -1568,3 +1568,47 @@ DROP PROCEDURE p_nout_caller(number);
 DROP PROCEDURE p_nout(number, number);
 DROP ROLE regress_proc_out_exec;
 \pset format aligned
+
+-- Test that compilation failure on a PL/iSQL function with a SET clause does not
+-- corrupt GUCNestLevel (Assert crash) and restores the caller's GUC values.
+CREATE SCHEMA regress_guc_s;
+SET search_path = regress_guc_s, public;
+
+CREATE OR REPLACE FUNCTION regress_guc_invalid_fn() RETURNS INT
+LANGUAGE plisql SET search_path = public AS $$
+BEGIN
+  IF THEN;
+END;
+$$;
+/
+
+SHOW search_path;
+SELECT proname, prostatus FROM pg_proc WHERE proname = 'regress_guc_invalid_fn';
+
+CREATE OR REPLACE FUNCTION regress_guc_valid_fn() RETURNS INT
+LANGUAGE plisql SET search_path = public AS $$
+BEGIN
+  RETURN 42;
+END;
+$$;
+/
+
+SHOW search_path;
+SELECT proname, prostatus FROM pg_proc WHERE proname = 'regress_guc_valid_fn';
+SELECT regress_guc_valid_fn() FROM dual;
+
+-- Non-PL/iSQL validator error with SET clause must also unwind GUC cleanly
+CREATE OR REPLACE FUNCTION regress_guc_bad_plpgsql() RETURNS INT
+LANGUAGE plpgsql SET search_path = public AS $$
+BEGIN
+  IF THEN;
+END;
+$$;
+/
+
+SHOW search_path;
+
+DROP FUNCTION regress_guc_invalid_fn();
+DROP FUNCTION regress_guc_valid_fn();
+RESET search_path;
+DROP SCHEMA regress_guc_s;
