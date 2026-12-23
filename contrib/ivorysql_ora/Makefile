@@ -26,6 +26,7 @@ OBJS = \
 	src/builtin_functions/datetime_datatype_functions.o \
 	src/builtin_functions/numeric_datatype_functions.o \
 	src/builtin_functions/misc_functions.o \
+	src/builtin_functions/nlssort.o \
 	src/builtin_packages/dbms_output/dbms_output.o \
 	src/builtin_packages/utl_file/utl_file.o \
 	src/merge/ora_merge.o \
@@ -95,6 +96,7 @@ ORA_REGRESS = \
 	ora_substr \
 	ora_datetime_datatype_functions \
 	ora_misc_functions \
+	ora_nlssort \
 	ora_vsize \
 	ora_merge \
 	datatype_and_func_bugs \
@@ -134,6 +136,10 @@ subdir = contrib/ivorysql_ora
 top_builddir = ../..
 include $(top_builddir)/src/Makefile.global
 include $(top_srcdir)/contrib/contrib-global.mk
+endif
+
+ifeq ($(with_icu),yes)
+ORA_REGRESS += ora_nlssort_icu
 endif
 
 ifeq ($(with_libxml),yes)
