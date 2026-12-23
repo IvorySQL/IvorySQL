@@ -246,6 +246,7 @@ typedef struct Archive
 
 	/* other important stuff */
 	char	   *searchpath;		/* search_path to set during restore */
+	char	   *timezone;		/* IvorySQL: TimeZone to set during restore */
 	char	   *use_role;		/* Issue SET ROLE to this */
 
 	/* error handling */
