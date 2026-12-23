@@ -563,3 +563,36 @@ select * from wq_target_TIMU048170046;
 DROP function merge_when_and_write_TIMU048170046;
 DROP table wq_target_TIMU048170046;
 DROP table wq_source_TIMU048170046;
+-- A duplicate update must abort all the actions in an Oracle MERGE, including
+-- DELETE WHERE. Retry at a savepoint and delete using the post-update value.
+CREATE TABLE merge_retry_target (id integer PRIMARY KEY, tally number);
+CREATE TABLE merge_retry_source (id integer, delta number);
+INSERT INTO merge_retry_target VALUES (1, 10), (2, 20);
+INSERT INTO merge_retry_source VALUES (1, 3), (1, 4), (2, 1), (3, 5);
+\pset format unaligned
+BEGIN;
+SAVEPOINT before_merge;
+MERGE INTO merge_retry_target t USING merge_retry_source s ON (t.id = s.id)
+WHEN MATCHED THEN UPDATE SET t.tally = t.tally + s.delta DELETE WHERE t.tally = 21
+WHEN NOT MATCHED THEN INSERT (id, tally) VALUES (s.id, s.delta);
+ERROR:  MERGE command cannot affect row a second time
+HINT:  Ensure that not more than one source row matches any one target row.
+ROLLBACK TO before_merge;
+SELECT id, tally FROM merge_retry_target ORDER BY id;
+id|tally
+1|10
+2|20
+(2 rows)
+MERGE INTO merge_retry_target t
+USING (SELECT id, sum(delta) AS delta FROM merge_retry_source GROUP BY id) s
+ON (t.id = s.id)
+WHEN MATCHED THEN UPDATE SET t.tally = t.tally + s.delta DELETE WHERE t.tally = 21
+WHEN NOT MATCHED THEN INSERT (id, tally) VALUES (s.id, s.delta);
+COMMIT;
+SELECT id, tally FROM merge_retry_target ORDER BY id;
+id|tally
+1|17
+3|5
+(2 rows)
+\pset format aligned
+DROP TABLE merge_retry_target, merge_retry_source;
