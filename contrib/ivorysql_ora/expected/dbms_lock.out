@@ -126,3 +126,55 @@ end
 $$;
 NOTICE:  mode=not found
 commit;
+-- REQUEST holds a session lock across COMMIT and ROLLBACK.
+declare
+  lock_handle text;
+begin
+  dbms_lock.allocate_unique('LOCK_TX_BOUNDARIES', lock_handle);
+  insert into handle values (lock_handle);
+end;
+/
+\pset format unaligned
+-- Request an exclusive lock (mode 6) without waiting.
+begin;
+select dbms_lock.request(h, 6, 0) as request_code from handle;
+request_code
+0
+(1 row)
+commit;
+select count(*) as held_locks from pg_locks
+where locktype = 'advisory' and pid = pg_backend_pid() and granted;
+held_locks
+1
+(1 row)
+select dbms_lock.release(h) as release_code from handle;
+release_code
+0
+(1 row)
+select count(*) as held_locks from pg_locks
+where locktype = 'advisory' and pid = pg_backend_pid() and granted;
+held_locks
+0
+(1 row)
+begin;
+select dbms_lock.request(h, 6, 0) as request_code from handle;
+request_code
+0
+(1 row)
+rollback;
+select count(*) as held_locks from pg_locks
+where locktype = 'advisory' and pid = pg_backend_pid() and granted;
+held_locks
+1
+(1 row)
+select dbms_lock.release(h) as release_code from handle;
+release_code
+0
+(1 row)
+select count(*) as held_locks from pg_locks
+where locktype = 'advisory' and pid = pg_backend_pid() and granted;
+held_locks
+0
+(1 row)
+\pset format aligned
+drop table handle;
