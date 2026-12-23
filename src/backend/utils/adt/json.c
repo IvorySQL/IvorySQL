@@ -18,6 +18,7 @@
 #include "common/hashfn.h"
 #include "funcapi.h"
 #include "libpq/pqformat.h"
+#include "mb/pg_wchar.h"
 #include "miscadmin.h"
 #include "port/simd.h"
 #include "utils/array.h"
@@ -1568,13 +1569,47 @@ escape_json_char(StringInfo buf, char c)
  *		Produce a JSON string literal, properly escaping the NUL-terminated
  *		cstring.
  */
+/*
+ * escape_json_gb18030
+ *		Escape 'len' bytes of 'str' in a GB18030 database.
+ *
+ * The second byte of a GB18030 character can be '\\' (0x5C), so a high-bit
+ * byte and the byte after it are copied as a unit instead of being escaped.
+ * Only a valid second byte (0x30-0x39 or 0x40-0xFE except 0x7F) is paired, so
+ * '"' and the control characters are always escaped, even when a caller hands
+ * in text that is not in the database encoding.
+ */
+static void
+escape_json_gb18030(StringInfo buf, const char *str, int len)
+{
+	for (int i = 0; i < len; i++)
+	{
+		unsigned char second = (i + 1 < len) ? (unsigned char) str[i + 1] : 0;
+
+		if (IS_HIGHBIT_SET(str[i]) &&
+			((second >= 0x30 && second <= 0x39) ||
+			 (second >= 0x40 && second <= 0xFE && second != 0x7F)))
+		{
+			appendStringInfoCharMacro(buf, str[i]);
+			appendStringInfoCharMacro(buf, str[++i]);
+		}
+		else
+			escape_json_char(buf, str[i]);
+	}
+}
+
 void
 escape_json(StringInfo buf, const char *str)
 {
 	appendStringInfoCharMacro(buf, '"');
 
-	for (; *str != '\0'; str++)
-		escape_json_char(buf, *str);
+	if (GetDatabaseEncoding() == PG_GB18030)
+		escape_json_gb18030(buf, str, strlen(str));
+	else
+	{
+		for (; *str != '\0'; str++)
+			escape_json_char(buf, *str);
+	}
 
 	appendStringInfoCharMacro(buf, '"');
 }
@@ -1597,12 +1632,23 @@ escape_json(StringInfo buf, const char *str)
  *		NUL-terminated characters in 'str'.  'len' defines the number of bytes
  *		from 'str' to process.
  */
-void
-escape_json_with_len(StringInfo buf, const char *str, int len)
+static void
+escape_json_with_len_impl(StringInfo buf, const char *str, int len,
+						  bool gb18030_pairs)
 {
 	int			vlen;
 
 	Assert(len >= 0);
+
+	/* The vectorized search below assumes no ASCII bytes inside characters */
+	if (gb18030_pairs && GetDatabaseEncoding() == PG_GB18030)
+	{
+		enlargeStringInfo(buf, len + 2);
+		appendStringInfoCharMacro(buf, '"');
+		escape_json_gb18030(buf, str, len);
+		appendStringInfoCharMacro(buf, '"');
+		return;
+	}
 
 	/*
 	 * Since we know the minimum length we'll need to append, let's just
@@ -1693,6 +1739,26 @@ escape_json_with_len(StringInfo buf, const char *str, int len)
 
 done:
 	appendStringInfoCharMacro(buf, '"');
+}
+
+void
+escape_json_with_len(StringInfo buf, const char *str, int len)
+{
+	escape_json_with_len_impl(buf, str, len, true);
+}
+
+/*
+ * escape_json_with_len_bytewise
+ *		Like escape_json_with_len, but always escapes byte by byte.
+ *
+ * For output that is read back by a scanner working on single bytes, such as
+ * jsonpath: it sees the backslash that ends a GB18030 character as the start
+ * of an escape, so the backslash must be written as an escape of its own.
+ */
+void
+escape_json_with_len_bytewise(StringInfo buf, const char *str, int len)
+{
+	escape_json_with_len_impl(buf, str, len, false);
 }
 
 /*

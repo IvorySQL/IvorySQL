@@ -2215,7 +2215,8 @@ json_lex_string(JsonLexContext *lex)
 			 * Skip to the first byte that requires special handling, so we
 			 * can batch calls to jsonapi_appendBinaryStringInfo.
 			 */
-			while (p < end - sizeof(Vector8) &&
+			while (lex->input_encoding != PG_GB18030 &&
+				   p < end - sizeof(Vector8) &&
 				   !pg_lfind8('\\', (const uint8 *) p, sizeof(Vector8)) &&
 				   !pg_lfind8('"', (const uint8 *) p, sizeof(Vector8)) &&
 				   !pg_lfind8_le(31, (const uint8 *) p, sizeof(Vector8)))
@@ -2223,6 +2224,17 @@ json_lex_string(JsonLexContext *lex)
 
 			for (; p < end; p++)
 			{
+				/*
+				 * The second byte of a GB18030 character can be '\\' (0x5C);
+				 * skip it together with the first byte.  '"' and the control
+				 * characters are below 0x30 and are never a second byte.
+				 */
+				if (lex->input_encoding == PG_GB18030 &&
+					IS_HIGHBIT_SET(*p) && p + 1 < end)
+				{
+					p++;
+					continue;
+				}
 				if (*p == '\\' || *p == '"')
 					break;
 				else if ((unsigned char) *p <= 31)
