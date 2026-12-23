@@ -236,39 +236,37 @@ BackendInitialize(ClientSocket *client_sock, CAC_state cac)
 				(errmsg_internal("pg_getnameinfo_all() failed: %s",
 								 gai_strerror(ret))));
 
-	localport = atoi(service);
-	if (localport == 0)
+	localport = 0;
+	if (port->laddr.addr.ss_family == AF_UNIX)
 	{
-		char	PostPortNumberStr[32];
-		char	OraPortNumberStr[32];
+		const char *base = strrchr(service, '/');
 
-		snprintf(PostPortNumberStr, sizeof(PostPortNumberStr), "%d", PostPortNumber);
-		snprintf(OraPortNumberStr, sizeof(OraPortNumberStr), "%d", OraPortNumber);
+		if (base != NULL && strncmp(base, "/.s.PGSQL.", 10) == 0)
+		{
+			const char *portstr = base + 10;
 
-		if (strstr(service, PostPortNumberStr) != NULL)
-		{
-			port->connmode = 'p';
+			if (*portstr >= '0' && *portstr <= '9')
+			{
+				char	   *endptr;
+				long		sockport;
+
+				errno = 0;
+				sockport = strtol(portstr, &endptr, 10);
+				if (errno == 0 && *endptr == '\0' &&
+					sockport > 0 && sockport <= 65535)
+					localport = (int) sockport;
+			}
 		}
-		else if (strstr(service, OraPortNumberStr) != NULL)
-		{
-			port->connmode = 'o';
-		}
-		else
-			port->connmode = 'u';
 	}
 	else
-	{
-		if (localport == PostPortNumber)
-		{
-			port->connmode = 'p';
-		}
-		else if (localport == OraPortNumber)
-		{
-			port->connmode = 'o';
-		}
-		else
-			port->connmode = 'u';
-	}
+		localport = atoi(service);
+
+	if (localport == PostPortNumber)
+		port->connmode = 'p';
+	else if (localport == OraPortNumber)
+		port->connmode = 'o';
+	else
+		port->connmode = 'u';
 
 	/* And now we can log that the connection was received, if enabled */
 	if (log_connections & LOG_CONNECTION_RECEIPT)
