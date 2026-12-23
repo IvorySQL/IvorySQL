@@ -157,6 +157,10 @@ ora_to_number(PG_FUNCTION_ARGS)
 	int			num = PG_NARGS();
 	int			hex_width = 0;
 
+	/* Expressions can produce empty text even when empty literals become NULL. */
+	if (VARSIZE_ANY_EXHDR(value) == 0)
+		PG_RETURN_NULL();
+
 	if (num > 1)
 	{
 		fmt = PG_GETARG_TEXT_P(1);
