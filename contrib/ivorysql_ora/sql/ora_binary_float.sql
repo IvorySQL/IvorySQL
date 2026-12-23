@@ -163,6 +163,7 @@ create table binaryf_tbtidb002145521(a binary_float, b binary_double);
 insert into binaryf_tbtidb002145521 values(-3.40282e39, -3.40282e666);
 insert into binaryf_tbtidb002145521 values(-3.40283e38, -3.40282e666);
 select * from binaryf_tbtidb002145521;
+drop table binaryf_tbtidb002145521;
 
 -- Oracle-compatible TO_BINARY_FLOAT function
 -- Single-argument form, text input

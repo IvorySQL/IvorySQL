@@ -4,7 +4,7 @@
 -- tests for DBMS_LOCK
 --
 call dbms_lock.sleep(1);
-create table handle(h text);
+create temp table handle(h text);
 --
 -- test DBMS_LOCK.S
 --
