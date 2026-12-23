@@ -172,6 +172,7 @@ select sp.* from
  4  | 英语         |     | 英语teacher is empty
 (2 rows)
 
+drop table null_special, null_specialbk;
 -- other types
 SET nls_date_format = 'DD-MON-YY';
 SET nls_timestamp_format = 'DD-MON-YY HH24:MI:SS.US';
