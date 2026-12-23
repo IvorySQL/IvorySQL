@@ -476,7 +476,7 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 	{
 		int beginpos = yyextra->body_start;
 		int blocklevel = yyextra->body_level;
-		bool found_begin = false;
+		int caselevel = 0;
 		bool found_foreign_begin = false;
 		int subproc_define_level = 0;
 
@@ -495,7 +495,6 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 
 		if (blocklevel > 0)
 		{
-			found_begin = true;
 			found_foreign_begin = true;
 		}
 
@@ -525,46 +524,50 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 				if (cur_token != ';' && cur_token != '(')
 				{
 					blocklevel++;
-					found_begin = true;
 					if (subproc_define_level == 0)
 						found_foreign_begin = true;
 				}
 			}
 
-			if (found_begin)
+			if (cur_token == CASE)
 			{
-				if (cur_token == CASE)
-				{
+				if (blocklevel > 0)
 					blocklevel++;
-				}
-				else if (cur_token == END_P)
+				else
+					caselevel++;
+			}
+			else if (cur_token == END_P)
+			{
+				if (blocklevel > 0)
 				{
-					if (blocklevel > 0)
+					cur_token = internal_yylex(yyscanner, llocp, &aux1);
+					if (cur_token == ';')
 					{
-						cur_token = internal_yylex(yyscanner, llocp, &aux1);
-						if (cur_token == ';')
-						{
-							blocklevel--;
-						}
-						else if (cur_token == 0)
-						{
-							blocklevel--;
-							break;
-						}
-						else if (cur_token != LOOP_P && cur_token != IF_P)
-						{
-							blocklevel--;
-						}
-				}
+						blocklevel--;
+					}
+					else if (cur_token == 0)
+					{
+						blocklevel--;
+						break;
+					}
+					else if (cur_token != LOOP_P && cur_token != IF_P)
+					{
+						blocklevel--;
+					}
 
-				if (blocklevel == 0)
-				{
+					if (blocklevel == 0)
+					{
 						if (found_foreign_begin && subproc_define_level == 0)
 							break;
 						else if (subproc_define_level > 0)
 							subproc_define_level--;
 					}
+
+					if (cur_token == END_P)
+						continue;
 				}
+				else if (caselevel > 0)
+					caselevel--;
 			}
 
 			cur_token = internal_yylex(yyscanner, llocp, &aux1);
@@ -596,6 +599,7 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 	{
 		int beginpos = yyextra->body_start;
 		int blocklevel = yyextra->body_level;
+		int caselevel = 0;
 		bool found_end = false;
 		int sub_proc_level = 0;
 
@@ -633,7 +637,10 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 
 			if (cur_token == CASE)
 			{
-				blocklevel++;
+				if (blocklevel > 0)
+					blocklevel++;
+				else
+					caselevel++;
 			}
 			else if (cur_token == END_P)
 			{
@@ -666,7 +673,12 @@ ora_base_yylex(YYSTYPE *lvalp, YYLTYPE *llocp, ora_core_yyscan_t yyscanner)
 						else
 							found_end = true;
 					}
+
+					if (cur_token == END_P)
+						continue;
 				}
+				else if (caselevel > 0)
+					caselevel--;
 				else
 					found_end = true;
 			}
