@@ -25,6 +25,7 @@
 #include "oracle_parser/ora_scanner.h"
 #include "parser/scansup.h"
 #include "utils/builtins.h"
+#include "utils/guc.h"
 #include "utils/lsyscache.h"
 
 #include "plisql.h"
@@ -5356,7 +5357,8 @@ check_labels(const char *start_label, const char *end_label, int end_location, y
 /*
  * Read the arguments (if any) for a cursor, followed by the until token
  *
- * If cursor has no args, just swallow the until token and return NULL.
+ * If the cursor has no arguments, Oracle-mode OPEN also accepts an empty
+ * parameter list.  Consume the until token and return NULL in either case.
  * If it does have args, we expect to see "( arg [, arg ...] )" followed
  * by the until token, where arg may be a plain expression, or a named
  * parameter assignment of the form argname := expr. Consume all that and
@@ -5388,11 +5390,18 @@ read_cursor_args(PLiSQL_var *cursor, int until, YYSTYPE *yylvalp, YYLTYPE *yyllo
 	{
 		/* No arguments expected */
 		if (tok == '(')
-			ereport(ERROR,
-					(errcode(ERRCODE_SYNTAX_ERROR),
-					 errmsg("cursor \"%s\" has no arguments",
-							cursor->refname),
-					 parser_errposition(*yyllocp)));
+		{
+			if (until != ';' || compatible_db != ORA_PARSER ||
+				plisql_peek(yyscanner) != ')')
+				ereport(ERROR,
+						(errcode(ERRCODE_SYNTAX_ERROR),
+						 errmsg("cursor \"%s\" has no arguments",
+								cursor->refname),
+						 parser_errposition(*yyllocp)));
+
+			(void) yylex(yylvalp, yyllocp, yyscanner);	/* consume ')' */
+			tok = yylex(yylvalp, yyllocp, yyscanner);
+		}
 
 		if (tok != until)
 			yyerror(yyllocp, NULL,  yyscanner, "syntax error");
