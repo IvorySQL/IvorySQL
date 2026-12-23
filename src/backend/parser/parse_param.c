@@ -452,7 +452,7 @@ ParseParamVariable(Node *arg)
 	if (IsA(arg, FuncExpr))
 	{
 		List *args = ((FuncExpr *)arg)->args;
-		if (((FuncExpr*)arg)->funcformat != COERCE_EXPLICIT_CALL)
+		if (((FuncExpr*)arg)->funcformat != COERCE_EXPLICIT_CALL && args != NIL)
 			return ParseParamVariable((Node *)linitial(args));
 	}
 	else if (IsA(arg, CoerceViaIO))
