@@ -1395,7 +1395,7 @@ SELECT to_date(repeat('x', 0), 'YYYY-MM-DD') IS NULL AS empty_date_input;
 
 SELECT to_date('2024-06-15', repeat('x', 0)) IS NULL AS empty_date_format;
  empty_date_format 
---------------------
+-------------------
  t
 (1 row)
 
