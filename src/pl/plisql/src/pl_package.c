@@ -173,13 +173,19 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 			strcmp(lastname, "rowcount") == 0))
 			return var;
 
+		if (missing_ok)
+			return NULL;
 		elog(ERROR, "\"%s\" is scalar variable", parse_first_name);
 	}
 	/* only row, rowtype or record, cursorvar, then name doesn't match */
 	else if (nse->itemtype != PLISQL_NSTYPE_REC &&
 		nse->itemtype != PLISQL_NSTYPE_ROWTYPE &&
 		list_size != name_start + 1)
+	{
+		if (missing_ok)
+			return NULL;
 		elog(ERROR, "\"%s\" is not a row var", parse_first_name);
+	}
 
 	/* not a function or procedure */
 	if ((flags == PACKAGE_PARSE_FUNC ||
@@ -254,7 +260,11 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 				MemoryContext oldcxt;
 
 				if (flags != PACKAGE_PARSE_TYPE)
+				{
+					if (missing_ok)
+						return NULL;
 					elog(ERROR, "\"%s\" is a type, not a variable", parse_first_name);
+				}
 
 				/*
 				 * A TYPE declaration has no fields to dot into further,
@@ -266,7 +276,11 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 				 * rather than silently ignored.
 				 */
 				if (list_size != name_start + 1)
+				{
+					if (missing_ok)
+						return NULL;
 					elog(ERROR, "\"%s\" is a type and cannot be qualified further", parse_first_name);
+				}
 
 				/*
 				 * Report RECORDOID plus the blessed TupleDesc's typmod,
