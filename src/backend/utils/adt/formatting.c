@@ -1933,6 +1933,18 @@ str_casefold(const char *buff, size_t nbytes, Oid collid)
 }
 
 /*
+ * GB18030 is the only server encoding with ASCII letters or digits in
+ * trailing bytes.  Visit just the lead byte of each such character: the
+ * ASCII case functions leave it alone and initcap treats it as a word
+ * boundary.  Other server encodings can keep stepping one byte at a time.
+ */
+static inline int
+asc_case_step(const char *p, bool gb18030)
+{
+	return gb18030 && IS_HIGHBIT_SET(*p) ? pg_mblen_cstr(p) : 1;
+}
+
+/*
  * ASCII-only lower function
  *
  * We pass the number of bytes so we can pass varlena and char*
@@ -1942,13 +1954,14 @@ char *
 asc_tolower(const char *buff, size_t nbytes)
 {
 	char	   *result;
+	bool		gb18030 = (GetDatabaseEncoding() == PG_GB18030);
 
 	if (!buff)
 		return NULL;
 
 	result = pnstrdup(buff, nbytes);
 
-	for (char *p = result; *p; p++)
+	for (char *p = result; *p; p += asc_case_step(p, gb18030))
 		*p = pg_ascii_tolower((unsigned char) *p);
 
 	return result;
@@ -1964,13 +1977,14 @@ char *
 asc_toupper(const char *buff, size_t nbytes)
 {
 	char	   *result;
+	bool		gb18030 = (GetDatabaseEncoding() == PG_GB18030);
 
 	if (!buff)
 		return NULL;
 
 	result = pnstrdup(buff, nbytes);
 
-	for (char *p = result; *p; p++)
+	for (char *p = result; *p; p += asc_case_step(p, gb18030))
 		*p = pg_ascii_toupper((unsigned char) *p);
 
 	return result;
@@ -1986,6 +2000,7 @@ char *
 asc_initcap(const char *buff, size_t nbytes)
 {
 	char	   *result;
+	bool		gb18030 = (GetDatabaseEncoding() == PG_GB18030);
 	int			wasalnum = false;
 
 	if (!buff)
@@ -1993,7 +2008,7 @@ asc_initcap(const char *buff, size_t nbytes)
 
 	result = pnstrdup(buff, nbytes);
 
-	for (char *p = result; *p; p++)
+	for (char *p = result; *p; p += asc_case_step(p, gb18030))
 	{
 		char		c;
 
