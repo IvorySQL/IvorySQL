@@ -34,6 +34,7 @@ use warnings FATAL => 'all';
 use Carp;
 
 use File::Spec;
+use File::Temp;
 use FindBin;
 
 my @sql_set;
@@ -81,31 +82,27 @@ sub sql_merge
 	shift @ARGV;
 	foreach my $v (@ARGV)
 	{
-		# For Make mode, delete the old file first.
-		if ($first_arg ne 'meson') {
-			unlink(File::Spec->rel2abs("ivorysql_ora--$v.sql"))
-				if (-e File::Spec->rel2abs("ivorysql_ora--$v.sql"));
-
-			# Open output file for Make mode (meson mode uses STDOUT captured by meson)
-			open(OUTFILE, ">ivorysql_ora--$v.sql")
-				|| croak "Could not open ivorysql_ora--$v.sql : $!";
-		}
+		# Meson captures stdout.  For Make, publish only after all buffered
+		# output reaches a sibling file, keeping any previous target intact.
+		my $target = "ivorysql_ora--$v.sql";
+		my $fh = $first_arg eq 'meson'
+		  ? \*STDOUT
+		  : File::Temp->new(TEMPLATE => 'ivorysql_ora-XXXXXX', DIR => '.');
 
 		# Write "extension file loading information".
 		# Create extension when this version is "x.x".
 		if ($v =~ /^\d+\.\d+$/)
 		{
-			my $fh = ($first_arg eq 'meson') ? *STDOUT : *OUTFILE;
-			print $fh '\echo Use "CREATE EXTENSION ivorysql_ora"';
-			print $fh " to load this file. \\quit\n";
+			print $fh '\echo Use "CREATE EXTENSION ivorysql_ora"',
+			  " to load this file. \\quit\n" or croak "Could not write $target: $!";
 		}
 		# Update extension when this version is "x.x--x.x".
 		elsif ($v =~ /^\d+\.\d+\-\-\d+\.\d+$/)
 		{
 			my $up2ver = (split("--", $v))[1];
-			my $fh = ($first_arg eq 'meson') ? *STDOUT : *OUTFILE;
-			print $fh '\echo Use "ALTER EXTENSION ivorysql_ora UPDATE';
-			print $fh " TO \'$up2ver\'\" to load this file. \\quit\n";
+			print $fh '\echo Use "ALTER EXTENSION ivorysql_ora UPDATE',
+			  " TO \'$up2ver\'\" to load this file. \\quit\n"
+			  or croak "Could not write $target: $!";
 		}
 		else
 		{
@@ -121,8 +118,7 @@ sub sql_merge
 			if (-e "$set--$v.sql")
 			{
 				# Add a newline.
-				my $fh = ($first_arg eq 'meson') ? *STDOUT : *OUTFILE;
-				print $fh "\n";
+				print $fh "\n" or croak "Could not write $target: $!";
 
 				# Open a sql file.
 				open(INFILE, "<", File::Spec->rel2abs("$set--$v.sql"));
@@ -131,13 +127,19 @@ sub sql_merge
 					# Delete the last tailing "\n" of this line.
 					chomp($line);
 					# Write.
-					print $fh "$line\n";
+					print $fh "$line\n" or croak "Could not write $target: $!";
 				}
 				close INFILE;
 			}
 		}
 
-		# Close OUTFILE for Make mode (meson mode doesn't open it)
-		close OUTFILE if ($first_arg ne 'meson');
+		if ($first_arg ne 'meson')
+		{
+			my $tmp = $fh->filename;
+			close $fh or croak "Could not close $target: $!";
+			# Preserve the permissions of a regular open-for-write.
+			chmod(0666 & ~umask, $tmp) or croak "Could not chmod $tmp: $!";
+			rename($tmp, $target) or croak "Could not rename $tmp to $target: $!";
+		}
 	}
 }
