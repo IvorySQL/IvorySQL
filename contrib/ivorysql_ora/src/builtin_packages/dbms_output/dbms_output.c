@@ -32,9 +32,11 @@
 #include "fmgr.h"
 #include "funcapi.h"
 #include "lib/stringinfo.h"
+#include "miscadmin.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/memutils.h"
+#include "varatt.h"
 
 #include "../../include/ivorysql_ora.h"
 
@@ -100,6 +102,7 @@ static void init_output_buffer(int64 buffer_size);
 static void cleanup_output_buffer(void);
 static void add_line_to_buffer(const char *line, int line_len);
 static DbmsOutputLine *pop_line_from_buffer(void);
+static ArrayType *consume_output_lines(int max_lines, int *actual_lines);
 
 /* SQL-callable function declarations */
 PG_FUNCTION_INFO_V1(ora_dbms_output_enable);
@@ -288,6 +291,101 @@ pop_line_from_buffer(void)
 	output_buffer->line_count--;
 
 	return node;
+}
+
+/*
+ * Build a text array directly from the pending prefix, avoiding temporary
+ * text Datums and a second copy of each line's contents.  Size and allocate
+ * the array before consuming any lines.  As with GET_LINE, an error after
+ * consumption begins need not preserve lines already removed from the buffer.
+ */
+static ArrayType *
+consume_output_lines(int max_lines, int *actual_lines)
+{
+	DbmsOutputLine *node;
+	ArrayType  *result;
+	Size		nbytes = 0;
+	Size		overhead;
+	bool		hasnulls = false;
+	int			nelems = 0;
+	int			lbound = 1;
+	int			i;
+	char	   *data;
+	uint8	   *bitmap;
+
+	/* Count the actual prefix and its aligned, four-byte-header text values. */
+	for (node = output_buffer->head;
+		 node != NULL && nelems < max_lines;
+		 node = node->next)
+	{
+		if ((nelems & 1023) == 0)
+			CHECK_FOR_INTERRUPTS();
+
+		if (node->len == DBMS_OUTPUT_NULL_LINE_LEN)
+			hasnulls = true;
+		else
+		{
+			Size		itemsize;
+
+			Assert(node->len >= 0 && node->len <= DBMS_OUTPUT_MAX_LINE_LENGTH);
+			itemsize = INTALIGN((Size) VARHDRSZ + node->len);
+			if (itemsize > MaxAllocSize - nbytes)
+				ereport(ERROR,
+						(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+						 errmsg("array size exceeds the maximum allowed (%zu)",
+								MaxAllocSize)));
+			nbytes += itemsize;
+		}
+		nelems++;
+	}
+
+	*actual_lines = nelems;
+	if (nelems == 0)
+		return construct_empty_array(TEXTOID);
+
+	/* Apply the normal array dimension limits, even for all-NULL arrays. */
+	(void) ArrayGetNItems(1, &nelems);
+	ArrayCheckBounds(1, &nelems, &lbound);
+	overhead = hasnulls ? ARR_OVERHEAD_WITHNULLS(1, nelems) :
+		ARR_OVERHEAD_NONULLS(1);
+	if (nbytes > MaxAllocSize - overhead)
+		ereport(ERROR,
+				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+				 errmsg("array size exceeds the maximum allowed (%zu)",
+						MaxAllocSize)));
+
+	result = (ArrayType *) palloc0(overhead + nbytes);
+	SET_VARSIZE(result, overhead + nbytes);
+	result->ndim = 1;
+	result->dataoffset = hasnulls ? overhead : 0;
+	result->elemtype = TEXTOID;
+	ARR_DIMS(result)[0] = nelems;
+	ARR_LBOUND(result)[0] = lbound;
+	data = ARR_DATA_PTR(result);
+	bitmap = ARR_NULLBITMAP(result);
+
+	for (i = 0; i < nelems; i++)
+	{
+		/* Check only while the buffer's head, tail and counters are consistent. */
+		if ((i & 1023) == 0)
+			CHECK_FOR_INTERRUPTS();
+
+		node = pop_line_from_buffer();
+		Assert(node != NULL);
+		if (node->len != DBMS_OUTPUT_NULL_LINE_LEN)
+		{
+			Size		itemsize = (Size) VARHDRSZ + node->len;
+
+			SET_VARSIZE(data, itemsize);
+			memcpy(VARDATA(data), node->data, node->len);
+			data += INTALIGN(itemsize);
+			if (bitmap != NULL)
+				bitmap[i / 8] |= 1 << (i % 8);
+		}
+		pfree(node);
+	}
+
+	return result;
 }
 
 /*
@@ -541,9 +639,6 @@ ora_dbms_output_get_lines(PG_FUNCTION_ARGS)
 	int32		requested_lines;
 	int32		actual_lines = 0;
 	ArrayType  *lines_array;
-	Datum	   *line_datums;
-	bool	   *line_nulls;
-	int			i;
 	TupleDesc	tupdesc;
 	Datum		values[2];
 	bool		nulls[2] = {false, false};
@@ -575,52 +670,7 @@ ora_dbms_output_get_lines(PG_FUNCTION_ARGS)
 		actual_lines = (requested_lines < output_buffer->line_count) ?
 			requested_lines : output_buffer->line_count;
 
-		line_datums = (Datum *) palloc(sizeof(Datum) * actual_lines);
-		line_nulls = (bool *) palloc(sizeof(bool) * actual_lines);
-
-		for (i = 0; i < actual_lines; i++)
-		{
-			DbmsOutputLine *node = pop_line_from_buffer();
-
-			if (node == NULL)
-			{
-				/* Shouldn't happen, but handle gracefully */
-				actual_lines = i;
-				break;
-			}
-
-			if (node->len == DBMS_OUTPUT_NULL_LINE_LEN)
-			{
-				/* NULL line */
-				line_nulls[i] = true;
-				line_datums[i] = (Datum) 0;
-			}
-			else
-			{
-				/* Regular line */
-				line_nulls[i] = false;
-				line_datums[i] = PointerGetDatum(cstring_to_text_with_len(node->data, node->len));
-			}
-
-			/* Free the node - AllocSet will recycle the memory */
-			pfree(node);
-		}
-
-		if (actual_lines > 0)
-		{
-			int		lbound = 1;  /* 1-based array indexing */
-
-			lines_array = construct_md_array(line_datums, line_nulls, 1, &actual_lines, &lbound,
-											 TEXTOID, -1, false, TYPALIGN_INT);
-			pfree(line_datums);
-			pfree(line_nulls);
-		}
-		else
-		{
-			lines_array = construct_empty_array(TEXTOID);
-			pfree(line_datums);
-			pfree(line_nulls);
-		}
+		lines_array = consume_output_lines(actual_lines, &actual_lines);
 	}
 
 	/* Return composite (lines[], count) */
