@@ -29,6 +29,7 @@
 #include "common/logging.h"
 #include "getopt_long.h"
 #include "pg_getopt.h"
+#include "utils/ora_compatible.h"
 
 static void
 usage(const char *progname)
@@ -352,10 +353,15 @@ main(int argc, char *argv[])
 		   (ControlFile->default_char_signedness ? _("signed") : _("unsigned")));
 	printf(_("Mock authentication nonce:            %s\n"),
 		   mock_auth_nonce_str);
-	/* database compatible mode */
-	printf(_("database mode:                        %u\n"),
-		   ControlFile->dbmode);
-	printf(_("case conversion mode:                 %u\n"),
-		   ControlFile->casemode);
+	/* Keep the numeric value first for pg_upgrade's control-data reader. */
+	printf(_("database mode:                        %d (%s)\n"),
+		   ControlFile->dbmode,
+		   ControlFile->dbmode == DB_PG ? "pg" :
+		   ControlFile->dbmode == DB_ORACLE ? "oracle" : _("unknown"));
+	printf(_("case conversion mode:                 %d (%s)\n"),
+		   ControlFile->casemode,
+		   ControlFile->casemode == NORMAL ? "normal" :
+		   ControlFile->casemode == INTERCHANGE ? "interchange" :
+		   ControlFile->casemode == LOWERCASE ? "lowercase" : _("unknown"));
 	return 0;
 }
