@@ -136,9 +136,17 @@ SET IVORYSQL.COMPATIBLE_MODE TO PG;
 CREATE FUNCTION ora_args.args_unnamed(integer, text) RETURNS integer
 AS 'SELECT $1' LANGUAGE SQL;
 /
+CREATE FUNCTION ora_args.args_extended(VARIADIC vals int[]) RETURNS TABLE(elem int)
+AS 'SELECT unnest(vals)' LANGUAGE SQL;
+/
 SET IVORYSQL.COMPATIBLE_MODE TO ORACLE;
 SELECT object_name, argument_name, position, sequence, in_out
 FROM user_arguments WHERE object_name = 'ARGS_UNNAMED' ORDER BY sequence;
+
+-- VARIADIC consumes input and RETURNS TABLE declares output.
+SELECT argument_name, position, in_out FROM user_arguments
+WHERE object_name = 'ARGS_EXTENDED' ORDER BY position;
+DROP FUNCTION args_extended;
 
 -- ALL_ARGUMENTS checks schema and routine privileges, USER_ARGUMENTS ownership.
 REVOKE ALL ON PACKAGE args_pkg FROM PUBLIC;
