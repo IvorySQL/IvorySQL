@@ -564,6 +564,7 @@ other			.
 				}
 {dosymstart} 	{
 					cur_state->postion_len = cur_state->output_buf->len + 2;
+					cur_state->qquote_scan_pos = 0;
 					BEGIN(xdq);
 					ECHO;
 				}
@@ -595,7 +596,12 @@ other			.
 						if (first_symlen > symlen)
 							first_symlen = symlen;
 
-						pos = first_symlen;
+						/*
+						 * Resume at the previous apostrophe, which ECHO appended
+						 * as part of the literal.  Keep an offset, since the
+						 * output buffer can move as it grows.
+						 */
+						pos = Max(first_symlen, cur_state->qquote_scan_pos);
 						while (pos < symlen)
 						{
 							int			clen = PQmblenBounded(symstr + pos,
@@ -610,6 +616,7 @@ other			.
 							last_symlen = clen;
 							pos += clen;
 						}
+						cur_state->qquote_scan_pos = pos;
 
 						if (last_symlen > 0)
 						{
@@ -640,6 +647,7 @@ other			.
 					if (flag)
 					{
 						cur_state->postion_len = 0;
+						cur_state->qquote_scan_pos = 0;
 						BEGIN(INITIAL);
 					}
 					ECHO;
