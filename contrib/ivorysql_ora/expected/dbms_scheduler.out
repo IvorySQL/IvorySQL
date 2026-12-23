@@ -1399,3 +1399,37 @@ DROP PROCEDURE sched_reg_proc;
 DELETE FROM sys.scheduler_job_run_details;
 DROP ROLE regress_dbms_scheduler;
 RESET timezone;
+-- A nested RUN_JOB error must restore the enclosing job's identity before
+-- its PL/iSQL handler runs and clear that identity when the outer job exits.
+BEGIN;
+CREATE TABLE sched_unwind_result (outer_name text, same_id boolean);
+BEGIN
+  dbms_scheduler.create_job(job_name => 'reg_unwind_inner', job_type => 'PLSQL_BLOCK',
+      job_action => 'DECLARE n NUMBER; BEGIN n := 1/0; END;');
+  dbms_scheduler.create_job(job_name => 'reg_unwind_outer', job_type => 'PLSQL_BLOCK',
+      job_action => 'DECLARE outer_id varchar2(40);
+        BEGIN
+          outer_id := sys_context(''USERENV'', ''FG_JOB_ID'');
+          BEGIN
+            dbms_scheduler.run_job(''reg_unwind_inner'');
+          EXCEPTION WHEN division_by_zero THEN
+            INSERT INTO sched_unwind_result
+            SELECT sys_context(''USERENV'', ''SCHEDULER_JOB''),
+                   outer_id = sys_context(''USERENV'', ''FG_JOB_ID'');
+          END;
+        END;');
+  dbms_scheduler.run_job('reg_unwind_outer');
+END;
+/
+\pset format unaligned
+SELECT outer_name, same_id FROM sched_unwind_result;
+outer_name|same_id
+REG_UNWIND_OUTER|t
+(1 row)
+SELECT sys_context('USERENV', 'SCHEDULER_JOB') IS NULL AND
+       sys_context('USERENV', 'FG_JOB_ID') IS NULL AS caller_restored;
+caller_restored
+t
+(1 row)
+\pset format aligned
+ROLLBACK;
