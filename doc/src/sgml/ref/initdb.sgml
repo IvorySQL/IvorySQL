@@ -46,9 +46,13 @@ PostgreSQL documentation
    which the cluster data will live, generating the shared catalog
    tables (tables that belong to the whole cluster rather than to any
    particular database), and creating the <literal>postgres</literal>,
-   <literal>template1</literal>, and <literal>template0</literal> databases.
+   <literal>ivorysql</literal>, <literal>template1</literal>, and
+   <literal>template0</literal> databases.
    The <literal>postgres</literal> database is a default database meant
    for use by users, utilities and third party applications.
+   <productname>IvorySQL</productname> also creates the
+   <literal>ivorysql</literal> database for administrative connections
+   in both cluster modes.
    <literal>template1</literal> and <literal>template0</literal> are
    meant as source databases to be copied by later <command>CREATE
    DATABASE</command> commands.  <literal>template0</literal> should never
@@ -185,6 +189,21 @@ PostgreSQL documentation
         This option specifies the authentication method for local users via
         Unix-domain socket connections used in <filename>pg_hba.conf</filename>
         (<literal>local</literal> lines).
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry id="app-initdb-option-case-conversion-mode">
+      <term><option>-C <replaceable class="parameter">mode</replaceable></option></term>
+      <term><option>--case-conversion-mode=<replaceable class="parameter">mode</replaceable></option></term>
+      <listitem>
+       <para>
+        Sets the initial case conversion mode for double-quoted identifiers
+        in Oracle compatibility mode.  The default, <literal>interchange</literal>,
+        converts all-uppercase names to lowercase and all-lowercase names
+        to uppercase.  The <literal>lowercase</literal> mode converts only
+        all-uppercase names to lowercase.  Both preserve mixed-case names.
+        The <literal>normal</literal> mode preserves the original case.
        </para>
       </listitem>
      </varlistentry>
@@ -345,6 +364,27 @@ PostgreSQL documentation
         DATABASE</command> command when new databases are subsequently
         created.  The default is <literal>libc</literal> (see <xref
         linkend="locale-providers"/>).
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry id="app-initdb-option-dbmode">
+      <term><option>-m <replaceable class="parameter">mode</replaceable></option></term>
+      <term><option>--dbmode=<replaceable class="parameter">mode</replaceable></option></term>
+      <listitem>
+       <para>
+        Selects the cluster mode.  The default, <literal>oracle</literal>,
+        creates <filename>ivorysql.conf</filename> and installs the
+        <literal>plisql</literal> and <literal>ivorysql_ora</literal>
+        extensions in <literal>template1</literal>.  Use <literal>pg</literal>
+        for a native <productname>PostgreSQL</productname> cluster without
+        these Oracle compatibility extensions.
+       </para>
+       <para>
+        Choose <literal>oracle</literal> if any session will need Oracle
+        compatibility.  In a cluster initialized with <option>--dbmode=pg</option>,
+        a session cannot switch <varname>ivorysql.compatible_mode</varname>
+        to <literal>oracle</literal>.
        </para>
       </listitem>
      </varlistentry>
