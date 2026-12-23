@@ -372,9 +372,9 @@ typedef struct
  * resp. NUM_CACHE_ENTRIES.
  */
 #define DCH_CACHE_OVERHEAD \
-	MAXALIGN(sizeof(bool) + sizeof(int))
+	MAXALIGN(3 * sizeof(bool) + sizeof(int))
 #define NUM_CACHE_OVERHEAD \
-	MAXALIGN(sizeof(bool) + sizeof(int) + sizeof(NUMDesc))
+	MAXALIGN(2 * sizeof(bool) + sizeof(int) + sizeof(NUMDesc))
 
 #define DCH_CACHE_SIZE \
 	((2048 - DCH_CACHE_OVERHEAD) / (sizeof(FormatNode) + sizeof(char)) - 1)
@@ -389,6 +389,7 @@ typedef struct
 	FormatNode	format[DCH_CACHE_SIZE + 1];
 	char		str[DCH_CACHE_SIZE + 1];
 	bool		std;
+	bool		oracle;
 	bool		valid;
 	int			age;
 } DCHCacheEntry;
@@ -397,6 +398,7 @@ typedef struct
 {
 	FormatNode	format[NUM_CACHE_SIZE + 1];
 	char		str[NUM_CACHE_SIZE + 1];
+	bool		oracle;
 	bool		valid;
 	int			age;
 	NUMDesc		Num;
@@ -1136,7 +1138,7 @@ static char *NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 static char *ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 		   char *number, int from_char_input_len, int to_char_out_pre_spaces,
 			  int sign, bool is_to_char, Oid collid);
-static DCHCacheEntry *DCH_cache_getnew(const char *str, bool std);
+static DCHCacheEntry *DCH_cache_getnew(const char *str);
 static DCHCacheEntry *DCH_cache_search(const char *str, bool std);
 static DCHCacheEntry *DCH_cache_fetch(const char *str, bool std);
 static NUMCacheEntry *NUM_cache_getnew(const char *str);
@@ -4483,7 +4485,7 @@ DCH_datetime_type(FormatNode *node)
 
 /* select a DCHCacheEntry to hold the given format picture */
 static DCHCacheEntry *
-DCH_cache_getnew(const char *str, bool std)
+DCH_cache_getnew(const char *str)
 {
 	DCHCacheEntry *ent;
 
@@ -4533,7 +4535,6 @@ DCH_cache_getnew(const char *str, bool std)
 			MemoryContextAllocZero(TopMemoryContext, sizeof(DCHCacheEntry));
 		ent->valid = false;
 		strlcpy(ent->str, str, DCH_CACHE_SIZE + 1);
-		ent->std = std;
 		ent->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		++n_DCHCache;
@@ -4552,7 +4553,9 @@ DCH_cache_search(const char *str, bool std)
 	{
 		DCHCacheEntry *ent = DCHCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std)
+		if (ent->valid && ent->std == std &&
+			ent->oracle == (compatible_db == ORA_PARSER) &&
+			strcmp(ent->str, str) == 0)
 		{
 			ent->age = (++DCHCounter);
 			return ent;
@@ -4575,7 +4578,14 @@ DCH_cache_fetch(const char *str, bool std)
 		 * the cache.  Do not mark the cache entry valid until parsing
 		 * succeeds.
 		 */
-		ent = DCH_cache_getnew(str, std);
+		ent = DCH_cache_getnew(str);
+
+		/*
+		 * parse_format() also depends on the compatibility mode.  Record
+		 * both flags here so recycled entries get fresh keys too.
+		 */
+		ent->std = std;
+		ent->oracle = (compatible_db == ORA_PARSER);
 
 		parse_format(ent->format, str, DCH_keywords, DCH_suff, DCH_index,
 					 DCH_FLAG | (std ? STD_FLAG : 0), NULL);
@@ -6093,7 +6103,8 @@ NUM_cache_search(const char *str)
 	{
 		NUMCacheEntry *ent = NUMCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0)
+		if (ent->valid && ent->oracle == (compatible_db == ORA_PARSER) &&
+			strcmp(ent->str, str) == 0)
 		{
 			ent->age = (++NUMCounter);
 			return ent;
@@ -6117,6 +6128,7 @@ NUM_cache_fetch(const char *str)
 		 * succeeds.
 		 */
 		ent = NUM_cache_getnew(str);
+		ent->oracle = (compatible_db == ORA_PARSER);
 
 		memset(&ent->Num, 0, sizeof ent->Num);
 
