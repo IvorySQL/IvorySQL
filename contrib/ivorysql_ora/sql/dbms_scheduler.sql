@@ -608,10 +608,13 @@ SELECT job_name, status FROM user_scheduler_job_run_details
 -- on an already enabled job must not discard its runs.
 SET client_min_messages TO error;
 BEGIN
+  dbms_scheduler.disable('reg_job_named');
   dbms_scheduler.enable('reg_job_named');
 END;
 /
-SELECT enabled, run_count FROM user_scheduler_jobs WHERE job_name = 'REG_JOB_NAMED';
+SELECT enabled, run_count, failure_count,
+       next_run_date = TIMESTAMPTZ '2199-01-01 03:00:00+00' AS rescheduled
+  FROM user_scheduler_jobs WHERE job_name = 'REG_JOB_NAMED';
 BEGIN
   dbms_scheduler.run_job('reg_job_named');
   dbms_scheduler.enable('reg_job_named');
