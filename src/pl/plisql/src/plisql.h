@@ -259,6 +259,10 @@ typedef struct PLiSQL_expr
 	Oid			expr_simple_type;	/* result type Oid, if simple */
 	int32		expr_simple_typmod; /* result typmod, if simple */
 	bool		expr_simple_mutable;	/* true if simple expr is mutable */
+	bool		expr_simple_has_subproc;	/* true if simple expr calls a
+											 * nested subprogram */
+	bool		expr_simple_has_user_call;	/* true if simple expr can invoke
+											 * user/package/subprogram code */
 
 	/*
 	 * expr_rwopt tracks whether we have determined that assignment to a
