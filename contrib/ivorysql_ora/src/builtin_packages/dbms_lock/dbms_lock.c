@@ -53,6 +53,8 @@
 #define DBMS_LOCK_TIMEOUT         1
 #define DBMS_LOCK_DEADLOCK        2
 #define DBMS_LOCK_PARAM_ERROR     3
+/* Status 4 means already owned for REQUEST and not owned for RELEASE. */
+#define DBMS_LOCK_NOT_OWNED       4
 #define DBMS_LOCK_ALREADY_OWNED   4 
 #define DBMS_LOCK_INVALID_HANDLE  5 
 
@@ -333,7 +335,7 @@ ivorysql_dbms_lock_release(PG_FUNCTION_ARGS)
         PG_RETURN_INT32(DBMS_LOCK_SUCCESS);
     }
 
-    PG_RETURN_INT32(DBMS_LOCK_PARAM_ERROR);
+	PG_RETURN_INT32(DBMS_LOCK_NOT_OWNED);
 }
 
 /*

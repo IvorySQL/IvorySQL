@@ -44,10 +44,14 @@ begin
  v_rc := dbms_lock.release(v_handle); 
  raise notice 'release rc=%', v_rc;
  assert v_rc = 0, format('DBMS_LOCK.release failed: rc=%s', v_rc);
+ -- The handle is still valid, but the session no longer owns the lock.
+ v_rc := dbms_lock.release(v_handle);
+ raise notice 'second release rc=%', v_rc;
  delete from handle;
 end;
 /
 NOTICE:  release rc=0
+NOTICE:  second release rc=4
 do
 $$
 declare
