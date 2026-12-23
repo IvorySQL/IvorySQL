@@ -270,6 +270,17 @@ DROP TABLE t_dba_cons_cols;
 -- ALL_TAB_COLUMNS
 DROP TABLE IF EXISTS TEST_ALL_TAB_COLUMNS;
 
+-- Type names outside the system schemas do not imply built-in metadata.
+CREATE SCHEMA typetest;
+CREATE TYPE typetest.int4 AS ENUM ('x', 'y');
+CREATE TYPE typetest.text AS ENUM ('a', 'b');
+CREATE TABLE t_enum_name (x typetest.int4, y typetest.text, z pg_catalog.int4);
+SELECT column_name, data_type, data_length, data_precision, data_scale, character_set_name
+FROM sys.all_tab_columns WHERE table_name = 'T_ENUM_NAME' ORDER BY column_id;
+DROP TABLE t_enum_name;
+DROP TYPE typetest.int4, typetest.text;
+DROP SCHEMA typetest;
+
 CREATE TABLE TEST_ALL_TAB_COLUMNS (
     ID INT PRIMARY KEY,
     NAME VARCHAR2(50) NOT NULL,

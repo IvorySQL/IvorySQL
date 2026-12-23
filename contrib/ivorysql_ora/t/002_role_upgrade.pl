@@ -21,6 +21,9 @@ sub ora_sql
 ora_sql(q{
 	DROP EXTENSION ivorysql_ora CASCADE;
 	CREATE ROLE "1234567";
+	CREATE SCHEMA typetest;
+	CREATE TYPE typetest.int4 AS ENUM ('x', 'y');
+	CREATE TABLE t_enum_name (x typetest.int4, y pg_catalog.int4);
 	CREATE FUNCTION sys.sys_context(text, text) RETURNS text
 		LANGUAGE sql AS 'SELECT $1';
 });
@@ -32,6 +35,10 @@ for my $unit (qw(byte char))
 		SET nls_length_semantics = $unit;
 		CREATE EXTENSION ivorysql_ora VERSION '1.0';
 		ALTER EXTENSION ivorysql_ora UPDATE TO '1.1';
+		GRANT SELECT ON sys.all_tab_columns TO "1234567";
+		CREATE VIEW saved_columns AS
+			SELECT column_name, data_type FROM sys.all_tab_columns
+			WHERE table_name = 'T_ENUM_NAME';
 	});
 	my $signature = q{
 		SELECT oid, proargtypes, prorettype FROM pg_proc
@@ -46,12 +53,19 @@ for my $unit (qw(byte char))
 		  AND proargtypes[1] = '$type'::regtype AND prorettype = '$type'::regtype;
 	}), '1', "$unit: installed the expected VARCHAR2 signature");
 	my $before = ora_sql($signature);
+	my $view = q{
+		SELECT oid, relacl FROM pg_class WHERE oid = 'sys.all_tab_columns'::regclass
+	};
+	my $view_before = ora_sql($view);
 	ora_sql(qq{
 		SET nls_length_semantics = $other;
 		ALTER EXTENSION ivorysql_ora UPDATE;
 	});
 	is(ora_sql(q{SELECT extversion FROM pg_extension WHERE extname = 'ivorysql_ora'}),
-		'1.2', "$unit: upgrade from 1.1 to the default version");
+		'1.3', "$unit: upgrade from 1.1 to the default version");
+	is(ora_sql($view), $view_before, "$unit: preserve ALL_TAB_COLUMNS OID and grants");
+	is(ora_sql('SELECT * FROM saved_columns ORDER BY column_name'),
+		"X|INT4\nY|NUMBER", "$unit: distinguish enum and built-in types through a dependent view");
 	is(ora_sql($signature), $before, "$unit: preserve OIDs and signatures");
 	is(ora_sql(q{SELECT sys.sys_context('ok'::text, 'test'::text)}),
 		'ok', "$unit: leave the text overload alone");
