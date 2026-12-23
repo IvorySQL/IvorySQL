@@ -80,8 +80,8 @@ ensure_seeded(void)
 /*
  * seed_from_numeric - reseed from a numeric seed value.
  *
- * Oracle accepts any NUMBER for INITIALIZE/SEED and truncates it to an
- * integer seed.
+ * Convert the numeric seed to an integer using numeric_int8, which
+ * rounds fractional values rather than truncating them.
  */
 static void
 seed_from_numeric(Numeric num)
