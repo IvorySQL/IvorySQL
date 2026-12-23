@@ -88,5 +88,39 @@ SELECT '{"a":1,"b":2}'::jsonb#-'{a}' AS jsonb_delete_no_space;
  {"b": 2}
 (1 row)
 
+WITH q AS (
+    SELECT '{"a":1}'::jsonb AS j, '{"b":2}'::jsonb AS j#
+)
+SELECT j#>'{a}' AS j_path,
+       j#>>'{a}' AS j_path_text,
+       j#-'{a}' AS j_delete,
+       j##>'{b}' AS jhash_path
+FROM q;
+ j_path | j_path_text | j_delete | jhash_path 
+--------+-------------+----------+------------
+ 1      | 1           | {}       | 2
+(1 row)
+
+-- Verify '#'-suffixed identifiers at end of input do not crash the scanner
+DO $$
+DECLARE
+    v INT;
+BEGIN
+    EXECUTE 'SELECT statistic# FROM test_hash_ident WHERE 1 = statistic#' INTO v;
+    RAISE NOTICE 'eof_hash_ident = %', v;
+END;
+$$;
+NOTICE:  eof_hash_ident = 1
+-- Verify '#'-suffixed identifiers in PL/iSQL keep yytext NUL-terminated
+DO $$
+DECLARE
+    col# INT := 42;
+    res INT;
+BEGIN
+    res := col#;
+    RAISE NOTICE 'plisql_hash_ident = %', res;
+END;
+$$;
+NOTICE:  plisql_hash_ident = 42
 -- Clean up
 DROP TABLE test_hash_ident;
