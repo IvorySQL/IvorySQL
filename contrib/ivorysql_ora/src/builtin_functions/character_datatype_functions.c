@@ -960,14 +960,28 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 	p = PG_GETARG_TEXT_PP(1);
 	src_text_len = VARSIZE_ANY_EXHDR(s);
 
-	/* Compile RE */
+	/* Compile RE before early exit so invalid patterns still raise an error. */
 	re = RE_compile_and_cache(p, flags.cflags, PG_GET_COLLATION());
+
+	/*
+	 * A search cannot begin past the last character of source_char.
+	 * Check the byte length first to skip wide-character conversion when
+	 * position is already past the end of the byte buffer.
+	 */
+	search_start = position - 1;
+	if (search_start >= src_text_len)
+		PG_RETURN_INT32(0);
 
 	/* Convert data string to wide characters. */
 	data = (pg_wchar *) palloc((src_text_len + 1) * sizeof(pg_wchar));
 	data_len = pg_mb2wchar_with_len(VARDATA_ANY(s), data, src_text_len);
 
-	search_start = position - 1;
+	if ((size_t) search_start >= data_len)
+	{
+		pfree(data);
+		PG_RETURN_INT32(0);
+	}
+
 	while (search_start <= data_len)
 	{
 		int			regexec_result;

@@ -1025,6 +1025,67 @@ select regexp_count('x' || chr(10) || 'b' || chr(10) || 'y',
                     '^b$', 1, 'm') as m_mode
 from dual;
 
+-- A search cannot begin past the last character of source_char.
+select regexp_count('abc', '$', 1) as pos1_end,
+       regexp_count('abc', '$', 3) as pos3_end,
+       regexp_count('abc', '$', 4) as pos4_past_end,
+       regexp_count('abc', '$', 5) as pos5_past_end,
+       regexp_count('abc', 'a*', 4) as pos4_astar,
+       regexp_count('abc', '.*', 4) as pos4_dotstar,
+       regexp_count('abc', '^|$', 4) as pos4_alt,
+       regexp_count('abc', '$', 3.9) as frac_3_9,
+       regexp_count('abc', '$', 4.1) as frac_4_1,
+       regexp_count('abc', '$', 2147483647) as pos_max
+from dual;
+
+select regexp_count(unistr('\4E2D\6587'), '$', 2) as mb_pos2,
+       regexp_count(unistr('\4E2D\6587'), '$', 3) as mb_pos3_past_end,
+       regexp_count('a' || chr(10), '^$', 3, 'm') as multiline_past_end,
+       regexp_count(pg_catalog.substr('a', 1, 0), '$', 1) as empty_text_dollar
+from dual;
+
+-- A fixed-width source includes its blank padding when checking position.
+select regexp_count(cast('ab' as char(3)), '$', 3) as char_last,
+       regexp_count(cast('ab' as char(3)), '$', 4) as char_past,
+       regexp_count(cast('ab' as varchar2(3)), '$', 3) as varchar_past,
+       regexp_count(cast('中文' as char(3 char)), '$', 3) as mb_last
+from dual;
+
+select regexp_count(cast('ab' as char(3 byte)), ' ') as padded_space,
+       regexp_count(cast('ab' as char(3 char)), '$', 3, 'i') as char_flags,
+       regexp_count(cast('ab' as char(3 byte)), '$', 3.9) as char_frac,
+       regexp_count(cast('中文' as char(3 char)), '$', 4) as mb_past
+from dual;
+
+-- Re-parsing a view must preserve implicit padding and explicit trimming.
+create table rc_pad_src(c char(3 byte), m char(3 char),
+                        u char(5 byte) collate pg_c_utf8);
+insert into rc_pad_src values ('ab', '中文', '中');
+create view rc_pad_view as
+select regexp_count(c, ' ') as padded,
+       regexp_count(c, '$', 3) as last_pos,
+       regexp_count(m, '$', 3.9) as mb_last,
+       regexp_count(c::text, ' ') as as_text,
+       regexp_count(c::varchar2, '$', 3) as as_varchar,
+       regexp_count(u, '[[:alpha:]]') as unicode_alpha
+from rc_pad_src;
+select * from rc_pad_view;
+-- Later overloads must not capture calls when the view is restored.
+create function public.regexp_count(char, text) returns integer
+language sql as 'select 77';
+create function public.regexp_count(char, text, integer) returns integer
+language sql as 'select 99';
+select 'create view rc_pad_copy as ' || pg_get_viewdef('rc_pad_view'::regclass) \gexec
+select * from rc_pad_copy;
+drop view rc_pad_copy;
+drop view rc_pad_view;
+drop table rc_pad_src;
+drop function public.regexp_count(char, text);
+drop function public.regexp_count(char, text, integer);
+
+-- Invalid patterns are still rejected when position is past the end.
+select regexp_count('abc', '[', 4) from dual;
+
 -- REGEXP_COUNT, SUBSTR, INSTR, and REPLACE share these semantics.
 select length(regexp_substr('X' || chr(10), 'X.', 1, 1))
        as default_mode,

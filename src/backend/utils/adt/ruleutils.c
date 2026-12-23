@@ -31,6 +31,7 @@
 #include "catalog/pg_constraint.h"
 #include "catalog/pg_depend.h"
 #include "catalog/pg_language.h"
+#include "catalog/pg_namespace.h"
 #include "catalog/pg_opclass.h"
 #include "catalog/pg_operator.h"
 #include "catalog/pg_partitioned_table.h"
@@ -11860,6 +11861,8 @@ get_func_expr(FuncExpr *expr, deparse_context *context,
 	int			nargs;
 	List	   *argnames;
 	bool		use_variadic;
+	bool		use_char_output = false;
+	Node	   *first_arg = NULL;
 	ListCell   *l;
 
 	/*
@@ -11919,6 +11922,30 @@ get_func_expr(FuncExpr *expr, deparse_context *context,
 	{
 		Node	   *arg = (Node *) lfirst(l);
 
+		/*
+		 * ParseFuncOrColumn preserves Oracle CHAR padding for REGEXP_COUNT.
+		 * Printing that relabel as an explicit cast would trim the blanks
+		 * when the dumped expression is parsed again.  Keep any casts the
+		 * caller actually wrote.  Use the printed type for name resolution
+		 * too, so a visible CHAR overload cannot capture a restored view.
+		 */
+		if (nargs == 0 && IsA(arg, RelabelType) &&
+			FUNC_EXPR_FROM_PG_PROC(expr->function_from))
+		{
+			RelabelType *rel = (RelabelType *) arg;
+			Oid			source = exprType((Node *) rel->arg);
+
+			if (rel->relabelformat == COERCE_IMPLICIT_CAST &&
+				(source == ORACHARBYTEOID || source == ORACHARCHAROID) &&
+				(rel->resulttype == TEXTOID ||
+				 rel->resulttype == ORAVARCHARBYTEOID ||
+				 rel->resulttype == ORAVARCHARCHAROID) &&
+				(funcoid == F_REGEXP_COUNT_TEXT_TEXT ||
+				 (get_func_namespace(funcoid) == PG_SYS_NAMESPACE &&
+				  strcmp(get_func_name(funcoid), "regexp_count") == 0)))
+				arg = first_arg = (Node *) rel->arg;
+		}
+
 		if (IsA(arg, NamedArgExpr))
 			argnames = lappend(argnames, ((NamedArgExpr *) arg)->name);
 		argtypes[nargs] = exprType(arg);
@@ -11926,12 +11953,22 @@ get_func_expr(FuncExpr *expr, deparse_context *context,
 	}
 
 	if (FUNC_EXPR_FROM_PG_PROC(expr->function_from))
-		appendStringInfo(buf, "%s(",
-						 generate_function_name(funcoid, nargs,
-												argnames, argtypes,
-												expr->funcvariadic,
-												&use_variadic,
-												context->inGroupBy));
+	{
+		char	   *funcname;
+
+		funcname = generate_function_name(funcoid, nargs, argnames, argtypes,
+										  expr->funcvariadic, &use_variadic,
+										  context->inGroupBy);
+		appendStringInfo(buf, "%s(", funcname);
+
+		/*
+		 * Only the unqualified two-argument call gets Oracle's relabel.
+		 * If an overload forces pg_catalog qualification, preserve padding
+		 * via the CHAR output function instead of the trimming text cast.
+		 */
+		use_char_output = first_arg != NULL &&
+			funcoid == F_REGEXP_COUNT_TEXT_TEXT && strchr(funcname, '.') != NULL;
+	}
 	else
 		appendStringInfo(buf, "%s(",
 						 get_internal_function_name(expr));
@@ -11939,11 +11976,30 @@ get_func_expr(FuncExpr *expr, deparse_context *context,
 	nargs = 0;
 	foreach(l, expr->args)
 	{
+		Node	   *arg = lfirst(l);
+
 		if (nargs++ > 0)
 			appendStringInfoString(buf, ", ");
+
 		if (use_variadic && lnext(expr->args, l) == NULL)
 			appendStringInfoString(buf, "VARIADIC ");
-		get_rule_expr((Node *) lfirst(l), context, true);
+
+		if (nargs == 1 && use_char_output)
+		{
+			appendStringInfo(buf, "pg_catalog.textin(sys.%s(",
+							 argtypes[0] == ORACHARBYTEOID ?
+							 "oracharbyteout" : "oracharcharout");
+			get_rule_expr(first_arg, context, true);
+			appendStringInfoString(buf, "))");
+			/* The cstring step loses the call's input collation. */
+			if (OidIsValid(expr->inputcollid) &&
+				expr->inputcollid != get_typcollation(TEXTOID))
+				appendStringInfo(buf, " COLLATE %s",
+								 generate_collation_name(expr->inputcollid));
+		}
+		else
+			get_rule_expr(nargs == 1 && first_arg ? first_arg : arg,
+						  context, true);
 	}
 	appendStringInfoChar(buf, ')');
 }
