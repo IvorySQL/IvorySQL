@@ -192,3 +192,140 @@ WHERE p.pkgowner = current_user::pg_catalog.regrole
 	$view$, varchar2_type);
 END
 $$ LANGUAGE plpgsql;
+
+CREATE OR REPLACE VIEW SYS.DBA_TAB_IDENTITY_COLS AS
+SELECT
+    sys.ora_case_trans(n.nspname::varchar2)::varchar2(128) AS owner,
+    sys.ora_case_trans(c.relname::varchar2)::varchar2(128) AS table_name,
+    sys.ora_case_trans(a.attname::varchar2)::varchar2(128) AS column_name,
+    CASE
+        WHEN a.attidentity IN ('a', 'i') THEN 'ALWAYS'
+        WHEN a.attidentity IN ('d', 'o', 'n') THEN 'BY DEFAULT'
+    END::varchar2(10) AS generation_type,
+    sys.ora_case_trans(sc.relname::varchar2)::varchar2(128) AS sequence_name,
+    (
+        'START WITH: ' || s.seqstart ||
+        ', INCREMENT BY: ' || s.seqincrement ||
+        ', MAX_VALUE: ' || s.seqmax ||
+        ', MIN_VALUE: ' || s.seqmin ||
+        ', CYCLE_FLAG: ' || CASE WHEN s.seqcycle THEN 'Y' ELSE 'N' END ||
+        ', CACHE_SIZE: ' || s.seqcache ||
+        ', ORDER_FLAG: N'
+    )::varchar2(4000) AS identity_options
+FROM pg_catalog.pg_attribute a
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN pg_catalog.pg_depend d
+    ON d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+   AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+   AND d.refobjid = c.oid
+   AND d.refobjsubid = a.attnum
+   AND d.deptype = 'i'
+LEFT JOIN pg_catalog.pg_class sc
+    ON sc.oid = d.objid
+   AND sc.relkind = 'S'
+LEFT JOIN pg_catalog.pg_sequence s
+    ON s.seqrelid = sc.oid
+WHERE a.attnum > 0
+  AND NOT a.attisdropped
+  AND a.attidentity IN ('a', 'd', 'i', 'o', 'n')
+  AND c.relkind IN ('r', 'p')
+  AND NOT c.relispartition
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+  AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace);
+
+GRANT SELECT ON SYS.DBA_TAB_IDENTITY_COLS TO PUBLIC;
+
+CREATE OR REPLACE VIEW SYS.ALL_TAB_IDENTITY_COLS WITH (security_barrier = true) AS
+SELECT
+    sys.ora_case_trans(n.nspname::varchar2)::varchar2(128) AS owner,
+    sys.ora_case_trans(c.relname::varchar2)::varchar2(128) AS table_name,
+    sys.ora_case_trans(a.attname::varchar2)::varchar2(128) AS column_name,
+    CASE
+        WHEN a.attidentity IN ('a', 'i') THEN 'ALWAYS'
+        WHEN a.attidentity IN ('d', 'o', 'n') THEN 'BY DEFAULT'
+    END::varchar2(10) AS generation_type,
+    sys.ora_case_trans(sc.relname::varchar2)::varchar2(128) AS sequence_name,
+    (
+        'START WITH: ' || s.seqstart ||
+        ', INCREMENT BY: ' || s.seqincrement ||
+        ', MAX_VALUE: ' || s.seqmax ||
+        ', MIN_VALUE: ' || s.seqmin ||
+        ', CYCLE_FLAG: ' || CASE WHEN s.seqcycle THEN 'Y' ELSE 'N' END ||
+        ', CACHE_SIZE: ' || s.seqcache ||
+        ', ORDER_FLAG: N'
+    )::varchar2(4000) AS identity_options
+FROM pg_catalog.pg_attribute a
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN pg_catalog.pg_depend d
+    ON d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+   AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+   AND d.refobjid = c.oid
+   AND d.refobjsubid = a.attnum
+   AND d.deptype = 'i'
+LEFT JOIN pg_catalog.pg_class sc
+    ON sc.oid = d.objid
+   AND sc.relkind = 'S'
+LEFT JOIN pg_catalog.pg_sequence s
+    ON s.seqrelid = sc.oid
+WHERE a.attnum > 0
+  AND NOT a.attisdropped
+  AND a.attidentity IN ('a', 'd', 'i', 'o', 'n')
+  AND c.relkind IN ('r', 'p')
+  AND NOT c.relispartition
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+  AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace)
+  AND pg_catalog.has_schema_privilege(c.relnamespace, 'USAGE')
+  AND (
+      pg_catalog.pg_has_role(c.relowner, 'USAGE')
+      OR pg_catalog.has_table_privilege(
+          c.oid,
+          'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER'
+      )
+  );
+
+GRANT SELECT ON SYS.ALL_TAB_IDENTITY_COLS TO PUBLIC;
+
+CREATE OR REPLACE VIEW SYS.USER_TAB_IDENTITY_COLS AS
+SELECT
+    sys.ora_case_trans(c.relname::varchar2)::varchar2(128) AS table_name,
+    sys.ora_case_trans(a.attname::varchar2)::varchar2(128) AS column_name,
+    CASE
+        WHEN a.attidentity IN ('a', 'i') THEN 'ALWAYS'
+        WHEN a.attidentity IN ('d', 'o', 'n') THEN 'BY DEFAULT'
+    END::varchar2(10) AS generation_type,
+    sys.ora_case_trans(sc.relname::varchar2)::varchar2(128) AS sequence_name,
+    (
+        'START WITH: ' || s.seqstart ||
+        ', INCREMENT BY: ' || s.seqincrement ||
+        ', MAX_VALUE: ' || s.seqmax ||
+        ', MIN_VALUE: ' || s.seqmin ||
+        ', CYCLE_FLAG: ' || CASE WHEN s.seqcycle THEN 'Y' ELSE 'N' END ||
+        ', CACHE_SIZE: ' || s.seqcache ||
+        ', ORDER_FLAG: N'
+    )::varchar2(4000) AS identity_options
+FROM pg_catalog.pg_attribute a
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN pg_catalog.pg_depend d
+    ON d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+   AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+   AND d.refobjid = c.oid
+   AND d.refobjsubid = a.attnum
+   AND d.deptype = 'i'
+LEFT JOIN pg_catalog.pg_class sc
+    ON sc.oid = d.objid
+   AND sc.relkind = 'S'
+LEFT JOIN pg_catalog.pg_sequence s
+    ON s.seqrelid = sc.oid
+WHERE a.attnum > 0
+  AND NOT a.attisdropped
+  AND a.attidentity IN ('a', 'd', 'i', 'o', 'n')
+  AND c.relkind IN ('r', 'p')
+  AND NOT c.relispartition
+  AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
+  AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace)
+  AND c.relowner = current_user::pg_catalog.regrole;
+
+GRANT SELECT ON SYS.USER_TAB_IDENTITY_COLS TO PUBLIC;
