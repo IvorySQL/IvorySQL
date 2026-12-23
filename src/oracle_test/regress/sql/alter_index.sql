@@ -505,3 +505,23 @@ DROP TABLE unusable_altertype;
 
 -- Cleanup GROUP 9
 DROP TABLE unusable_t CASCADE;
+
+-- Rolling back UNUSABLE must restore the original unique index, including
+-- enforcement for subsequent commands that use the cached relation.
+\pset format unaligned
+CREATE TABLE ix_undo (k int);
+CREATE UNIQUE INDEX ix_undo_key ON ix_undo(k);
+INSERT INTO ix_undo VALUES (1);
+BEGIN;
+SAVEPOINT before_disable;
+ALTER INDEX ix_undo_key UNUSABLE;
+INSERT INTO ix_undo VALUES (1);
+SELECT count(*) AS while_disabled FROM ix_undo;
+ROLLBACK TO before_disable;
+SELECT indisunusable AS still_disabled FROM pg_index
+WHERE indexrelid = 'ix_undo_key'::regclass;
+INSERT INTO ix_undo VALUES (1) ON CONFLICT (k) DO NOTHING;
+SELECT count(*) AS after_rollback FROM ix_undo;
+COMMIT;
+DROP TABLE ix_undo;
+\pset format aligned
