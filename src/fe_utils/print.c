@@ -406,7 +406,7 @@ format_small_oracle_number(const char *value)
 	size_t		digit_count;
 	int			padding;
 
-	if (number[0] != '0' || number[1] != '.' || strlen(value) <= 64)
+	if (number[0] != '0' || number[1] != '.' || strlen(number) <= 64)
 		return NULL;
 
 	fraction = number + 2;

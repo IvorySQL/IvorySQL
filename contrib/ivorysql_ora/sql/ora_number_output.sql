@@ -68,6 +68,8 @@ SELECT CAST(0 AS sys.number);
 SELECT CAST(0.00123 AS sys.number);
 SELECT CAST(1E-62 AS sys.number);
 SELECT CAST(1E-63 AS sys.number);
+SELECT CAST(-1E-62 AS sys.number);
+SELECT CAST(-1E-63 AS sys.number);
 
 -- PostgreSQL numeric and machine-readable output keep their decimal text.
 SELECT CAST(1.23E-100 AS pg_catalog.numeric);
