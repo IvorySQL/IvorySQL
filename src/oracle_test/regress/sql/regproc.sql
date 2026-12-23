@@ -157,3 +157,52 @@ SELECT * FROM pg_input_error_info('incorrect type name syntax', 'regtype');
 SELECT * FROM pg_input_error_info('numeric(1,2,3)', 'regtype');  -- bogus typmod
 SELECT * FROM pg_input_error_info('way.too.many.names', 'regtype');
 SELECT * FROM pg_input_error_info('no_such_catalog.schema.name', 'regtype');
+
+-- regprocedure / format_procedure_parts with %TYPE and OUT parameters
+CREATE TABLE regproc_pct_tbl (a int, b text, c numeric);
+
+CREATE PROCEDURE regproc_out_in(x OUT regproc_pct_tbl.a%TYPE, y IN regproc_pct_tbl.b%TYPE)
+AS
+BEGIN
+    x := 1;
+END;
+/
+
+CREATE PROCEDURE regproc_out_plain(x OUT regproc_pct_tbl.a%TYPE, y IN integer)
+AS
+BEGIN
+    x := y;
+END;
+/
+
+CREATE PROCEDURE regproc_mixed(
+    x INOUT regproc_pct_tbl.a%TYPE,
+    y OUT regproc_pct_tbl.b%TYPE,
+    z IN regproc_pct_tbl.c%TYPE)
+AS
+BEGIN
+    y := 'ok';
+END;
+/
+
+CREATE FUNCTION regproc_func_out_in(
+    x OUT regproc_pct_tbl.a%TYPE,
+    y IN regproc_pct_tbl.b%TYPE)
+RETURN integer
+IS
+BEGIN
+    x := 1;
+    RETURN 0;
+END;
+/
+
+SELECT oid::regprocedure, (pg_identify_object_as_address('pg_proc'::regclass, oid, 0)).object_args
+FROM pg_proc
+WHERE proname IN ('regproc_out_in', 'regproc_out_plain', 'regproc_mixed', 'regproc_func_out_in')
+ORDER BY proname;
+
+DROP FUNCTION regproc_func_out_in;
+DROP PROCEDURE regproc_out_in;
+DROP PROCEDURE regproc_out_plain;
+DROP PROCEDURE regproc_mixed;
+DROP TABLE regproc_pct_tbl;
