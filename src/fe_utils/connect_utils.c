@@ -33,6 +33,7 @@ connectDatabase(const ConnParams *cparams, const char *progname,
 				bool echo, bool fail_ok, bool allow_password_reuse)
 {
 	PGconn	   *conn;
+	const char *compatible_mode;
 	bool		new_pass;
 	static char *password = NULL;
 
@@ -118,6 +119,15 @@ connectDatabase(const ConnParams *cparams, const char *progname,
 
 	/* Start strict; callers may override this. */
 	PQclear(executeQuery(conn, ALWAYS_SECURE_SEARCH_PATH_SQL, echo));
+
+	/*
+	 * Our callers quote exact object names.  Don't let the Oracle grammar
+	 * switch their case, which could select a different object.
+	 */
+	compatible_mode = PQparameterStatus(conn, "ivorysql.compatible_mode");
+	if (compatible_mode && strcmp(compatible_mode, "oracle") == 0)
+		executeCommand(conn, "SET ivorysql.identifier_case_switch = normal",
+					   echo);
 
 	return conn;
 }
