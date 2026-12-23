@@ -35,6 +35,7 @@
 #include "access/parallel.h"
 #include "access/printtup.h"
 #include "access/xact.h"
+#include "catalog/pg_proc.h"
 #include "catalog/pg_type.h"
 #include "commands/async.h"
 #include "commands/event_trigger.h"
@@ -1955,7 +1956,7 @@ exec_bind_message(StringInfo input_message)
 			StringInfoData pbuf;
 			char		csave;
 			int16		pformat;
-			char		pmode = psrc->param_modes[paramno];
+			char		pmode = (psrc->param_modes != NULL) ? psrc->param_modes[paramno] : PROARGMODE_IN;
 
 			one_param_data.paramno = paramno;
 			one_param_data.paramval = NULL;
