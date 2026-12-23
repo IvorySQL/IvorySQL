@@ -164,6 +164,68 @@ WITH FUNCTION add2(n NUMBER) RETURN NUMBER IS
 BEGIN RETURN n + 2; END;
 SELECT add2(v) FROM (SELECT 10 AS v FROM dual) sub;
 
+-- T19b: Non-pg_proc functions (WITH FUNCTION and Oracle PACKAGE functions) must
+-- not be treated as leakproof and pushed below security_barrier views or RLS
+CREATE TABLE wf_sec_data (id int, owner_name varchar2(20), secret varchar2(50));
+INSERT INTO wf_sec_data VALUES (1, 'alice', 'ALICE_SECRET'), (2, 'bob', 'BOB_VISIBLE');
+CREATE TABLE wf_sec_acl (owner_name varchar2(20));
+INSERT INTO wf_sec_acl VALUES ('bob');
+CREATE VIEW wf_sec_view WITH (security_barrier = true) AS
+  SELECT d.id, d.secret
+  FROM wf_sec_data d
+  WHERE EXISTS (SELECT 1 FROM wf_sec_acl a WHERE a.owner_name = d.owner_name);
+
+WITH FUNCTION check_secret(s VARCHAR2) RETURN BOOLEAN IS
+BEGIN
+  IF s = 'ALICE_SECRET' THEN
+    RAISE EXCEPTION 'leaked hidden row via WITH FUNCTION';
+  END IF;
+  RETURN true;
+END;
+SELECT id, secret FROM wf_sec_view WHERE check_secret(secret);
+
+CREATE OR REPLACE PACKAGE wf_sec_pkg AS
+  FUNCTION check_secret(s VARCHAR2) RETURN BOOLEAN;
+END wf_sec_pkg;
+/
+CREATE OR REPLACE PACKAGE BODY wf_sec_pkg AS
+  FUNCTION check_secret(s VARCHAR2) RETURN BOOLEAN IS
+  BEGIN
+    IF s = 'ALICE_SECRET' THEN
+      RAISE EXCEPTION 'leaked hidden row via PACKAGE function';
+    END IF;
+    RETURN true;
+  END;
+END wf_sec_pkg;
+/
+SELECT id, secret FROM wf_sec_view WHERE wf_sec_pkg.check_secret(secret);
+
+CREATE ROLE wf_rls_user NOSUPERUSER LOGIN;
+ALTER TABLE wf_sec_data ENABLE ROW LEVEL SECURITY;
+CREATE POLICY wf_bob_policy ON wf_sec_data FOR SELECT TO wf_rls_user
+  USING (EXISTS (SELECT 1 FROM wf_sec_acl a WHERE a.owner_name = wf_sec_data.owner_name));
+GRANT SELECT ON wf_sec_data TO wf_rls_user;
+GRANT SELECT ON wf_sec_acl TO wf_rls_user;
+GRANT EXECUTE ON PACKAGE wf_sec_pkg TO wf_rls_user;
+
+SET ROLE wf_rls_user;
+WITH FUNCTION check_secret(s VARCHAR2) RETURN BOOLEAN IS
+BEGIN
+  IF s = 'ALICE_SECRET' THEN
+    RAISE EXCEPTION 'leaked RLS row via WITH FUNCTION';
+  END IF;
+  RETURN true;
+END;
+SELECT id, secret FROM wf_sec_data WHERE check_secret(secret);
+SELECT id, secret FROM wf_sec_data WHERE wf_sec_pkg.check_secret(secret);
+RESET ROLE;
+
+DROP PACKAGE wf_sec_pkg;
+DROP VIEW wf_sec_view;
+DROP TABLE wf_sec_data;
+DROP TABLE wf_sec_acl;
+DROP ROLE wf_rls_user;
+
 -- E01: Duplicate WITH FUNCTION definition (same name and types) — expect error
 WITH
   FUNCTION dup(n NUMBER) RETURN NUMBER IS BEGIN RETURN n; END;
