@@ -276,8 +276,9 @@ IvyCreatePreparedStatement(const char *stmtName,
 	result->paramTypes = (Oid *) malloc (sizeof(Oid) * nParams);
 	result->query_len = strlen(query);
 
-	if (result->paramTypes == NULL)
+	if (result->query == NULL || result->stmtName == NULL || result->paramTypes == NULL)
 	{
+		free(result->paramTypes);
 		free(result->query);
 		free(result->stmtName);
 		ReleaseSemaphores(&result->lock);
@@ -1172,11 +1173,19 @@ IvyHandleAlloc(const void *parent,
 			if (PGSemaphoreCreate(&prepared->lock) == 0)
 			{
 				free(prepared);
+				*hndlpp = NULL;
 				return result;
 			}
 
 			prepared->query = NULL;
 			prepared->stmtName = strdup("_ivy_name_stmt");
+			if (prepared->stmtName == NULL)
+			{
+				ReleaseSemaphores(&prepared->lock);
+				free(prepared);
+				*hndlpp = NULL;
+				return result;
+			}
 			prepared->nParams = -1;
 			prepared->paramTypes = NULL;
 			prepared->query_len = -1;
@@ -1204,6 +1213,7 @@ IvyHandleAlloc(const void *parent,
 			if (errhp->error_msg == NULL)
 			{
 				free(errhp);
+				*hndlpp = NULL;
 				return result;
 			}
 			memset(errhp->error_msg, 0x00, errhp->err_buf_size);
@@ -1268,8 +1278,16 @@ IvyStmtPrepare(IvyPreparedStatement *stmthandle,
 		return 0;
 	}
 
-	stmthandle->query_len = query_len;
 	stmthandle->query = strdup(query);
+	if (stmthandle->query == NULL)
+	{
+		if (errhp != NULL)
+			snprintf(errhp->error_msg, errhp->err_buf_size, "%s",
+					"failed to allocate memory");
+		PGSemaphoreUnlock(&stmthandle->lock);
+		return 0;
+	}
+	stmthandle->query_len = query_len;
 	stmthandle->mode = mode;
 	stmthandle->language = language;
 
