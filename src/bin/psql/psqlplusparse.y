@@ -26,6 +26,7 @@
 static psqlplus_cmd_var *make_variable_node(void);
 static psqlplus_cmd_print *make_print_node(void);
 static psqlplus_cmd_execute *make_exec_node(void);
+static psqlplus_cmd *make_colinvisible_node(yyscan_t yyscanner, bool show);
 static BindVarType *make_bindvartype(int32 oid, int32 typmod, const char *typname);
 static char *get_guc_settings(const char *gucname);
 static print_item *make_print_item(char *name, bool valid);
@@ -64,7 +65,7 @@ static print_list *merge_print_list(print_list *list1, print_list *list2);
 
 %token <keyword>	K_VAR K_VARIABLE K_CHAR K_BYTE K_NCHAR K_VARCHAR2 K_NVARCHAR2
 	K_NUMBER K_BINARY_FLOAT K_BINARY_DOUBLE K_PRINT K_EXECUTE K_EXEC
-	K_SET K_COLINVISIBLE K_ON K_OFF
+	K_SET K_SHOW K_COLINVISIBLE K_ON K_OFF
 %token <str>	IDENT FCONST LITERAL DQCONST SQCONST
 %token <ival>	ICONST
 %token <str>	SINGLE_QUOTE_NO_END DOUBLE_QUOTE_NO_END
@@ -100,19 +101,25 @@ colinvisible_stmt:
 			cmd->enabled = $3;
 			$$ = $1;
 		}
+	| K_SHOW K_COLINVISIBLE
+		{
+			$$ = make_colinvisible_node(yyscanner, true);
+		}
+	| K_SHOW K_COLINVISIBLE '.'
+		{
+			/* A qualified configuration parameter belongs to the server. */
+			return 1;
+		}
+	| K_SET K_COLINVISIBLE '.'
+		{
+			return 1;
+		}
 	;
 
 colinvisible_prefix:
 	K_SET K_COLINVISIBLE
 		{
-			PsqlScanState state = psql_yyget_extra(yyscanner);
-			psqlplus_cmd_colinvisible *cmd = pg_malloc0(sizeof(*cmd));
-
-			cmd->cmd_type = PSQLPLUS_CMD_COLINVISIBLE;
-			$$ = (psqlplus_cmd *) cmd;
-			/* Recognize this prefix without intercepting other SQL SET commands. */
-			state->psqlpluscmd = $$;
-			state->is_sqlplus_cmd = true;
+			$$ = make_colinvisible_node(yyscanner, false);
 		}
 	;
 
@@ -500,6 +507,7 @@ unreserved_keyword:
 		| K_ON
 		| K_PRINT
 		| K_SET
+		| K_SHOW
 		| K_VAR
 		| K_VARCHAR2
 		| K_VARIABLE
@@ -538,6 +546,20 @@ make_exec_node(void)
 	exec->cmd_type = PSQLPLUS_CMD_EXECUTE;
 	exec->plisqlstmts = NULL;
 	return exec;
+}
+
+/* Claim only the recognized client command, leaving other SET/SHOW to SQL. */
+static psqlplus_cmd *
+make_colinvisible_node(yyscan_t yyscanner, bool show)
+{
+	PsqlScanState state = psql_yyget_extra(yyscanner);
+	psqlplus_cmd_colinvisible *cmd = pg_malloc0(sizeof(*cmd));
+
+	cmd->cmd_type = PSQLPLUS_CMD_COLINVISIBLE;
+	cmd->show = show;
+	state->psqlpluscmd = (psqlplus_cmd *) cmd;
+	state->is_sqlplus_cmd = true;
+	return state->psqlpluscmd;
 }
 
 static BindVarType *

@@ -178,6 +178,7 @@ typedef struct psqlplus_cmd_execute
 typedef struct psqlplus_cmd_colinvisible
 {
 	psqlplus_cmd_type	cmd_type;
+	bool				show;		/* SHOW reads the setting without changing it */
 	bool				enabled;
 } psqlplus_cmd_colinvisible;
 

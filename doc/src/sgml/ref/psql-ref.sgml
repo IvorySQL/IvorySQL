@@ -1313,6 +1313,14 @@ SELECT $1 \parse stmt1
         </para>
 
         <para>
+        In Oracle mode, enter <command>SHOW COLINVISIBLE</command> on a line
+        by itself to check whether <literal>\d</literal> includes invisible
+        columns.  The command reports the current client setting without
+        changing it.  For example, after <command>SET COLINVISIBLE ON</command>,
+        <command>SHO COLINVI</command> reports <literal>colinvisible ON</literal>.
+        </para>
+
+        <para>
         The command form <literal>\d+</literal> is identical, except that
         more information is displayed: for example, any comments associated
         with the columns of the table, the presence of OIDs in the
