@@ -445,7 +445,8 @@ ora_dbms_output_put(PG_FUNCTION_ARGS)
  * ora_dbms_output_new_line
  *
  * Flush accumulated PUT text as a line.
- * Oracle behavior: creates empty line if no PUT text accumulated.
+ * Oracle behavior: creates a NULL line (status 0) if no PUT text accumulated,
+ * matching PUT_LINE(NULL) / PUT_LINE('').
  */
 Datum
 ora_dbms_output_new_line(PG_FUNCTION_ARGS)
@@ -463,8 +464,8 @@ ora_dbms_output_new_line(PG_FUNCTION_ARGS)
 	}
 	else
 	{
-		/* Empty NEW_LINE creates empty string line (Oracle behavior) */
-		add_line_to_buffer("", 0);
+		/* Empty NEW_LINE stores a NULL line (Oracle behavior) */
+		add_line_to_buffer(NULL, 0);
 	}
 
 	PG_RETURN_VOID();
