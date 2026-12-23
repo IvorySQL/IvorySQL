@@ -1944,3 +1944,83 @@ SELECT to_number('1e-0') AS exp_minus_zero;
 (1 row)
 
 /* End - to_number scientific notation */
+-- EEEE constrains the mantissa, not the precision after scaling.
+\pset format unaligned
+SELECT to_number('  +1.234E+03 ', '9.999EEEE') AS positive,
+       to_number('-1.25e-3', '0.00eeee') AS negative,
+       to_number('5E0000000010', '9EEEE') AS padded_exp;
+positive|negative|padded_exp
+1234|-0.00125|50000000000
+(1 row)
+SELECT to_number('1.234567890123456789E+18', '9.999999999999999999EEEE')
+       = 1234567890123456789 AS exact_number;
+exact_number
+t
+(1 row)
+SELECT to_number(to_char(1234::number, '9.999EEEE'), '9.999EEEE') = 1234
+       AS round_trip;
+round_trip
+t
+(1 row)
+SELECT to_binary_float('1.25E+2', '9.99EEEE') = 125f AS float_ok,
+       to_binary_double('-2.5E-1', '9.9EEEE') = -0.25d AS double_ok;
+float_ok|double_ok
+t|t
+(1 row)
+SELECT to_number('1E-10000000000000000000', '9EEEE') AS underflow,
+       to_number('0E10000000000000000000', '9EEEE') AS zero_value;
+underflow|zero_value
+0|0
+(1 row)
+SELECT to_number('1E10000000000000000000', '9EEEE');
+ERROR:  value overflows numeric format
+SELECT to_number('1.0E+123', '9.9EEEE') = 1e123 AS large_exponent;
+large_exponent
+t
+(1 row)
+SET lc_numeric = 'C';
+SELECT to_number('1.25E+2', '9D99EEEE') AS local_decimal;
+local_decimal
+125
+(1 row)
+RESET lc_numeric;
+-- A model too long for the format cache.
+SELECT to_number('1.2E2', '9.' || repeat('9', 256) || 'EEEE') = 120 AS uncached;
+uncached
+t
+(1 row)
+-- Invalid exponents, mismatched mantissas and unsupported model elements.
+SELECT to_number('1.2', '9.9EEEE');
+ERROR:  invalid input for scientific number format
+SELECT to_number('1.2E+', '9.9EEEE');
+ERROR:  invalid input for scientific number format
+SELECT to_number('1.2E3x', '9.9EEEE');
+ERROR:  invalid input for scientific number format
+SELECT to_number('1E10000000000000000000x', '9EEEE');
+ERROR:  invalid input for scientific number format
+SELECT to_number('E2', '9EEEE');
+ERROR:  invalid input for scientific number format
+SELECT to_number('12E3', '9EEEE');
+ERROR:  invalid input for scientific number format
+SELECT to_binary_float('1.23E3', '9.9EEEE');
+ERROR:  invalid input for scientific number format
+SELECT to_binary_double('1.2E3', '9EEEE');
+ERROR:  invalid input for scientific number format
+SELECT to_number('1E3', '9EEEE9');
+ERROR:  "EEEE" must be the last pattern used
+SELECT to_number('1E3', '9EEEEEEEE');
+ERROR:  cannot use "EEEE" twice
+SELECT to_number('1E3', 'EEEE');
+ERROR:  invalid number format model
+SELECT to_number('1E3', '9G999EEEE');
+ERROR:  invalid number format model
+SELECT to_number('1E3', '9EEEE"x"');
+ERROR:  invalid number format model
+-- A rejected value must not poison the cached model or affect PostgreSQL.
+SELECT to_number('1.2E3', '9.9EEEE') AS retry;
+retry
+1200
+(1 row)
+SELECT pg_catalog.to_number('1.2E3', '9.9EEEE');
+ERROR:  "EEEE" not supported for input
+\pset format aligned

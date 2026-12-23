@@ -1002,3 +1002,42 @@ SELECT to_number('1e0') AS exp_zero;
 SELECT to_number('1e+0') AS exp_plus_zero;
 SELECT to_number('1e-0') AS exp_minus_zero;
 /* End - to_number scientific notation */
+
+-- EEEE constrains the mantissa, not the precision after scaling.
+\pset format unaligned
+SELECT to_number('  +1.234E+03 ', '9.999EEEE') AS positive,
+       to_number('-1.25e-3', '0.00eeee') AS negative,
+       to_number('5E0000000010', '9EEEE') AS padded_exp;
+SELECT to_number('1.234567890123456789E+18', '9.999999999999999999EEEE')
+       = 1234567890123456789 AS exact_number;
+SELECT to_number(to_char(1234::number, '9.999EEEE'), '9.999EEEE') = 1234
+       AS round_trip;
+SELECT to_binary_float('1.25E+2', '9.99EEEE') = 125f AS float_ok,
+       to_binary_double('-2.5E-1', '9.9EEEE') = -0.25d AS double_ok;
+SELECT to_number('1E-10000000000000000000', '9EEEE') AS underflow,
+       to_number('0E10000000000000000000', '9EEEE') AS zero_value;
+SELECT to_number('1E10000000000000000000', '9EEEE');
+SELECT to_number('1.0E+123', '9.9EEEE') = 1e123 AS large_exponent;
+SET lc_numeric = 'C';
+SELECT to_number('1.25E+2', '9D99EEEE') AS local_decimal;
+RESET lc_numeric;
+-- A model too long for the format cache.
+SELECT to_number('1.2E2', '9.' || repeat('9', 256) || 'EEEE') = 120 AS uncached;
+-- Invalid exponents, mismatched mantissas and unsupported model elements.
+SELECT to_number('1.2', '9.9EEEE');
+SELECT to_number('1.2E+', '9.9EEEE');
+SELECT to_number('1.2E3x', '9.9EEEE');
+SELECT to_number('1E10000000000000000000x', '9EEEE');
+SELECT to_number('E2', '9EEEE');
+SELECT to_number('12E3', '9EEEE');
+SELECT to_binary_float('1.23E3', '9.9EEEE');
+SELECT to_binary_double('1.2E3', '9EEEE');
+SELECT to_number('1E3', '9EEEE9');
+SELECT to_number('1E3', '9EEEEEEEE');
+SELECT to_number('1E3', 'EEEE');
+SELECT to_number('1E3', '9G999EEEE');
+SELECT to_number('1E3', '9EEEE"x"');
+-- A rejected value must not poison the cached model or affect PostgreSQL.
+SELECT to_number('1.2E3', '9.9EEEE') AS retry;
+SELECT pg_catalog.to_number('1.2E3', '9.9EEEE');
+\pset format aligned
