@@ -707,11 +707,16 @@ static void RememberAllDependentForRebuilding(AlteredTableInfo *tab, AlterTableT
 						int *numDependentFuncPkgOids, int *maxDependentFuncPkgOids,
 						ObjectFunOrPkg **dependentFuncPkg);
 static void RememberConstraintForRebuilding(Oid conoid, AlteredTableInfo *tab);
+static int	BeginLosslessNlsFormats(void);
+static void EndLosslessNlsFormats(int save_nestlevel);
 static void RememberIndexForRebuilding(Oid indoid, AlteredTableInfo *tab);
 static void RememberStatisticsForRebuilding(Oid stxoid, AlteredTableInfo *tab);
 static void ATPostAlterTypeCleanup(List **wqueue, AlteredTableInfo *tab,
 								   LOCKMODE lockmode);
 static void ATPostAlterTypeParse(Oid oldId, Oid oldRelId, Oid refRelId,
+								 char *cmd, List **wqueue, LOCKMODE lockmode,
+								 bool rewrite);
+static void ATPostAlterTypeParseInternal(Oid oldId, Oid oldRelId, Oid refRelId,
 								 char *cmd, List **wqueue, LOCKMODE lockmode,
 								 bool rewrite);
 static void RebuildConstraintComment(AlteredTableInfo *tab, AlterTablePass pass,
@@ -5783,16 +5788,27 @@ ATExecCmd(List **wqueue, AlteredTableInfo *tab,
 										cmd->recurse, false, lockmode);
 			break;
 		case AT_ReAddConstraint:	/* Re-add pre-existing check constraint */
-			address =
-				ATExecAddConstraint(wqueue, tab, rel, (Constraint *) cmd->def,
-									true, true, lockmode);
+			{
+				/* the expression is cooked here, from a rebuilt string */
+				int			save_nestlevel = BeginLosslessNlsFormats();
+
+				address =
+					ATExecAddConstraint(wqueue, tab, rel, (Constraint *) cmd->def,
+										true, true, lockmode);
+				EndLosslessNlsFormats(save_nestlevel);
+			}
 			break;
 		case AT_ReAddDomainConstraint:	/* Re-add pre-existing domain check
 										 * constraint */
-			address =
-				AlterDomainAddConstraint(((AlterDomainStmt *) cmd->def)->typeName,
-										 ((AlterDomainStmt *) cmd->def)->def,
-										 NULL);
+			{
+				int			save_nestlevel = BeginLosslessNlsFormats();
+
+				address =
+					AlterDomainAddConstraint(((AlterDomainStmt *) cmd->def)->typeName,
+											 ((AlterDomainStmt *) cmd->def)->def,
+											 NULL);
+				EndLosslessNlsFormats(save_nestlevel);
+			}
 			break;
 		case AT_ReAddComment:	/* Re-add existing comment */
 			address = CommentObject((CommentStmt *) cmd->def);
@@ -16617,6 +16633,47 @@ RememberClusterOnForRebuilding(Oid indoid, AlteredTableInfo *tab)
 }
 
 /*
+ * IvorySQL: Oracle-compatible DATE and TIMESTAMP constants are printed and
+ * read according to nls_date_format, nls_timestamp_format and
+ * nls_timestamp_tz_format.  ALTER TABLE ... ALTER COLUMN TYPE (Oracle
+ * MODIFY) rebuilds dependent constraints, indexes and statistics by
+ * printing their definitions and parsing them again.  With the default
+ * nls_date_format (no time of day) or a format such as DD-MON-RR (no
+ * century), that round trip would silently change a constant such as
+ * '2024-01-01 08:00:00' into 2024-01-01 00:00:00, or 2060 into 1960.
+ * Use lossless formats for both directions; the caller's settings are
+ * restored afterwards (or by transaction abort on error).
+ */
+static int
+BeginLosslessNlsFormats(void)
+{
+	int			save_nestlevel = NewGUCNestLevel();
+
+	(void) set_config_option("nls_date_format", "YYYY-MM-DD HH24:MI:SS BC",
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	(void) set_config_option("nls_timestamp_format",
+							 "YYYY-MM-DD HH24:MI:SS.FF6 BC",
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	(void) set_config_option("nls_timestamp_tz_format",
+							 "YYYY-MM-DD HH24:MI:SS.FF6 BC TZH:TZM",
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	(void) set_config_option("ivorysql.datetime_ignore_nls_mask", "0",
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+
+	return save_nestlevel;
+}
+
+static void
+EndLosslessNlsFormats(int save_nestlevel)
+{
+	AtEOXact_GUC(true, save_nestlevel);
+}
+
+/*
  * Subroutine for ATExecAlterColumnType: remember that a constraint needs
  * to be rebuilt (which we might already know).
  */
@@ -16633,8 +16690,13 @@ RememberConstraintForRebuilding(Oid conoid, AlteredTableInfo *tab)
 	if (!list_member_oid(tab->changedConstraintOids, conoid))
 	{
 		/* OK, capture the constraint's existing definition string */
-		char	   *defstring = pg_get_constraintdef_command(conoid);
+		char	   *defstring;
 		Oid			indoid;
+		int			save_nestlevel;
+
+		save_nestlevel = BeginLosslessNlsFormats();
+		defstring = pg_get_constraintdef_command(conoid);
+		EndLosslessNlsFormats(save_nestlevel);
 
 		/*
 		 * It is critical to create not-null constraints ahead of primary key
@@ -16705,7 +16767,12 @@ RememberIndexForRebuilding(Oid indoid, AlteredTableInfo *tab)
 		else
 		{
 			/* OK, capture the index's existing definition string */
-			char	   *defstring = pg_get_indexdef_string(indoid);
+			char	   *defstring;
+			int			save_nestlevel;
+
+			save_nestlevel = BeginLosslessNlsFormats();
+			defstring = pg_get_indexdef_string(indoid);
+			EndLosslessNlsFormats(save_nestlevel);
 
 			tab->changedIndexOids = lappend_oid(tab->changedIndexOids,
 												indoid);
@@ -16740,7 +16807,12 @@ RememberStatisticsForRebuilding(Oid stxoid, AlteredTableInfo *tab)
 	if (!list_member_oid(tab->changedStatisticsOids, stxoid))
 	{
 		/* OK, capture the statistics object's existing definition string */
-		char	   *defstring = pg_get_statisticsobjdef_string(stxoid);
+		char	   *defstring;
+		int			save_nestlevel;
+
+		save_nestlevel = BeginLosslessNlsFormats();
+		defstring = pg_get_statisticsobjdef_string(stxoid);
+		EndLosslessNlsFormats(save_nestlevel);
 
 		tab->changedStatisticsOids = lappend_oid(tab->changedStatisticsOids,
 												 stxoid);
@@ -16951,6 +17023,22 @@ ATPostAlterTypeCleanup(List **wqueue, AlteredTableInfo *tab, LOCKMODE lockmode)
 static void
 ATPostAlterTypeParse(Oid oldId, Oid oldRelId, Oid refRelId, char *cmd,
 					 List **wqueue, LOCKMODE lockmode, bool rewrite)
+{
+	int			save_nestlevel;
+
+	/*
+	 * The definition strings were captured with lossless NLS datetime
+	 * formats (see BeginLosslessNlsFormats), so read them back the same way.
+	 */
+	save_nestlevel = BeginLosslessNlsFormats();
+	ATPostAlterTypeParseInternal(oldId, oldRelId, refRelId, cmd, wqueue,
+								 lockmode, rewrite);
+	EndLosslessNlsFormats(save_nestlevel);
+}
+
+static void
+ATPostAlterTypeParseInternal(Oid oldId, Oid oldRelId, Oid refRelId, char *cmd,
+							 List **wqueue, LOCKMODE lockmode, bool rewrite)
 {
 	List	   *raw_parsetree_list;
 	List	   *querytree_list;
