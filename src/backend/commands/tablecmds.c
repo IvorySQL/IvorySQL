@@ -22020,6 +22020,7 @@ AttachPartitionEnsureIndexes(List **wqueue, Relation rel, Relation attachrel)
 		AttrMap    *attmap;
 		bool		found = false;
 		Oid			constraintOid;
+		Oid			unusableIdx = InvalidOid;
 
 		/*
 		 * Ignore indexes in the partitioned table other than partitioned
@@ -22084,6 +22085,13 @@ AttachPartitionEnsureIndexes(List **wqueue, Relation rel, Relation attachrel)
 						continue;
 				}
 
+				/* UNUSABLE leaves indisvalid set.  Prefer a usable match. */
+				if (attachrelIdxRels[i]->rd_index->indisunusable)
+				{
+					unusableIdx = cldIdxId;
+					continue;
+				}
+
 				/* bingo. */
 				IndexSetParentIndex(attachrelIdxRels[i], idx);
 				if (OidIsValid(constraintOid))
@@ -22105,6 +22113,14 @@ AttachPartitionEnsureIndexes(List **wqueue, Relation rel, Relation attachrel)
 		{
 			IndexStmt  *stmt;
 			Oid			conOid;
+
+			/* Avoid trying to create a second primary key. */
+			if (OidIsValid(unusableIdx))
+				ereport(ERROR,
+						(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+						 errmsg("cannot attach unusable index \"%s\" as a partition",
+								get_rel_name(unusableIdx)),
+						 errhint("Rebuild the index with ALTER INDEX ... REBUILD first.")));
 
 			stmt = generateClonedIndexStmt(NULL,
 										   idxRel, attmap,
