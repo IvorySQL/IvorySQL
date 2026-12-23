@@ -235,3 +235,18 @@ SELECT sys.ora_utl_match_edit_distance(left_value, right_value) = 0 AS ed,
        sys.ora_utl_match_jaro_winkler_similarity(left_value, right_value) = 100 AS jws
 FROM utl_match_equal_input;
 DROP TABLE utl_match_equal_input;
+
+-- Exercise runtime values, not just literals rewritten by the parser.
+SET ivorysql.enable_emptystring_to_NULL = on;
+SELECT UTL_MATCH.EDIT_DISTANCE(repeat('x', 0), 'abc') AS empty_left,
+       UTL_MATCH.EDIT_DISTANCE('abc', repeat('x', 0)) AS empty_right,
+       UTL_MATCH.EDIT_DISTANCE(repeat('x', 0), repeat('x', 0)) AS both_empty;
+SELECT UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('x', 0), NULL) AS empty_null,
+       UTL_MATCH.EDIT_DISTANCE_SIMILARITY(NULL, repeat('x', 0)) AS null_empty,
+       UTL_MATCH.EDIT_DISTANCE_SIMILARITY('abc', repeat('x', 0)) AS one_empty;
+SELECT UTL_MATCH.EDIT_DISTANCE(' ', 'abc') AS space_distance,
+       UTL_MATCH.EDIT_DISTANCE('ab', 'abc') AS ordinary_distance;
+SET ivorysql.enable_emptystring_to_NULL = off;
+SELECT UTL_MATCH.EDIT_DISTANCE(repeat('x', 0), 'abc') AS empty_distance,
+       UTL_MATCH.EDIT_DISTANCE_SIMILARITY(repeat('x', 0), NULL) AS empty_null;
+RESET ivorysql.enable_emptystring_to_NULL;
