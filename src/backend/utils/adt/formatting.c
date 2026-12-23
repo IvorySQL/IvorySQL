@@ -5672,6 +5672,43 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 			format = ent->format;
 		}
 
+		/*
+		 * Check the entire input model, not just the fields reached by
+		 * DCH_from_char.  Input can end early, and from_char_set_int accepts
+		 * equal values and treats a previous zero as unset.  DD and DDD
+		 * represent different fields and may each appear once.
+		 */
+		if (compatible_db == ORA_PARSER && *date_str != '\0')
+		{
+			bool		seen_dd = false;
+			bool		seen_ddd = false;
+
+			for (const FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+			{
+				bool	   *seen;
+
+				if (n->type != NODE_TYPE_ACTION)
+					continue;
+				if (n->key->id == DCH_DD)
+					seen = &seen_dd;
+				else if (n->key->id == DCH_DDD)
+					seen = &seen_ddd;
+				else
+					continue;
+
+				if (*seen)
+				{
+					pfree(fmt_str);
+					errsave(escontext,
+							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+							 errmsg("date format code \"%s\" appears twice",
+									n->key->id == DCH_DD ? "DD" : "DDD")));
+					goto fail;
+				}
+				*seen = true;
+			}
+		}
+
 #ifdef DEBUG_TO_FROM_CHAR
 		/* dump_node(format, fmt_len); */
 		/* dump_index(DCH_keywords, DCH_index); */
