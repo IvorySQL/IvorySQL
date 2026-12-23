@@ -95,9 +95,11 @@
  *-------------------------------------------------------------------------
  */
 #include "postgres.h"
+#include "access/twophase.h"
 #include "access/xact.h"
 #include "executor/spi.h"
 #include "fmgr.h"
+#include "tcop/pquery.h"
 #include "utils/builtins.h"
 
 /*
@@ -106,9 +108,12 @@
  * TopTransactionContext-allocated savepoint bookkeeping.
  */
 #define DBMS_TRANSACTION_SAVEPOINT_NAME_LEN	256
+#define DBMS_TRANSACTION_XID_LEN			200
 
 PG_FUNCTION_INFO_V1(ora_dbms_transaction_savepoint);
 PG_FUNCTION_INFO_V1(ora_dbms_transaction_rollback_savepoint);
+PG_FUNCTION_INFO_V1(ora_dbms_transaction_force_commit);
+PG_FUNCTION_INFO_V1(ora_dbms_transaction_rollback_force);
 
 static char *
 get_savepoint_name(FunctionCallInfo fcinfo)
@@ -204,6 +209,82 @@ ora_dbms_transaction_rollback_savepoint(PG_FUNCTION_ARGS)
 	RequireTransactionBlock(true, "ROLLBACK TO SAVEPOINT");
 	check_not_nested_in_pl_call("ROLLBACK_SAVEPOINT");
 	RollbackToSavepoint(name);
+
+	PG_RETURN_VOID();
+}
+
+static char *
+get_prepared_xid(FunctionCallInfo fcinfo, const char *procname)
+{
+	char	   *xid;
+
+	if (PG_ARGISNULL(0))
+		ereport(ERROR,
+				(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),
+				 errmsg("DBMS_TRANSACTION.%s transaction identifier must not be NULL",
+						procname)));
+
+	xid = text_to_cstring(PG_GETARG_TEXT_PP(0));
+
+	if (xid[0] == '\0')
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("DBMS_TRANSACTION.%s transaction identifier must not be empty",
+						procname)));
+
+	if (strlen(xid) >= DBMS_TRANSACTION_XID_LEN)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("DBMS_TRANSACTION.%s transaction identifier too long (max %d bytes)",
+						procname, DBMS_TRANSACTION_XID_LEN - 1)));
+
+	return xid;
+}
+
+static void
+check_top_level_call_portal(const char *procname)
+{
+	if (ActivePortal == NULL || ActivePortal->commandTag != CMDTAG_CALL)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TRANSACTION_STATE),
+				 errmsg("DBMS_TRANSACTION.%s must be invoked via a top-level CALL statement",
+						procname)));
+}
+
+/*
+ * DBMS_TRANSACTION.FORCE_COMMIT(xid)
+ *
+ * Commits a prepared (in-doubt) two-phase transaction by GID, mirroring
+ * plain SQL COMMIT PREPARED.
+ */
+Datum
+ora_dbms_transaction_force_commit(PG_FUNCTION_ARGS)
+{
+	char	   *xid = get_prepared_xid(fcinfo, "FORCE_COMMIT");
+
+	check_top_level_call_portal("FORCE_COMMIT");
+	PreventInTransactionBlock(true, "COMMIT PREPARED");
+	check_not_nested_in_pl_call("FORCE_COMMIT");
+	FinishPreparedTransaction(xid, true);
+
+	PG_RETURN_VOID();
+}
+
+/*
+ * DBMS_TRANSACTION.ROLLBACK_FORCE(xid)
+ *
+ * Rolls back a prepared (in-doubt) two-phase transaction by GID, mirroring
+ * plain SQL ROLLBACK PREPARED.
+ */
+Datum
+ora_dbms_transaction_rollback_force(PG_FUNCTION_ARGS)
+{
+	char	   *xid = get_prepared_xid(fcinfo, "ROLLBACK_FORCE");
+
+	check_top_level_call_portal("ROLLBACK_FORCE");
+	PreventInTransactionBlock(true, "ROLLBACK PREPARED");
+	check_not_nested_in_pl_call("ROLLBACK_FORCE");
+	FinishPreparedTransaction(xid, false);
 
 	PG_RETURN_VOID();
 }

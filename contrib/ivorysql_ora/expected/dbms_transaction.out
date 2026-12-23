@@ -526,4 +526,78 @@ select * from regress_dbms_tx_other_user_t order by id;
 reset session authorization;
 drop table regress_dbms_tx_other_user_t;
 drop role regress_dbms_tx_other_user;
+--
+-- COMMIT_COMMENT, SET_ISOLATION_LEVEL, FORCE_COMMIT, ROLLBACK_FORCE (#3387)
+--
+BEGIN
+    insert into dbms_tx_t values (2001, 'commit_comment');
+    dbms_transaction.commit_comment('batch checkpoint');
+    insert into dbms_tx_t values (2002, 'rolled back after commit_comment');
+    dbms_transaction.rollback();
+END;
+/
+select * from dbms_tx_t where id in (2001, 2002) order by id;
+  id  |      val       
+------+----------------
+ 2001 | commit_comment
+(1 row)
+
+call dbms_transaction.set_isolation_level('SERIALIZABLE');
+begin;
+show transaction_isolation;
+ transaction_isolation 
+-----------------------
+ serializable
+(1 row)
+
+commit;
+call dbms_transaction.set_isolation_level('  repeatable read  ');
+begin;
+show transaction_isolation;
+ transaction_isolation 
+-----------------------
+ repeatable read
+(1 row)
+
+commit;
+call dbms_transaction.set_isolation_level('READ COMMITTED');
+begin;
+show transaction_isolation;
+ transaction_isolation 
+-----------------------
+ read committed
+(1 row)
+
+commit;
+\set VERBOSITY terse
+call dbms_transaction.set_isolation_level('READ UNCOMMITTED');
+ERROR:  DBMS_TRANSACTION.SET_ISOLATION_LEVEL: unsupported isolation level "READ UNCOMMITTED"
+call dbms_transaction.set_isolation_level(NULL);
+ERROR:  DBMS_TRANSACTION.SET_ISOLATION_LEVEL: isolation level must not be NULL
+-- FORCE_COMMIT / ROLLBACK_FORCE parameter, expression-context, and transaction-block guards
+call dbms_transaction.force_commit(NULL);
+ERROR:  DBMS_TRANSACTION.FORCE_COMMIT transaction identifier must not be NULL
+call dbms_transaction.rollback_force(NULL);
+ERROR:  DBMS_TRANSACTION.ROLLBACK_FORCE transaction identifier must not be NULL
+call dbms_transaction.force_commit(repeat('x', 200));
+ERROR:  DBMS_TRANSACTION.FORCE_COMMIT transaction identifier too long (max 199 bytes)
+call dbms_transaction.rollback_force(repeat('x', 200));
+ERROR:  DBMS_TRANSACTION.ROLLBACK_FORCE transaction identifier too long (max 199 bytes)
+select sys.ora_dbms_transaction_force_commit('xid_from_select');
+ERROR:  DBMS_TRANSACTION.FORCE_COMMIT must be invoked via a top-level CALL statement
+select sys.ora_dbms_transaction_rollback_force('xid_from_select');
+ERROR:  DBMS_TRANSACTION.ROLLBACK_FORCE must be invoked via a top-level CALL statement
+begin;
+call dbms_transaction.force_commit('xid_in_tx');
+ERROR:  COMMIT PREPARED cannot run inside a transaction block
+rollback;
+begin;
+call dbms_transaction.rollback_force('xid_in_tx');
+ERROR:  ROLLBACK PREPARED cannot run inside a transaction block
+rollback;
+call dbms_transaction.force_commit('nonexistent_xid_3387');
+ERROR:  prepared transaction with identifier "nonexistent_xid_3387" does not exist
+call dbms_transaction.rollback_force('nonexistent_xid_3387');
+ERROR:  prepared transaction with identifier "nonexistent_xid_3387" does not exist
+\set VERBOSITY default
 drop table dbms_tx_t;
