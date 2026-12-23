@@ -126,6 +126,12 @@ SELECT existsnode(XMLType('<a><b>d</b></a>'), '/a') from dual;
           1
 (1 row)
 
+SELECT existsnode(XMLType('<a/>'), '/a', '   ') from dual;
+ existsnode 
+------------
+          1
+(1 row)
+
 SELECT existsnode(XMLType('<a><b>d</b></a>'), '/a/b') from dual;
  existsnode 
 ------------
