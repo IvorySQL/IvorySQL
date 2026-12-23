@@ -22,6 +22,7 @@ test: oracle_builtin_oid
 # Oracle TO_CHAR(datetime) format elements
 # ----------
 test: ora_to_char_datetime
+test: ora_to_date
 # ----------
 # Oracle TO_CHAR(number) overflow handling (#3349)
 # ----------
