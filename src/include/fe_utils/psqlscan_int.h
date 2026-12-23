@@ -271,6 +271,7 @@ typedef struct PsqlScanStateData
 
 	/* Used to handle function/procedure that does not end properly */
 	PLSQL_endSymbolState ora_plsql_expect_end_symbol;
+	bool		ora_prev_was_end;	/* previous non-trivia token was PL/SQL END */
 
 	/*
 	 * literalbuf is used to accumulate literal values when multiple rules are
