@@ -293,6 +293,30 @@ CALL test_error_stack_basic();
 
 DROP PROCEDURE test_error_stack_basic;
 
+-- Column name resolution failures should retain distinct Oracle codes.
+CREATE TEMP TABLE err_lookup (a int);
+DECLARE
+  v NUMBER;
+BEGIN
+  BEGIN
+    EXECUTE 'SELECT missing_col FROM dual' INTO v;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE INFO 'Missing column %', substr(DBMS_UTILITY.FORMAT_ERROR_STACK, 1, 9);
+  END;
+  BEGIN
+    EXECUTE 'UPDATE err_lookup SET missing_col = 1';
+  EXCEPTION WHEN OTHERS THEN
+    RAISE INFO 'Missing target %', substr(DBMS_UTILITY.FORMAT_ERROR_STACK, 1, 9);
+  END;
+  BEGIN
+    EXECUTE 'SELECT dummy FROM dual a CROSS JOIN dual b' INTO v;
+  EXCEPTION WHEN OTHERS THEN
+    RAISE INFO 'Ambiguous column %', substr(DBMS_UTILITY.FORMAT_ERROR_STACK, 1, 9);
+  END;
+END;
+/
+DROP TABLE err_lookup;
+
 -- Test 12: FORMAT_ERROR_STACK - Division by zero
 CREATE OR REPLACE PROCEDURE test_error_stack_divzero AS
   v_stack VARCHAR2(4000);
