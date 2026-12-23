@@ -93,6 +93,19 @@ begin
     utl_file.fcopy('data_directory', 'regress.txt', 'data_directory', 'regress2.txt');
     utl_file.fgetattr('data_directory', 'regress2.txt', fexists, file_length, block_size);
     raise notice 'fexists = %, file_length = %, block_size = %', fexists, file_length, block_size;
+    -- A reversed range must not truncate an existing destination.
+    begin
+        utl_file.fcopy('data_directory', 'regress.txt', 'data_directory', 'regress2.txt', 3, 2);
+    exception
+        when others then
+            raise notice 'reversed range: %', sqlerrm;
+    end;
+    utl_file.fgetattr('data_directory', 'regress2.txt', fexists, file_length, block_size);
+    raise notice 'length after rejected copy = %', file_length;
+    -- Equal endpoints copy exactly one line.
+    utl_file.fcopy('data_directory', 'regress.txt', 'data_directory', 'regress2.txt', 1, 1);
+    utl_file.fgetattr('data_directory', 'regress2.txt', fexists, file_length, block_size);
+    raise notice 'single line length = %', file_length;
     utl_file.fremove('data_directory', 'regress2.txt');
     utl_file.fgetattr('data_directory', 'regress2.txt', fexists, file_length, block_size);
     raise notice 'fexists = %, file_length = %, block_size = %', fexists, file_length, block_size;
