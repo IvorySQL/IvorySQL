@@ -77,6 +77,9 @@ option('rpath', type: 'boolean', value: true,
 
 # External dependencies
 
+option('pgddl_source', type: 'string', value: '',
+  description: 'Absolute path to pgddl 0.32 sources to build the optional ddlx extension')
+
 option('bonjour', type: 'feature', value: 'auto',
   description: 'Bonjour support')
 
