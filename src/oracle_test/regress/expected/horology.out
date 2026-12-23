@@ -1814,3 +1814,46 @@ SELECT to_char(to_timestamp_tz('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH12:MI:SS 
  2024-01-01 00:30:00 | 2024-01-01 12:30:00
 (1 row)
 
+--
+-- Check mixed-case format keywords preserve the longest match in index_seq_search()
+--
+SELECT to_char(date '2024-05-15', 'Yyyy-Mm-Dd') AS yyyy_mixed,
+       to_char(date '2024-05-15', 'Yyy') AS yyy_mixed,
+       to_char(date '2024-05-15', 'Rrrr-Mm-Dd') AS rrrr_mixed,
+       to_char(date '2024-05-15', 'Iyyy-Iw-Id') AS iyyy_mixed,
+       to_char(date '2024-05-15', 'Ddd') AS ddd_mixed,
+       to_char(date '2024-05-15', 'Iddd') AS iddd_mixed;
+ yyyy_mixed | yyy_mixed | rrrr_mixed | iyyy_mixed | ddd_mixed | iddd_mixed 
+------------+-----------+------------+------------+-----------+------------
+ 2024-05-15 | 024       | 2024-05-15 | 2024-20-3  | 136       | 136
+(1 row)
+
+SELECT to_char(timestamp '2024-05-15 14:30:45.123456', 'Hh24:Mi:Ss.Ff3') AS hh24_ff3_mixed,
+       to_char(timestamp '2024-05-15 14:30:45', 'Hh12:Mi:Ss PM') AS hh12_mixed,
+       to_char(timestamp '2024-05-15 01:02:03', 'Sssss') AS sssss_mixed;
+ hh24_ff3_mixed | hh12_mixed  | sssss_mixed 
+----------------+-------------+-------------
+ 14:30:45.123   | 02:30:45 PM | 03723
+(1 row)
+
+SELECT to_char(date '2024-05-15', 'MoNTh') AS month_title,
+       to_char(date '2024-05-15', 'MOntH') AS month_upper,
+       to_char(date '2024-05-15', 'mONTH') AS month_lower,
+       to_char(date '2024-05-15', 'MoN') AS mon_title,
+       to_char(date '2024-05-15', 'MOn') AS mon_upper,
+       to_char(date '2024-05-15', 'DaY') AS day_title,
+       to_char(date '2024-05-15', 'DAy') AS day_upper;
+ month_title | month_upper | month_lower | mon_title | mon_upper | day_title | day_upper 
+-------------+-------------+-------------+-----------+-----------+-----------+-----------
+ May         | MAY         | may         | May       | MAY       | Wednesday | WEDNESDAY
+(1 row)
+
+SELECT to_char(to_date('2024-05-15', 'Yyyy-Mm-Dd'), 'YYYY-MM-DD') AS td_yyyy,
+       to_char(to_date('2024-05-15', 'Rrrr-Mm-Dd'), 'YYYY-MM-DD') AS td_rrrr,
+       to_char(to_date('2024-05-15 14:30:45', 'Yyyy-Mm-Dd Hh24:Mi:Ss'), 'YYYY-MM-DD HH24:MI:SS') AS td_hh24,
+       to_char(to_timestamp('2024-05-15 14:30:45.123', 'Yyyy-Mm-Dd Hh24:Mi:Ss.Ff3'), 'YYYY-MM-DD HH24:MI:SS.FF3') AS ts_ff3;
+  td_yyyy   |  td_rrrr   |       td_hh24       |         ts_ff3          
+------------+------------+---------------------+-------------------------
+ 2024-05-15 | 2024-05-15 | 2024-05-15 14:30:45 | 2024-05-15 14:30:45.123
+(1 row)
+
