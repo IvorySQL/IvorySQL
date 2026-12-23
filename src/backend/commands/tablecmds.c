@@ -10065,6 +10065,132 @@ ATExecDropColumn(List **wqueue, Relation rel, const char *colName,
 	object.objectSubId = attnum;
 	add_exact_object_address(&object, addrs);
 
+	/*
+	 * If we are dropping the ROWID column, also collect any implicit ROWID
+	 * sequence owned by this table via pg_depend so it is deleted through the
+	 * dependency machinery (cleaning up pg_sequence, pg_type, pg_attribute,
+	 * and storage) instead of matching by name.
+	 */
+	if (attnum == RowIdAttributeNumber)
+	{
+		Relation	depRel;
+		SysScanDesc scan;
+		ScanKeyData key[3];
+		HeapTuple	deptup;
+
+		depRel = table_open(DependRelationId, AccessShareLock);
+
+		ScanKeyInit(&key[0],
+					Anum_pg_depend_refclassid,
+					BTEqualStrategyNumber, F_OIDEQ,
+					ObjectIdGetDatum(RelationRelationId));
+		ScanKeyInit(&key[1],
+					Anum_pg_depend_refobjid,
+					BTEqualStrategyNumber, F_OIDEQ,
+					ObjectIdGetDatum(RelationGetRelid(rel)));
+		ScanKeyInit(&key[2],
+					Anum_pg_depend_refobjsubid,
+					BTEqualStrategyNumber, F_INT4EQ,
+					Int32GetDatum(0));
+
+		scan = systable_beginscan(depRel, DependReferenceIndexId, true,
+								  NULL, 3, key);
+
+		while (HeapTupleIsValid(deptup = systable_getnext(scan)))
+		{
+			Form_pg_depend depForm = (Form_pg_depend) GETSTRUCT(deptup);
+			HeapTuple	classtup;
+			Form_pg_class classForm;
+			Oid			seqoid;
+			Relation	seqRel;
+			ObjectAddress seqaddr;
+
+			if (depForm->classid != RelationRelationId ||
+				depForm->objsubid != 0 ||
+				!(depForm->deptype == DEPENDENCY_AUTO ||
+				  depForm->deptype == DEPENDENCY_INTERNAL))
+				continue;
+
+			seqoid = depForm->objid;
+			classtup = SearchSysCache1(RELOID, ObjectIdGetDatum(seqoid));
+			if (!HeapTupleIsValid(classtup))
+				continue;
+			classForm = (Form_pg_class) GETSTRUCT(classtup);
+			if (classForm->relkind != RELKIND_SEQUENCE ||
+				!classForm->relhasrowid)
+			{
+				ReleaseSysCache(classtup);
+				continue;
+			}
+			ReleaseSysCache(classtup);
+
+			/*
+			 * Lock the sequence and re-verify both its relkind/relhasrowid
+			 * and its pg_depend ownership under the lock so a concurrent
+			 * ALTER SEQUENCE ... OWNED BY NONE cannot cause us to drop a
+			 * detached sequence.
+			 */
+			seqRel = relation_open(seqoid, AccessExclusiveLock);
+			if (RelationGetForm(seqRel)->relkind != RELKIND_SEQUENCE ||
+				!seqRel->rd_rel->relhasrowid)
+			{
+				relation_close(seqRel, AccessExclusiveLock);
+				continue;
+			}
+			else
+			{
+				ScanKeyData recheck_key[3];
+				SysScanDesc recheck_scan;
+				HeapTuple	recheck_tup;
+				bool		still_owned = false;
+
+				ScanKeyInit(&recheck_key[0],
+							Anum_pg_depend_classid,
+							BTEqualStrategyNumber, F_OIDEQ,
+							ObjectIdGetDatum(RelationRelationId));
+				ScanKeyInit(&recheck_key[1],
+							Anum_pg_depend_objid,
+							BTEqualStrategyNumber, F_OIDEQ,
+							ObjectIdGetDatum(seqoid));
+				ScanKeyInit(&recheck_key[2],
+							Anum_pg_depend_objsubid,
+							BTEqualStrategyNumber, F_INT4EQ,
+							Int32GetDatum(0));
+
+				recheck_scan = systable_beginscan(depRel, DependDependerIndexId,
+												  true, NULL, 3, recheck_key);
+				while (HeapTupleIsValid(recheck_tup = systable_getnext(recheck_scan)))
+				{
+					Form_pg_depend rdep = (Form_pg_depend) GETSTRUCT(recheck_tup);
+
+					if (rdep->refclassid == RelationRelationId &&
+						rdep->refobjid == RelationGetRelid(rel) &&
+						rdep->refobjsubid == 0 &&
+						(rdep->deptype == DEPENDENCY_AUTO ||
+						 rdep->deptype == DEPENDENCY_INTERNAL))
+					{
+						still_owned = true;
+						break;
+					}
+				}
+				systable_endscan(recheck_scan);
+
+				if (!still_owned)
+				{
+					relation_close(seqRel, AccessExclusiveLock);
+					continue;
+				}
+			}
+			relation_close(seqRel, NoLock);
+
+			ObjectAddressSet(seqaddr, RelationRelationId, seqoid);
+			add_exact_object_address(&seqaddr, addrs);
+		}
+
+		systable_endscan(scan);
+		table_close(depRel, AccessShareLock);
+	}
+
 	if (!recursing)
 	{
 		/* Recursion has ended, drop everything that was collected */
@@ -10078,37 +10204,9 @@ ATExecDropColumn(List **wqueue, Relation rel, const char *colName,
 	 */
 	if (attnum == RowIdAttributeNumber)
 	{
-		ScanKeyData key[3];
-		int			keycount;
-		TableScanDesc scan;
 		Relation	class_rel;
 		Form_pg_class tuple_class;
 		AlteredTableInfo *tab;
-
-		StringInfoData rowid_seq;
-
-		initStringInfo(&rowid_seq);
-		appendStringInfo(&rowid_seq, "%s", RelationGetRelationName(rel));
-		appendStringInfoChar(&rowid_seq, '_');
-		appendStringInfo(&rowid_seq, "rowid");
-		appendStringInfoChar(&rowid_seq, '_');
-		appendStringInfo(&rowid_seq, "seq");
-
-		keycount = 0;
-		ScanKeyInit(&key[keycount++],
-					Anum_pg_class_relname,
-					BTEqualStrategyNumber, F_NAMEEQ,
-					CStringGetDatum(rowid_seq.data));
-
-		ScanKeyInit(&key[keycount++],
-					Anum_pg_class_relnamespace,
-					BTEqualStrategyNumber, F_OIDEQ,
-					ObjectIdGetDatum(rel->rd_rel->relnamespace));
-
-		ScanKeyInit(&key[keycount++],
-					Anum_pg_class_relowner,
-					BTEqualStrategyNumber, F_OIDEQ,
-					ObjectIdGetDatum(rel->rd_rel->relowner));
 
 		class_rel = table_open(RelationRelationId, RowExclusiveLock);
 		tuple = SearchSysCacheCopy1(RELOID,
@@ -10120,19 +10218,7 @@ ATExecDropColumn(List **wqueue, Relation rel, const char *colName,
 
 		tuple_class->relhasrowid = false;
 		CatalogTupleUpdate(class_rel, &tuple->t_self, tuple);
-
-		/* Drop the seq with SET ROWID options */
-		scan = table_beginscan_catalog(class_rel, keycount, key);
-		while ((tuple = heap_getnext(scan, ForwardScanDirection)) != NULL)
-		{
-			Oid			seqoid = ((Form_pg_class) GETSTRUCT(tuple))->oid;
-
-			deleteDependencyRecordsFor(RelationRelationId, seqoid, true);
-			deleteSharedDependencyRecordsFor(RelationRelationId, seqoid, 0);
-			simple_heap_delete(class_rel, &tuple->t_self);
-		}
-
-		table_endscan(scan);
+		heap_freetuple(tuple);
 		table_close(class_rel, RowExclusiveLock);
 
 		/* Find or create work queue entry for this table */

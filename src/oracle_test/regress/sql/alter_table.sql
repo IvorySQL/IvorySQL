@@ -3256,3 +3256,79 @@ alter table modify_test modify b varchar2(40);
 \d modify_test
 
 drop table modify_test;
+
+--
+-- Oracle-compatible ALTER TABLE ... SET WITHOUT ROWID sequence cleanup
+--
+-- 1. Verify SET WITHOUT ROWID removes pg_class, pg_sequence, pg_type, and
+--    pg_attribute entries for the implicit ROWID sequence and allows
+--    re-enabling ROWID cleanly.
+create table at_rowid_clean (a int) with rowid;
+insert into at_rowid_clean values (1);
+create temp table at_rowid_saved_seq as
+select c.oid as seqoid, c.reltype as seqtype
+from pg_depend d
+join pg_class c on c.oid = d.objid
+where d.refclassid = 'pg_class'::regclass
+  and d.refobjid = 'at_rowid_clean'::regclass
+  and d.refobjsubid = 0
+  and d.classid = 'pg_class'::regclass
+  and c.relkind = 'S'
+  and c.relhasrowid;
+select count(*) as owned_seq_before from at_rowid_saved_seq;
+alter table at_rowid_clean set without rowid;
+select count(*) as pg_class_left
+from pg_class c
+join at_rowid_saved_seq s on c.oid = s.seqoid;
+select count(*) as pg_sequence_left
+from pg_sequence ps
+join at_rowid_saved_seq s on ps.seqrelid = s.seqoid;
+select count(*) as pg_type_left
+from pg_type t
+join at_rowid_saved_seq s on t.oid = s.seqtype;
+select count(*) as pg_attribute_left
+from pg_attribute a
+join at_rowid_saved_seq s on a.attrelid = s.seqoid;
+alter table at_rowid_clean set with rowid;
+insert into at_rowid_clean values (2);
+select (rowid).rowno, a from at_rowid_clean order by a;
+drop table at_rowid_saved_seq;
+drop table at_rowid_clean;
+
+-- 2. Renamed table with an unrelated table matching <newname>_rowid_seq:
+--    INSERT must continue using the owned ROWID sequence, and SET WITHOUT
+--    ROWID must drop the owned sequence and preserve the unrelated table.
+create table at_rowid_old (a int) with rowid;
+insert into at_rowid_old values (1);
+alter table at_rowid_old rename to at_rowid_new;
+create table at_rowid_new_rowid_seq (x int);
+insert into at_rowid_new_rowid_seq values (42);
+insert into at_rowid_new values (2);
+select (rowid).rowno, a from at_rowid_new order by a;
+alter table at_rowid_new set without rowid;
+select * from at_rowid_new_rowid_seq;
+select count(*) as old_seq_left
+from pg_class
+where relname = 'at_rowid_old_rowid_seq';
+drop table at_rowid_new;
+drop table at_rowid_new_rowid_seq;
+
+-- 3. Pre-existing relation with the default sequence name forces a suffixed
+--    ROWID sequence: INSERT, SET WITHOUT ROWID, and re-enabling SET WITH
+--    ROWID must all bind to the suffixed sequence without touching the table.
+create table at_rowid_coll_rowid_seq (x int);
+insert into at_rowid_coll_rowid_seq values (99);
+create table at_rowid_coll (a int) with rowid;
+insert into at_rowid_coll values (1);
+select (rowid).rowno, a from at_rowid_coll order by a;
+alter table at_rowid_coll set without rowid;
+select * from at_rowid_coll_rowid_seq;
+select count(*) as suffixed_seq_left
+from pg_class
+where relname like 'at_rowid_coll_rowid_seq%' and relkind = 'S';
+alter table at_rowid_coll set with rowid;
+insert into at_rowid_coll values (2);
+select (rowid).rowno, a from at_rowid_coll order by a;
+select * from at_rowid_coll_rowid_seq;
+drop table at_rowid_coll;
+drop table at_rowid_coll_rowid_seq;

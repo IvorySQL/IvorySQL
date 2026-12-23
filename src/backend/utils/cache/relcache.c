@@ -41,6 +41,7 @@
 #include "access/xact.h"
 #include "catalog/binary_upgrade.h"
 #include "catalog/catalog.h"
+#include "catalog/dependency.h"
 #include "catalog/indexing.h"
 #include "catalog/namespace.h"
 #include "catalog/partition.h"
@@ -51,6 +52,7 @@
 #include "catalog/pg_authid.h"
 #include "catalog/pg_constraint.h"
 #include "catalog/pg_database.h"
+#include "catalog/pg_depend.h"
 #include "catalog/pg_namespace.h"
 #include "catalog/pg_opclass.h"
 #include "catalog/pg_proc.h"
@@ -921,49 +923,59 @@ RelationBuildRuleLock(Relation relation)
 static void
 RelationGetRowIdSeqId(Relation relation)
 {
+	Relation	depRel;
+	SysScanDesc scan;
 	ScanKeyData key[3];
-	int 	keycount;
-	HeapTuple		tuple;
-	TableScanDesc scan;
-	Relation  class_rel;
-	StringInfoData rowid_seq;
-	Oid 		seqoid = InvalidOid;
+	HeapTuple	deptup;
+	Oid			seqoid = InvalidOid;
 
-	initStringInfo(&rowid_seq);
-	appendStringInfo(&rowid_seq, "%s", RelationGetRelationName(relation));
-	appendStringInfoChar(&rowid_seq, '_');
-	appendStringInfo(&rowid_seq, "rowid");
-	appendStringInfoChar(&rowid_seq, '_');
-	appendStringInfo(&rowid_seq, "seq");
+	depRel = table_open(DependRelationId, AccessShareLock);
 
-	keycount = 0;
-	ScanKeyInit(&key[keycount++],
-			Anum_pg_class_relname,
-			BTEqualStrategyNumber, F_NAMEEQ,
-			CStringGetDatum(rowid_seq.data));
+	ScanKeyInit(&key[0],
+				Anum_pg_depend_refclassid,
+				BTEqualStrategyNumber, F_OIDEQ,
+				ObjectIdGetDatum(RelationRelationId));
+	ScanKeyInit(&key[1],
+				Anum_pg_depend_refobjid,
+				BTEqualStrategyNumber, F_OIDEQ,
+				ObjectIdGetDatum(RelationGetRelid(relation)));
+	ScanKeyInit(&key[2],
+				Anum_pg_depend_refobjsubid,
+				BTEqualStrategyNumber, F_INT4EQ,
+				Int32GetDatum(0));
 
-	ScanKeyInit(&key[keycount++],
-			Anum_pg_class_relnamespace,
-			BTEqualStrategyNumber, F_OIDEQ,
-			ObjectIdGetDatum(relation->rd_rel->relnamespace));
-
-	ScanKeyInit(&key[keycount++],
-			Anum_pg_class_relowner,
-			BTEqualStrategyNumber, F_OIDEQ,
-			ObjectIdGetDatum(relation->rd_rel->relowner));
-
-	class_rel = table_open(RelationRelationId, AccessShareLock);
-	scan = table_beginscan_catalog(class_rel, keycount, key);
-	while ((tuple = heap_getnext(scan, ForwardScanDirection)) != NULL)
+	scan = systable_beginscan(depRel, DependReferenceIndexId, true,
+							  NULL, 3, key);
+	while (HeapTupleIsValid(deptup = systable_getnext(scan)))
 	{
-		seqoid = ((Form_pg_class) GETSTRUCT(tuple))->oid;
+		Form_pg_depend depForm = (Form_pg_depend) GETSTRUCT(deptup);
+		HeapTuple	classtup;
+		Form_pg_class classForm;
+
+		if (depForm->classid != RelationRelationId ||
+			depForm->objsubid != 0 ||
+			!(depForm->deptype == DEPENDENCY_AUTO ||
+			  depForm->deptype == DEPENDENCY_INTERNAL))
+			continue;
+
+		classtup = SearchSysCache1(RELOID, ObjectIdGetDatum(depForm->objid));
+		if (!HeapTupleIsValid(classtup))
+			continue;
+		classForm = (Form_pg_class) GETSTRUCT(classtup);
+		if (classForm->relkind == RELKIND_SEQUENCE &&
+			classForm->relhasrowid)
+		{
+			seqoid = depForm->objid;
+			ReleaseSysCache(classtup);
+			break;
+		}
+		ReleaseSysCache(classtup);
 	}
 
-	relation->rd_rowdSeqid = seqoid;
+	systable_endscan(scan);
+	table_close(depRel, AccessShareLock);
 
-	pfree(rowid_seq.data);
-	table_endscan(scan);
-	table_close(class_rel, AccessShareLock);
+	relation->rd_rowdSeqid = seqoid;
 }
 
 /*
