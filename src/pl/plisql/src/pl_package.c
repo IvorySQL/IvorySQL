@@ -55,6 +55,7 @@ PLiSQL_package *plisql_compile_packageitem;
 static PLiSQL_compile_global_proper *plisql_saved_compile_proper = NULL;
 int plisql_curr_global_proper_level = 0;
 static int plisql_global_proper_alloc = 0;
+static uint64 next_pkg_compile_id = 0;
 
 
 static PLiSQL_datum *plisql_parse_recvar(PLiSQL_function *func, PLiSQL_rec *rec,
@@ -1238,6 +1239,7 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 									ALLOCSET_DEFAULT_SIZES);
 	plisql_compile_tmp_cxt = MemoryContextSwitchTo(pkg_cxt);
 	item = (PackageCacheItem *) palloc0(sizeof(PackageCacheItem));
+	item->compile_id = ++next_pkg_compile_id;
 	item->ctxt = pkg_cxt;
 	item->intable = false;
 	pkey = pkgStruct->oid;
@@ -1767,7 +1769,9 @@ static void
 plisql_check_package_status(PLiSQL_execstate *estate,
 									PLiSQL_pkg_datum *pkgdatum)
 {
-	bool isconst = false;
+	bool		isconst = false;
+	bool		spec_valid;
+	PackageCacheItem *cur_item;
 	PLiSQL_package *newpsource;
 
 	/*
@@ -1775,40 +1779,111 @@ plisql_check_package_status(PLiSQL_execstate *estate,
 	 * should init its status and invok init function
 	 */
 	Assert(pkgdatum->dtype == PLISQL_DTYPE_PACKAGE_DATUM);
+	Assert(OidIsValid(pkgdatum->pkgoid));
+	Assert(pkgdatum->compile_id != 0);
+
+	/*
+	 * Verify that pkgdatum->item is still the active PackageCache entry for
+	 * pkgdatum->pkgoid and matches the compile_id recorded at bind time
+	 * before dereferencing pkgdatum->item or pkgdatum->pkgvar.  Anonymous DO
+	 * blocks skip package reference tracking in
+	 * plisql_addpackage_references(), so DDL (CREATE OR REPLACE PACKAGE /
+	 * DROP PACKAGE) may have already freed pkgdatum->item->ctxt and
+	 * AllocSetDelete() may recycle that context address for a replacement
+	 * compile (ABA reuse).  Checking compile_id alongside the pointer detects
+	 * eviction, replacement, and address reuse.
+	 */
+	cur_item = PackageCacheLookup(&pkgdatum->pkgoid);
+	if (cur_item == NULL ||
+		cur_item != pkgdatum->item ||
+		cur_item->compile_id != pkgdatum->compile_id)
+	{
+		if (!SearchSysCacheExists1(PKGOID, ObjectIdGetDatum(pkgdatum->pkgoid)))
+		{
+			if (pkgdatum->refname != NULL)
+				ereport(ERROR,
+						(errcode(ERRCODE_UNDEFINED_OBJECT),
+						 errmsg("package for variable \"%s\" does not exist",
+								pkgdatum->refname)));
+			else
+				ereport(ERROR,
+						(errcode(ERRCODE_UNDEFINED_OBJECT),
+						 errmsg("package with OID %u does not exist",
+								pkgdatum->pkgoid)));
+		}
+
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("existing state of packages has been discarded")));
+	}
+
+	/*
+	 * Validate the package specification before checking is_const_datum() so
+	 * that replacing or dropping a package containing CONSTANT variables is
+	 * never skipped.
+	 */
+	spec_valid = PackageCacheIsValid(&pkgdatum->pkgoid, false);
+	if (!spec_valid &&
+		!SearchSysCacheExists1(PKGOID, ObjectIdGetDatum(pkgdatum->pkgoid)))
+	{
+		if (pkgdatum->refname != NULL)
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_OBJECT),
+					 errmsg("package for variable \"%s\" does not exist",
+							pkgdatum->refname)));
+		else
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_OBJECT),
+					 errmsg("package with OID %u does not exist",
+							pkgdatum->pkgoid)));
+	}
 
 	isconst = is_const_datum(estate, (PLiSQL_datum *) pkgdatum);
 
 	/*
-	 * there, if package no valid or has no body
-	 * we should compile package body
+	 * there, if package no valid or has no body we should compile package
+	 * body
 	 */
-	if (!isconst &&
-		(!PackageCacheIsValid(&pkgdatum->item->pkey, false) ||
-		!PACKAGE_HAS_BODY(pkgdatum->item->cachestatus)))
+	if (!spec_valid ||
+		(!isconst &&
+		 (!PACKAGE_HAS_BODY(cur_item->cachestatus) ||
+		  PACKAGE_BODY_IS_UPDATED(cur_item->cachestatus))))
 	{
 		/*
 		 * we should build package body
 		 */
 		PackageCacheItem *newitem;
-		Oid bodyoid = get_package_bodyid(pkgdatum->item->pkey, true);
+		Oid			bodyoid = get_package_bodyid(pkgdatum->pkgoid, true);
 
 		if (OidIsValid(bodyoid))
 			newitem = plisql_package_body_compile(bodyoid, false, true);
 		else
-			newitem = plisql_package_compile(pkgdatum->item->pkey, false, true);
+			newitem = plisql_package_compile(pkgdatum->pkgoid, false, true);
 
 		newpsource = (PLiSQL_package *) newitem->source;
 
 		if (newpsource->status == PLISQL_PACKAGE_REBUILD ||
-			newpsource->status  == PLISQL_PACKAGE_REBUILD_INIT)
+			newpsource->status == PLISQL_PACKAGE_REBUILD_INIT)
 		{
 			newpsource->status = PLISQL_PACKAGE_NO_INIT;
-			elog(ERROR, "existing state of packages has been discarded");
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("existing state of packages has been discarded")));
 		}
+
+		/*
+		 * If recompilation created a new PackageCacheItem, pkgdatum->pkgvar
+		 * belongs to the obsolete item and must not be reused.
+		 */
+		if (newitem != pkgdatum->item ||
+			newitem->compile_id != pkgdatum->compile_id)
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("existing state of packages has been discarded")));
 	}
 	else
 	{
-		newpsource = (PLiSQL_package *) pkgdatum->item->source;
+		newpsource = (PLiSQL_package *) cur_item->source;
 	}
 
 	Assert(newpsource == pkgdatum->item->source);
@@ -2064,6 +2139,8 @@ plisql_build_package_local_variable(const char *refname, int lineno,
 	pkg_datum = (PLiSQL_pkg_datum *) palloc(sizeof(PLiSQL_pkg_datum));
 
 	pkg_datum->dtype = PLISQL_DTYPE_PACKAGE_DATUM;
+	pkg_datum->pkgoid = pkgvar->item->pkey;
+	pkg_datum->compile_id = pkgvar->item->compile_id;
 	pkg_datum->lineno = lineno;
 	pkg_datum->refname = pstrdup(refname);
 	pkg_datum->item = pkgvar->item;
@@ -2336,6 +2413,8 @@ plisql_parse_package_entry(const char *refname, int lineno,
 	pkg_datum = (PLiSQL_pkg_datum *) palloc(sizeof(PLiSQL_pkg_datum));
 
 	pkg_datum->dtype = PLISQL_DTYPE_PACKAGE_DATUM;
+	pkg_datum->pkgoid = pkgentry->item->pkey;
+	pkg_datum->compile_id = pkgentry->item->compile_id;
 	pkg_datum->lineno = lineno;
 	pkg_datum->refname = pstrdup(refname);
 	pkg_datum->item = pkgentry->item;
@@ -3055,15 +3134,14 @@ plisql_get_portal_from_var(PLiSQL_var *var)
 PLiSQL_datum *
 plisql_get_datum(PLiSQL_execstate *estate, PLiSQL_datum *pkgdatum)
 {
-	if (pkgdatum->dtype == PLISQL_DTYPE_PACKAGE_DATUM)
+	while (pkgdatum->dtype == PLISQL_DTYPE_PACKAGE_DATUM)
 	{
 		PLiSQL_pkg_datum *pkg_datum = (PLiSQL_pkg_datum *) pkgdatum;
 
 		plisql_check_package_status(estate, pkg_datum);
-		return pkg_datum->pkgvar;
+		pkgdatum = pkg_datum->pkgvar;
 	}
-	else
-		return pkgdatum;
+	return pkgdatum;
 }
 
 
@@ -3076,14 +3154,17 @@ get_package_datum_bydno(PLiSQL_execstate *estate,
 								Oid pkgoid, int dno)
 {
 	/*
-	 * there maybe a package function which has polymorphic
-	 * arguments type, its datum dno maybe not in psource
-	 * its datums is added during dynamic comping
+	 * there maybe a package function which has polymorphic arguments type,
+	 * its datum dno maybe not in psource its datums is added during dynamic
+	 * comping
 	 */
 	if (estate->func->item != NULL &&
 		estate->func->item->pkey == pkgoid)
 	{
-		Assert(dno < estate->func->ndatums);
+		if (dno < 0 || dno >= estate->func->ndatums)
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("existing state of packages has been discarded")));
 		return estate->func->datums[dno];
 	}
 	else
@@ -3092,9 +3173,24 @@ get_package_datum_bydno(PLiSQL_execstate *estate,
 		PackageCacheItem *item = NULL;
 
 		item = PackageCacheLookup(&pkgoid);
-		Assert(item != NULL);
+		if (item == NULL || item->source == NULL)
+		{
+			if (!SearchSysCacheExists1(PKGOID, ObjectIdGetDatum(pkgoid)))
+				ereport(ERROR,
+						(errcode(ERRCODE_UNDEFINED_OBJECT),
+						 errmsg("package with OID %u does not exist",
+								pkgoid)));
+
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("existing state of packages has been discarded")));
+		}
+
 		psource = (PLiSQL_package *) item->source;
-		Assert(dno < psource->source.ndatums);
+		if (dno < 0 || dno >= psource->source.ndatums)
+			ereport(ERROR,
+					(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+					 errmsg("existing state of packages has been discarded")));
 
 		return psource->source.datums[dno];
 	}
