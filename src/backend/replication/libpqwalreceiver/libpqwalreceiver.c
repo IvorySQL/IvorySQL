@@ -193,17 +193,9 @@ libpqrcv_connect(const char *conninfo, bool replication, bool logical,
 			 * GUC settings, since that might surprise user-defined code
 			 * running in the subscriber, such as triggers.)  This should
 			 * match what pg_dump does.
-			 *
-			 * The queries we send are written in PostgreSQL's dialect, but
-			 * the publisher parses them with the Oracle grammar if conninfo
-			 * points to its Oracle port.  Keep that grammar from switching
-			 * the case of quoted identifiers and from reading '' as NULL.
-			 * Servers without these parameters accept them as placeholders.
 			 */
 			opt = libpqrcv_get_option_from_conninfo(conninfo, "options");
-			options_val = psprintf("%s -c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=3"
-								   " -c ivorysql.identifier_case_switch=normal"
-								   " -c ivorysql.enable_emptystring_to_NULL=off",
+			options_val = psprintf("%s -c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=3",
 								   (opt == NULL) ? "" : opt);
 			keys[++i] = "options";
 			vals[i] = options_val;
@@ -263,6 +255,30 @@ libpqrcv_connect(const char *conninfo, bool replication, bool logical,
 	if (!replication || logical)
 	{
 		PGresult   *res;
+		const char *compatible_mode;
+
+		/*
+		 * Our queries are written in PostgreSQL's dialect, and so are the row
+		 * filters and object names that we put into them.  If we are
+		 * connected to an Oracle port, switch the session to the PostgreSQL
+		 * grammar before running any of them.
+		 */
+		compatible_mode = PQparameterStatus(conn->streamConn,
+											"ivorysql.compatible_mode");
+		if (compatible_mode && strcmp(compatible_mode, "oracle") == 0)
+		{
+			res = libpqsrv_exec(conn->streamConn,
+								"SET ivorysql.compatible_mode = pg",
+								WAIT_EVENT_LIBPQWALRECEIVER_RECEIVE);
+			if (PQresultStatus(res) != PGRES_COMMAND_OK)
+			{
+				PQclear(res);
+				*err = psprintf(_("could not set compatible mode: %s"),
+								pchomp(PQerrorMessage(conn->streamConn)));
+				goto bad_connection;
+			}
+			PQclear(res);
+		}
 
 		res = libpqsrv_exec(conn->streamConn,
 							ALWAYS_SECURE_SEARCH_PATH_SQL,

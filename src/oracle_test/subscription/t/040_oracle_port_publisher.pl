@@ -1,8 +1,9 @@
 # Copyright (c) 2026, IvorySQL Global Development Team
 
 # Subscribe through the publisher's Oracle port.  The subscriber's own queries
-# are then parsed with the Oracle grammar, which must neither switch the case of
-# quoted identifiers nor turn empty strings into NULLs.
+# must still be parsed with the PostgreSQL grammar.  The Oracle grammar would
+# switch the case of quoted identifiers, turn empty strings into NULLs, and take
+# a column named rownum for the pseudocolumn.
 use strict;
 use warnings FATAL => 'all';
 use PostgreSQL::Test::Cluster;
@@ -26,6 +27,7 @@ my $ddl = q{
 	CREATE TABLE "TAB_CASE" ("ID" int PRIMARY KEY, "NOTE" text);
 	CREATE TABLE "Tab Mixed" ("Id" int PRIMARY KEY, "select" text);
 	CREATE TABLE tab_filter (id int PRIMARY KEY, note text);
+	CREATE TABLE tab_rownum (id int PRIMARY KEY, rownum text);
 	CREATE SEQUENCE seq_case;
 };
 $publisher->safe_psql('postgres', $ddl);
@@ -37,9 +39,11 @@ $publisher->safe_psql(
 	INSERT INTO "TAB_CASE" VALUES (1, 'UPPER');
 	INSERT INTO "Tab Mixed" VALUES (1, 'mixed');
 	INSERT INTO tab_filter VALUES (1, 'kept'), (2, '');
+	INSERT INTO tab_rownum VALUES (1, '100'), (2, '1');
+	ALTER TABLE tab_rownum REPLICA IDENTITY FULL;
 	SELECT setval('seq_case', 42);
 	CREATE PUBLICATION pub_tables FOR TABLE tab_case, "TAB_CASE", "Tab Mixed",
-	  tab_filter WHERE (note <> '');
+	  tab_filter WHERE (note <> ''), tab_rownum WHERE (rownum = '1');
 	CREATE PUBLICATION pub_sequences FOR ALL SEQUENCES;
 });
 
@@ -62,10 +66,11 @@ my $contents = q{
 	UNION ALL SELECT 'TAB_CASE', "ID", "NOTE" FROM "TAB_CASE"
 	UNION ALL SELECT 'Tab Mixed', "Id", "select" FROM "Tab Mixed"
 	UNION ALL SELECT 'tab_filter', id, note FROM tab_filter
+	UNION ALL SELECT 'tab_rownum', id, rownum FROM tab_rownum
 	ORDER BY 1, 2;
 };
 is( $subscriber->safe_psql('postgres', $contents),
-	"TAB_CASE|1|UPPER\nTab Mixed|1|mixed\ntab_case|1|lower\ntab_filter|1|kept",
+	"TAB_CASE|1|UPPER\nTab Mixed|1|mixed\ntab_case|1|lower\ntab_filter|1|kept\ntab_rownum|2|1",
 	'initial copy reads the tables that were published');
 
 ok( $subscriber->poll_query_until(
@@ -78,10 +83,11 @@ $publisher->safe_psql(
 	DELETE FROM tab_case;
 	INSERT INTO "Tab Mixed" VALUES (2, '');
 	INSERT INTO tab_filter VALUES (3, ''), (4, 'kept');
+	INSERT INTO tab_rownum VALUES (3, '100'), (4, '1');
 });
 $publisher->wait_for_catchup('sub');
 is( $subscriber->safe_psql('postgres', $contents),
-	"TAB_CASE|1|UPPER 2\nTab Mixed|1|mixed\nTab Mixed|2|\ntab_filter|1|kept\ntab_filter|4|kept",
+	"TAB_CASE|1|UPPER 2\nTab Mixed|1|mixed\nTab Mixed|2|\ntab_filter|1|kept\ntab_filter|4|kept\ntab_rownum|2|1\ntab_rownum|4|1",
 	'changes are applied to the matching tables');
 
 # ALTER SUBSCRIPTION queries the publisher again.
