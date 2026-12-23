@@ -197,6 +197,7 @@ static TypeName *TableFuncTypeName(List *columns);
 static RangeVar *makeRangeVarFromAnyName(List *names, int position, ora_core_yyscan_t yyscanner);
 static RangeVar *makeRangeVarFromQualifiedName(char *name, List *namelist, int location,
 											   ora_core_yyscan_t yyscanner);
+static bool ExtractColumnVisibility(List **qualList, ora_core_yyscan_t yyscanner);
 static void SplitColQualList(List *qualList,
 							 List **constraintList, CollateClause **collClause,
 							 ora_core_yyscan_t yyscanner);
@@ -624,8 +625,7 @@ static bool oracleJoinOpExists(const Node *expr);
 %type <node>    DomainConstraint TableConstraint TableLikeClause
 %type <ival>	TableLikeOptionList TableLikeOption
 %type <str>		column_compression opt_column_compression column_storage opt_column_storage
-%type <keyword>	column_invisible
-%type <list>	ColQualList
+%type <list>	ColQualList ColQualVisList
 %type <node>	ColConstraint ColConstraintElem ConstraintAttr
 %type <ival>	key_match
 %type <keyaction> key_delete key_update key_action
@@ -4486,7 +4486,7 @@ TypedTableElement:
 			| TableConstraint					{ $$ = $1; }
 		;
 
-columnDef:	ColId Typename opt_column_storage opt_column_compression create_generic_options ColQualList column_invisible
+columnDef:	ColId Typename opt_column_storage opt_column_compression create_generic_options ColQualVisList
 				{
 					ColumnDef *n = makeNode(ColumnDef);
 
@@ -4503,13 +4503,13 @@ columnDef:	ColId Typename opt_column_storage opt_column_compression create_gener
 					n->cooked_default = NULL;
 					n->collOid = InvalidOid;
 					n->fdwoptions = $5;
+					n->is_invisible = ExtractColumnVisibility(&$6, yyscanner);
 					SplitColQualList($6, &n->constraints, &n->collClause,
 									 yyscanner);
-					n->is_invisible = $7;
 					n->location = @1;
 					$$ = (Node *) n;
 				}
-			| ColId REF_LA RefTypeName opt_column_storage opt_column_compression create_generic_options ColQualList column_invisible
+			| ColId REF_LA RefTypeName opt_column_storage opt_column_compression create_generic_options ColQualVisList
 				{
 					ColumnDef *n = makeNode(ColumnDef);
 					TypeName *t = makeNode(TypeName);
@@ -4523,15 +4523,15 @@ columnDef:	ColId Typename opt_column_storage opt_column_compression create_gener
 					n->is_local = true;
 					n->collOid = InvalidOid;
 					n->fdwoptions = $6;
+					n->is_invisible = ExtractColumnVisibility(&$7, yyscanner);
 					SplitColQualList($7, &n->constraints, &n->collClause,
 									 yyscanner);
-					n->is_invisible = $8;
 					n->location = @1;
 					$$ = (Node *) n;
 				}
 		;
 
-columnOptions:	ColId ColQualList column_invisible
+columnOptions:	ColId ColQualVisList
 				{
 					ColumnDef *n = makeNode(ColumnDef);
 
@@ -4545,9 +4545,9 @@ columnOptions:	ColId ColQualList column_invisible
 					n->raw_default = NULL;
 					n->cooked_default = NULL;
 					n->collOid = InvalidOid;
+					n->is_invisible = ExtractColumnVisibility(&$2, yyscanner);
 					SplitColQualList($2, &n->constraints, &n->collClause,
 									 yyscanner);
-					n->is_invisible = $3;
 					n->location = @1;
 					$$ = (Node *) n;
 				}
@@ -4572,10 +4572,28 @@ columnOptions:	ColId ColQualList column_invisible
 				}
 		;
 
-column_invisible:
-			INVISIBLE								{ $$ = $1; }
-			| VISIBLE								{ $$ = false; }
-			| /*EMPTY*/								{ $$ = false; }
+/*
+ * Oracle puts VISIBLE | INVISIBLE right after the data type (and COLLATE),
+ * before DEFAULT, the identity clause and the inline constraints
+ * ("col type INVISIBLE DEFAULT 1 NOT NULL"), while IvorySQL has historically
+ * accepted it as the last element ("col type DEFAULT 1 NOT NULL INVISIBLE").
+ * The grammar collects the keyword among the column qualifiers;
+ * ExtractColumnVisibility() accepts only those two positions and removes it
+ * again before SplitColQualList() sees the list.
+ */
+ColQualVisList:
+			ColQualVisList ColConstraint			{ $$ = lappend($1, $2); }
+			| ColQualVisList INVISIBLE
+				{
+					$$ = lappend($1, makeDefElem("visibility",
+												 (Node *) makeBoolean(true), @2));
+				}
+			| ColQualVisList VISIBLE
+				{
+					$$ = lappend($1, makeDefElem("visibility",
+												 (Node *) makeBoolean(false), @2));
+				}
+			| /*EMPTY*/								{ $$ = NIL; }
 		;
 
 column_compression:
@@ -23995,6 +24013,65 @@ makeRangeVarFromQualifiedName(char *name, List *namelist, int location,
 	}
 
 	return r;
+}
+
+/*
+ * Remove the VISIBLE / INVISIBLE marker that ColQualVisList put into a column
+ * qualifier list, and return whether the column is invisible.
+ *
+ * The marker is accepted where Oracle documents it, i.e. before DEFAULT, the
+ * identity clause and the inline constraints (only COLLATE may precede it,
+ * and COLLATE may not follow it),
+ * and as the last element of the list, which IvorySQL has always accepted.
+ * Anywhere else (e.g. "DEFAULT 1 INVISIBLE NOT NULL") is an error, as it is
+ * in Oracle.
+ */
+static bool
+ExtractColumnVisibility(List **qualList, ora_core_yyscan_t yyscanner)
+{
+	List	   *result = NIL;
+	ListCell   *cell;
+	bool		seen = false;
+	bool		invisible = false;
+	bool		only_collate_before = true;
+
+	foreach(cell, *qualList)
+	{
+		Node	   *n = (Node *) lfirst(cell);
+
+		if (IsA(n, DefElem) &&
+			strcmp(((DefElem *) n)->defname, "visibility") == 0)
+		{
+			DefElem    *d = (DefElem *) n;
+
+			if (seen)
+				ereport(ERROR,
+						(errcode(ERRCODE_SYNTAX_ERROR),
+						 errmsg("multiple VISIBLE/INVISIBLE clauses specified for a column"),
+						 parser_errposition(d->location)));
+			if (!only_collate_before && lnext(*qualList, cell) != NULL)
+				ereport(ERROR,
+						(errcode(ERRCODE_SYNTAX_ERROR),
+						 errmsg("VISIBLE/INVISIBLE must follow the data type or end the column definition"),
+						 parser_errposition(d->location)));
+			seen = true;
+			invisible = boolVal(d->arg);
+		}
+		else
+		{
+			/* Oracle puts COLLATE before the visibility clause, not after */
+			if (seen && IsA(n, CollateClause))
+				ereport(ERROR,
+						(errcode(ERRCODE_SYNTAX_ERROR),
+						 errmsg("COLLATE must precede VISIBLE/INVISIBLE"),
+						 parser_errposition(((CollateClause *) n)->location)));
+			if (!IsA(n, CollateClause))
+				only_collate_before = false;
+			result = lappend(result, n);
+		}
+	}
+	*qualList = result;
+	return invisible;
 }
 
 /* Separate Constraint nodes from COLLATE clauses in a ColQualList */
