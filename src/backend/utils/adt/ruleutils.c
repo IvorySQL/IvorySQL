@@ -10269,6 +10269,149 @@ get_json_expr_options(JsonExpr *jsexpr, deparse_context *context,
 }
 
 /* ----------
+ * quote_xml_name			- Quote an XML element or attribute name for output
+ *
+ * An XML name is a string, not a catalog identifier, so in an Oracle-mode
+ * database it is printed in quotes even where quote_identifier() would leave
+ * it bare.  Parsed again, a bare name is an unquoted identifier, and with the
+ * identifier case switch on the grammar then upper-cases it as Oracle does
+ * (xml_name_as_written() in ora_gram.y).  A lower-case name printed bare
+ * would therefore not survive pg_get_viewdef() or a dump and restore.
+ * ----------
+ */
+static const char *
+quote_xml_name(const char *name)
+{
+	StringInfoData buf;
+	const char *s;
+
+	if (compatible_db != ORA_PARSER)
+		return quote_identifier(name);
+
+	initStringInfo(&buf);
+	appendStringInfoChar(&buf, '"');
+	for (s = name; *s; s++)
+	{
+		if (*s == '"')
+			appendStringInfoChar(&buf, '"');
+		appendStringInfoChar(&buf, *s);
+	}
+	appendStringInfoChar(&buf, '"');
+
+	return buf.data;
+}
+
+/* ----------
+ * xml_argname_is_inferred	- Is an XML attribute name one that was taken from
+ *							a column reference and cannot be written as an alias?
+ *
+ * The name of an attribute that is not written, as in XMLFOREST(t.cd), is
+ * taken from the column reference, and parse analysis escapes such a name
+ * more thoroughly than a written one: XMLFOREST(t.xmlfoo) stores _x0078_mlfoo,
+ * while the alias AS "xmlfoo" would store xmlfoo.  Printing the alias would
+ * change the name when the text is parsed again.  Such an attribute is printed
+ * without an alias, which takes the name from the column again, provided the
+ * name printed for the column gives the stored name.
+ *
+ * Returns false for every name an alias reproduces, so that deparsed text
+ * changes only where it did not survive being parsed again.
+ * ----------
+ */
+static bool
+xml_argname_is_inferred(const char *colname, const char *argname)
+{
+	char	   *name;
+	bool		inferred;
+
+	if (colname == NULL)
+		return false;
+
+	/* Can an alias reproduce the name? */
+	name = map_sql_identifier_to_xml_name(map_xml_name_to_sql_identifier(argname),
+										  false, false);
+	inferred = strcmp(name, argname) != 0;
+	pfree(name);
+
+	if (inferred)
+	{
+		/* Does the name printed for the column give it? */
+		name = map_sql_identifier_to_xml_name(colname, true, false);
+		inferred = strcmp(name, argname) == 0;
+		pfree(name);
+	}
+
+	return inferred;
+}
+
+/* ----------
+ * xml_colname_needs_unicode_quote - Would Oracle's identifier case switch
+ *									change colname if printed by
+ *									quote_identifier()?
+ *
+ * In Oracle mode with identifier_case_switch active, a bare all-lowercase
+ * identifier is upper-cased on reparse and a quoted all-uppercase identifier
+ * is case-swapped or folded.  Mixed-case identifiers are always quoted and
+ * left alone by the case switch.  Printing a single-case ASCII column name as
+ * U&"..." bypasses the case switch so an inferred XML name survives view
+ * recreation verbatim.
+ * ----------
+ */
+static bool
+xml_colname_needs_unicode_quote(const char *colname)
+{
+	bool		has_lower = false;
+	bool		has_upper = false;
+	const char *s;
+
+	if (compatible_db != ORA_PARSER || colname == NULL)
+		return false;
+
+	for (s = colname; *s; s++)
+	{
+		unsigned char c = (unsigned char) *s;
+
+		if (c >= 'a' && c <= 'z')
+			has_lower = true;
+		else if (c >= 'A' && c <= 'Z')
+			has_upper = true;
+	}
+
+	return has_lower != has_upper;
+}
+
+/* ----------
+ * replace_trailing_colname_with_unicode - Rewrite the column name just
+ *										appended by get_variable() as U&"...".
+ * ----------
+ */
+static void
+replace_trailing_colname_with_unicode(StringInfo buf, const char *colname)
+{
+	const char *printed = quote_identifier(colname);
+	size_t		printed_len = strlen(printed);
+	const char *s;
+
+	if (buf->len < printed_len ||
+		memcmp(buf->data + buf->len - printed_len, printed, printed_len) != 0)
+		return;
+
+	buf->len -= printed_len;
+	buf->data[buf->len] = '\0';
+
+	appendStringInfoString(buf, "U&\"");
+	for (s = colname; *s; s++)
+	{
+		if (*s == '"')
+			appendStringInfoString(buf, "\"\"");
+		else if (*s == '\\')
+			appendStringInfoString(buf, "\\\\");
+		else
+			appendStringInfoChar(buf, *s);
+	}
+	appendStringInfoChar(buf, '"');
+}
+
+/* ----------
  * get_rule_expr			- Parse back an expression
  *
  * Note: showimplicit determines whether we display any implicit cast that
@@ -11166,7 +11309,7 @@ get_rule_expr(Node *node, deparse_context *context,
 				if (xexpr->name)
 				{
 					appendStringInfo(buf, "NAME %s",
-									 quote_identifier(map_xml_name_to_sql_identifier(xexpr->name)));
+									 quote_xml_name(map_xml_name_to_sql_identifier(xexpr->name)));
 					needcomma = true;
 				}
 				if (xexpr->named_args)
@@ -11182,12 +11325,19 @@ get_rule_expr(Node *node, deparse_context *context,
 					{
 						Node	   *e = (Node *) lfirst(arg);
 						char	   *argname = strVal(lfirst(narg));
+						char	   *colname = NULL;
 
 						if (needcomma)
 							appendStringInfoString(buf, ", ");
-						get_rule_expr(e, context, true);
-						appendStringInfo(buf, " AS %s",
-										 quote_identifier(map_xml_name_to_sql_identifier(argname)));
+						if (IsA(e, Var))
+							colname = get_variable((Var *) e, 0, false, context);
+						else
+							get_rule_expr(e, context, true);
+						if (!xml_argname_is_inferred(colname, argname))
+							appendStringInfo(buf, " AS %s",
+											 quote_xml_name(map_xml_name_to_sql_identifier(argname)));
+						else if (xml_colname_needs_unicode_quote(colname))
+							replace_trailing_colname_with_unicode(buf, colname);
 						needcomma = true;
 					}
 					if (xexpr->op != IS_XMLFOREST)
