@@ -60,8 +60,10 @@ typedef enum IVY_VALUE_TYPE
 	IVY_VALUE_BYTE
 } ivy_value_type;
 
-static void IvyassignOutParameters2(const Ivyresult *res,
+static void IvyassignOutParameters2(const char *out_positions,
+					const Ivyresult *res,
 					IvyBindOutInfo *outbind);
+static bool ivy_pos_in_out_list(const char *out_positions, int pos);
 static void IvyAssignPLISQLOutParameter(const Ivyresult *res,
 					IvyPreparedStatement *stmtHandle);
 static void assign_value_internel(PGresult *res, char *column,
@@ -2421,24 +2423,44 @@ IvyStmtExecute(Ivyconn *tconn,
 		tresult = NULL;
 		goto ERROR_HANDLE;
 	}
-	PGSemaphoreUnlock(&tconn->self_lock);
-	tresult->result = presult;
-	tresult->off = get_result_off(presult);
-	if (tresult->off == -1)
 	{
-		PQclear(presult);
-		free(tresult);
-		tresult = NULL;
-		snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		goto ERROR_HANDLE;
-	}
+		const char *raw_pos = PQparameterStatus(conn, "ivorysql.out_parameter_positions");
+		char	   *out_positions = raw_pos ? strdup(raw_pos) : NULL;
 
-	/* assign out parameters */
-	if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
-		IvyassignOutParameters2(tresult, stmtHandle->outbind);
-	else
-		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
+		/* Only a server without position metadata may use legacy writeback. */
+		if (raw_pos != NULL && out_positions == NULL)
+		{
+			PGSemaphoreUnlock(&tconn->self_lock);
+			PGSemaphoreUnlock(&stmtHandle->lock);
+			PQclear(presult);
+			free(tresult);
+			tresult = NULL;
+			snprintf(errhp->error_msg, errhp->err_buf_size, "failed to allocate memory");
+			goto ERROR_HANDLE;
+		}
+
+		PGSemaphoreUnlock(&tconn->self_lock);
+		tresult->result = presult;
+		tresult->off = get_result_off(presult);
+		if (tresult->off == -1)
+		{
+			free(out_positions);
+			PQclear(presult);
+			free(tresult);
+			tresult = NULL;
+			snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
+			PGSemaphoreUnlock(&stmtHandle->lock);
+			goto ERROR_HANDLE;
+		}
+
+		/* assign out parameters */
+		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
+			IvyassignOutParameters2(out_positions, tresult, stmtHandle->outbind);
+		else
+			IvyAssignPLISQLOutParameter(tresult, stmtHandle);
+
+		free(out_positions);
+	}
 
 	PGSemaphoreUnlock(&stmtHandle->lock);
 
@@ -2698,26 +2720,46 @@ IvyStmtExecute2(Ivyconn *tconn,
 		goto ERROR_HANDLE;
 	}
 
-	PGSemaphoreUnlock(&tconn->self_lock);
-	tresult->result = presult;
-	tresult->off = get_result_off(presult);
-
-	if (tresult->off == -1)
 	{
-		PQclear(presult);
-		free(tresult);
-		tresult = NULL;
-		snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
-		PGSemaphoreUnlock(&stmtHandle->lock);
+		const char *raw_pos = PQparameterStatus(conn, "ivorysql.out_parameter_positions");
+		char	   *out_positions = raw_pos ? strdup(raw_pos) : NULL;
 
-		goto ERROR_HANDLE;
+		/* Only a server without position metadata may use legacy writeback. */
+		if (raw_pos != NULL && out_positions == NULL)
+		{
+			PGSemaphoreUnlock(&tconn->self_lock);
+			PGSemaphoreUnlock(&stmtHandle->lock);
+			PQclear(presult);
+			free(tresult);
+			tresult = NULL;
+			snprintf(errhp->error_msg, errhp->err_buf_size, "failed to allocate memory");
+			goto ERROR_HANDLE;
+		}
+
+		PGSemaphoreUnlock(&tconn->self_lock);
+		tresult->result = presult;
+		tresult->off = get_result_off(presult);
+
+		if (tresult->off == -1)
+		{
+			free(out_positions);
+			PQclear(presult);
+			free(tresult);
+			tresult = NULL;
+			snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
+			PGSemaphoreUnlock(&stmtHandle->lock);
+
+			goto ERROR_HANDLE;
+		}
+
+		/* assign OUT parameters */
+		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
+			IvyassignOutParameters2(out_positions, tresult, stmtHandle->outbind);
+		else
+			IvyAssignPLISQLOutParameter(tresult, stmtHandle);
+
+		free(out_positions);
 	}
-
-	/* assign OUT parameters */
-	if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
-		IvyassignOutParameters2(tresult, stmtHandle->outbind);
-	else
-		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 
 	PGSemaphoreUnlock(&stmtHandle->lock);
 
@@ -3205,27 +3247,57 @@ Ivyfreelist(Ivylist *list)
 	return;
 }
 
+static bool
+ivy_pos_in_out_list(const char *out_positions, int pos)
+{
+	const char *p = out_positions;
+
+	if (p == NULL || *p == '\0' || pos <= 0)
+		return false;
+
+	while (*p != '\0')
+	{
+		char	   *endptr;
+		long		val = strtol(p, &endptr, 10);
+
+		if (endptr == p)
+			break;
+		if (val == pos)
+			return true;
+		if (*endptr != ',')
+			break;
+		p = endptr + 1;
+	}
+
+	return false;
+}
+
 /*
  * like IvyassignOutParameters, assign by _column_%d
  */
 static void
-IvyassignOutParameters2(const Ivyresult *tres, IvyBindOutInfo *outbind)
+IvyassignOutParameters2(const char *out_positions, const Ivyresult *tres, IvyBindOutInfo *outbind)
 {
 	IvyBindOutInfo *serbind;
-	PGresult	*res = tres->result;
+	PGresult	*res;
 	PQExpBuffer	column_buf;
 
 	if (outbind == NULL)
 		return;
 
-	/* no result, we return */
-	if (tres == NULL || tres->result == NULL )
+	/* no result or no rows, we return */
+	if (tres == NULL || tres->result == NULL || tres->result->ntups <= 0)
 		return;
 
+	res = tres->result;
 	column_buf = createPQExpBuffer();
 
 	for (serbind = outbind; serbind != NULL; serbind = serbind->next)
 	{
+		if (out_positions != NULL &&
+			!ivy_pos_in_out_list(out_positions, serbind->position))
+			continue;
+
 		appendPQExpBuffer(column_buf, "_column_%d", serbind->position);
 		assign_value_internel(res,
 					column_buf->data,
@@ -3255,8 +3327,8 @@ IvyAssignPLISQLOutParameter(const Ivyresult *tres,
 	if (stmtHandle->namebind == NULL && stmtHandle->outbind == NULL)
 		return;
 
-	/* no result, return */
-	if (tres == NULL || tres->result == NULL )
+	/* no result or no rows, return */
+	if (tres == NULL || tres->result == NULL || tres->result->ntups <= 0)
 		return;
 
 	column_buf = createPQExpBuffer();
