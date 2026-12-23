@@ -40,6 +40,7 @@
  */
 #define SetModeOut(typeoid) ((typeoid) |= 0x40000000)
 #define SetModeIn(typeoid) ((typeoid) |= 0x20000000)
+#define IsModeOut(typeoid) (((typeoid) & 0x40000000) != 0)
 #define UnSetModeOut(typeoid) ((typeoid) &= 0x1FFFFFFF)
 
 static void IvyassignOutParameters(const Ivyresult *res, IvyBindOutInfo *outbind);
@@ -110,7 +111,6 @@ static int IvyBindByPosInternel(IvyPreparedStatement *stmtHandle,
 						int  mode,
 						bool need_lock);
 
-static int IvyExecCommand(PGconn *conn, const char *query);
 static int get_field_number_from_coluname(PGresult *res, const char *column);
 static int get_result_off(PGresult *res);
 static int IvyGetParameterNum(IvyPreparedStatement *stmtHandle);
@@ -1469,7 +1469,6 @@ IvyBindByPosInternel(IvyPreparedStatement *stmtHandle,
 		free_bind = true;
 	}
 
-	(*bindinfo)->next = NULL;
 	(*bindinfo)->indp = indp;
 	(*bindinfo)->val_size = value_sz;
 	(*bindinfo)->position = position;
@@ -1544,6 +1543,8 @@ IvyBindByPosInternel(IvyPreparedStatement *stmtHandle,
 		prebind->next = *bindinfo;
 	}
 
+	/* Only a newly inserted binding ends the list. */
+	(*bindinfo)->next = NULL;
 	(*bindinfo)->resultcolumnno = -1;
 
 	if (stmtHandle->do_using_query)
@@ -1558,27 +1559,100 @@ IvyBindByPosInternel(IvyPreparedStatement *stmtHandle,
 	return 1;
 }
 
-/*
- * Exec command 
- */
-static int
-IvyExecCommand(PGconn *conn, const char *query)
+typedef enum
 {
-	PGresult *res = NULL;
+	IVY_OUT_UNCHANGED,
+	IVY_OUT_LOCAL,
+	IVY_OUT_SESSION
+} IvyOutPositionScope;
 
-	if (NULL == conn)
-		return 0;
+/*
+ * The temporary setting only affects OUT-column names.  Skipping it for
+ * input-only statements also keeps transaction-control commands from
+ * changing session state before they open a transaction.
+ */
+static bool
+IvyNeedsOutPositions(const IvyPreparedStatement *stmtHandle)
+{
+	const IvyBindOutInfo *bind;
+	const IvyBindOutNameInfo *namebind;
 
-	res = PQexec(conn, query);
+	for (bind = stmtHandle->outbind; bind != NULL; bind = bind->next)
+		if (IsModeOut(bind->dtype))
+			return true;
+	for (namebind = stmtHandle->namebind; namebind != NULL;
+		 namebind = namebind->next)
+		if (IsModeOut(namebind->dtype))
+			return true;
+	return false;
+}
 
-	if (PQresultStatus(res) != PGRES_COMMAND_OK)
+/*
+ * Leave an existing "on" setting alone.  Record the scope of our SET here,
+ * since executing the statement can change the transaction status.
+ */
+static bool
+IvyEnableOutPositions(PGconn *conn, IvyOutPositionScope *scope)
+{
+	PGresult   *res;
+	bool		disabled;
+	bool		ok;
+
+	res = PQexec(conn, "SHOW ivorysql.out_parameter_column_position");
+	if (PQresultStatus(res) != PGRES_TUPLES_OK || PQntuples(res) != 1)
 	{
 		PQclear(res);
-		return 0;
+		return false;
 	}
 
+	disabled = strcmp(PQgetvalue(res, 0, 0), "off") == 0;
 	PQclear(res);
-	return 1;
+	if (!disabled)
+	{
+		*scope = IVY_OUT_UNCHANGED;
+		return true;
+	}
+
+	*scope = PQtransactionStatus(conn) == PQTRANS_INTRANS ?
+		IVY_OUT_LOCAL : IVY_OUT_SESSION;
+	res = PQexec(conn, *scope == IVY_OUT_LOCAL ?
+				 "SET LOCAL ivorysql.out_parameter_column_position = on" :
+				 "SET ivorysql.out_parameter_column_position = on");
+	ok = PQresultStatus(res) == PGRES_COMMAND_OK;
+	PQclear(res);
+	return ok;
+}
+
+static void
+IvyRestoreOutPositions(PGconn *conn, IvyOutPositionScope scope)
+{
+	PGresult   *res;
+	const char *sql;
+
+	/* A completed or aborted transaction already undoes SET LOCAL. */
+	if (scope == IVY_OUT_UNCHANGED ||
+		(scope == IVY_OUT_LOCAL && PQtransactionStatus(conn) != PQTRANS_INTRANS))
+		return;
+
+	sql = scope == IVY_OUT_LOCAL ?
+		"SET LOCAL ivorysql.out_parameter_column_position = off" :
+		"SET ivorysql.out_parameter_column_position = off";
+	res = PQexec(conn, sql);
+
+	/*
+	 * Cancellation can interrupt a session SET.  Retry only the idempotent
+	 * cleanup, never the user's statement, which may already have committed.
+	 */
+	if (PQresultStatus(res) != PGRES_COMMAND_OK &&
+		scope == IVY_OUT_SESSION && PQtransactionStatus(conn) == PQTRANS_IDLE)
+	{
+		PQclear(res);
+		res = PQexec(conn, sql);
+	}
+	if (PQresultStatus(res) != PGRES_COMMAND_OK)
+		pqInternalNotice(&conn->noticeHooks,
+						 "could not restore ivorysql.out_parameter_column_position. Check the setting before reusing this connection.");
+	PQclear(res);
 }
 
 /*
@@ -1614,21 +1688,24 @@ get_result_off(PGresult *res)
 {
 	int i;
 	int ret = 0;
-	const char *extral_column = "_column_";
-	size_t check_extral_column_len = strlen(extral_column);
+	static const char prefix[] = "_column_";
 
 	if (res == NULL)
 		return -1;
 
 	for (i = 0; i <  res->numAttributes; i++)
 	{
-		char *column = res->attDescs[i].name;
+		const char *column = res->attDescs[i].name;
+		const char *suffix;
 
-		if (strlen(column) > check_extral_column_len &&
-			strncmp(column, extral_column, check_extral_column_len) == 0)
-			ret++;
-		else
+		/* funcapi.c generates _column_ followed by a one-based position. */
+		if (strncmp(column, prefix, sizeof(prefix) - 1) != 0)
 			break;
+		suffix = column + sizeof(prefix) - 1;
+		if (*suffix < '1' || *suffix > '9' ||
+			suffix[strspn(suffix, "0123456789")] != '\0')
+			break;
+		ret++;
 	}
 
 	return ret;
@@ -2135,6 +2212,9 @@ IvyBindByName(IvyPreparedStatement *stmtHandle,
 				serbind->name_len = name_len;
 				serbind->bindinfo = bindinfo;
 				serbind->replace = 0;
+
+				/* Refresh the positional binding on the next execution. */
+				stmtHandle->name_replace = 0;
 				serbind->dtype = dty;
 				serbind->mode = mode;
 				serbind->alenp = alenp;
@@ -2180,6 +2260,7 @@ IvyStmtExecute(Ivyconn *tconn,
 	int *paramLengths = NULL;
 	int *paramFormats = NULL;
 	bool	sendPrepare = true;
+	IvyOutPositionScope scope = IVY_OUT_UNCHANGED;
 	int	i = 0;
 	int resultFormat = 0;
 
@@ -2259,6 +2340,16 @@ IvyStmtExecute(Ivyconn *tconn,
 		return NULL;
 	}
 
+	if (IvyNeedsOutPositions(stmtHandle) &&
+		!IvyEnableOutPositions(conn, &scope))
+	{
+		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
+		PGSemaphoreUnlock(&tconn->self_lock);
+		PGSemaphoreUnlock(&stmtHandle->lock);
+		free(tresult);
+		return NULL;
+	}
+
 	/* find the stmt that has prepare in this connection */
 	PGSemaphoreLock(&tconn->lock);
 	if (tconn->IvystmtHandleList != NULL)
@@ -2290,27 +2381,13 @@ IvyStmtExecute(Ivyconn *tconn,
 		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED &&
 			!IvyAssignParameterTypes(errhp, stmtHandle))
 		{
+			IvyRestoreOutPositions(conn, scope);
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
 			PGSemaphoreUnlock(&tconn->lock);
 
 			free(tresult);
 			tresult = NULL;
-
-			return NULL;
-		}
-
-		/* set ivorysql.out_parameter_column_position to true */
-		if (!IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = true;"))
-		{
-			PGSemaphoreUnlock(&tconn->self_lock);
-			PGSemaphoreUnlock(&stmtHandle->lock);
-			PGSemaphoreUnlock(&tconn->lock);
-
-			free(tresult);
-			tresult = NULL;
-			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", 
-				"failed to set ivorysql.out_parameter_column_position");
 
 			return NULL;
 		}
@@ -2332,7 +2409,7 @@ IvyStmtExecute(Ivyconn *tconn,
 			 */
 			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 
-			IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = false;");
+			IvyRestoreOutPositions(conn, scope);
 
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
@@ -2355,7 +2432,7 @@ IvyStmtExecute(Ivyconn *tconn,
 			 */
 			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 
-			IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = false;");
+			IvyRestoreOutPositions(conn, scope);
 
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
@@ -2367,14 +2444,13 @@ IvyStmtExecute(Ivyconn *tconn,
 		}
 		PQclear(presult);
 
-		IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = false;");
-
 		IvyaddRelationStmtHandleandConn(tconn, stmtHandle);
 	}
 	PGSemaphoreUnlock(&tconn->lock);
 
 	if (!IvyhandleParamsValues(stmtHandle, &paramValues, &paramLengths, &paramFormats))
 	{
+		IvyRestoreOutPositions(conn, scope);
 		PGSemaphoreUnlock(&tconn->self_lock);
 		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
@@ -2383,24 +2459,11 @@ IvyStmtExecute(Ivyconn *tconn,
 		return NULL;
 	}
 
-	/* set ivorysql.out_parameter_column_position to true */
-	if (!IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = true;"))
-	{
-		PGSemaphoreUnlock(&tconn->self_lock);
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		free(tresult);
-		tresult = NULL;
-		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", "ivorysql.out_parameter_column_position failed");
-		return NULL;
-	}
-
 	/* send query */
 	if (!PQsendQueryPrepared(conn, stmtHandle->stmtName, stmtHandle->nParams,
 							(const char *const *) paramValues,
 							paramLengths, paramFormats, resultFormat))
 	{
-		PGSemaphoreUnlock(&tconn->self_lock);
-		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
 		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 		tresult = NULL;
@@ -2414,14 +2477,11 @@ IvyStmtExecute(Ivyconn *tconn,
 		PQresultStatus(presult) != PGRES_EMPTY_QUERY)
 	{
 		PQclear(presult);
-		PGSemaphoreUnlock(&tconn->self_lock);
-		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
 		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
 		tresult = NULL;
 		goto ERROR_HANDLE;
 	}
-	PGSemaphoreUnlock(&tconn->self_lock);
 	tresult->result = presult;
 	tresult->off = get_result_off(presult);
 	if (tresult->off == -1)
@@ -2430,7 +2490,6 @@ IvyStmtExecute(Ivyconn *tconn,
 		free(tresult);
 		tresult = NULL;
 		snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
-		PGSemaphoreUnlock(&stmtHandle->lock);
 		goto ERROR_HANDLE;
 	}
 
@@ -2440,10 +2499,9 @@ IvyStmtExecute(Ivyconn *tconn,
 	else
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 
-	PGSemaphoreUnlock(&stmtHandle->lock);
-
 ERROR_HANDLE:
-	IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = false;");
+	IvyRestoreOutPositions(conn, scope);
+	PGSemaphoreUnlock(&tconn->self_lock);
 
 	for (i = 0; i < stmtHandle->nParams; i++)
 	{
@@ -2456,6 +2514,7 @@ ERROR_HANDLE:
 	paramValues = NULL;
 	paramLengths = NULL;
 	paramFormats = NULL;
+	PGSemaphoreUnlock(&stmtHandle->lock);
 	return tresult;
 }
 
@@ -2482,6 +2541,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 	PGconn *conn = NULL;
 	PGresult *presult = NULL;
 	bool	sendPrepare = true;
+	IvyOutPositionScope scope = IVY_OUT_UNCHANGED;
 	char 	**paramValues = NULL;
 	int *paramLengths = NULL;
 	int *paramFormats = NULL;
@@ -2553,6 +2613,16 @@ IvyStmtExecute2(Ivyconn *tconn,
 		return NULL;
 	}
 
+	if (IvyNeedsOutPositions(stmtHandle) &&
+		!IvyEnableOutPositions(conn, &scope))
+	{
+		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
+		PGSemaphoreUnlock(&tconn->self_lock);
+		PGSemaphoreUnlock(&stmtHandle->lock);
+		free(tresult);
+		return NULL;
+	}
+
 	/* find this stmt has prepare in this connection */
 	PGSemaphoreLock(&tconn->lock);
 	if (tconn->IvystmtHandleList != NULL)
@@ -2582,23 +2652,12 @@ IvyStmtExecute2(Ivyconn *tconn,
 		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED &&
 			!IvyAssignParameterTypes(errhp, stmtHandle))
 		{
+			IvyRestoreOutPositions(conn, scope);
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
 			PGSemaphoreUnlock(&tconn->lock);
 			free(tresult);
 			tresult = NULL;
-			return NULL;
-		}
-
-		/* set ivorysql.out_parameter_column_position to true */
-		if (!IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = true;"))
-		{
-			PGSemaphoreUnlock(&tconn->self_lock);
-			PGSemaphoreUnlock(&stmtHandle->lock);
-			PGSemaphoreUnlock(&tconn->lock);
-			free(tresult);
-			tresult = NULL;
-			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", "ivorysql.out_parameter_column_position failed");
 			return NULL;
 		}
 
@@ -2612,7 +2671,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 							stmtHandle->nParams, stmtHandle->paramTypes))
 		{
 			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
-			IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = false;");
+			IvyRestoreOutPositions(conn, scope);
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
 			PGSemaphoreUnlock(&tconn->lock);
@@ -2624,7 +2683,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 		{
 			/* failed */
 			snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
-			IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = false;");
+			IvyRestoreOutPositions(conn, scope);
 			PGSemaphoreUnlock(&tconn->self_lock);
 			PGSemaphoreUnlock(&stmtHandle->lock);
 			PGSemaphoreUnlock(&tconn->lock);
@@ -2635,8 +2694,6 @@ IvyStmtExecute2(Ivyconn *tconn,
 
 		PQclear(presult);
 
-		IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = false;");
-
 		IvyaddRelationStmtHandleandConn(tconn, stmtHandle);
 	}
 
@@ -2644,6 +2701,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 
 	if (!IvyhandleParamsValues(stmtHandle, &paramValues, &paramLengths, &paramFormats))
 	{
+		IvyRestoreOutPositions(conn, scope);
 		PGSemaphoreUnlock(&tconn->self_lock);
 		PGSemaphoreUnlock(&stmtHandle->lock);
 
@@ -2655,24 +2713,11 @@ IvyStmtExecute2(Ivyconn *tconn,
 		return NULL;
 	}
 
-	/* set ivorysql.out_parameter_column_position to true */
-	if (!IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = true;"))
-	{
-		PGSemaphoreUnlock(&tconn->self_lock);
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		free(tresult);
-		tresult = NULL;
-		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", "ivorysql.out_parameter_column_position failed");
-		return NULL;
-	}
-
 	/* send query */
 	if (!PQsendQueryPrepared(conn, stmtHandle->stmtName, stmtHandle->nParams,
 							(const char *const *) paramValues,
 							paramLengths, paramFormats, resultFormat))
 	{
-		PGSemaphoreUnlock(&tconn->self_lock);
-		PGSemaphoreUnlock(&stmtHandle->lock);
 
 		free(tresult);
 		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
@@ -2688,8 +2733,6 @@ IvyStmtExecute2(Ivyconn *tconn,
 		PQresultStatus(presult) != PGRES_EMPTY_QUERY)
 	{
 		PQclear(presult);
-		PGSemaphoreUnlock(&tconn->self_lock);
-		PGSemaphoreUnlock(&stmtHandle->lock);
 
 		free(tresult);
 		snprintf(errhp->error_msg, errhp->err_buf_size, "%s", PQerrorMessage(conn));
@@ -2698,7 +2741,6 @@ IvyStmtExecute2(Ivyconn *tconn,
 		goto ERROR_HANDLE;
 	}
 
-	PGSemaphoreUnlock(&tconn->self_lock);
 	tresult->result = presult;
 	tresult->off = get_result_off(presult);
 
@@ -2708,7 +2750,6 @@ IvyStmtExecute2(Ivyconn *tconn,
 		free(tresult);
 		tresult = NULL;
 		snprintf(errhp->error_msg, errhp->err_buf_size, "result is wrong");
-		PGSemaphoreUnlock(&stmtHandle->lock);
 
 		goto ERROR_HANDLE;
 	}
@@ -2719,10 +2760,9 @@ IvyStmtExecute2(Ivyconn *tconn,
 	else
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 
-	PGSemaphoreUnlock(&stmtHandle->lock);
-
 ERROR_HANDLE:
-	IvyExecCommand(conn, "set ivorysql.out_parameter_column_position = false;");
+	IvyRestoreOutPositions(conn, scope);
+	PGSemaphoreUnlock(&tconn->self_lock);
 
 	for (i = 0; i < stmtHandle->nParams; i++)
 	{
@@ -2738,6 +2778,7 @@ ERROR_HANDLE:
 	paramLengths = NULL;
 	paramFormats = NULL;
 
+	PGSemaphoreUnlock(&stmtHandle->lock);
 	return tresult;
 }
 
@@ -3300,6 +3341,16 @@ IvyAssignPLISQLOutParameter(const Ivyresult *tres,
 	destroyPQExpBuffer(column_buf);
 }
 
+/* Nine significant decimal digits suffice to round-trip an IEEE float4. */
+static int
+IvyFormatFloat(int dtype, float value, char *buf, size_t size)
+{
+	if (UnSetModeOut(dtype) == 700)
+		return snprintf(buf, size, "%.9g", value);
+
+	return snprintf(buf, size, "%f", value);
+}
+
 /*
  * get bind variable value type
  */
@@ -3509,7 +3560,11 @@ assign_value_internel(PGresult *res, char *column,
 				int int_value;
 				unsigned int diff = sizeof(int) - bindvar_size;
 
-				int_value = atoi(attrvalue->value);
+				/* Boolean text output is t/f, not a decimal integer. */
+				if (UnSetModeOut(dtype) == 16)
+					int_value = attrvalue->value[0] == 't' || attrvalue->value[0] == '1';
+				else
+					int_value = atoi(attrvalue->value);
 				if (indp != NULL)
 					*indp = diff;
 				*((int *) bindvar) = int_value;
@@ -3531,7 +3586,11 @@ assign_value_internel(PGresult *res, char *column,
 				float float_value;
 				unsigned int diff = sizeof(float) - bindvar_size;
 
-				float_value = atof(attrvalue->value);
+				/* Avoid double rounding of a FLOAT4 result via double. */
+				if (UnSetModeOut(dtype) == 700)
+					float_value = strtof(attrvalue->value, NULL);
+				else
+					float_value = atof(attrvalue->value);
 				if (indp != NULL)
 					*indp = diff;
 				*((float *) bindvar) = float_value;
@@ -3628,7 +3687,8 @@ IvyhandleParamsValues(IvyPreparedStatement *stmtHandle,
 					break;
 
 				case IVY_VALUE_FLOAT:
-					len = snprintf(buf, 256, "%f", *((float *)tmp->var));
+					len = IvyFormatFloat(tmp->dtype, *((float *) tmp->var),
+										 buf, sizeof(buf));
 					(*paramValuesp)[i] = (char *) malloc(len + 1);
 
 					if ((*paramValuesp)[i] == NULL)
@@ -3702,7 +3762,8 @@ IvyhandleParamsValues(IvyPreparedStatement *stmtHandle,
 					break;
 
 				case IVY_VALUE_FLOAT:
-					len = snprintf(buf, 256, "%f", *((float *)tmp1->var));
+					len = IvyFormatFloat(tmp1->dtype, *((float *) tmp1->var),
+										 buf, sizeof(buf));
 					(*paramValuesp)[i] = (char *) malloc(len + 1);
 
 					if ((*paramValuesp)[i] == NULL)

@@ -12,3 +12,7 @@ id             name
 id             name           
 1              	ok             	
 32             	update         	
+original: 12
+rebound: 18
+initial inout: 3, 15
+rebound inout: 9, 25, original: 3

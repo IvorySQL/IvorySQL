@@ -181,6 +181,92 @@ exec_prepare(Ivyconn *conn, int byname, int update)
 	return;
 }
 
+/* Replace a named binding after the statement has been prepared. */
+static void
+check_rebind(Ivyconn *conn)
+{
+	const char *sql = "select :x + 10 as num";
+	IvyPreparedStatement *stmt = NULL;
+	IvyError   *err = NULL;
+	IvyBindInfo *bind = NULL;
+	Ivyresult  *res;
+	int			ind = 0;
+	int			x = 2;
+	int			y = 8;
+	IvyBindInfo *replacement = NULL;
+
+	if (!IvyHandleAlloc(NULL, (void **) &stmt, IVY_HANDLE_STMT, 4, NULL) ||
+		!IvyHandleAlloc(NULL, (void **) &err, IVY_HANDLE_ERROR, 4, NULL) ||
+		!IvyStmtPrepare(stmt, err, sql, strlen(sql), 0, 0))
+		exit(EXIT_FAILURE);
+
+	if (!IvyBindByName(stmt, &bind, err, ":x", 2, &x, sizeof(x),
+					   23 | 0x20000000, &ind, NULL, NULL, 0, NULL, 0))
+		exit(EXIT_FAILURE);
+	res = IvyStmtExecute(conn, stmt, err);
+	if (!res || Ivyntuples(res) != 1)
+		exit(EXIT_FAILURE);
+	printf("original: %s\n", Ivygetvalue(res, 0, 0));
+	Ivyclear(res);
+
+	if (!IvyBindByName(stmt, &replacement, err, ":x", 2, &y, sizeof(y),
+					   23 | 0x20000000, &ind, NULL, NULL, 0, NULL, 0))
+		exit(EXIT_FAILURE);
+	res = IvyStmtExecute(conn, stmt, err);
+	if (!res || Ivyntuples(res) != 1)
+		exit(EXIT_FAILURE);
+	printf("rebound: %s\n", Ivygetvalue(res, 0, 0));
+	Ivyclear(res);
+
+	IvyFreeHandle(stmt, IVY_HANDLE_STMT);
+	IvyFreeHandle(err, IVY_HANDLE_ERROR);
+}
+
+/* Reusing one named handle must not unlink later OUT buffers. */
+static void
+check_inout_rebind(Ivyconn *conn)
+{
+	const char *sql = "select :x + 1 as _column_1, :y + 10 as _column_2, 99 as n";
+	IvyPreparedStatement *stmt = NULL;
+	IvyError   *err = NULL;
+	IvyBindInfo *first = NULL;
+	IvyBindInfo *second = NULL;
+	Ivyresult  *res;
+	int			ind1 = 0;
+	int			ind2 = 0;
+	int			x = 2;
+	int			y = 5;
+	int			replacement = 8;
+
+	if (!IvyHandleAlloc(NULL, (void **) &stmt, IVY_HANDLE_STMT, 4, NULL) ||
+		!IvyHandleAlloc(NULL, (void **) &err, IVY_HANDLE_ERROR, 4, NULL) ||
+		!IvyStmtPrepare(stmt, err, sql, strlen(sql), 0, 0))
+		exit(EXIT_FAILURE);
+
+	if (!IvyBindByName(stmt, &first, err, ":x", 2, &x, sizeof(x),
+					   23 | 0x60000000, &ind1, NULL, NULL, 0, NULL, 0) ||
+		!IvyBindByName(stmt, &second, err, ":y", 2, &y, sizeof(y),
+					   23 | 0x60000000, &ind2, NULL, NULL, 0, NULL, 0))
+		exit(EXIT_FAILURE);
+	res = IvyStmtExecute(conn, stmt, err);
+	if (!res || Ivyntuples(res) != 1)
+		exit(EXIT_FAILURE);
+	printf("initial inout: %d, %d\n", x, y);
+	Ivyclear(res);
+
+	if (!IvyBindByName(stmt, &first, err, ":x", 2, &replacement, sizeof(replacement),
+					   23 | 0x60000000, &ind1, NULL, NULL, 0, NULL, 0))
+		exit(EXIT_FAILURE);
+	res = IvyStmtExecute(conn, stmt, err);
+	if (!res || Ivyntuples(res) != 1)
+		exit(EXIT_FAILURE);
+	printf("rebound inout: %d, %d, original: %d\n", replacement, y, x);
+	Ivyclear(res);
+
+	IvyFreeHandle(stmt, IVY_HANDLE_STMT);
+	IvyFreeHandle(err, IVY_HANDLE_ERROR);
+}
+
 int
 main()
 {
@@ -299,6 +385,8 @@ main()
 	res = Ivyexec(conn, "END");
 	Ivyclear(res);
 
+	check_rebind(conn);
+	check_inout_rebind(conn);
 	Ivyfinish(conn);
 	return 0;
 }

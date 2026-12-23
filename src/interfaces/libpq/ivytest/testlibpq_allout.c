@@ -35,6 +35,39 @@ exit_nicely(Ivyconn *conn)
 	exit(EXIT_SUCCESS);
 }
 
+/* Only the leading generated OUT name has a decimal position. */
+static void
+check_column_aliases(Ivyconn *conn)
+{
+	const char *sql = "select 7 as \"_COLUMN_1\", :x as \"_COLUMN_REPORT\", 3 as \"_COLUMN_1X\", 5 as ordinary";
+	IvyPreparedStatement *stmt = NULL;
+	IvyError   *err = NULL;
+	IvyBindInfo *bind = NULL;
+	Ivyresult  *res;
+	int			ind = 0;
+	int			x = 2;
+
+	if (!IvyHandleAlloc(NULL, (void **) &stmt, IVY_HANDLE_STMT, 4, NULL) ||
+		!IvyHandleAlloc(NULL, (void **) &err, IVY_HANDLE_ERROR, 4, NULL) ||
+		!IvyStmtPrepare(stmt, err, sql, strlen(sql), 0, 0))
+		exit(EXIT_FAILURE);
+
+	if (!IvyBindByName(stmt, &bind, err, ":x", 2, &x, sizeof(x),
+					   23 | 0x20000000, &ind, NULL, NULL, 0, NULL, 0))
+		exit(EXIT_FAILURE);
+
+	res = IvyStmtExecute(conn, stmt, err);
+	if (!res || Ivyntuples(res) != 1)
+		exit(EXIT_FAILURE);
+	printf("visible fields: %d\n", Ivynfields(res));
+	for (int i = 0; i < Ivynfields(res); i++)
+		printf("value: %s\n", Ivygetvalue(res, 0, i));
+	Ivyclear(res);
+
+	IvyFreeHandle(stmt, IVY_HANDLE_STMT);
+	IvyFreeHandle(err, IVY_HANDLE_ERROR);
+}
+
 int
 main()
 {
@@ -242,6 +275,7 @@ main()
 
 	/* looking for cached status of prepared statements */
 	IvyFreePreparedStatement(stmthandle);
+	check_column_aliases(conn);
 	Ivyfinish(conn);
 	return 0;
 }

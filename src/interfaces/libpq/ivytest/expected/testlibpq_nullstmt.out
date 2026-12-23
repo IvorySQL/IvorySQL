@@ -1,3 +1,7 @@
 
 name           statement      prepare_time   parameter_typesresult_types   from_sql       generic_plans  custom_plans   
 test_stmt      	               	prepare time is always change	{integer,integer,integer,pg_catalog.varchar}	               	f              	1              	0              	
+out position: on
+out position: off
+out position: on
+out position: off
