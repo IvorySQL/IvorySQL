@@ -405,11 +405,6 @@ xlinside		[^ ]+
 
 /* LCOV_EXCL_STOP */
 
-void orapsql_yyerror(yyscan_t yyscanner, const char *message)
-{
-	/* do nothing */
-}
-
 /*
  * Called before any actual parsing is done.
  */
