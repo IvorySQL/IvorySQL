@@ -318,6 +318,7 @@ typedef struct
 	int			zero_start;		/* position of first zero */
 	int			zero_end;		/* position of last zero */
 	bool		need_locale;	/* needs it locale */
+	bool		ora_bad_group;	/* misplaced group separator in Oracle mode */
 } NUMDesc;
 
 /*
@@ -1367,8 +1368,17 @@ NUMDesc_prepare(NUMDesc *num, FormatNode *n)
 			break;
 
 		case NUM_L:
+			num->need_locale = true;
+			break;
+
 		case NUM_G:
 			num->need_locale = true;
+			pg_fallthrough;
+		case NUM_COMMA:
+			/* Neither separator can follow a decimal point or D. */
+			if (IS_DECIMAL(num) ||
+				(n->key->id == NUM_COMMA && num->pre == 0))
+				num->ora_bad_group = true;
 			break;
 
 		case NUM_V:
@@ -6177,7 +6187,14 @@ NUM_cache(int len, NUMDesc *Num, const text *pars_str, bool *shouldFree)
 		Num->multi = ent->Num.multi;
 		Num->zero_start = ent->Num.zero_start;
 		Num->zero_end = ent->Num.zero_end;
+		Num->ora_bad_group = ent->Num.ora_bad_group;
 	}
+
+	/* A cached picture can be reused after switching compatibility modes. */
+	if (ORA_PARSER == compatible_db && Num->ora_bad_group)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("invalid number format model")));
 
 #ifdef DEBUG_TO_FROM_CHAR
 	/* dump_node(format, len); */
