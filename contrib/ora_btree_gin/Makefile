@@ -11,7 +11,7 @@ DATA = ora_btree_gin--1.0.sql
 PGFILEDESC = "ora_btree_gin - B-tree equivalent GIN operator classes"
 
 ORA_REGRESS = init number varchar2 binary_float binary_double \
-	  date timestamp timestamptz timestampltz
+	  date timestamp timestamptz timestampltz yminterval dsinterval
 
 ifdef USE_PGXS
 PG_CONFIG = pg_config

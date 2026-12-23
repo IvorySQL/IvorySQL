@@ -1409,22 +1409,21 @@ tm2dsinterval(struct tm *tm, fsec_t fsec, Interval *span)
 /*
  * Compatible oracle:
  * For INTERVAL DAY TO SECOND type the field of "MONTH" is invalid.
- * Only calculate the value of "interval->day" and "interval->time".
+ * Compute 128-bit total microseconds (day * USECS_PER_DAY + time) so large
+ * DAY(9) TO SECOND intervals compare accurately without int64 overflow.
+ *
+ * Upgrade note: existing B-tree indexes using sys.dsinterval_ops (which calls
+ * dsinterval_cmp) on columns containing |day| > 106,751,991 may hold the old
+ * wrapped int64 ordering on disk; rebuild affected indexes via REINDEX after
+ * upgrading.
  */
-static inline TimeOffset
+static inline INT128
 dsinterval_cmp_value(const Interval *interval)
 {
-	TimeOffset	span;
+	INT128		span;
 
-	span = interval->time;
-
-#ifdef HAVE_INT64_TIMESTAMP
-/* 	span += interval->month * INT64CONST(30) * USECS_PER_DAY; */
-	span += interval->day * INT64CONST(24) * USECS_PER_HOUR;
-#else
-/* 	span += interval->month * ((double) DAYS_PER_MONTH * SECS_PER_DAY); */
-	span += interval->day * ((double) HOURS_PER_DAY * SECS_PER_HOUR);
-#endif
+	span = int64_to_int128(interval->time);
+	int128_add_int64_mul_int64(&span, interval->day, USECS_PER_DAY);
 
 	return span;
 }
@@ -1432,10 +1431,10 @@ dsinterval_cmp_value(const Interval *interval)
 static int
 dsinterval_cmp_internal(Interval *interval1, Interval *interval2)
 {
-	TimeOffset	span1 = dsinterval_cmp_value(interval1);
-	TimeOffset	span2 = dsinterval_cmp_value(interval2);
+	INT128		span1 = dsinterval_cmp_value(interval1);
+	INT128		span2 = dsinterval_cmp_value(interval2);
 
-	return ((span1 < span2) ? -1 : (span1 > span2) ? 1 : 0);
+	return int128_compare(span1, span2);
 }
 
 /*****************************************************************************
@@ -2232,38 +2231,48 @@ dsinterval_mi(PG_FUNCTION_ARGS)
 	Interval   *span1 = PG_GETARG_INTERVAL_P(0);
 	Interval   *span2 = PG_GETARG_INTERVAL_P(1);
 	Interval   *result;
-	TimeOffset	span1_usecs;
-	TimeOffset	span2_usecs;
-
-	span1_usecs = span1->time;
-	span1_usecs += span1->day * INT64CONST(24) * USECS_PER_HOUR;
-
-	span2_usecs = span2->time;
-	span2_usecs += span2->day * INT64CONST(24) * USECS_PER_HOUR;
-
-	result = (Interval *) palloc(sizeof(Interval));
+	int64		day1;
+	int64		time1;
+	int64		day2;
+	int64		time2;
+	int64		day_diff;
+	int64		time_diff;
 
 	/*
-	 * Compatible oracle For Interval day to second, the field of datetime
-	 * 'YEAR' 'MONTH' will be zero. Recompute the value of result->day and
-	 * result->time .
+	 * Normalize (day, time) separately before subtracting in int64 day space
+	 * so |day| > 106,751,991 never overflows int64 microseconds.
 	 */
+	day1 = (int64) span1->day + span1->time / USECS_PER_DAY;
+	time1 = span1->time % USECS_PER_DAY;
+	day2 = (int64) span2->day + span2->time / USECS_PER_DAY;
+	time2 = span2->time % USECS_PER_DAY;
+
+	day_diff = day1 - day2;
+	time_diff = time1 - time2;
+
+	day_diff += time_diff / USECS_PER_DAY;
+	time_diff %= USECS_PER_DAY;
+
+	if (day_diff > 0 && time_diff < 0)
+	{
+		day_diff--;
+		time_diff += USECS_PER_DAY;
+	}
+	else if (day_diff < 0 && time_diff > 0)
+	{
+		day_diff++;
+		time_diff -= USECS_PER_DAY;
+	}
+
+	if (day_diff < PG_INT32_MIN || day_diff > PG_INT32_MAX)
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+				 errmsg("interval out of range")));
+
+	result = (Interval *) palloc(sizeof(Interval));
 	result->month = 0;
-	result->day = (span1_usecs - span2_usecs) / USECS_PER_DAY;
-	result->time = (span1_usecs - span2_usecs) % USECS_PER_DAY;
-
-	/* overflow check copied from int4mi */
-	if (!SAMESIGN(span1->day, span2->day) &&
-		!SAMESIGN(result->day, span1->day))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
-
-	if (!SAMESIGN(span1->time, span2->time) &&
-		!SAMESIGN(result->time, span1->time))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("interval out of range")));
+	result->day = (int32) day_diff;
+	result->time = (TimeOffset) time_diff;
 
 	PG_RETURN_INTERVAL_P(result);
 }
@@ -2485,27 +2494,31 @@ in_range_dsinterval_dsinterval(PG_FUNCTION_ARGS)
 	Interval   *offset = PG_GETARG_INTERVAL_P(2);
 	bool		sub = PG_GETARG_BOOL(3);
 	bool		less = PG_GETARG_BOOL(4);
-	Interval   *sum;
+	INT128		val_span;
+	INT128		bound_span;
 
-	if (int128_compare(int64_to_int128(dsinterval_cmp_value(offset)), int64_to_int128(0)) < 0)
+	if (int128_compare(dsinterval_cmp_value(offset), int64_to_int128(0)) < 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PRECEDING_OR_FOLLOWING_SIZE),
 				 errmsg("invalid preceding or following size in window function")));
 
-	/* We don't currently bother to avoid overflow hazards here */
+	val_span = dsinterval_cmp_value(val);
+	bound_span = dsinterval_cmp_value(base);
 	if (sub)
-		sum = DatumGetIntervalP(DirectFunctionCall2(dsinterval_mi,
-													IntervalPGetDatum(base),
-													IntervalPGetDatum(offset)));
+	{
+		int128_sub_int64(&bound_span, offset->time);
+		int128_add_int64_mul_int64(&bound_span, -(int64) offset->day, USECS_PER_DAY);
+	}
 	else
-		sum = DatumGetIntervalP(DirectFunctionCall2(dsinterval_pl,
-													IntervalPGetDatum(base),
-													IntervalPGetDatum(offset)));
+	{
+		int128_add_int64(&bound_span, offset->time);
+		int128_add_int64_mul_int64(&bound_span, (int64) offset->day, USECS_PER_DAY);
+	}
 
 	if (less)
-		PG_RETURN_BOOL(dsinterval_cmp_internal(val, sum) <= 0);
+		PG_RETURN_BOOL(int128_compare(val_span, bound_span) <= 0);
 	else
-		PG_RETURN_BOOL(dsinterval_cmp_internal(val, sum) >= 0);
+		PG_RETURN_BOOL(int128_compare(val_span, bound_span) >= 0);
 }
 
 /*****************************************************************************
@@ -2523,16 +2536,23 @@ Datum
 dsinterval_hash(PG_FUNCTION_ARGS)
 {
 	Interval   *interval = PG_GETARG_INTERVAL_P(0);
-	TimeOffset	span = dsinterval_cmp_value(interval);
+	INT128		span = dsinterval_cmp_value(interval);
+	int64		span64;
 
-	return DirectFunctionCall1(hashint8, Int64GetDatumFast(span));
+	/*
+	 * Use only the least significant 64 bits for hashing, matching
+	 * interval_hash() for backward compatibility.
+	 */
+	span64 = int128_to_int64(span);
+
+	return DirectFunctionCall1(hashint8, Int64GetDatumFast(span64));
 }
 
 Datum
 dsinterval_hash_extended(PG_FUNCTION_ARGS)
 {
 	Interval   *interval = PG_GETARG_INTERVAL_P(0);
-	INT128		span = int64_to_int128(dsinterval_cmp_value(interval));
+	INT128		span = dsinterval_cmp_value(interval);
 	int64		span64;
 
 	/* Same approach as interval_hash */
