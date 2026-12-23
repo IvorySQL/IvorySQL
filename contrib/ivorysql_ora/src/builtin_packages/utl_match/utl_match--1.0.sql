@@ -54,11 +54,22 @@ END UTL_MATCH;
 CREATE OR REPLACE PACKAGE BODY UTL_MATCH IS
     FUNCTION EDIT_DISTANCE(s1 IN VARCHAR2, s2 IN VARCHAR2) RETURN INTEGER IS
     BEGIN
+        -- Keep session-dependent empty-string handling out of the immutable C helpers.
+        IF (pg_catalog.octet_length(s1::text) = 0 OR pg_catalog.octet_length(s2::text) = 0)
+           AND pg_catalog.current_setting('ivorysql.enable_emptystring_to_NULL') = 'on' THEN
+            RETURN -1;
+        END IF;
         RETURN sys.ora_utl_match_edit_distance(s1, s2);
     END;
 
     FUNCTION EDIT_DISTANCE_SIMILARITY(s1 IN VARCHAR2, s2 IN VARCHAR2) RETURN INTEGER IS
     BEGIN
+        -- Only a NULL paired with a runtime empty string changes the score.
+        IF ((s1 IS NULL AND pg_catalog.octet_length(s2::text) = 0) OR
+            (s2 IS NULL AND pg_catalog.octet_length(s1::text) = 0))
+           AND pg_catalog.current_setting('ivorysql.enable_emptystring_to_NULL') = 'on' THEN
+            RETURN 100;
+        END IF;
         RETURN sys.ora_utl_match_edit_distance_similarity(s1, s2);
     END;
 
