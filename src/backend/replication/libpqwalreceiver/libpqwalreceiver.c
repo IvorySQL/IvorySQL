@@ -193,9 +193,15 @@ libpqrcv_connect(const char *conninfo, bool replication, bool logical,
 			 * GUC settings, since that might surprise user-defined code
 			 * running in the subscriber, such as triggers.)  This should
 			 * match what pg_dump does.
+			 *
+			 * TimeZone is forced to UTC because the text form of the Oracle
+			 * TIMESTAMP WITH LOCAL TIME ZONE type carries no offset; the
+			 * subscriber reads those values in UTC as well (see
+			 * logicalrep_read_ltz_text()).  Values of other types that depend
+			 * on the time zone are printed with their offset.
 			 */
 			opt = libpqrcv_get_option_from_conninfo(conninfo, "options");
-			options_val = psprintf("%s -c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=3",
+			options_val = psprintf("%s -c datestyle=ISO -c intervalstyle=postgres -c extra_float_digits=3 -c timezone=UTC",
 								   (opt == NULL) ? "" : opt);
 			keys[++i] = "options";
 			vals[i] = options_val;

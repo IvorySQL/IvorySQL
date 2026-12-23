@@ -74,6 +74,7 @@
 #include "port/pg_bitutils.h"
 #include "port/pg_bswap.h"
 #include "port/simd.h"
+#include "replication/logicalworker.h"
 #include "utils/builtins.h"
 #include "utils/rel.h"
 #include "utils/wait_event.h"
@@ -1039,6 +1040,12 @@ CopyFromTextLikeOneRow(CopyFromState cstate, ExprContext *econtext,
 
 			values[m] = ExecEvalExpr(defexprs[m], econtext, &nulls[m]);
 		}
+
+		/* TIMESTAMP WITH LOCAL TIME ZONE sent by a logical replication publisher */
+		else if (cstate->ltz_utc_input && cstate->ltz_utc_input[m] &&
+				 string != NULL)
+			values[m] = logicalrep_read_ltz_text(att->atttypid, att->atttypmod,
+												 string);
 
 		/*
 		 * If ON_ERROR is specified, handle the different options

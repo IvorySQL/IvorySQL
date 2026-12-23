@@ -24,6 +24,9 @@ extern void SequenceSyncWorkerMain(Datum main_arg);
 extern bool IsLogicalWorker(void);
 extern bool IsLogicalParallelApplyWorker(void);
 
+extern bool logicalrep_is_ltz_type(Oid typid);
+extern Datum logicalrep_read_ltz_text(Oid typid, int32 typmod, char *str);
+
 extern void HandleParallelApplyMessageInterrupt(void);
 extern void ProcessParallelApplyMessages(void);
 

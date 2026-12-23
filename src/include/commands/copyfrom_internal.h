@@ -100,6 +100,8 @@ typedef struct CopyFromStateData
 	Oid		   *typioparams;	/* array of element types for in_functions */
 	ErrorSaveContext *escontext;	/* soft error trapped during in_functions
 									 * execution */
+	bool	   *ltz_utc_input;	/* per attr: read with logicalrep_read_ltz_text()
+								 * (logical replication table sync), or NULL */
 	uint64		num_errors;		/* total number of rows which contained soft
 								 * errors */
 	int		   *defmap;			/* array of default att numbers related to
