@@ -793,13 +793,24 @@ ora_sys_extract_utc(PG_FUNCTION_ARGS)
 Datum
 ora_sessiontimezone(PG_FUNCTION_ARGS)
 {
-	char	   *res;
-	text	   *out;
+	const char *name = pg_get_timezone_name(session_timezone);
+	long		offset;
 
-	res = (char *) pg_get_timezone_name(session_timezone);
-	out = cstring_to_text(res);
+	/* A numeric TimeZone uses a POSIX name with a signed abbreviation. */
+	if (name[0] == '<' && (name[1] == '+' || name[1] == '-') &&
+		pg_get_timezone_offset(session_timezone, &offset) &&
+		offset % SECS_PER_MINUTE == 0)
+	{
+		long		minutes = labs(offset) / SECS_PER_MINUTE;
+		char		buffer[32];
 
-	PG_RETURN_TEXT_P(out);
+		snprintf(buffer, sizeof(buffer), "%c%02ld:%02ld",
+				 offset < 0 ? '-' : '+', minutes / MINS_PER_HOUR,
+				 minutes % MINS_PER_HOUR);
+		PG_RETURN_TEXT_P(cstring_to_text(buffer));
+	}
+
+	PG_RETURN_TEXT_P(cstring_to_text(name));
 }
 
 /*
