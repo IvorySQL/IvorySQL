@@ -644,7 +644,7 @@ ivy_xml_xpathobjtostring(xmlXPathObjectPtr xpathobj)
 static text *
 ivy_xml_xmlnode2xmltype(xmlNodePtr cur)
 {
-	xmltype    *result = NULL;
+	xmltype    *volatile result = NULL;
 
 	if (cur->type != XML_ATTRIBUTE_NODE && cur->type != XML_TEXT_NODE)
 	{
