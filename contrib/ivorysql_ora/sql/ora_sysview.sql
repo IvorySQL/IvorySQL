@@ -76,6 +76,24 @@ SELECT OBJECT_NAME, OBJECT_TYPE, DETERMINISTIC, PARALLEL, AUTHID
 FROM ALL_PROCEDURES
 WHERE OBJECT_NAME = 'PROC_DEL_TB' OR OBJECT_NAME = 'FUNC_AUTHID';
 
+-- Aggregates and window functions are functions in the procedure views.
+SET IVORYSQL.COMPATIBLE_MODE TO PG;
+CREATE AGGREGATE dict_sum(int) (SFUNC = int4pl, STYPE = int);
+CREATE FUNCTION dict_window() RETURNS int LANGUAGE SQL WINDOW AS 'SELECT 1';
+/
+SET IVORYSQL.COMPATIBLE_MODE TO ORACLE;
+SELECT 'USER' AS scope_name, object_name, object_type, aggregate
+FROM user_procedures WHERE object_name IN ('DICT_SUM', 'DICT_WINDOW')
+UNION ALL
+SELECT 'ALL', object_name, object_type, aggregate
+FROM all_procedures WHERE object_name IN ('DICT_SUM', 'DICT_WINDOW')
+UNION ALL
+SELECT 'DBA', object_name, object_type, aggregate
+FROM dba_procedures WHERE object_name IN ('DICT_SUM', 'DICT_WINDOW')
+ORDER BY 1, 2;
+DROP FUNCTION dict_window;
+DROP AGGREGATE dict_sum(pg_catalog.int4);
+
 -- create a function with all-lowercase name
 CREATE OR REPLACE FUNCTION "func_quotes_lower"(ID INT)
 RETURN VARCHAR2 IS
