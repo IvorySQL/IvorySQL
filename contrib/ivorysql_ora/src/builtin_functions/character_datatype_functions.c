@@ -2577,9 +2577,11 @@ ora_ascii(PG_FUNCTION_ARGS)
 			str = DatumGetCString(DirectFunctionCall1(binary_double_out, Float8GetDatum(val)));
             break;
         }
-		case  ORACHARCHAROID: 
-		case  ORAVARCHARCHAROID : {
-			/* char, varchar, varchar2 */
+		case  ORACHARCHAROID:
+		case  ORACHARBYTEOID:
+		case  ORAVARCHARCHAROID:
+		case  ORAVARCHARBYTEOID: {
+			/* char, varchar, varchar2 (char and byte length semantics) */
 			text *txt = PG_GETARG_TEXT_PP(0);
             str = text_to_cstring(txt);
             break;
