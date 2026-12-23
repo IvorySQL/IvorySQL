@@ -7,6 +7,15 @@ PARALLEL SAFE
 STRICT
 IMMUTABLE;
 
+/* Use Oracle NUMBER division for upgraded installations. */
+CREATE OR REPLACE FUNCTION sys.number_div(sys.number, sys.number)
+RETURNS sys.number
+AS 'MODULE_PATHNAME', 'ora_number_div'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;
+
 /*
  * Oracle LIKE relabels CHAR operands to the binary-compatible PG bpchar type.
  * Preserve pattern and escape padding instead of invoking bpchar's trimming

@@ -519,6 +519,9 @@ static void numericvar_deserialize(StringInfo buf, NumericVar *var);
 static Numeric duplicate_numeric(Numeric num);
 static Numeric make_result(const NumericVar *var);
 static Numeric make_result_safe(const NumericVar *var, Node *escontext);
+static Numeric numeric_div_scale_internal(Numeric num1, Numeric num2,
+									 int min_sig_digits, bool round,
+									 Node *escontext);
 
 static bool apply_typmod(NumericVar *var, int32 typmod, Node *escontext);
 static bool apply_typmod_special(Numeric num, int32 typmod, Node *escontext);
@@ -561,7 +564,8 @@ static void div_var_int(const NumericVar *var, int ival, int ival_weight,
 static void div_var_int64(const NumericVar *var, int64 ival, int ival_weight,
 						  NumericVar *result, int rscale, bool round);
 #endif
-static int	select_div_scale(const NumericVar *var1, const NumericVar *var2);
+static int	select_div_scale(const NumericVar *var1, const NumericVar *var2,
+							 int min_sig_digits);
 static void mod_var(const NumericVar *var1, const NumericVar *var2,
 					NumericVar *result);
 static void div_mod_var(const NumericVar *var1, const NumericVar *var2,
@@ -595,6 +599,7 @@ static void add_abs(const NumericVar *var1, const NumericVar *var2,
 static void sub_abs(const NumericVar *var1, const NumericVar *var2,
 					NumericVar *result);
 static void round_var(NumericVar *var, int rscale);
+static int get_min_scale(NumericVar *var);
 static void trunc_var(NumericVar *var, int rscale);
 static void strip_var(NumericVar *var);
 static void compute_bucket(Numeric operand, Numeric bound1, Numeric bound2,
@@ -3205,6 +3210,49 @@ numeric_div(PG_FUNCTION_ARGS)
 Numeric
 numeric_div_safe(Numeric num1, Numeric num2, Node *escontext)
 {
+	return numeric_div_scale_safe(num1, num2, NUMERIC_MIN_SIG_DIGITS, escontext);
+}
+
+/*
+ * numeric_div_scale_safe() -
+ *
+ *	Internal version of numeric division with a caller-selected minimum
+ *	significant-digit precision and support for soft error reporting.
+ */
+Numeric
+numeric_div_scale_safe(Numeric num1, Numeric num2, int min_sig_digits,
+					   Node *escontext)
+{
+	return numeric_div_scale_internal(num1, num2, min_sig_digits, true,
+								  escontext);
+}
+
+/*
+ * numeric_div_round_sig_safe() -
+ *
+ *	Divide without intermediate rounding, then round once to the requested
+ *	significant-digit precision.
+ */
+Numeric
+numeric_div_round_sig_safe(Numeric num1, Numeric num2, int precision,
+						   Node *escontext)
+{
+	Numeric		result;
+	Numeric		rounded;
+
+	result = numeric_div_scale_internal(num1, num2, precision + DEC_DIGITS,
+									false, escontext);
+	if (result == NULL)
+		return NULL;
+	rounded = numeric_round_sig_digits_safe(result, precision, escontext);
+	pfree(result);
+	return rounded;
+}
+
+static Numeric
+numeric_div_scale_internal(Numeric num1, Numeric num2, int min_sig_digits,
+						  bool round, Node *escontext)
+{
 	NumericVar	arg1;
 	NumericVar	arg2;
 	NumericVar	result;
@@ -3269,7 +3317,7 @@ numeric_div_safe(Numeric num1, Numeric num2, Node *escontext)
 	/*
 	 * Select scale for division result
 	 */
-	rscale = select_div_scale(&arg1, &arg2);
+	rscale = select_div_scale(&arg1, &arg2, min_sig_digits);
 
 	/* Check for division by zero */
 	if (arg2.ndigits == 0 || arg2.digits[0] == 0)
@@ -3278,7 +3326,7 @@ numeric_div_safe(Numeric num1, Numeric num2, Node *escontext)
 	/*
 	 * Do the divide and return the result
 	 */
-	div_var(&arg1, &arg2, &result, rscale, true, true);
+	div_var(&arg1, &arg2, &result, rscale, round, true);
 
 	res = make_result_safe(&result, escontext);
 
@@ -3290,6 +3338,113 @@ division_by_zero:
 	ereturn(escontext, NULL,
 			errcode(ERRCODE_DIVISION_BY_ZERO),
 			errmsg("division by zero"));
+}
+
+/*
+ * numeric_get_decimal_exponent() -
+ *
+ *	Return the base-10 exponent of a finite numeric in normalized scientific
+ *	notation.  Zero has no exponent; return zero for it by convention.
+ */
+int
+numeric_get_decimal_exponent(Numeric num)
+{
+	NumericVar	var;
+	int			i;
+	int			firstdigit;
+	int			exponent;
+	int			threshold;
+	int			decimal_radix = 1;
+	int			radix_power;
+
+	Assert(!NUMERIC_IS_SPECIAL(num));
+	init_var_from_num(num, &var);
+	for (i = 0; i < var.ndigits && var.digits[i] == 0; i++)
+		;
+	if (i == var.ndigits)
+		return 0;
+
+	/* Find the decimal radix from NBASE and DEC_DIGITS. */
+	while (true)
+	{
+		radix_power = 1;
+		for (int digit = 0; digit < DEC_DIGITS; digit++)
+			radix_power *= decimal_radix;
+		if (radix_power >= NBASE)
+			break;
+		decimal_radix++;
+	}
+	Assert(radix_power == NBASE);
+
+	firstdigit = var.digits[i];
+	exponent = (var.weight - i) * DEC_DIGITS;
+	threshold = NBASE;
+	for (int digit = DEC_DIGITS - 1; digit > 0; digit--)
+	{
+		threshold /= decimal_radix;
+		if (firstdigit >= threshold)
+		{
+			exponent += digit;
+			break;
+		}
+	}
+	return exponent;
+}
+
+/*
+ * numeric_round_sig_digits_safe() -
+ *
+ *	Round a finite numeric value to the requested number of significant
+ *	decimal digits, with support for soft error reporting.
+ */
+Numeric
+numeric_round_sig_digits_safe(Numeric num, int precision, Node *escontext)
+{
+	NumericVar	var;
+	int			i;
+	int			digits_before_decimal;
+	int			rscale;
+	Numeric		result;
+
+	if (precision <= 0)
+		ereturn(escontext, NULL,
+				errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				errmsg("precision must be positive"));
+
+	if (NUMERIC_IS_SPECIAL(num))
+		return duplicate_numeric(num);
+
+	init_var(&var);
+	set_var_from_num(num, &var);
+
+	/* Zero has no significant digits and needs no rounding. */
+	for (i = 0; i < var.ndigits && var.digits[i] == 0; i++)
+		;
+	if (i == var.ndigits)
+	{
+		var.dscale = 0;
+		result = make_result_safe(&var, escontext);
+		free_var(&var);
+		return result;
+	}
+
+	digits_before_decimal = numeric_get_decimal_exponent(num) + 1;
+
+	rscale = precision - digits_before_decimal;
+	rscale = Max(rscale, -(NUMERIC_WEIGHT_MAX + 1) * DEC_DIGITS - 1);
+	rscale = Min(rscale, NUMERIC_DSCALE_MAX);
+	round_var(&var, rscale);
+	var.dscale = get_min_scale(&var);
+
+	result = make_result_safe(&var, escontext);
+	free_var(&var);
+	return result;
+}
+
+Numeric
+numeric_round_sig_digits(Numeric num, int precision)
+{
+	return numeric_round_sig_digits_safe(num, precision, NULL);
 }
 
 
@@ -6140,7 +6295,7 @@ numeric_stddev_internal(NumericAggState *state,
 			mul_var(&vN, &vNminus1, &vNminus1, 0);	/* N * (N - 1) */
 		else
 			mul_var(&vN, &vN, &vNminus1, 0);	/* N * N */
-		rscale = select_div_scale(&vsumX2, &vNminus1);
+		rscale = select_div_scale(&vsumX2, &vNminus1, NUMERIC_MIN_SIG_DIGITS);
 		div_var(&vsumX2, &vNminus1, &vsumX, rscale, true, true);	/* variance */
 		if (!variance)
 			sqrt_var(&vsumX, &vsumX, rscale);	/* stddev */
@@ -7666,9 +7821,12 @@ make_result_safe(const NumericVar *var, Node *escontext)
 	/* Check for overflow of int16 fields */
 	if (NUMERIC_WEIGHT(result) != weight ||
 		NUMERIC_DSCALE(result) != var->dscale)
+	{
+		pfree(result);
 		ereturn(escontext, NULL,
 				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
 				 errmsg("value overflows numeric format")));
+	}
 
 	dump_numeric("make_result()", result);
 	return result;
@@ -9722,7 +9880,8 @@ div_var_int64(const NumericVar *var, int64 ival, int ival_weight,
  * Returns the appropriate result scale for the division result.
  */
 static int
-select_div_scale(const NumericVar *var1, const NumericVar *var2)
+select_div_scale(const NumericVar *var1, const NumericVar *var2,
+				 int min_sig_digits)
 {
 	int			weight1,
 				weight2,
@@ -9775,7 +9934,7 @@ select_div_scale(const NumericVar *var1, const NumericVar *var2)
 		qweight--;
 
 	/* Select result scale */
-	rscale = NUMERIC_MIN_SIG_DIGITS - qweight * DEC_DIGITS;
+	rscale = min_sig_digits - qweight * DEC_DIGITS;
 	rscale = Max(rscale, var1->dscale);
 	rscale = Max(rscale, var2->dscale);
 	rscale = Max(rscale, NUMERIC_MIN_DISPLAY_SCALE);

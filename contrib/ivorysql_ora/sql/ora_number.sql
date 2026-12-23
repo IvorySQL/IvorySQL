@@ -838,6 +838,36 @@ select 4769999999999999999999999999999999999999999999999999999999999999999999999
 -- Test some corner cases for division
 --
 
+-- Oracle NUMBER division returns at most 38 significant digits.
+SELECT 1::number / 3 = ('0.' || repeat('3', 38))::number AND
+       scale(1::number / 3) = 38 AS one_third_38_digits;
+SELECT 1::number / 7 = ('0.' || repeat('142857', 6) || '14')::number
+       AS one_seventh_38_digits;
+SELECT '1e37'::number / 3 =
+       (repeat('3', 37) || '.3')::number AS large_quotient_38_digits;
+-- The minimum Oracle NUMBER exponent remains representable when division
+-- does not push the result below 1e-130.
+SELECT '1e-130'::number / 1 = '1e-130'::number
+       AS minimum_exponent_in_range;
+-- Division below the minimum exponent underflows to zero, for either sign.
+SELECT '1e-130'::number / 3 = 0::number AND
+       '-1e-130'::number / 3 = 0::number
+       AS minimum_exponent_underflow;
+-- Operand display scales must not extend the result precision.
+SELECT ('1.' || repeat('0', 80))::number /
+       ('3.' || repeat('0', 80))::number = ('0.' || repeat('3', 38))::number
+       AS trailing_zero_inputs_keep_38_digits;
+SELECT ('10.' || repeat('0', 80))::number /
+       ('2.' || repeat('0', 80))::number = 5::number AND
+       scale(('10.' || repeat('0', 80))::number /
+             ('2.' || repeat('0', 80))::number) = 0 AS exact_integer_result;
+-- Rounding may carry into a new integer digit.
+SELECT 999999999999999999999999999999999999995::number / 1 =
+       ('1' || repeat('0', 39))::number AS rounding_carry;
+SELECT p.prosrc = 'ora_number_div' AS number_div_binding
+  FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+ WHERE n.nspname = 'sys' AND p.proname = 'number_div';
+
 select 999999999999999999999::number/1000000000000000000000;
 select div(999999999999999999999::number,1000000000000000000000);
 select mod(999999999999999999999::number,1000000000000000000000);
