@@ -1,0 +1,34 @@
+Parsed test spec with 2 sessions
+
+starting permutation: inc1 inc1 inc2 reset1 inc2 inc1
+step inc1: SELECT tally.advance() AS counter FROM dual;
+counter
+-------
+      1
+(1 row)
+
+step inc1: SELECT tally.advance() AS counter FROM dual;
+counter
+-------
+      2
+(1 row)
+
+step inc2: SELECT tally.advance() AS counter FROM dual;
+counter
+-------
+      1
+(1 row)
+
+step reset1: DISCARD PACKAGE;
+step inc2: SELECT tally.advance() AS counter FROM dual;
+counter
+-------
+      2
+(1 row)
+
+step inc1: SELECT tally.advance() AS counter FROM dual;
+counter
+-------
+      1
+(1 row)
+
