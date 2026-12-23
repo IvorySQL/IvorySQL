@@ -79,3 +79,13 @@ IvorySQL 是一个由社区共同建设的开源项目。无论你是遇到使�
 * **官方网站：** [ivorysql.org](https://ivorysql.org/zh)
 * **项目文档：** [docs.ivorysql.org](https://docs.ivorysql.org/)
 * **邮件列表：** [lists.ivorysql.org](https://lists.ivorysql.org/)
+
+## ®商标声明
+
+Oracle® 是 Oracle 公司及其关联公司的注册商标。
+
+PostgreSQL® 是 PostgreSQL Community Association of Canada 的注册商标。
+
+IvorySQL 是一个独立的开源数据库项目，与 Oracle 公司及 PostgreSQL 社区不存在隶属、赞助、背书或认证关系。本项目中涉及 Oracle 和 PostgreSQL 的相关描述，仅用于说明 IvorySQL 的兼容性特性及迁移能力。
+
+本项目中引用的其他所有商标、服务标记和名称均归其各自所有者所有。
