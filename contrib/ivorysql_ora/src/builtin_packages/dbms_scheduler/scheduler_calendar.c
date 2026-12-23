@@ -573,7 +573,8 @@ bydate_matches(const CalendarRule *rule, int year, int mon, int mday)
 /* Convert a local calendar time to TimestampTz in the session time zone. */
 static bool
 local_time_to_timestamptz(int year, int mon, int mday,
-						  int hour, int min, int sec, TimestampTz *result)
+						  int hour, int min, int sec, fsec_t fsec,
+						  TimestampTz *result)
 {
 	struct pg_tm tm;
 	int			tz;
@@ -589,7 +590,7 @@ local_time_to_timestamptz(int year, int mon, int mday,
 	tm.tm_isdst = -1;
 
 	tz = DetermineTimeZoneOffset(&tm, session_timezone);
-	if (tm2timestamp(&tm, 0, &tz, &ts) != 0)
+	if (tm2timestamp(&tm, fsec, &tz, &ts) != 0)
 		return false;
 	*result = ts;
 	return true;
@@ -827,7 +828,7 @@ consider_candidate(TimestampTz cand, TimestampTz start, TimestampTz after,
 static void
 scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 				   int hour_fixed, int min_fixed, int sec_fixed,
-				   const struct pg_tm *tm_start,
+				   fsec_t cand_fsec, const struct pg_tm *tm_start,
 				   TimestampTz start, TimestampTz after,
 				   TimestampTz *best, bool *found)
 {
@@ -875,7 +876,7 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 
 				if (local_time_to_timestamptz(year, mon, mday,
 											  hours[hi], minutes[mi], seconds[si],
-											  &cand))
+											  cand_fsec, &cand))
 				{
 					if (consider_candidate(cand, start, after, best, found))
 						return; /* lists ascend; first hit in this date wins */
@@ -891,6 +892,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 {
 	struct pg_tm tm_start;
 	fsec_t		fsec;
+	fsec_t		cand_fsec;
 	int			tzoff;
 	const char *tzn;
 	int64		k,
@@ -902,6 +904,12 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 		ereport(ERROR,
 				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 				 errmsg("timestamp out of range")));
+
+	/*
+	 * Inherit start_date's fractional seconds unless BYSECOND constrains the
+	 * seconds component to whole-second boundaries.
+	 */
+	cand_fsec = rule->has_bysecond ? 0 : fsec;
 
 	/*
 	 * Fast-forward: estimate the first period that could contain a candidate
@@ -986,7 +994,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 											tm_start.tm_mday, days);
 						for (di = 0; di < nd && !found; di++)
 							scan_times_on_date(rule, year, months[mi], days[di],
-											   -1, -1, -1, &tm_start,
+											   -1, -1, -1, cand_fsec, &tm_start,
 											   start, after, &best, &found);
 						if (found)
 							break;
@@ -1010,7 +1018,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 					nd = month_day_list(rule, year, mon, tm_start.tm_mday, days);
 					for (di = 0; di < nd && !found; di++)
 						scan_times_on_date(rule, year, mon, days[di],
-										   -1, -1, -1, &tm_start,
+										   -1, -1, -1, cand_fsec, &tm_start,
 										   start, after, &best, &found);
 					break;
 				}
@@ -1053,7 +1061,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 						if (rule->has_bymonth && !rule->bymonth[mon])
 							continue;
 						scan_times_on_date(rule, year, mon, mday,
-										   -1, -1, -1, &tm_start,
+										   -1, -1, -1, cand_fsec, &tm_start,
 										   start, after, &best, &found);
 					}
 					break;
@@ -1072,7 +1080,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 					if (!date_matches(rule, year, mon, mday))
 						break;
 					scan_times_on_date(rule, year, mon, mday,
-									   -1, -1, -1, &tm_start,
+									   -1, -1, -1, cand_fsec, &tm_start,
 									   start, after, &best, &found);
 					break;
 				}
@@ -1112,7 +1120,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 						if (rule->has_byhour && !rule->byhour[tm.tm_hour])
 							break;
 						scan_times_on_date(rule, tm.tm_year, tm.tm_mon, tm.tm_mday,
-										   tm.tm_hour, -1, -1, &tm_start,
+										   tm.tm_hour, -1, -1, cand_fsec, &tm_start,
 										   start, after, &best, &found);
 					}
 					else if (rule->freq == FREQ_MINUTELY)
@@ -1122,7 +1130,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 						if (rule->has_byminute && !rule->byminute[tm.tm_min])
 							break;
 						scan_times_on_date(rule, tm.tm_year, tm.tm_mon, tm.tm_mday,
-										   tm.tm_hour, tm.tm_min, -1, &tm_start,
+										   tm.tm_hour, tm.tm_min, -1, cand_fsec, &tm_start,
 										   start, after, &best, &found);
 					}
 					else
@@ -1133,7 +1141,8 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 							break;
 						if (rule->has_bysecond && !rule->bysecond[tm.tm_sec])
 							break;
-						consider_candidate(base - f2, start, after, &best, &found);
+						consider_candidate(rule->has_bysecond ? base - f2 : base,
+										   start, after, &best, &found);
 					}
 					break;
 				}

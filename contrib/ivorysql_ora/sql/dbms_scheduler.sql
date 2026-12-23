@@ -113,6 +113,62 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=WEEKLY;BYDAY=7;BYHOUR=6;BYMINUTE=0;BYSECOND=0',
   '2026-01-05 00:00:00+00', '2026-07-01 00:00:00+00') AS byday_numeric_sunday;
 
+-- Fractional seconds on start_date are inherited when BYSECOND is omitted so
+-- the anchor occurrence itself is not skipped on sub-second start dates.
+SELECT freq,
+       sys.ora_dbms_scheduler_evaluate_calendar_string(
+         'FREQ=' || freq,
+         '2026-06-01 10:00:00.500000+00',
+         '2026-06-01 09:00:00+00') AS fsec_anchor
+FROM (VALUES ('YEARLY'), ('MONTHLY'), ('WEEKLY'), ('DAILY'),
+             ('HOURLY'), ('MINUTELY'), ('SECONDLY')) AS t(freq);
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY',
+  '2026-06-01 10:00:00.500000+00',
+  '2026-06-01 10:00:00.200000+00') AS fsec_same_sec_before;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY',
+  '2026-06-01 10:00:00.500000+00',
+  '2026-06-01 10:00:00.500000+00') AS fsec_at_anchor;
+-- Explicit BYSECOND pins candidates to whole-second boundaries (.000000).
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYHOUR=10;BYMINUTE=0;BYSECOND=0',
+  '2026-06-01 10:00:00.500000+00',
+  '2026-06-01 09:00:00+00') AS fsec_bysecond_zero;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYHOUR=10;BYMINUTE=0;BYSECOND=1',
+  '2026-06-01 10:00:00.500000+00',
+  '2026-06-01 09:00:00+00') AS fsec_bysecond_one;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=SECONDLY',
+  '1999-12-31 23:59:59.500000+00',
+  '1999-12-31 23:59:59.000000+00') AS fsec_pre2000_secondly;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY',
+  '1999-12-31 23:59:59.500000+00',
+  '1999-12-31 23:59:59.000000+00') AS fsec_pre2000_daily;
+-- CREATE_JOB with sub-second start_date and same-day end_date must qualify on
+-- its anchor run rather than skipping a full year and failing end_date check.
+SET client_min_messages TO error;
+BEGIN
+  dbms_scheduler.create_job(
+    job_name        => 'reg_job_fsec',
+    job_type        => 'PLSQL_BLOCK',
+    job_action      => 'BEGIN NULL; END;',
+    start_date      => TIMESTAMP '2199-06-01 10:00:00.500000 +00:00',
+    repeat_interval => 'FREQ=YEARLY',
+    end_date        => TIMESTAMP '2199-06-01 12:00:00 +00:00',
+    enabled         => TRUE);
+END;
+/
+RESET client_min_messages;
+SELECT job_name, start_date, next_run_date FROM user_scheduler_jobs
+  WHERE job_name = 'REG_JOB_FSEC';
+BEGIN
+  dbms_scheduler.drop_job('reg_job_fsec');
+END;
+/
+
 -- calendar errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
