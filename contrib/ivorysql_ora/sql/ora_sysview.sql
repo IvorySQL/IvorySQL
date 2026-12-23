@@ -268,6 +268,14 @@ ORDER BY constraint_name, table_name, column_name;
 DROP TABLE t_dba_cons_cols;
 
 -- ALL_TAB_COLUMNS
+-- A domain can disallow NULL even when the column has no local constraint.
+CREATE DOMAIN required_int AS pg_catalog.int4 NOT NULL;
+CREATE TABLE tab_domain (a required_int, b int, c int NOT NULL);
+SELECT column_name, nullable FROM sys.all_tab_columns
+WHERE table_name = 'TAB_DOMAIN' ORDER BY column_id;
+DROP TABLE tab_domain;
+DROP DOMAIN required_int;
+
 DROP TABLE IF EXISTS TEST_ALL_TAB_COLUMNS;
 
 CREATE TABLE TEST_ALL_TAB_COLUMNS (
