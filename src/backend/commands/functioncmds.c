@@ -2091,6 +2091,8 @@ CompileFunction(CompileFunctionStmt * stmt)
 				PG_RE_THROW();
 		}
 		PG_END_TRY();
+
+		check_function_bodies = saved_check_function_bodies;
 	}
 
 	ReleaseSysCache(languageTuple);
