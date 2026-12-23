@@ -83,11 +83,25 @@ SELECT TO_CHAR(DATE '2024-02-29', 'SCCth') AS ord_lower,
   21st     |  21ST
 (1 row)
 
--- SCC is recognized by TO_DATE as well
-SELECT TO_CHAR(TO_DATE('21 2024-02-29', 'SCC YYYY-MM-DD'), 'YYYY-MM-DD') AS from_char;
+-- SCC is recognized by TO_DATE; the century applies to a 2-digit year
+SELECT TO_CHAR(TO_DATE('21 24-02-29', 'SCC YY-MM-DD'), 'YYYY-MM-DD') AS from_char;
  from_char  
 ------------
  2024-02-29
+(1 row)
+
+-- the '-' sign position marks a BC century
+SELECT TO_CHAR(TO_DATE('-21 24-01-01', 'SCC YY-MM-DD'), 'YYYY-MM-DD BC') AS from_char_bc;
+ from_char_bc  
+---------------
+ 2024-01-01 BC
+(1 row)
+
+-- the century reads at most two digits despite the 3-character keyword
+SELECT TO_CHAR(TO_DATE('212024', 'SCCYYYY'), 'YYYY') AS from_char_tight;
+ from_char_tight 
+-----------------
+ 2024
 (1 row)
 
 -- in PostgreSQL-compatible mode the token keeps its historical meaning

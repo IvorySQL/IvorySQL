@@ -4086,14 +4086,29 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				SKIP_THth(s, n->suffix);
 				break;
 			case DCH_CC:
-			case DCH_SCC:
-				if (n->key->id == DCH_SCC && ORA_PARSER == compatible_db
-					&& (*s == ' ' || *s == '-'))
-					s += pg_mblen(s);	/* skip the sign position */
 				if (from_char_parse_int(&out->cc, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
 				break;
+			case DCH_SCC:
+			{
+				bool		bc = (*s == '-');
+
+				/*
+				 * Oracle prefixes the century with a space for AD dates
+				 * and '-' for BC dates.  The century itself is at most two
+				 * digits wide, not the three characters of the format
+				 * keyword.
+				 */
+				if (bc || *s == ' ')
+					s += pg_mblen(s);
+				if (from_char_parse_int_len(&out->cc, &s, 2, n, escontext) < 0)
+					return;
+				if (bc)
+					out->cc = -out->cc;
+				SKIP_THth(s, n->suffix);
+				break;
+			}
 			case DCH_Y_YYY:
 				{
 					int			matched,
@@ -4559,6 +4574,8 @@ DCH_cache_getnew(const char *str, bool std)
 #endif
 		old->valid = false;
 		strlcpy(old->str, str, DCH_CACHE_SIZE + 1);
+		old->std = std;
+		old->ora = (ORA_PARSER == compatible_db);
 		old->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		return old;
