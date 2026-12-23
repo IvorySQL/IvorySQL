@@ -1703,6 +1703,24 @@ select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ lik
  "a\b"
 (1 row)
 
+-- Fill the datetime cache with standard pictures, then let to_char reuse
+-- a slot.  Its nonstandard separator must still be rejected by datetime().
+select count(jsonb_path_query_first(to_jsonb('2026-01-02' || repeat(' ', n)),
+             ('$.datetime("YYYY-MM-DD' || repeat(' ', n) || '")')::jsonpath))
+from generate_series(1, 24) as g(n);
+ count 
+-------
+    24
+(1 row)
+
+select to_char(date '2026-01-02', 'YYYYKMMKDD');
+  to_char   
+------------
+ 2026K01K02
+(1 row)
+
+select jsonb_path_query('"2026K01K02"', '$.datetime("YYYYKMMKDD")');
+ERROR:  invalid datetime format separator: "K"
 select jsonb_path_query('null', '$.datetime()');
 ERROR:  jsonpath item method .datetime() can only be applied to a string
 select jsonb_path_query('true', '$.datetime()');

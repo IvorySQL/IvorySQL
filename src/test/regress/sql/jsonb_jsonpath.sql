@@ -358,6 +358,14 @@ select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ lik
 select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ like_regex "^a\\B$" flag "iq")');
 select jsonb_path_query('[null, 1, "a\b", "a\\b", "^a\\b$"]', 'lax $[*] ? (@ like_regex "^a\\b$" flag "")');
 
+-- Fill the datetime cache with standard pictures, then let to_char reuse
+-- a slot.  Its nonstandard separator must still be rejected by datetime().
+select count(jsonb_path_query_first(to_jsonb('2026-01-02' || repeat(' ', n)),
+             ('$.datetime("YYYY-MM-DD' || repeat(' ', n) || '")')::jsonpath))
+from generate_series(1, 24) as g(n);
+select to_char(date '2026-01-02', 'YYYYKMMKDD');
+select jsonb_path_query('"2026K01K02"', '$.datetime("YYYYKMMKDD")');
+
 select jsonb_path_query('null', '$.datetime()');
 select jsonb_path_query('true', '$.datetime()');
 select jsonb_path_query('1', '$.datetime()');

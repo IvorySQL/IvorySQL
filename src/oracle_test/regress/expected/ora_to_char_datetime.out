@@ -55,3 +55,26 @@ SELECT TO_CHAR(TIMESTAMP '2024-02-29 00:00:05', 'FMHH24:SSSSS') AS fm_carried,
  0:5        | 0:00005        | 00:00005
 (1 row)
 
+-- The same picture must be validated again after switching back from PG
+-- mode.  Unquoted K is a literal in PG mode but invalid in Oracle mode.
+BEGIN;
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT TO_CHAR(DATE '2026-01-02', 'YYYYKMMKDD') AS pg_date,
+       TO_CHAR(12, 'FM99K') AS pg_num;
+  pg_date   | pg_num 
+------------+--------
+ 2026K01K02 | 12K
+(1 row)
+
+ROLLBACK;
+SELECT TO_DATE('2026K01K02', 'YYYYKMMKDD');
+ERROR:  date format not recognized
+SELECT TO_CHAR(12, 'FM99K');
+ERROR:  date format not recognized
+SELECT TO_CHAR(DATE '2026-01-02', 'YYYY"K"MM"K"DD') AS quoted_date,
+       TO_CHAR(12, 'FM99"K"') AS quoted_num;
+ quoted_date | quoted_num 
+-------------+------------
+ 2026K01K02  | 12K
+(1 row)
+
