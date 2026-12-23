@@ -31,6 +31,35 @@ static void check_required_directory(char **dirpath,
 UserOpts	user_opts;
 
 
+static unsigned short
+parse_port(const char *value, const char *name)
+{
+	int			port;
+
+	if (!option_parse_int(value, name, 1, 65535, &port))
+		exit(1);
+	return (unsigned short) port;
+}
+
+/* Use environment defaults only for ports not supplied on the command line. */
+static void
+default_ports(void)
+{
+	if (!old_cluster.port)
+		old_cluster.port = getenv("PGPORTOLD") ?
+			parse_port(getenv("PGPORTOLD"), "PGPORTOLD") : DEF_PGUPORT;
+	if (!new_cluster.port)
+		new_cluster.port = getenv("PGPORTNEW") ?
+			parse_port(getenv("PGPORTNEW"), "PGPORTNEW") : DEF_PGUPORT;
+	if (!old_cluster.oraport)
+		old_cluster.oraport = getenv("ORAPORTOLD") ?
+			parse_port(getenv("ORAPORTOLD"), "ORAPORTOLD") : DEF_ORAUPORT;
+	if (!new_cluster.oraport)
+		new_cluster.oraport = getenv("ORAPORTNEW") ?
+			parse_port(getenv("ORAPORTNEW"), "ORAPORTNEW") : DEF_ORAUPORT;
+}
+
+
 /*
  * parseCommandLine()
  *
@@ -81,13 +110,6 @@ parseCommandLine(int argc, char *argv[])
 
 	os_info.progname = get_progname(argv[0]);
 
-	/* Process libpq env. variables; load values here for usage() output */
-	old_cluster.port = getenv("PGPORTOLD") ? atoi(getenv("PGPORTOLD")) : DEF_PGUPORT;
-	new_cluster.port = getenv("PGPORTNEW") ? atoi(getenv("PGPORTNEW")) : DEF_PGUPORT;
-
-	old_cluster.oraport = getenv("ORAPORTOLD") ? atoi(getenv("ORAPORTOLD")) : DEF_ORAUPORT;
-	new_cluster.oraport = getenv("ORAPORTNEW") ? atoi(getenv("ORAPORTNEW")) : DEF_ORAUPORT;
-
 	os_user_effective_id = get_user_info(&os_info.user);
 	/* we override just the database user name;  we got the OS id above */
 	if (getenv("PGUSER"))
@@ -101,6 +123,7 @@ parseCommandLine(int argc, char *argv[])
 	{
 		if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-?") == 0)
 		{
+			default_ports();
 			usage();
 			exit(0);
 		}
@@ -182,23 +205,19 @@ parseCommandLine(int argc, char *argv[])
 				break;
 
 			case 'p':
-				if ((old_cluster.port = atoi(optarg)) <= 0)
-					pg_fatal("invalid old port number");
+				old_cluster.port = parse_port(optarg, "-p/--old-port");
 				break;
 
 			case 'P':
-				if ((new_cluster.port = atoi(optarg)) <= 0)
-					pg_fatal("invalid new port number");
+				new_cluster.port = parse_port(optarg, "-P/--new-port");
 				break;
 
 			case 'q':
-				if ((old_cluster.oraport = atoi(optarg)) <= 0)
-					pg_fatal("invalid old port number\n");
+				old_cluster.oraport = parse_port(optarg, "-q/--old-oraport");
 				break;
 
 			case 'Q':
-				if ((new_cluster.oraport = atoi(optarg)) <= 0)
-					pg_fatal("invalid new port number\n");
+				new_cluster.oraport = parse_port(optarg, "-Q/--new-oraport");
 				break;
 
 			case 'r':
@@ -262,6 +281,8 @@ parseCommandLine(int argc, char *argv[])
 
 	if (optind < argc)
 		pg_fatal("too many command-line arguments (first is \"%s\")", argv[optind]);
+
+	default_ports();
 
 	if (!user_opts.sync_method)
 		user_opts.sync_method = pg_strdup("fsync");
