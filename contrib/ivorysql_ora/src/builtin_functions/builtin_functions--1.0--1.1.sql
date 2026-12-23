@@ -92,3 +92,12 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+/* Left-pad odd-length hex input with '0' and reject non-hex characters. */
+CREATE OR REPLACE FUNCTION sys.hextoraw(text)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ora_hextoraw'
+LANGUAGE C
+PARALLEL SAFE
+STRICT
+IMMUTABLE;

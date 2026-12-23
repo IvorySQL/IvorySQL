@@ -66,3 +66,22 @@ SELECT sys.rawtohex(NULL) IS NULL;
 SELECT sys.rawtohex('') IS NULL;
 SELECT sys.rawtohex('\x'::bytea) IS NULL;
 
+-- hextoraw: odd-length left-zero-padding and strict hex validation (Oracle behavior)
+SELECT sys.rawtohex(sys.hextoraw('0')) AS hr_0,
+       sys.rawtohex(sys.hextoraw('f')) AS hr_f,
+       sys.rawtohex(sys.hextoraw('F')) AS hr_F_up,
+       sys.rawtohex(sys.hextoraw('123')) AS hr_123,
+       sys.rawtohex(sys.hextoraw('abcde')) AS hr_abcde,
+       sys.rawtohex(sys.hextoraw('aBcDeF019')) AS hr_mixed,
+       sys.hextoraw(NULL) IS NULL AS hr_null,
+       sys.hextoraw('') IS NULL AS hr_empty;
+
+-- hextoraw rejects whitespace and non-hex characters (Oracle ORA-01465)
+SELECT sys.hextoraw(' 12');
+SELECT sys.hextoraw('12 ');
+SELECT sys.hextoraw('1 2');
+SELECT sys.hextoraw('0x12');
+SELECT sys.hextoraw('1G');
+SELECT sys.hextoraw('G');
+SELECT sys.hextoraw('12G');
+
