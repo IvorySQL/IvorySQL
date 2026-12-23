@@ -1827,7 +1827,8 @@ get_internal_function_name(FuncExpr *fexpr)
 {
 	plisql_internel_funcs_init();
 
-	if (fexpr->function_from == FUNC_FROM_PACKAGE &&
+	if ((fexpr->function_from == FUNC_FROM_PACKAGE ||
+		 fexpr->function_from == FUNC_FROM_WITH_CLAUSE) &&
 		fexpr->function_name != NULL)
 	{
 		char	   *function_name;
@@ -1835,7 +1836,7 @@ get_internal_function_name(FuncExpr *fexpr)
 
 		function_name = NameListToQuotedString(namelist);
 
-		pfree(namelist);
+		list_free_deep(namelist);
 
 		return function_name;
 	}

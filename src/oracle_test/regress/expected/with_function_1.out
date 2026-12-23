@@ -381,8 +381,34 @@ SELECT shows_body(5) FROM dual;
                         QUERY PLAN                         
 -----------------------------------------------------------
  Seq Scan on sys.dual
-   Output: (null)((5)::number)
+   Output: shows_body((5)::number)
  WITH Function: shows_body(n sys.number) RETURN sys.number
    Body: BEGIN RETURN n + 100; END
 (4 rows)
 
+-- X04: EXPLAIN deparses WITH FUNCTION names in Filter and quoted identifiers
+CREATE TEMP TABLE wf_explain_t (val NUMBER);
+EXPLAIN (COSTS OFF)
+WITH FUNCTION is_even(n NUMBER) RETURN NUMBER IS
+BEGIN RETURN MOD(n, 2); END;
+SELECT val FROM wf_explain_t WHERE is_even(val) = 0;
+                       QUERY PLAN                       
+--------------------------------------------------------
+ Seq Scan on wf_explain_t
+   Filter: (is_even(val) = '0'::number)
+ WITH Function: is_even(n sys.number) RETURN sys.number
+(3 rows)
+
+EXPLAIN (COSTS OFF, VERBOSE)
+WITH FUNCTION "MixedCase"(n NUMBER) RETURN NUMBER IS
+BEGIN RETURN n + 1; END;
+SELECT "MixedCase"(5) FROM dual;
+                        QUERY PLAN                        
+----------------------------------------------------------
+ Seq Scan on sys.dual
+   Output: "MixedCase"((5)::number)
+ WITH Function: MixedCase(n sys.number) RETURN sys.number
+   Body: BEGIN RETURN n + 1; END
+(4 rows)
+
+DROP TABLE wf_explain_t;
