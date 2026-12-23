@@ -1,0 +1,116 @@
+--
+-- ORA_TO_CHAR_SIGNED_CENTURY
+-- Oracle-compatible SCC (signed century) format element
+--
+-- Oracle prefixes the century with a space for AD dates and with '-' for BC
+-- dates.  FM does not suppress that sign position.
+--
+SELECT TO_CHAR(DATE '2024-02-29', 'SCC') AS ad,
+       TO_CHAR(DATE '0001-01-01', 'SCC') AS first_year;
+ ad  | first_year 
+-----+------------
+  21 |  01
+(1 row)
+
+SELECT TO_CHAR(DATE '-0044-03-15', 'SCC') AS bc,
+       TO_CHAR(DATE '-4712-01-01', 'SCC') AS bc_old;
+ bc  | bc_old 
+-----+--------
+ -01 | -48
+(1 row)
+
+-- the sign position is not affected by FM
+SELECT TO_CHAR(DATE '2024-02-29', 'FMSCC') AS fm;
+ fm  
+-----
+  21
+(1 row)
+
+-- CC itself keeps the unsigned output
+SELECT TO_CHAR(DATE '2024-02-29', 'CC') AS unsigned_cc;
+ unsigned_cc 
+-------------
+ 21
+(1 row)
+
+-- combined with other elements
+SELECT TO_CHAR(DATE '2024-02-29', 'YYYY SCC') AS combined;
+ combined 
+----------
+ 2024  21
+(1 row)
+
+-- lowercase alias behaves the same
+SELECT TO_CHAR(DATE '2024-02-29', 'scc') AS ad_lower;
+ ad_lower 
+----------
+  21
+(1 row)
+
+SELECT TO_CHAR(DATE '-0044-03-15', 'scc') AS bc_lower;
+ bc_lower 
+----------
+ -01
+(1 row)
+
+-- unsigned CC for a BC date keeps the plain negative output
+SELECT TO_CHAR(DATE '-0044-03-15', 'CC') AS bc_unsigned;
+ bc_unsigned 
+-------------
+ -01
+(1 row)
+
+-- year 9999 lies in century 100 (no zero padding branch)
+SELECT TO_CHAR(DATE '9999-12-31', 'SCC') AS century_100;
+ century_100 
+-------------
+  100
+(1 row)
+
+-- FM removes the zero padding but not the sign position
+SELECT TO_CHAR(DATE '0050-01-01', 'SCC') AS ad_padded,
+       TO_CHAR(DATE '0050-01-01', 'FMSCC') AS ad_fm;
+ ad_padded | ad_fm 
+-----------+-------
+  01       |  1
+(1 row)
+
+-- the ordinal suffix works like it does for CC
+SELECT TO_CHAR(DATE '2024-02-29', 'SCCth') AS ord_lower,
+       TO_CHAR(DATE '2024-02-29', 'SCCTH') AS ord_upper;
+ ord_lower | ord_upper 
+-----------+-----------
+  21st     |  21ST
+(1 row)
+
+-- SCC is recognized by TO_DATE; the century applies to a 2-digit year
+SELECT TO_CHAR(TO_DATE('21 24-02-29', 'SCC YY-MM-DD'), 'YYYY-MM-DD') AS from_char;
+ from_char  
+------------
+ 2024-02-29
+(1 row)
+
+-- the '-' sign position marks a BC century
+SELECT TO_CHAR(TO_DATE('-21 24-01-01', 'SCC YY-MM-DD'), 'YYYY-MM-DD BC') AS from_char_bc;
+ from_char_bc  
+---------------
+ 2024-01-01 BC
+(1 row)
+
+-- the century reads at most two digits despite the 3-character keyword
+SELECT TO_CHAR(TO_DATE('212024', 'SCCYYYY'), 'YYYY') AS from_char_tight;
+ from_char_tight 
+-----------------
+ 2024
+(1 row)
+
+-- in PostgreSQL-compatible mode the token keeps its historical meaning
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR(DATE '2024-02-29', 'SCC') AS pg_upper,
+       TO_CHAR(DATE '2024-02-29', 'scc') AS pg_lower;
+ pg_upper | pg_lower 
+----------+----------
+ S21      | s21
+(1 row)
+
+RESET ivorysql.compatible_mode;
