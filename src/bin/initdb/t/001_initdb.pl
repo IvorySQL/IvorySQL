@@ -36,6 +36,40 @@ command_fails(
 
 command_fails([ 'initdb', '--username' => 'pg_test', $datadir ],
 	'role names cannot begin with "pg_"');
+command_fails_like(
+	[ 'initdb', '--username' => 'PG_TEST', $datadir ],
+	qr/role names cannot begin with "pg_"/,
+	'uppercase Oracle superuser folding cannot bypass reserved "pg_" prefix');
+command_fails_like(
+	[ 'initdb', '-m', 'pg', '--username' => 'pg_test', $datadir ],
+	qr/role names cannot begin with "pg_"/,
+	'PostgreSQL mode still rejects lowercase "pg_" superuser prefix');
+command_ok(
+	[
+		'initdb', '--no-sync', '-m', 'pg',
+		'--username' => 'PG_TEST',
+		"$tempdir/data_pg_upper"
+	],
+	'PostgreSQL mode preserves uppercase "PG_TEST" superuser name');
+command_like(
+	[
+		'initdb', '--no-sync', '-m', 'oracle',
+		'--auth' => 'trust',
+		'--locale' => 'C',
+		"$tempdir/data_ora_default"
+	],
+	qr/will be owned by user "[^"]+"/,
+	'Oracle mode without --username preserves effective_user ownership');
+command_like(
+	[
+		'initdb', '--no-sync', '-m', 'oracle',
+		'--auth' => 'trust',
+		'--locale' => 'C',
+		'--username' => 'ADMIN',
+		"$tempdir/data_ora_upper"
+	],
+	qr/will be owned by user "[^"]+"/,
+	'Oracle mode with uppercase --username folds cleanly and preserves effective_user');
 
 mkdir $datadir;
 
