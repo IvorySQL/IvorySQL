@@ -78,6 +78,36 @@ FROM listagg_test WHERE deptno = 99;
  
 (1 row)
 
+-- The entire ordered list is repeated even on the first and NULL rows.
+SELECT deptno, ename,
+       LISTAGG(ename, ',') WITHIN GROUP (ORDER BY sal DESC, ename)
+           OVER (PARTITION BY deptno) AS employees
+FROM listagg_test WHERE deptno IN (10, 20)
+ORDER BY deptno, ename;
+ deptno | ename  |     employees     
+--------+--------+-------------------
+     10 | CLARK  | KING,CLARK,MILLER
+     10 | KING   | KING,CLARK,MILLER
+     10 | MILLER | KING,CLARK,MILLER
+     10 |        | KING,CLARK,MILLER
+     20 | ADAMS  | FORD,JONES,ADAMS
+     20 | FORD   | FORD,JONES,ADAMS
+     20 | JONES  | FORD,JONES,ADAMS
+(7 rows)
+
+-- Filtering applies to the measure, not to the rows returned by OVER ().
+SELECT ename, LISTAGG(ename) WITHIN GROUP (ORDER BY sal)
+           FILTER (WHERE sal > 1500) OVER () AS employees
+FROM listagg_test WHERE deptno = 10
+ORDER BY ename;
+ ename  | employees 
+--------+-----------
+ CLARK  | CLARKKING
+ KING   | CLARKKING
+ MILLER | CLARKKING
+        | CLARKKING
+(4 rows)
+
 -- Test 8: schema-qualified call
 SELECT sys.ora_listagg_check(string_agg(ename, ',' ORDER BY ename))
 FROM listagg_test WHERE deptno = 10;

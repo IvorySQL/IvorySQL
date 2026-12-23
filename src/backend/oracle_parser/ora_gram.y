@@ -19466,6 +19466,7 @@ func_expr: func_application within_group_clause filter_clause null_treatment ove
 				{
 					FuncCall   *string_agg_n;
 					FuncCall   *check_n;
+					WindowDef  *over = $8;
 
 					if ($6 == NIL)
 						ereport(ERROR,
@@ -19480,9 +19481,26 @@ func_expr: func_application within_group_clause filter_clause null_treatment ove
 					string_agg_n = makeFuncCall(SystemFuncName("string_agg"),
 												$4, COERCE_EXPLICIT_CALL, @1);
 					string_agg_n->agg_distinct = $3;
-					string_agg_n->agg_order = $6;
 					string_agg_n->agg_filter = $7;
-					string_agg_n->over = $8;
+					string_agg_n->over = over;
+
+					/*
+					 * Window aggregates cannot take an aggregate ORDER BY.
+					 * For OVER ([PARTITION BY ...]), order the window instead.
+					 * Use the whole partition, since the default ordered frame
+					 * would return a running list.
+					 */
+					if (over && !$3 && !over->name && !over->refname &&
+						over->orderClause == NIL &&
+						over->frameOptions == FRAMEOPTION_DEFAULTS)
+					{
+						over->orderClause = $6;
+						over->frameOptions = FRAMEOPTION_NONDEFAULT | FRAMEOPTION_ROWS |
+							FRAMEOPTION_BETWEEN | FRAMEOPTION_START_UNBOUNDED_PRECEDING |
+							FRAMEOPTION_END_UNBOUNDED_FOLLOWING;
+					}
+					else
+						string_agg_n->agg_order = $6;
 
 					/* Enforce Oracle's 4000-byte result limit. */
 					check_n = makeFuncCall(OracleSystemFuncName("ora_listagg_check"),
