@@ -514,4 +514,47 @@ DROP TABLE regress_ora_source.source_row;
 DROP SCHEMA regress_ora_source;
 DROP USER regress_ora_source_reader;
 DROP USER regress_ora_source_owner;
+
+-- ORA_CASE_TRANS applies identifier case rules without truncating SQL text.
+SELECT length(sys.ora_case_trans(repeat('a', 128)::varchar2)) AS transformed_length,
+       sys.ora_case_trans(repeat('a', 128)::varchar2) = repeat('A', 128) AS lower_to_upper,
+       sys.ora_case_trans(repeat('A', 128)::varchar2) = repeat('a', 128) AS upper_to_lower,
+       sys.ora_case_trans(repeat('Ab', 64)::varchar2) = repeat('Ab', 64) AS mixed_preserved;
+
+CREATE VIEW long_case_trans_view AS
+SELECT
+       1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1
+       + 1 AS result;
+SELECT text_length = length(text) AS full_view_text
+FROM sys.user_views
+WHERE view_name = 'LONG_CASE_TRANS_VIEW';
+DROP VIEW long_case_trans_view;
 \pset format aligned
