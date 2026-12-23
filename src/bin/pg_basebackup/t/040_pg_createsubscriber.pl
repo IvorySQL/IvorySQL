@@ -435,18 +435,17 @@ command_fails_like(
 	'fail if --publication is used with --all');
 
 # run pg_createsubscriber with '--all' option
-my ($stdout, $stderr) = run_command(
-	[
-		'pg_createsubscriber',
-		'--verbose',
-		'--dry-run',
-		'--recovery-timeout' => $PostgreSQL::Test::Utils::timeout_default,
-		'--pgdata' => $node_s->data_dir,
-		'--publisher-server' => $node_p->connstr,
-		'--socketdir' => $node_s->host,
-		'--subscriber-port' => $node_s->port,
-		'--all',
-	],
+my @all_databases = (
+	'pg_createsubscriber',
+	'--verbose',
+	'--dry-run',
+	'--recovery-timeout' => $PostgreSQL::Test::Utils::timeout_default,
+	'--pgdata' => $node_s->data_dir,
+	'--publisher-server' => $node_p->connstr,
+	'--socketdir' => $node_s->host,
+	'--subscriber-port' => $node_s->port,
+	'--all');
+my ($stdout, $stderr) = run_command(\@all_databases,
 	'run pg_createsubscriber with --all');
 
 # Verify that the required logical replication objects are output.
@@ -458,6 +457,17 @@ is(scalar(() = $stderr =~ /would create the replication slot/g),
 	4, "verify replication slots are created for all databases");
 is(scalar(() = $stderr =~ /would create subscription/g),
 	4, "verify subscriptions are created for all databases");
+
+# Discovery must still work if neither maintenance database is connectable.
+foreach my $db (qw(postgres ivorysql))
+{
+	$node_p->safe_psql($db1, "ALTER DATABASE $db ALLOW_CONNECTIONS false");
+}
+command_ok(\@all_databases, '--all discovers databases via template1');
+foreach my $db (qw(postgres ivorysql))
+{
+	$node_p->safe_psql($db1, "ALTER DATABASE $db ALLOW_CONNECTIONS true");
+}
 
 # Create a user-defined publication, and a table that is not a member of that
 # publication.
