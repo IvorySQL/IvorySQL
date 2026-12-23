@@ -1389,7 +1389,7 @@ $$ LANGUAGE sql STRICT;
 
 /* LANGUAGE */
 CREATE OR REPLACE FUNCTION sys.get_language() RETURNS varchar2 AS $$
-	SELECT (regexp_split_to_array(current_setting('lc_monetary'), '\.'))[1]||'.'||pg_client_encoding();
+	SELECT (regexp_split_to_array(current_setting('lc_monetary'), '\.'))[1]||'.'||current_setting('server_encoding');
 $$ LANGUAGE sql STRICT;
 
 /* CLIENT_INFO */
