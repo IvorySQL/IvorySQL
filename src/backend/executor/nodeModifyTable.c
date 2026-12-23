@@ -4540,15 +4540,15 @@ ExecPrepareTupleRouting(ModifyTableState *mtstate,
 	}
 
 	/*
-	 * Convert the tuple, if necessary.
+	 * Convert the tuple if necessary.  For a ROWID partition with a
+	 * matching rowtype, copy it into the partition's storage slot.
 	 */
 	map = ExecGetRootToChildMap(partrel, estate);
 	if (map != NULL)
-	{
-		TupleTableSlot *new_slot = partrel->ri_PartitionTupleSlot;
-
-		slot = execute_attr_map_slot(map->attrMap, slot, new_slot);
-	}
+		slot = execute_attr_map_slot(map->attrMap, slot,
+									 partrel->ri_PartitionTupleSlot);
+	else if (partrel->ri_PartitionTupleSlot != NULL)
+		slot = ExecCopySlot(partrel->ri_PartitionTupleSlot, slot);
 
 	*partRelInfo = partrel;
 	return slot;
