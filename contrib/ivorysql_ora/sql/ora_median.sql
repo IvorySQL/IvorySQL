@@ -94,3 +94,18 @@ insert into median_f values (2.5, 3.5);
 select pg_typeof(median(a)), pg_typeof(median(b)) from median_f;
 select median(a), median(b) from median_f;
 drop table median_f;
+
+-- Oracle converts BINARY_FLOAT to NUMBER with nine significant decimal
+-- digits (the FLT_DECIMAL_DIG count that round-trips a binary_float),
+-- not with the six digits of float4_numeric.  A seven-digit integer must
+-- survive the implicit cast that routes the input into the sys.number
+-- median; before the cast was fixed it came out as 1234570.
+select median('1234567'::binary_float) from dual;
+select '1234567'::binary_float::sys.number from dual;
+select '0.1'::binary_float::sys.number from dual;
+select median('1234567'::binary_double) from dual;
+
+-- The even-count midpoint halves each value before adding, so the
+-- intermediate sum does not overflow the numeric weight limit: a+b for
+-- two 6e131071 inputs used to raise "value overflows numeric format".
+select median(x) = '6e131071'::numeric from (values ('6e131071'::numeric), ('6e131071'::numeric)) t(x);
