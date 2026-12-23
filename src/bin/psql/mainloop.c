@@ -663,9 +663,9 @@ psqlplus_next:
 		        token = strtokx(pstate->scanline, whitespace, NULL, NULL,
 		                        0, false, false, pset.encoding);
 
-			if (token && 
-				(pg_strcasecmp(token, "variable") == 0 ||
-				 pg_strcasecmp(token, "var") == 0))
+			if (token &&
+				strlen(token) >= 3 && strlen(token) <= 8 &&
+				pg_strncasecmp(token, "variable", strlen(token)) == 0)
 		        {
 		            token = strtokx(NULL, whitespace, NULL, NULL,
 		                            0, false, false, pset.encoding);
