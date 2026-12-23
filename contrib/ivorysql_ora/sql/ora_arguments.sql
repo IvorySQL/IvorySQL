@@ -226,3 +226,98 @@ DROP PROCEDURE public.args_quoted_owner;
 RESET ROLE;
 REVOKE CREATE ON SCHEMA public FROM "ArgsOwner";
 DROP ROLE "ArgsOwner";
+
+-- pg_get_function_arg_reference_typerowtype():
+-- 1) dropped %TYPE and %ROWTYPE tables must not crash or fail the SRF
+-- 2) procedures with OUT parameters must expose trailing %TYPE/%ROWTYPE args
+-- 3) unconstrained VARCHAR2/NUMBER %TYPE columns must report NULL length/precision/scale
+CREATE TABLE regress_ref_tbl (
+  c_int INT,
+  c_vc VARCHAR2,
+  c_vc10 VARCHAR2(10),
+  c_num NUMBER,
+  c_num82 NUMBER(8, 2),
+  c_num_neg NUMBER(6, -2)
+);
+
+CREATE OR REPLACE PROCEDURE regress_ref_out_proc(
+  p1 OUT INT,
+  p2 regress_ref_tbl.c_vc%TYPE,
+  p3 regress_ref_tbl.c_vc10%TYPE,
+  p4 regress_ref_tbl.c_num%TYPE,
+  p5 regress_ref_tbl.c_num82%TYPE,
+  p6 regress_ref_tbl%ROWTYPE,
+  p7 OUT regress_ref_tbl.c_num_neg%TYPE
+) IS
+BEGIN
+  p1 := 1;
+END;
+/
+
+SELECT r.position, r.type_name, r.type_object_type,
+       r.data_length, r.data_precision, r.data_scale, r.pls_type
+FROM pg_get_function_arg_reference_typerowtype() r
+JOIN pg_proc p ON p.oid = r.oid
+WHERE p.proname = 'regress_ref_out_proc'
+ORDER BY r.position;
+
+-- Inaccessible schema/package references in OUT parameters must be skipped
+-- without aborting the SRF for unprivileged callers.
+CREATE SCHEMA regress_priv_ref;
+CREATE TABLE regress_priv_ref.t_priv (c1 INT);
+CREATE PACKAGE regress_priv_ref.pkg_priv IS
+  v1 NUMBER(5, 1);
+END;
+/
+CREATE OR REPLACE PROCEDURE regress_priv_out_proc(
+  p1 OUT regress_priv_ref.t_priv%ROWTYPE,
+  p2 OUT regress_priv_ref.t_priv.c1%TYPE,
+  p3 OUT regress_priv_ref.pkg_priv.v1%TYPE
+) IS
+BEGIN
+  NULL;
+END;
+/
+CREATE ROLE regress_ref_unpriv;
+REVOKE ALL ON SCHEMA regress_priv_ref FROM PUBLIC;
+SET ROLE regress_ref_unpriv;
+SELECT count(*) AS priv_rows_visible
+FROM pg_get_function_arg_reference_typerowtype() r
+JOIN pg_proc p ON p.oid = r.oid
+WHERE p.proname = 'regress_priv_out_proc';
+SELECT count(*) AS public_rows_still_visible
+FROM pg_get_function_arg_reference_typerowtype() r
+JOIN pg_proc p ON p.oid = r.oid
+WHERE p.proname = 'regress_ref_out_proc';
+RESET ROLE;
+DROP ROLE regress_ref_unpriv;
+DROP PROCEDURE regress_priv_out_proc;
+DROP PACKAGE regress_priv_ref.pkg_priv;
+DROP TABLE regress_priv_ref.t_priv;
+DROP SCHEMA regress_priv_ref;
+
+CREATE TABLE regress_ref_drop_tbl (c1 INT);
+CREATE OR REPLACE FUNCTION regress_ref_drop_pct(p1 regress_ref_drop_tbl.c1%TYPE)
+RETURN INT IS
+BEGIN
+  RETURN 1;
+END;
+/
+CREATE OR REPLACE FUNCTION regress_ref_drop_row(p1 regress_ref_drop_tbl%ROWTYPE)
+RETURN INT IS
+BEGIN
+  RETURN 1;
+END;
+/
+
+DROP TABLE regress_ref_drop_tbl;
+
+SELECT count(*) AS dropped_ref_rows
+FROM pg_get_function_arg_reference_typerowtype() r
+JOIN pg_proc p ON p.oid = r.oid
+WHERE p.proname IN ('regress_ref_drop_pct', 'regress_ref_drop_row');
+
+DROP FUNCTION regress_ref_drop_pct(integer);
+DROP FUNCTION regress_ref_drop_row;
+DROP PROCEDURE regress_ref_out_proc;
+DROP TABLE regress_ref_tbl;
