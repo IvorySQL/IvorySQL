@@ -41,6 +41,32 @@ BEGIN
 END;
 $$;
 
+/*
+ * The native REGEXP_COUNT uses only its arguments and collation. Find its
+ * internal VARCHAR2 type by OID because the spelling varchar2 resolves
+ * using the session's NLS_LENGTH_SEMANTICS. The SQL wrappers still cast
+ * to varchar2 at execution time and must remain STABLE.
+ */
+DO $$
+DECLARE
+    varchar_type name;
+BEGIN
+    FOR varchar_type IN
+        SELECT t.typname
+        FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_type t ON t.oid = p.proargtypes[0]
+        WHERE p.pronamespace = 'sys'::regnamespace
+          AND p.proname = 'regexp_count'
+          AND p.pronargs = 4
+          AND p.prosrc = 'ora_regexp_count'
+    LOOP
+        EXECUTE pg_catalog.format(
+            'ALTER FUNCTION sys.regexp_count(sys.%1$I, sys.%1$I, sys.number, sys.%1$I) IMMUTABLE',
+            varchar_type);
+    END LOOP;
+END;
+$$;
+
 /* Resolve ordinary text calls to Oracle's NULL-aware replacement function. */
 CREATE FUNCTION sys.replace(text, text, text DEFAULT NULL)
 RETURNS text
