@@ -842,97 +842,31 @@ oratimestamp_oratimestampltz(PG_FUNCTION_ARGS)
  * Datetime/Interval Arithmetic
  *
  *****************************************************************************/
-/* oradate - oratimestampltz
- * oradate - oratimestamptz
- * oratimestamp - oratimestampltz
- * oratimestamp - oratimestampltz
+/*
+ * For mixed subtraction, interpret the DATE or plain TIMESTAMP in the
+ * session time zone, as for comparisons.  Subtract the two instants in
+ * UTC so that daylight-saving transitions count towards elapsed time.
  */
 Datum
 oradate_mi_oratimestampltz(PG_FUNCTION_ARGS)
 {
 	Timestamp	dt1 = PG_GETARG_TIMESTAMP(0);
-	TimestampTz dt2 = PG_GETARG_TIMESTAMP(1);
-	Timestamp	timestamp;
-	struct pg_tm tt,
-			   *tm = &tt;
-	fsec_t		fsec;
-	int			tz;
-	Interval   *result;
+	TimestampTz dt2 = PG_GETARG_TIMESTAMPTZ(1);
 
-	result = (Interval *) palloc(sizeof(Interval));
-
-	if (TIMESTAMP_NOT_FINITE(dt1) || TIMESTAMP_NOT_FINITE(dt2))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("cannot subtract infinite timestamps")));
-	else
-	{
-		if (timestamp2tm(dt2, &tz, tm, &fsec, NULL, NULL) != 0)
-			ereport(ERROR,
-					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-					 errmsg("timestamp out of range")));
-		if (tm2timestamp(tm, fsec, NULL, &timestamp) != 0)
-			ereport(ERROR,
-					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-					 errmsg("timestamp out of range")));
-	}
-
-	result->time = dt1 - timestamp;
-
-	result->month = 0;
-	result->day = 0;
-
-	result = DatumGetIntervalP(DirectFunctionCall1(interval_justify_hours,
-												   IntervalPGetDatum(result)));
-
-	PG_RETURN_INTERVAL_P(result);
+	return DirectFunctionCall2(oratimestamp_mi,
+							   TimestampTzGetDatum(timestamp2timestamptz(dt1)),
+							   TimestampTzGetDatum(dt2));
 }
 
-/*
- * oratimestamptz - oratimestamp
- * oratimestampltz - oratimestamp
- * oratimestamptz - oradate
- * oratimestampltz - oradate
- */
 Datum
 oratimestampltz_mi_oradate(PG_FUNCTION_ARGS)
 {
-	TimestampTz dt1 = PG_GETARG_TIMESTAMP(0);
+	TimestampTz dt1 = PG_GETARG_TIMESTAMPTZ(0);
 	Timestamp	dt2 = PG_GETARG_TIMESTAMP(1);
-	Timestamp	timestamp;
-	struct pg_tm tt,
-			   *tm = &tt;
-	fsec_t		fsec;
-	int			tz;
-	Interval   *result;
 
-	result = (Interval *) palloc(sizeof(Interval));
-
-	if (TIMESTAMP_NOT_FINITE(dt1) || TIMESTAMP_NOT_FINITE(dt2))
-		ereport(ERROR,
-				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-				 errmsg("cannot subtract infinite timestamps")));
-	else
-	{
-		if (timestamp2tm(dt1, &tz, tm, &fsec, NULL, NULL) != 0)
-			ereport(ERROR,
-					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-					 errmsg("timestamp out of range")));
-		if (tm2timestamp(tm, fsec, NULL, &timestamp) != 0)
-			ereport(ERROR,
-					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
-					 errmsg("timestamp out of range")));
-	}
-
-	result->time = timestamp - dt2;
-
-	result->month = 0;
-	result->day = 0;
-
-	result = DatumGetIntervalP(DirectFunctionCall1(interval_justify_hours,
-												   IntervalPGetDatum(result)));
-
-	PG_RETURN_INTERVAL_P(result);
+	return DirectFunctionCall2(oratimestamp_mi,
+							   TimestampTzGetDatum(dt1),
+							   TimestampTzGetDatum(timestamp2timestamptz(dt2)));
 }
 
 /*

@@ -840,14 +840,14 @@ SELECT date'2016-11-26' - timestamp'2015-10-26 11:11:11';
 SELECT date'2016-11-26' - timestamp'2015-10-26 11:11:11 +06:00';
            ?column?            
 -------------------------------
- +000000397 01:48:49.000000000
+ +000000397 02:48:49.000000000
 (1 row)
 
 -- oradate - oratimestampltz
 SELECT date'2016-11-26' - timestamp '2015-10-26 11:11:11'::timestamp with local time zone;
            ?column?            
 -------------------------------
- +000000396 12:48:49.000000000
+ +000000396 13:48:49.000000000
 (1 row)
 
 -- oradate - interval year to month
@@ -910,14 +910,14 @@ SELECT timestamp'2016-11-26 23:30:59.123456' - date'2015-9-20';
 SELECT timestamp'2016-11-26 23:30:59.123456' - timestamp'2015-9-20 13:45:45.111111 +04:30';
            ?column?            
 -------------------------------
- +000000433 21:15:14.012345000
+ +000000433 22:15:14.012345000
 (1 row)
 
 -- oratimestamp - oratimestampltz
 SELECT timestamp'2016-11-26 23:30:59.123456' - timestamp '2015-9-20 13:45:45.111111'::timestamp with local time zone;
            ?column?            
 -------------------------------
- +000000433 09:45:14.012345000
+ +000000433 10:45:14.012345000
 (1 row)
 
 -- oratimestamp - interval year to month
@@ -973,14 +973,14 @@ SELECT timestamp'2016-11-26 23:30:59.123456 +06:30' - timestamp'2015-9-20 13:45:
 SELECT timestamp'2016-11-26 23:30:59.123456 +06:30' - date'2015-9-20';
            ?column?            
 -------------------------------
- +000000433 09:00:59.123456000
+ +000000433 10:00:59.123456000
 (1 row)
 
 -- oratimestamptz - oratimestamp
 SELECT timestamp'2016-11-26 23:30:59.123456 +06:30' - timestamp'2015-9-20 13:45:45.111111';
            ?column?            
 -------------------------------
- +000000432 19:15:14.012345000
+ +000000432 20:15:14.012345000
 (1 row)
 
 -- oratimestamptz - oratimestampltz
@@ -1060,6 +1060,26 @@ SELECT timestamp '2016-10-20 13:45:45.123456'::timestamp with local time zone - 
  +000000396 13:30:00.012345000
 (1 row)
 
+-- Mixed timestamp subtraction measures elapsed time across DST changes.
+BEGIN;
+SET LOCAL TIME ZONE 'America/New_York';
+\pset format unaligned
+SELECT TIMESTAMP '2024-03-10 03:30:00' - TIMESTAMP '2024-03-10 06:30:00 +00:00'
+         = TO_DSINTERVAL('0 01:00:00') AS spring_forward,
+       TIMESTAMP '2024-11-03 07:30:00 +00:00' - TIMESTAMP '2024-11-03 00:30:00'
+         = TO_DSINTERVAL('0 03:00:00') AS fall_back;
+spring_forward|fall_back
+t|t
+(1 row)
+SELECT DATE '2024-03-11' - CAST(TIMESTAMP '2024-03-10 05:00:00 +00:00' AS TIMESTAMP WITH LOCAL TIME ZONE)
+         = TO_DSINTERVAL('0 23:00:00') AS short_day,
+       CAST(TIMESTAMP '2024-11-04 05:00:00 +00:00' AS TIMESTAMP WITH LOCAL TIME ZONE) - DATE '2024-11-03'
+         = TO_DSINTERVAL('1 01:00:00') AS long_day;
+short_day|long_day
+t|t
+(1 row)
+\pset format aligned
+ROLLBACK;
 -- oratimestampltz - interval year to month
 SELECT timestamp '2016-11-26 23:30:59.123456'::timestamp with local time zone - interval'10-11' year to month;
            ?column?            
