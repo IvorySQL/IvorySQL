@@ -588,7 +588,9 @@ retrieve_objects(PGconn *conn, vacuumingOptions *vacopts,
 	if (objects_listed)
 		appendPQExpBufferStr(&catalog_query, "\n)\n");
 
-	appendPQExpBufferStr(&catalog_query, "SELECT c.relname, ns.nspname");
+	/* Use the server parser's keyword rules for catalog identifiers. */
+	appendPQExpBufferStr(&catalog_query,
+						 "SELECT pg_catalog.format('%I.%I', ns.nspname, c.relname)");
 
 	if (objects_listed)
 		appendPQExpBufferStr(&catalog_query, ", listed_objects.column_list");
@@ -788,19 +790,15 @@ retrieve_objects(PGconn *conn, vacuumingOptions *vacopts,
 	PQclear(executeQuery(conn, ALWAYS_SECURE_SEARCH_PATH_SQL, vacopts->echo));
 
 	/*
-	 * Build qualified identifiers for each table, including the column list
-	 * if given.
+	 * Append any requested column list to the server-quoted table name.
 	 */
 	initPQExpBuffer(&buf);
 	for (int i = 0; i < PQntuples(res); i++)
 	{
-		appendPQExpBufferStr(&buf,
-							 fmtQualifiedIdEnc(PQgetvalue(res, i, 1),
-											   PQgetvalue(res, i, 0),
-											   PQclientEncoding(conn)));
+		appendPQExpBufferStr(&buf, PQgetvalue(res, i, 0));
 
-		if (objects_listed && !PQgetisnull(res, i, 2))
-			appendPQExpBufferStr(&buf, PQgetvalue(res, i, 2));
+		if (objects_listed && !PQgetisnull(res, i, 1))
+			appendPQExpBufferStr(&buf, PQgetvalue(res, i, 1));
 
 		simple_string_list_append(found_objs, buf.data);
 		resetPQExpBuffer(&buf);
