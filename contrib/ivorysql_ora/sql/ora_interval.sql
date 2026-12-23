@@ -64,6 +64,26 @@ SELECT MAX(a) FROM TEST_YMINTERVAL;
 
 SELECT MIN(a) FROM TEST_YMINTERVAL;
 
+-- EXTRACT should accept Oracle YEAR TO MONTH interval values.
+DO $$
+DECLARE
+  interval_value sys.yminterval := '-2-7';
+BEGIN
+  IF EXTRACT(YEAR FROM interval_value) <> -2 OR
+     EXTRACT(MONTH FROM interval_value) <> -7 THEN
+    RAISE EXCEPTION 'unexpected EXTRACT result for YEAR TO MONTH interval';
+  END IF;
+
+  BEGIN
+    PERFORM EXTRACT(DAY FROM interval_value);
+    RAISE EXCEPTION 'EXTRACT(DAY) should fail for YEAR TO MONTH interval';
+  EXCEPTION
+    WHEN feature_not_supported THEN
+      NULL;
+  END;
+END;
+$$;
+
 
 -- index 
 CREATE INDEX test_yminterval_btree on TEST_YMINTERVAL(a);

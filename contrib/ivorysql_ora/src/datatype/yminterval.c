@@ -48,6 +48,7 @@
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/datetime.h"
+#include "utils/fmgrprotos.h"
 #include "utils/numeric.h"
 
 #include "../include/common_datatypes.h"
@@ -81,6 +82,7 @@ PG_FUNCTION_INFO_V1(yminterval_smaller);
 PG_FUNCTION_INFO_V1(yminterval_larger);
 
 PG_FUNCTION_INFO_V1(yminterval);
+PG_FUNCTION_INFO_V1(extract_yminterval);
 
 
 static int
@@ -1276,6 +1278,32 @@ yminterval_cmp_internal(Interval *interval1, Interval *interval2)
 	TimeOffset	span2 = yminterval_cmp_value(interval2);
 
 	return ((span1 < span2) ? -1 : (span1 > span2) ? 1 : 0);
+}
+
+/*
+ * extract_yminterval()
+ *	Extract YEAR or MONTH from an Oracle INTERVAL YEAR TO MONTH value.
+ */
+Datum
+extract_yminterval(PG_FUNCTION_ARGS)
+{
+	text	   *units = PG_GETARG_TEXT_PP(0);
+	char	   *lowunits;
+	int			val;
+	int			type;
+
+	lowunits = downcase_truncate_identifier(VARDATA_ANY(units),
+											VARSIZE_ANY_EXHDR(units), false);
+
+	type = DecodeUnits(0, lowunits, &val);
+	if (type != UNITS || (val != DTK_YEAR && val != DTK_MONTH))
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("unit \"%s\" not supported for type %s",
+						lowunits, format_type_be(YMINTERVALOID))));
+
+	return DirectFunctionCall2(extract_interval,
+							   PG_GETARG_DATUM(0), PG_GETARG_DATUM(1));
 }
 
 /* yminterval_in()
