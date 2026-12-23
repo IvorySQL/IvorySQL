@@ -56,12 +56,16 @@
 #include "utils/lsyscache.h"
 #include "utils/inval.h"
 #include "utils/guc.h"
+#include "utils/memutils.h"
 #include "utils/packagecache.h"
 #include "utils/catcache.h"
 #include "commands/packagecmds.h"
 #include "commands/proclang.h"
 #include "commands/extension.h"
 #include "parser/parse_type.h"
+#include "oracle_parser/ora_parser_hook.h"
+
+rename_package_source_hook_type rename_package_source_hook = NULL;
 
 static void handle_package_proper(List *proper, bool *define_invok,
 							char **access_source, bool *use_collation);
@@ -83,6 +87,133 @@ static bool package_source_nochange(HeapTuple tuple, const char *src,
 									bool instantiable, bool final,
 									const char *mapMethod,
 									const char *orderMethod);
+static text *rename_package_source(Datum source, const char *old_name,
+								   const char *new_name);
+
+/*
+ * Build the renamed package tuple and update its body's ending name.  The
+ * caller has checked ownership and name conflicts, and will install the
+ * returned tuple before firing the package's post-alter hook.
+ */
+HeapTuple
+RenamePackageTuple(Relation rel, HeapTuple oldtup, const char *new_name)
+{
+	Form_pg_package package = (Form_pg_package) GETSTRUCT(oldtup);
+	const char *old_name = NameStr(package->pkgname);
+	Datum		values[Natts_pg_package] = {0};
+	bool		nulls[Natts_pg_package] = {false};
+	bool		replaces[Natts_pg_package] = {false};
+	NameData	name;
+	Datum		source;
+	bool		isnull;
+	text	   *new_source;
+	HeapTuple	newtup;
+	HeapTuple	bodytup;
+	Relation	bodyrel;
+
+	Assert(RelationGetRelid(rel) == PackageRelationId);
+	if (rename_package_source_hook == NULL)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("Oracle parser is required to rename packages"),
+				 errhint("Load liboracle_parser before renaming a package.")));
+
+	namestrcpy(&name, new_name);
+	values[Anum_pg_package_pkgname - 1] = NameGetDatum(&name);
+	replaces[Anum_pg_package_pkgname - 1] = true;
+	source = SysCacheGetAttr(PKGOID, oldtup, Anum_pg_package_pkgsrc, &isnull);
+	if (!isnull)
+	{
+		new_source = rename_package_source(source, old_name, new_name);
+		if (new_source != NULL)
+		{
+			values[Anum_pg_package_pkgsrc - 1] = PointerGetDatum(new_source);
+			replaces[Anum_pg_package_pkgsrc - 1] = true;
+		}
+	}
+	newtup = heap_modify_tuple(oldtup, RelationGetDescr(rel),
+							   values, nulls, replaces);
+
+	bodyrel = table_open(PackageBodyRelationId, RowExclusiveLock);
+	bodytup = SearchSysCache1(PKGBODYPKGOID, ObjectIdGetDatum(package->oid));
+	if (HeapTupleIsValid(bodytup))
+	{
+		source = SysCacheGetAttr(PKGBODYPKGOID, bodytup,
+								 Anum_pg_package_body_bodysrc, &isnull);
+		if (!isnull)
+		{
+			new_source = rename_package_source(source, old_name, new_name);
+			if (new_source != NULL)
+			{
+				Datum		body_values[Natts_pg_package_body] = {0};
+				bool		body_nulls[Natts_pg_package_body] = {false};
+				bool		body_replaces[Natts_pg_package_body] = {false};
+				HeapTuple	newbodytup;
+
+				body_values[Anum_pg_package_body_bodysrc - 1] = PointerGetDatum(new_source);
+				body_replaces[Anum_pg_package_body_bodysrc - 1] = true;
+				newbodytup = heap_modify_tuple(bodytup, RelationGetDescr(bodyrel),
+											   body_values, body_nulls, body_replaces);
+				CatalogTupleUpdate(bodyrel, &bodytup->t_self, newbodytup);
+				heap_freetuple(newbodytup);
+			}
+		}
+		ReleaseSysCache(bodytup);
+	}
+	table_close(bodyrel, RowExclusiveLock);
+
+	return newtup;
+}
+
+static text *
+rename_package_source(Datum source, const char *old_name, const char *new_name)
+{
+	char	   *old_source = TextDatumGetCString(source);
+	char	   *volatile new_source = NULL;
+	MemoryContext oldcontext = CurrentMemoryContext;
+	MemoryContext scancontext;
+	text	   *result = NULL;
+
+	scancontext = AllocSetContextCreate(oldcontext,
+										"Package source rename",
+										ALLOCSET_DEFAULT_SIZES);
+	PG_TRY();
+	{
+		MemoryContextSwitchTo(scancontext);
+		new_source = rename_package_source_hook(old_source, old_name, new_name);
+		MemoryContextSwitchTo(oldcontext);
+	}
+	PG_CATCH();
+	{
+		int			sqlerrcode = geterrcode();
+
+		MemoryContextSwitchTo(oldcontext);
+
+		/*
+		 * check_function_bodies = off permits malformed stored source,
+		 * including invalid escapes, encoding sequences or unsupported
+		 * Unicode conversions rejected by the lexer. Renames must remain
+		 * possible for those packages.
+		 */
+		if (sqlerrcode != ERRCODE_SYNTAX_ERROR &&
+			sqlerrcode != ERRCODE_FEATURE_NOT_SUPPORTED &&
+			ERRCODE_TO_CATEGORY(sqlerrcode) != ERRCODE_DATA_EXCEPTION)
+		{
+			MemoryContextDelete(scancontext);
+			PG_RE_THROW();
+		}
+		FlushErrorState();
+		new_source = NULL;
+	}
+	PG_END_TRY();
+
+	if (new_source != NULL)
+		result = cstring_to_text(new_source);
+	MemoryContextDelete(scancontext);
+	pfree(old_source);
+	return result;
+}
+
 /*
  * handle package proper
  */

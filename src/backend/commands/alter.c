@@ -327,15 +327,24 @@ AlterObjectRename_internal(Relation rel, Oid objectId, const char *new_name)
 		}
 	}
 
-	/* Build modified tuple */
-	values = palloc0(RelationGetNumberOfAttributes(rel) * sizeof(Datum));
-	nulls = palloc0(RelationGetNumberOfAttributes(rel) * sizeof(bool));
-	replaces = palloc0(RelationGetNumberOfAttributes(rel) * sizeof(bool));
-	namestrcpy(&nameattrdata, new_name);
-	values[Anum_name - 1] = NameGetDatum(&nameattrdata);
-	replaces[Anum_name - 1] = true;
-	newtup = heap_modify_tuple(oldtup, RelationGetDescr(rel),
-							   values, nulls, replaces);
+	/* Package source labels must follow the catalog name. */
+	if (classId == PackageRelationId)
+		newtup = RenamePackageTuple(rel, oldtup, new_name);
+	else
+	{
+		/* Build modified tuple */
+		values = palloc0(RelationGetNumberOfAttributes(rel) * sizeof(Datum));
+		nulls = palloc0(RelationGetNumberOfAttributes(rel) * sizeof(bool));
+		replaces = palloc0(RelationGetNumberOfAttributes(rel) * sizeof(bool));
+		namestrcpy(&nameattrdata, new_name);
+		values[Anum_name - 1] = NameGetDatum(&nameattrdata);
+		replaces[Anum_name - 1] = true;
+		newtup = heap_modify_tuple(oldtup, RelationGetDescr(rel),
+								   values, nulls, replaces);
+		pfree(values);
+		pfree(nulls);
+		pfree(replaces);
+	}
 
 	/* Perform actual update */
 	CatalogTupleUpdate(rel, &oldtup->t_self, newtup);
@@ -359,9 +368,6 @@ AlterObjectRename_internal(Relation rel, Oid objectId, const char *new_name)
 	}
 
 	/* Release memory */
-	pfree(values);
-	pfree(nulls);
-	pfree(replaces);
 	heap_freetuple(newtup);
 
 	ReleaseSysCache(oldtup);

@@ -1325,6 +1325,16 @@ other			.
 #undef yyleng
 #define yyleng	(((struct yyguts_t *) yyscanner)->yyleng_r)
 
+/*
+ * Byte offset just past the current token.  Use the end of the last match
+ * because a quoted identifier spans multiple scanner rules, and unput()
+ * after a trailing '#' can leave the token text without a NUL terminator.
+ */
+int
+ora_scanner_token_end(ora_core_yyscan_t yyscanner)
+{
+	return yyget_text(yyscanner) + yyleng - yyextra->scanbuf;
+}
 
 /*
  * ora_scanner_errposition
