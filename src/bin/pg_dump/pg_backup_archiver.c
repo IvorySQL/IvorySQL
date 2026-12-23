@@ -4068,7 +4068,17 @@ _printTocEntry(ArchiveHandle *AH, TocEntry *te, const char *pfx)
 	}
 	else if (te->defn && strlen(te->defn) > 0)
 	{
-		ahprintf(AH, "%s\n\n", te->defn);
+		/*
+		 * Archive entries store the package specification and optional body
+		 * as SQL for direct execution.  In a script, Oracle-mode psql needs
+		 * a slash to submit that batch before a subsequent COPY FROM stdin.
+		 * Plain pg_dump output already includes its own terminators.
+		 */
+		if (strcmp(te->desc, "PACKAGE") == 0 &&
+			AH->format != archNull && !RestoringToDB(AH))
+			ahprintf(AH, "%s\n/\n\n", te->defn);
+		else
+			ahprintf(AH, "%s\n\n", te->defn);
 
 		/*
 		 * If the defn string contains multiple SQL commands, txn_size mode
