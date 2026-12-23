@@ -44,6 +44,7 @@ extern Oid GetObjectTypePackageOid(Oid typeOid, bool missing_ok);
 extern char *GetObjectTypeComparisonMethod(Oid typeOid, bool *isOrder);
 extern ObjectAddress AlterPackage(AlterPackageStmt *stmt);
 extern Oid LookupPackageByNames(List *pkgname, bool missing_ok);
+extern Oid LookupUserPackageByNames(List *pkgname, bool missing_ok);
 extern Oid LookupPackageBodyByNames(List *pkgname, bool missing_ok);
 extern Oid get_package_pkgid(const char *pkgname, Oid pkgnamespace);
 extern bool pg_package_ownercheck(Oid pkgid, Oid roleid);

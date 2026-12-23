@@ -76,7 +76,8 @@ static ObjectAddress CreatePackage_internal(const char *pkgname,
 										const char *orderMethod);
 static ObjectAddress CreatePackageBody_internal(const char *pkgname,
 										Oid namespaceid, const char *bodysrc,
-											bool replace, PackageBodyEdition edition);
+											bool replace, PackageBodyEdition edition,
+											Oid typeOid);
 static bool package_source_nochange(HeapTuple tuple, const char *src,
 									bool define_invok, const char *access_source,
 									bool use_collation, Oid typeOid,
@@ -227,6 +228,12 @@ CreatePackage_internal(const char *pkgname,
 					 errmsg("package \"%s\" already exists", pkgname)));
 		}
 
+		if (oldpkg->pkgtypeoid != typeOid)
+			ereport(ERROR,
+					(errcode(ERRCODE_DUPLICATE_OBJECT),
+					 errmsg("package \"%s\" conflicts with object type method namespace",
+							pkgname)));
+
 		/* doesn't allow to replace editable if it has define */
 		if (editable != oldpkg->editable)
 			elog(ERROR, "A CREATE OR REPLACE command may not change the EDITIONABLE "
@@ -236,11 +243,6 @@ CreatePackage_internal(const char *pkgname,
 			aclcheck_error(ACLCHECK_NOT_OWNER, OBJECT_PACKAGE,
 						   pkgname);
 		/* if no change, we doesn't update the pg_package */
-		if (oldpkg->pkgtypeoid != typeOid)
-			ereport(ERROR,
-					(errcode(ERRCODE_DUPLICATE_OBJECT),
-					 errmsg("package \"%s\" conflicts with object type method namespace",
-							pkgname)));
 
 		if (package_source_nochange(oldtup, pkgsrc, define_invok,
 								access_source, use_collation, typeOid,
@@ -281,9 +283,14 @@ CreatePackage_internal(const char *pkgname,
 		/* Creating a new package */
 		Oid newOid;
 
-		/* First, get default permissions and set up pkgacl */
-		pkgacl = get_user_default_acl(OBJECT_PACKAGE, pkgowner,
-									  namespaceId);
+		/*
+		 * First, get default permissions and set up pkgacl.  Object type
+		 * method namespaces are governed by USAGE on the type, not EXECUTE on
+		 * the hidden package, so package default privileges do not apply.
+		 */
+		if (!OidIsValid(typeOid))
+			pkgacl = get_user_default_acl(OBJECT_PACKAGE, pkgowner,
+										  namespaceId);
 		if (pkgacl != NULL)
 			values[Anum_pg_package_pkgacl - 1] = PointerGetDatum(pkgacl);
 		else
@@ -372,7 +379,8 @@ CreatePackage_internal(const char *pkgname,
 static ObjectAddress
 CreatePackageBody_internal(const char *pkgname,
 									Oid namespaceid, const char *bodysrc,
-									bool replace, PackageBodyEdition edition)
+									bool replace, PackageBodyEdition edition,
+									Oid typeOid)
 {
 	Relation	rel;
 	HeapTuple	tup;
@@ -406,6 +414,23 @@ CreatePackageBody_internal(const char *pkgname,
 				 errmsg("package \"%s\" does not exist", pkgname)));
 
 	pkgForm = (Form_pg_package) GETSTRUCT(pkgtup);
+	if (pkgForm->pkgtypeoid != typeOid)
+	{
+		Oid			foundTypeOid = pkgForm->pkgtypeoid;
+
+		ReleaseSysCache(pkgtup);
+		table_close(pkgrel, AccessShareLock);
+		if (OidIsValid(foundTypeOid))
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("\"%s\" is an object type, not a package", pkgname),
+					 errhint("Use CREATE TYPE BODY to define object type methods.")));
+		else
+			ereport(ERROR,
+					(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+					 errmsg("package \"%s\" is not an object type method namespace",
+							pkgname)));
+	}
 	pkgOid = ((Form_pg_package) GETSTRUCT(pkgtup))->oid;
 	pkg_editable = pkgForm->editable;
 	ReleaseSysCache(pkgtup);
@@ -725,7 +750,8 @@ CreatePackageBody(CreatePackageBodyStmt *stmt)
 									namespaceId,
 									stmt->bodysrc,
 									stmt->replace,
-									stmt->edition);
+									stmt->edition,
+									InvalidOid);
 }
 
 static void
@@ -1018,7 +1044,8 @@ CreateObjectTypeBody(CreateTypeBodyStmt *stmt)
 
 	address = CreatePackageBody_internal(NameStr(typeForm->typname),
 									 typeForm->typnamespace,
-									 stmt->body, stmt->replace, true);
+									 stmt->body, stmt->replace,
+									 PACKAGE_BODY_EDITIONABLE, typeOid);
 	ReleaseSysCache(typeTuple);
 	return address;
 }
@@ -1079,7 +1106,7 @@ AlterPackage(AlterPackageStmt *stmt)
 	ObjectAddress address;
 
 	rel = table_open(PackageRelationId, RowExclusiveLock);
-	pkgoid = LookupPackageByNames(stmt->pkgname, false);
+	pkgoid = LookupUserPackageByNames(stmt->pkgname, false);
 	tup = SearchSysCacheCopy1(PKGOID, ObjectIdGetDatum(pkgoid));
 	if (!HeapTupleIsValid(tup)) /* should not happen */
 		elog(ERROR, "cache lookup failed for package %u", pkgoid);
@@ -1204,6 +1231,39 @@ LookupPackageByNames(List *pkgname, bool missing_ok)
 }
 
 /*
+ * Look up a user-created package by name list, rejecting internal method
+ * namespaces backing Oracle object types (pg_package.pkgtypeoid != InvalidOid).
+ */
+Oid
+LookupUserPackageByNames(List *pkgname, bool missing_ok)
+{
+	Oid			pkgOid;
+	HeapTuple	pkgtup;
+	Form_pg_package pkgForm;
+
+	pkgOid = LookupPackageByNames(pkgname, missing_ok);
+	if (!OidIsValid(pkgOid))
+		return InvalidOid;
+
+	pkgtup = SearchSysCache1(PKGOID, ObjectIdGetDatum(pkgOid));
+	if (!HeapTupleIsValid(pkgtup))
+		elog(ERROR, "cache lookup failed for package %u", pkgOid);
+	pkgForm = (Form_pg_package) GETSTRUCT(pkgtup);
+	if (OidIsValid(pkgForm->pkgtypeoid))
+	{
+		char	   *name = pstrdup(NameStr(pkgForm->pkgname));
+
+		ReleaseSysCache(pkgtup);
+		ereport(ERROR,
+				(errcode(ERRCODE_WRONG_OBJECT_TYPE),
+				 errmsg("\"%s\" is an object type, not a package", name)));
+	}
+	ReleaseSysCache(pkgtup);
+
+	return pkgOid;
+}
+
+/*
  * look package body by package'name
  */
 Oid
@@ -1214,7 +1274,7 @@ LookupPackageBodyByNames(List *pkgname, bool missing_ok)
 	char *schemaname;
 	char *p_name;
 
-	pkgOid = LookupPackageByNames(pkgname, missing_ok);
+	pkgOid = LookupUserPackageByNames(pkgname, missing_ok);
 
 	if (!OidIsValid(pkgOid))
 		return InvalidOid;

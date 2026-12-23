@@ -832,6 +832,226 @@ ERROR:  renaming an Oracle object type is not supported
 CREATE SCHEMA object_type_target;
 ALTER TYPE feature_object_type SET SCHEMA object_type_target;
 ERROR:  moving an Oracle object type to another schema is not supported
+-- Package DDL and package privileges must not target an object type's hidden
+-- method namespace (pg_package.pkgtypeoid <> 0).
+CREATE ROLE object_type_pkg_role;
+CREATE OR REPLACE PACKAGE feature_object_type AS
+    FUNCTION dummy RETURN integer;
+END;
+/
+ERROR:  package "feature_object_type" conflicts with object type method namespace
+CREATE OR REPLACE NONEDITIONABLE PACKAGE feature_object_type AS
+    FUNCTION dummy RETURN integer;
+END;
+/
+ERROR:  package "feature_object_type" conflicts with object type method namespace
+CREATE OR REPLACE PACKAGE BODY feature_object_type AS
+    FUNCTION dummy RETURN integer IS
+    BEGIN
+        RETURN 1;
+    END;
+END;
+/
+ERROR:  "feature_object_type" is an object type, not a package
+HINT:  Use CREATE TYPE BODY to define object type methods.
+ALTER PACKAGE feature_object_type NONEDITIONABLE;
+ERROR:  "feature_object_type" is an object type, not a package
+ALTER PACKAGE feature_object_type EDITIONABLE;
+ERROR:  "feature_object_type" is an object type, not a package
+ALTER PACKAGE feature_object_type RENAME TO renamed_feature_pkg;
+ERROR:  "feature_object_type" is an object type, not a package
+ALTER PACKAGE feature_object_type SET SCHEMA object_type_target;
+ERROR:  "feature_object_type" is an object type, not a package
+ALTER PACKAGE feature_object_type OWNER TO object_type_pkg_role;
+ERROR:  "feature_object_type" is an object type, not a package
+COMMENT ON PACKAGE feature_object_type IS 'not a standalone package';
+ERROR:  "feature_object_type" is an object type, not a package
+SELECT pg_get_object_address('package', ARRAY['public', 'feature_object_type'], ARRAY[]::text[]);
+ERROR:  "feature_object_type" is an object type, not a package
+SELECT pg_get_object_address('package body', ARRAY['public', 'feature_object_type'], ARRAY[]::text[]);
+ERROR:  "feature_object_type" is an object type, not a package
+GRANT EXECUTE ON PACKAGE feature_object_type TO object_type_pkg_role;
+ERROR:  "feature_object_type" is an object type, not a package
+REVOKE EXECUTE ON PACKAGE feature_object_type FROM object_type_pkg_role;
+ERROR:  "feature_object_type" is an object type, not a package
+DROP PACKAGE BODY feature_object_type;
+ERROR:  "feature_object_type" is an object type, not a package
+DROP PACKAGE BODY IF EXISTS feature_object_type;
+ERROR:  "feature_object_type" is an object type, not a package
+DROP PACKAGE feature_object_type;
+ERROR:  "feature_object_type" is an object type, not a package
+DROP PACKAGE feature_object_type CASCADE;
+ERROR:  "feature_object_type" is an object type, not a package
+DROP PACKAGE IF EXISTS feature_object_type;
+ERROR:  "feature_object_type" is an object type, not a package
+-- Schema-wide package grants and package default privileges must apply only
+-- to real packages, leaving object type method namespaces untouched.
+CREATE SCHEMA object_type_acl_ns;
+ALTER DEFAULT PRIVILEGES IN SCHEMA object_type_acl_ns
+    GRANT EXECUTE ON PACKAGES TO object_type_pkg_role;
+CREATE PACKAGE object_type_acl_ns.real_pkg AS
+    FUNCTION f RETURN integer;
+END;
+/
+CREATE TYPE object_type_acl_ns.acl_obj_type AS OBJECT
+(
+    val integer,
+    STATIC FUNCTION ping RETURN varchar2
+);
+/
+CREATE TYPE BODY object_type_acl_ns.acl_obj_type AS
+    STATIC FUNCTION ping RETURN varchar2 IS
+    BEGIN
+        RETURN 'pong';
+    END;
+END;
+/
+-- Verify default privileges applied only to real_pkg, not to acl_obj_type.
+SELECT p.pkgname,
+       p.pkgtypeoid <> 0 AS is_object_type,
+       p.pkgacl IS NULL AS acl_is_null,
+       COALESCE(EXISTS (
+           SELECT 1 FROM aclexplode(p.pkgacl) a
+           WHERE a.grantee = 'object_type_pkg_role'::regrole
+             AND a.privilege_type = 'EXECUTE'
+       ), false) AS has_role_acl
+FROM pg_package AS p
+JOIN pg_namespace AS n ON n.oid = p.pkgnamespace
+WHERE n.nspname = 'object_type_acl_ns'
+ORDER BY p.pkgname;
+   pkgname    | is_object_type | acl_is_null | has_role_acl 
+--------------+----------------+-------------+--------------
+ acl_obj_type | t              | t           | f
+ real_pkg     | f              | f           | t
+(2 rows)
+
+-- Remove the default grant on real_pkg before testing schema-wide GRANT/REVOKE.
+REVOKE EXECUTE ON PACKAGE object_type_acl_ns.real_pkg FROM object_type_pkg_role;
+SELECT p.pkgname,
+       p.pkgtypeoid <> 0 AS is_object_type,
+       p.pkgacl IS NULL AS acl_is_null,
+       COALESCE(EXISTS (
+           SELECT 1 FROM aclexplode(p.pkgacl) a
+           WHERE a.grantee = 'object_type_pkg_role'::regrole
+             AND a.privilege_type = 'EXECUTE'
+       ), false) AS has_role_acl
+FROM pg_package AS p
+JOIN pg_namespace AS n ON n.oid = p.pkgnamespace
+WHERE n.nspname = 'object_type_acl_ns'
+ORDER BY p.pkgname;
+   pkgname    | is_object_type | acl_is_null | has_role_acl 
+--------------+----------------+-------------+--------------
+ acl_obj_type | t              | t           | f
+ real_pkg     | f              | f           | f
+(2 rows)
+
+GRANT EXECUTE ON ALL PACKAGES IN SCHEMA object_type_acl_ns TO object_type_pkg_role;
+SELECT p.pkgname,
+       p.pkgtypeoid <> 0 AS is_object_type,
+       p.pkgacl IS NULL AS acl_is_null,
+       COALESCE(EXISTS (
+           SELECT 1 FROM aclexplode(p.pkgacl) a
+           WHERE a.grantee = 'object_type_pkg_role'::regrole
+             AND a.privilege_type = 'EXECUTE'
+       ), false) AS has_role_acl
+FROM pg_package AS p
+JOIN pg_namespace AS n ON n.oid = p.pkgnamespace
+WHERE n.nspname = 'object_type_acl_ns'
+ORDER BY p.pkgname;
+   pkgname    | is_object_type | acl_is_null | has_role_acl 
+--------------+----------------+-------------+--------------
+ acl_obj_type | t              | t           | f
+ real_pkg     | f              | f           | t
+(2 rows)
+
+REVOKE EXECUTE ON ALL PACKAGES IN SCHEMA object_type_acl_ns FROM object_type_pkg_role;
+SELECT p.pkgname,
+       p.pkgtypeoid <> 0 AS is_object_type,
+       p.pkgacl IS NULL AS acl_is_null,
+       COALESCE(EXISTS (
+           SELECT 1 FROM aclexplode(p.pkgacl) a
+           WHERE a.grantee = 'object_type_pkg_role'::regrole
+             AND a.privilege_type = 'EXECUTE'
+       ), false) AS has_role_acl
+FROM pg_package AS p
+JOIN pg_namespace AS n ON n.oid = p.pkgnamespace
+WHERE n.nspname = 'object_type_acl_ns'
+ORDER BY p.pkgname;
+   pkgname    | is_object_type | acl_is_null | has_role_acl 
+--------------+----------------+-------------+--------------
+ acl_obj_type | t              | t           | f
+ real_pkg     | f              | f           | f
+(2 rows)
+
+-- Non-owner access to static object methods in both SQL and PL/iSQL must be
+-- governed by USAGE on the type, not EXECUTE on the hidden package row.
+GRANT USAGE ON SCHEMA object_type_acl_ns TO object_type_pkg_role;
+REVOKE ALL ON TYPE object_type_acl_ns.acl_obj_type FROM PUBLIC;
+SET ROLE object_type_pkg_role;
+SELECT object_type_acl_ns.acl_obj_type.ping() FROM dual;
+ERROR:  permission denied for type object_type_acl_ns.acl_obj_type
+LINE 1: SELECT object_type_acl_ns.acl_obj_type.ping() FROM dual;
+               ^
+DO $$
+DECLARE
+    v varchar2(20);
+BEGIN
+    v := object_type_acl_ns.acl_obj_type.ping();
+    RAISE NOTICE 'plisql=%', v;
+END;
+$$;
+ERROR:  permission denied for type object_type_acl_ns.acl_obj_type
+CONTEXT:  compilation of PL/iSQL function "inline_code_block" near line 5
+RESET ROLE;
+GRANT USAGE ON TYPE object_type_acl_ns.acl_obj_type TO object_type_pkg_role;
+SET ROLE object_type_pkg_role;
+SELECT object_type_acl_ns.acl_obj_type.ping() FROM dual;
+ ping 
+------
+ pong
+(1 row)
+
+DO $$
+DECLARE
+    v varchar2(20);
+BEGIN
+    v := object_type_acl_ns.acl_obj_type.ping();
+    RAISE NOTICE 'plisql=%', v;
+END;
+$$;
+NOTICE:  plisql=pong
+RESET ROLE;
+REVOKE USAGE ON TYPE object_type_acl_ns.acl_obj_type FROM object_type_pkg_role;
+REVOKE USAGE ON SCHEMA object_type_acl_ns FROM object_type_pkg_role;
+-- Verify schema-qualified object static method lookup and CREATE OR REPLACE
+-- TYPE BODY still work normally after all rejected package DDL.
+SELECT object_type_acl_ns.acl_obj_type.ping() FROM dual;
+ ping 
+------
+ pong
+(1 row)
+
+CREATE OR REPLACE TYPE BODY object_type_acl_ns.acl_obj_type AS
+    STATIC FUNCTION ping RETURN varchar2 IS
+    BEGIN
+        RETURN 'pong2';
+    END;
+END;
+/
+SELECT object_type_acl_ns.acl_obj_type.ping() FROM dual;
+ ping  
+-------
+ pong2
+(1 row)
+
+-- Dropping the real package and revoking the default privilege must leave no
+-- hidden ACL dependency on object_type_pkg_role from acl_obj_type.
+DROP PACKAGE object_type_acl_ns.real_pkg;
+ALTER DEFAULT PRIVILEGES IN SCHEMA object_type_acl_ns
+    REVOKE EXECUTE ON PACKAGES FROM object_type_pkg_role;
+DROP ROLE object_type_pkg_role;
+DROP TYPE object_type_acl_ns.acl_obj_type;
+DROP SCHEMA object_type_acl_ns;
 DROP SCHEMA object_type_target;
 DROP TYPE feature_object_type;
 -- MAP methods define equality and ordering through a scalar key.
