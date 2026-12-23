@@ -3264,6 +3264,31 @@ SELECT to_timestamp('  20050302', 'YYYYMMDD');
  Wed Mar 02 00:00:00 2005 PST
 (1 row)
 
+-- Compact unseparated YYMMDD / DDDYYYY formats
+SELECT to_date('240515', 'YYMMDD');
+  to_date   
+------------
+ 05-15-2024
+(1 row)
+
+SELECT to_date('1362024', 'DDDYYYY');
+  to_date   
+------------
+ 05-15-2024
+(1 row)
+
+SELECT to_date('0012024', 'DDDYYYY');
+  to_date   
+------------
+ 01-01-2024
+(1 row)
+
+SELECT to_date('15-2024', 'DDD-YYYY');
+  to_date   
+------------
+ 01-15-2024
+(1 row)
+
 SELECT to_timestamp('2011-12-18 11:38 AM', 'YYYY-MM-DD HH12:MI PM');
          to_timestamp         
 ------------------------------

@@ -526,6 +526,12 @@ SELECT to_timestamp(' 2005 03 02', 'YYYYMMDD');
 
 SELECT to_timestamp('  20050302', 'YYYYMMDD');
 
+-- Compact unseparated YYMMDD / DDDYYYY formats
+SELECT to_date('240515', 'YYMMDD');
+SELECT to_date('1362024', 'DDDYYYY');
+SELECT to_date('0012024', 'DDDYYYY');
+SELECT to_date('15-2024', 'DDD-YYYY');
+
 SELECT to_timestamp('2011-12-18 11:38 AM', 'YYYY-MM-DD HH12:MI PM');
 SELECT to_timestamp('2011-12-18 11:38 PM', 'YYYY-MM-DD HH12:MI PM');
 

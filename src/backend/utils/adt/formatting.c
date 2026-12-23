@@ -3410,8 +3410,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	for (n = node, s = in; n->type != NODE_TYPE_END && *s != '\0'; n++)
 	{
 
-		if(ORA_PARSER == compatible_db)
-			n->sep = false;
+		n->sep = false;
 		/*
 		 * Ignore spaces at the beginning of the string and before fields when
 		 * not in FX (fixed width) mode.
@@ -3969,7 +3968,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				out->d++;
 				break;
 			case DCH_DDD:
-				n->sep = true;
+				if (ORA_PARSER == compatible_db && is_next_separator(n))
+					n->sep = true;
 				if (from_char_parse_int(&out->ddd, &s, n, escontext) < 0)
 					return;
 				SKIP_THth(s, n->suffix);
@@ -4166,7 +4166,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 			case DCH_IY:
 				if (ORA_PARSER == compatible_db)
 				{
-					if (n->key->id == DCH_YY)
+					if (n->key->id == DCH_YY && is_next_separator(n))
 						n->sep = true;
 
 					numlen = ivy_getnumlength(s);
@@ -4200,10 +4200,8 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					ereport(ERROR,
 							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
 							 errmsg("negative YEAR must use SYYYY format")));
-				if (ORA_PARSER == compatible_db)
-				{
+				if (ORA_PARSER == compatible_db && is_next_separator(n))
 					n->sep = true;
-				}
 				len = from_char_parse_int(&out->year, &s, n,escontext);
 				if (len < 0)
 					return;
