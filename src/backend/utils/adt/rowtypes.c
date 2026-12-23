@@ -21,12 +21,14 @@
 #include "access/htup_details.h"
 #include "access/relation.h"
 #include "catalog/pg_class.h"
+#include "catalog/pg_namespace.h"
 #include "catalog/pg_type.h"
 #include "catalog/namespace.h"
 #include "funcapi.h"
 #include "libpq/pqformat.h"
 #include "miscadmin.h"
 #include "tcop/utility.h"
+#include "utils/acl.h"
 #include "utils/builtins.h"
 #include "utils/datum.h"
 #include "utils/guc.h"
@@ -222,15 +224,17 @@ typedef struct OraParamLink
 typedef struct ObjectComparePlanKey
 {
 	Oid			typeOid;
+	Oid			roleId;
 	bool		isOrder;
 	NameData	method;
-} ObjectComparePlanKey;
+}			ObjectComparePlanKey;
 
 typedef struct ObjectComparePlanEntry
 {
 	ObjectComparePlanKey key;
 	SPIPlanPtr	plan;
-} ObjectComparePlanEntry;
+	uint32		use_count;
+}			ObjectComparePlanEntry;
 
 static HTAB *objectComparePlanCache = NULL;
 
@@ -247,10 +251,13 @@ compare_oracle_object_records(Oid typeOid, HeapTupleHeader record1,
 {
 	HeapTuple	typeTuple;
 	Form_pg_type typeForm;
+	Oid			namespaceId;
+	Oid			roleId;
+	AclResult	aclresult;
 	bool		isOrder;
 	char	   *method;
 	char	   *schemaName;
-	StringInfoData sql;
+	char	   *typeName;
 	Oid			argtypes[2];
 	Datum		values[2];
 	int			spiResult;
@@ -258,6 +265,7 @@ compare_oracle_object_records(Oid typeOid, HeapTupleHeader record1,
 	Datum		value;
 	ObjectComparePlanKey planKey;
 	ObjectComparePlanEntry *planEntry;
+	SPIPlanPtr	plan;
 	bool		found;
 	int			save_nestlevel = -1;
 
@@ -267,6 +275,35 @@ compare_oracle_object_records(Oid typeOid, HeapTupleHeader record1,
 	method = GetObjectTypeComparisonMethod(typeOid, &isOrder);
 	if (method == NULL)
 		return false;
+
+	typeTuple = SearchSysCache1(TYPEOID, ObjectIdGetDatum(typeOid));
+	if (!HeapTupleIsValid(typeTuple))
+		elog(ERROR, "cache lookup failed for type %u", typeOid);
+	typeForm = (Form_pg_type) GETSTRUCT(typeTuple);
+	namespaceId = typeForm->typnamespace;
+	typeName = pstrdup(NameStr(typeForm->typname));
+	ReleaseSysCache(typeTuple);
+
+	schemaName = get_namespace_name(namespaceId);
+	if (schemaName == NULL)
+		elog(ERROR, "cache lookup failed for namespace %u", namespaceId);
+
+	/*
+	 * Verify privileges on every invocation.  SPI plan execution for package
+	 * methods skips parse-time ACL checks once cached, and revoking type
+	 * USAGE or role membership does not invalidate cached plans that only
+	 * track PKGOID.  Match parse_package.c: invoking an object type's
+	 * comparison method requires USAGE on both the schema and the type.
+	 */
+	roleId = GetUserId();
+	aclresult = object_aclcheck(NamespaceRelationId, namespaceId, roleId,
+								ACL_USAGE);
+	if (aclresult != ACLCHECK_OK)
+		aclcheck_error(aclresult, OBJECT_SCHEMA, schemaName);
+
+	aclresult = object_aclcheck(TypeRelationId, typeOid, roleId, ACL_USAGE);
+	if (aclresult != ACLCHECK_OK)
+		aclcheck_error_type(aclresult, typeOid);
 
 	/*
 	 * Object comparison semantics are fixed by the type's MAP or ORDER
@@ -282,36 +319,6 @@ compare_oracle_object_records(Oid typeOid, HeapTupleHeader record1,
 								 GUC_ACTION_SAVE, true, 0, false);
 	}
 
-	typeTuple = SearchSysCache1(TYPEOID, ObjectIdGetDatum(typeOid));
-	if (!HeapTupleIsValid(typeTuple))
-		elog(ERROR, "cache lookup failed for type %u", typeOid);
-	typeForm = (Form_pg_type) GETSTRUCT(typeTuple);
-	schemaName = get_namespace_name(typeForm->typnamespace);
-
-	initStringInfo(&sql);
-	if (isOrder)
-		appendStringInfo(&sql,
-			"SELECT CASE WHEN comparison < 0 THEN -1 "
-			"WHEN comparison > 0 THEN 1 ELSE 0 END "
-			"FROM (SELECT %s.%s.%s($1, $2) AS comparison OFFSET 0) s",
-			quote_identifier(schemaName),
-			quote_identifier(NameStr(typeForm->typname)),
-			quote_identifier(method));
-	else
-		appendStringInfo(&sql,
-			"WITH keys AS MATERIALIZED "
-			"(SELECT %s.%s.%s($1) AS left_key, "
-			"%s.%s.%s($2) AS right_key) "
-			"SELECT CASE WHEN left_key < right_key THEN -1 "
-			"WHEN left_key > right_key THEN 1 ELSE 0 END FROM keys",
-			quote_identifier(schemaName),
-			quote_identifier(NameStr(typeForm->typname)),
-			quote_identifier(method),
-			quote_identifier(schemaName),
-			quote_identifier(NameStr(typeForm->typname)),
-			quote_identifier(method));
-
-	ReleaseSysCache(typeTuple);
 	argtypes[0] = typeOid;
 	argtypes[1] = typeOid;
 	values[0] = HeapTupleHeaderGetDatum(record1);
@@ -319,6 +326,7 @@ compare_oracle_object_records(Oid typeOid, HeapTupleHeader record1,
 
 	MemSet(&planKey, 0, sizeof(planKey));
 	planKey.typeOid = typeOid;
+	planKey.roleId = roleId;
 	planKey.isOrder = isOrder;
 	namestrcpy(&planKey.method, method);
 	if (objectComparePlanCache == NULL)
@@ -330,33 +338,136 @@ compare_oracle_object_records(Oid typeOid, HeapTupleHeader record1,
 		ctl.entrysize = sizeof(ObjectComparePlanEntry);
 		ctl.hcxt = CacheMemoryContext;
 		objectComparePlanCache = hash_create("Oracle object comparison plans",
-										  16, &ctl,
-										  HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+											 16, &ctl,
+											 HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
 	}
-	planEntry = hash_search(objectComparePlanCache, &planKey, HASH_ENTER,
-						&found);
 
 	if (SPI_connect() != SPI_OK_CONNECT)
 		elog(ERROR, "SPI_connect failed while comparing object type %u", typeOid);
-	if (!found || planEntry->plan == NULL)
+
+	planEntry = hash_search(objectComparePlanCache, &planKey, HASH_FIND,
+							&found);
+	if (found && planEntry->plan != NULL &&
+		SPI_plan_is_valid(planEntry->plan))
 	{
-		planEntry->plan = SPI_prepare(sql.data, 2, argtypes);
-		if (planEntry->plan == NULL || SPI_keepplan(planEntry->plan) != 0)
+		plan = planEntry->plan;
+	}
+	else
+	{
+		StringInfoData sql;
+		bool		keep_in_cache = true;
+
+		/*
+		 * Discard a stale cached plan before rebuilding SQL (which also picks
+		 * up schema renames), unless an outer recursive call is still
+		 * executing it.
+		 */
+		if (found)
+		{
+			if (planEntry->use_count == 0)
+			{
+				SPIPlanPtr	oldPlan = planEntry->plan;
+
+				hash_search(objectComparePlanCache, &planKey, HASH_REMOVE,
+							NULL);
+				planEntry = NULL;
+				if (oldPlan != NULL)
+					SPI_freeplan(oldPlan);
+			}
+			else
+			{
+				planEntry = NULL;
+				keep_in_cache = false;
+			}
+		}
+
+		initStringInfo(&sql);
+		if (isOrder)
+			appendStringInfo(&sql,
+							 "SELECT CASE WHEN comparison < 0 THEN -1 "
+							 "WHEN comparison > 0 THEN 1 ELSE 0 END "
+							 "FROM (SELECT %s.%s.%s($1, $2) AS comparison OFFSET 0) s",
+							 quote_identifier(schemaName),
+							 quote_identifier(typeName),
+							 quote_identifier(method));
+		else
+			appendStringInfo(&sql,
+							 "WITH keys AS MATERIALIZED "
+							 "(SELECT %s.%s.%s($1) AS left_key, "
+							 "%s.%s.%s($2) AS right_key) "
+							 "SELECT CASE WHEN left_key < right_key THEN -1 "
+							 "WHEN left_key > right_key THEN 1 ELSE 0 END FROM keys",
+							 quote_identifier(schemaName),
+							 quote_identifier(typeName),
+							 quote_identifier(method),
+							 quote_identifier(schemaName),
+							 quote_identifier(typeName),
+							 quote_identifier(method));
+
+		/*
+		 * Prepare and save the plan before inserting into the cache so an
+		 * error during SPI_prepare() or SPI_keepplan() never leaves an
+		 * uninitialized or unkept SPIPlanPtr behind.
+		 */
+		plan = SPI_prepare(sql.data, 2, argtypes);
+		pfree(sql.data);
+		if (plan == NULL)
 			elog(ERROR, "could not prepare comparison method for object type %u",
 				 typeOid);
+
+		if (keep_in_cache)
+		{
+			if (SPI_keepplan(plan) != 0)
+				elog(ERROR, "could not save comparison plan for object type %u",
+					 typeOid);
+
+			planEntry = hash_search(objectComparePlanCache, &planKey,
+									HASH_ENTER, &found);
+			if (!found)
+			{
+				planEntry->plan = plan;
+				planEntry->use_count = 0;
+			}
+			else if (planEntry->plan != NULL)
+			{
+				/*
+				 * A re-entrant call populated this cache entry while we were
+				 * preparing; drop our duplicate and reuse the cached plan.
+				 */
+				SPI_freeplan(plan);
+				plan = planEntry->plan;
+			}
+			else
+			{
+				planEntry->plan = plan;
+			}
+		}
 	}
-	spiResult = SPI_execute_plan(planEntry->plan, values, NULL, true, 1);
-	if (spiResult != SPI_OK_SELECT || SPI_processed != 1)
-		elog(ERROR, "could not execute comparison method for object type %u",
-			 typeOid);
-	value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc,
-						  1, &isnull);
-	*result = isnull ? 0 : DatumGetInt32(value);
+
+	if (planEntry != NULL)
+		planEntry->use_count++;
+	PG_TRY();
+	{
+		spiResult = SPI_execute_plan(plan, values, NULL, true, 1);
+		if (spiResult != SPI_OK_SELECT || SPI_processed != 1)
+			elog(ERROR, "could not execute comparison method for object type %u",
+				 typeOid);
+		value = SPI_getbinval(SPI_tuptable->vals[0], SPI_tuptable->tupdesc,
+							  1, &isnull);
+		*result = isnull ? 0 : DatumGetInt32(value);
+	}
+	PG_FINALLY();
+	{
+		if (planEntry != NULL)
+			planEntry->use_count--;
+	}
+	PG_END_TRY();
+
 	SPI_finish();
 
-	pfree(sql.data);
 	pfree(method);
 	pfree(schemaName);
+	pfree(typeName);
 	if (save_nestlevel >= 0)
 		AtEOXact_GUC(false, save_nestlevel);
 	return true;
