@@ -320,3 +320,61 @@ EXPLAIN (ANALYZE, COSTS OFF, SUMMARY OFF, TIMING OFF, BUFFERS OFF)
   CREATE MATERIALIZED VIEW IF NOT EXISTS matview_ine_tab AS
     SELECT 1 / 0 WITH NO DATA; -- ok
 DROP MATERIALIZED VIEW matview_ine_tab;
+
+-- Concurrent refresh builds queries from catalog names.  The Oracle parser
+-- must not swap the case of those names, or the refresh would fail or modify
+-- another relation whose name differs only in case.
+SET ivorysql.identifier_case_switch = interchange;
+CREATE TABLE mvtest_case (id int, val int);
+INSERT INTO mvtest_case VALUES (1, 10), (2, 20), (3, 30);
+CREATE MATERIALIZED VIEW "mvtest_case" AS
+  SELECT id, val FROM mvtest_case WHERE id < 3;
+CREATE UNIQUE INDEX ON "mvtest_case" (id);
+SELECT relname, relkind FROM pg_class
+  WHERE lower(relname) = 'mvtest_case' ORDER BY relkind;
+UPDATE mvtest_case SET val = 21 WHERE id = 2;
+REFRESH MATERIALIZED VIEW CONCURRENTLY "mvtest_case";
+SELECT * FROM mvtest_case ORDER BY id;
+SELECT * FROM "mvtest_case" ORDER BY id;
+-- the temporary tables' names are also quoted with this setting
+SET quote_all_identifiers = on;
+UPDATE mvtest_case SET val = 11 WHERE id = 1;
+REFRESH MATERIALIZED VIEW CONCURRENTLY "mvtest_case";
+RESET quote_all_identifiers;
+SELECT * FROM mvtest_case ORDER BY id;
+SELECT * FROM "mvtest_case" ORDER BY id;
+DROP MATERIALIZED VIEW "mvtest_case";
+DROP TABLE mvtest_case;
+
+-- quoted schema and column names, including reserved words
+CREATE SCHEMA "mvtest_case_s";
+CREATE TABLE mvtest_case_t (id int);
+INSERT INTO mvtest_case_t VALUES (1);
+CREATE MATERIALIZED VIEW "mvtest_case_s"."MixedCase" AS
+  SELECT id AS "id", id AS "select", id AS "Co""l" FROM mvtest_case_t;
+CREATE UNIQUE INDEX ON "mvtest_case_s"."MixedCase" ("id", "select", "Co""l");
+
+-- functions called by the refresh still see the user's setting
+CREATE FUNCTION mvtest_case_f(i int) RETURNS int AS $$
+BEGIN
+  RAISE NOTICE 'identifier_case_switch = %',
+    current_setting('ivorysql.identifier_case_switch');
+  RETURN i;
+END;
+$$ LANGUAGE plpgsql IMMUTABLE;
+/
+CREATE INDEX ON "mvtest_case_s"."MixedCase" (mvtest_case_f("id"));
+INSERT INTO mvtest_case_t VALUES (2);
+REFRESH MATERIALIZED VIEW CONCURRENTLY "mvtest_case_s"."MixedCase";
+SELECT * FROM "mvtest_case_s"."MixedCase" ORDER BY 1;
+
+-- the setting is also kept after success and after an error
+SHOW ivorysql.identifier_case_switch;
+INSERT INTO mvtest_case_t VALUES (2);
+REFRESH MATERIALIZED VIEW CONCURRENTLY "mvtest_case_s"."MixedCase"; -- error
+SHOW ivorysql.identifier_case_switch;
+DROP MATERIALIZED VIEW "mvtest_case_s"."MixedCase";
+DROP SCHEMA "mvtest_case_s";
+DROP FUNCTION mvtest_case_f(int);
+DROP TABLE mvtest_case_t;
+RESET ivorysql.identifier_case_switch;
