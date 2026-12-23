@@ -35,8 +35,8 @@ bool		identifier_case_from_pg_dump = false;
 bool		enable_case_switch = true;
 
 static char	   *nls_territory = "AMERICA";
-static char	   *nls_currency = "$";
-static char	   *nls_iso_currency = "AMERICA";
+char	   *nls_currency = "$";
+char	   *nls_iso_currency = "AMERICA";
 
 bool		enable_emptystring_to_NULL = false;
 
@@ -104,6 +104,7 @@ void		assign_compatible_mode(int newval, void *extra);
 
 static void nls_case_conversion(char **param, char type);
 static bool nls_length_check(char **newval, void **extra, GucSource source);
+static bool nls_currency_check(char **newval, void **extra, GucSource source);
 static bool nls_territory_check(char **newval, void **extra, GucSource source);
 #endif
 
@@ -276,6 +277,24 @@ nls_length_check(char **newval, void **extra, GucSource source)
 		}
 		else if (identifier_case_switch == INTERCHANGE)
 			nls_case_conversion(newval, 'b');
+	}
+
+	return true;
+}
+
+static bool
+nls_currency_check(char **newval, void **extra, GucSource source)
+{
+	if (!nls_length_check(newval, extra, source))
+		return false;
+
+	if (DB_ORACLE == database_mode
+		&& (IsNormalProcessingMode() || (IsUnderPostmaster && MyProcPort))
+		&& strlen(*newval) > 8)
+	{
+		GUC_check_errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION);
+		GUC_check_errmsg("parameter value longer than 8 characters");
+		return false;
 	}
 
 	return true;

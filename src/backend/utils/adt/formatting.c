@@ -1059,7 +1059,8 @@ typedef struct NUMProc
 			   *L_positive_sign,
 			   *decimal,
 			   *L_thousands_sep,
-			   *L_currency_symbol;
+			   *L_currency_symbol,
+			   *L_iso_currency_symbol;
 } NUMProc;
 
 /* Return flags for DCH_from_char() */
@@ -1369,6 +1370,11 @@ NUMDesc_prepare(NUMDesc *num, FormatNode *n)
 		case NUM_L:
 		case NUM_G:
 			num->need_locale = true;
+			break;
+
+		case NUM_C:
+			if (DB_ORACLE == database_mode)
+				num->need_locale = true;
 			break;
 
 		case NUM_V:
@@ -6457,10 +6463,27 @@ NUM_prepare_locale(NUMProc *Np)
 		/*
 		 * Currency symbol
 		 */
-		if (lconv->currency_symbol && *lconv->currency_symbol)
+		if (DB_ORACLE == database_mode)
+			Np->L_currency_symbol = nls_currency;
+		else if (lconv->currency_symbol && *lconv->currency_symbol)
 			Np->L_currency_symbol = lconv->currency_symbol;
 		else
 			Np->L_currency_symbol = " ";
+
+		/*
+		 * ISO currency symbol (Oracle "C" format element)
+		 */
+		if (DB_ORACLE == database_mode)
+		{
+			if (pg_strcasecmp(nls_iso_currency, "CHINA") == 0)
+				Np->L_iso_currency_symbol = "CNY";
+			else if (pg_strcasecmp(nls_iso_currency, "AMERICA") == 0)
+				Np->L_iso_currency_symbol = "USD";
+			else
+				Np->L_iso_currency_symbol = nls_iso_currency;
+		}
+		else
+			Np->L_iso_currency_symbol = " ";
 	}
 	else
 	{
@@ -6473,6 +6496,7 @@ NUM_prepare_locale(NUMProc *Np)
 
 		Np->L_thousands_sep = ",";
 		Np->L_currency_symbol = " ";
+		Np->L_iso_currency_symbol = " ";
 	}
 }
 
@@ -6949,6 +6973,36 @@ NUM_eat_non_data_chars(NUMProc *Np, int n, size_t input_len)
 	}
 }
 
+static bool
+ora_eat_currency_symbol(NUMProc *Np, const char *symbol, size_t input_len)
+{
+	const char *end = Np->inout + input_len;
+	size_t		sym_len = strlen(symbol);
+
+	while (Np->inout_p < end && *Np->inout_p == ' ')
+		Np->inout_p++;
+
+	if (sym_len > 0 && (size_t) (end - Np->inout_p) >= sym_len &&
+		strncmp(Np->inout_p, symbol, sym_len) == 0)
+	{
+		Np->inout_p += sym_len - 1;
+		return true;
+	}
+
+	if (Np->inout_p >= end)
+		return false;
+
+	if (isdigit((unsigned char) *Np->inout_p) ||
+		*Np->inout_p == '-' || *Np->inout_p == '+' ||
+		*Np->inout_p == '.')
+		return false;
+
+	ereport(ERROR,
+			(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+			 errmsg("invalid number")));
+	return false;
+}
+
 static char *
 ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 		   char *number, int from_char_input_len, int to_char_out_pre_spaces,
@@ -7120,6 +7174,46 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 		Np->number_p = Np->number;
 	else
 		Np->number_p = Np->number + 1;	/* first char is space for sign */
+	if (!Np->is_to_char && node->type == NODE_TYPE_ACTION &&
+		(node->key->id == NUM_L || node->key->id == NUM_C))
+	{
+		const char *symbol = (node->key->id == NUM_L) ?
+			Np->L_currency_symbol : Np->L_iso_currency_symbol;
+		const char *end = Np->inout + from_char_input_len;
+		size_t		sym_len = strlen(symbol);
+		char	   *p;
+
+		p = Np->inout;
+		while (p < end && *p == ' ')
+			p++;
+
+		if (sym_len > 0 && (size_t) (end - p) >= sym_len &&
+			strncmp(p, symbol, sym_len) == 0)
+			p += sym_len;
+		else if (p < end && (isdigit((unsigned char) *p) ||
+							 *p == '-' || *p == '+' ||
+							 *p == '.'))
+		{
+			/* The L or C symbol may be omitted. */
+		}
+		else
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+					 errmsg("invalid number")));
+
+		while (p < end && *p == ' ')
+			p++;
+
+		if (p >= end)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+					 errmsg("invalid number")));
+
+		Np->inout = (char *) p;
+		from_char_input_len = end - p;
+		node++;
+	}
+
 	/**
 	 *Reverse matching, if the match does not match, an error is reported
 	 */
@@ -7203,6 +7297,13 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 						(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 							errmsg("invalid number format model")));
 				}
+				break;
+
+			case NUM_COMMA:
+				if (*input_tem != ',')
+					ereport(ERROR,
+							(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+							 errmsg("invalid number")));
 				break;
 
 			case NUM_PR:
@@ -7376,8 +7477,20 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 						strcpy(Np->inout_p, Np->L_currency_symbol);
 						Np->inout_p += strlen(Np->inout_p) - 1;
 					}
-					else
-						Np->inout_p += strlen(Np->L_currency_symbol) - 1;
+					else if (!ora_eat_currency_symbol(Np, Np->L_currency_symbol,
+										   from_char_input_len))
+						continue;
+					break;
+
+				case NUM_C:
+					if (Np->is_to_char)
+					{
+						strcpy(Np->inout_p, Np->L_iso_currency_symbol);
+						Np->inout_p += strlen(Np->inout_p) - 1;
+					}
+					else if (!ora_eat_currency_symbol(Np, Np->L_iso_currency_symbol,
+										   from_char_input_len))
+						continue;
 					break;
 
 				case NUM_RN:
@@ -7500,6 +7613,25 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	}
 	else
 	{
+		while (Np->inout_p < Np->inout + from_char_input_len &&
+			   *Np->inout_p == ' ')
+			Np->inout_p++;
+
+		if (IS_BRACKET(Np->Num) &&
+			Np->inout_p < Np->inout + from_char_input_len &&
+			*Np->inout_p == '>')
+			Np->inout_p++;
+
+		/*
+		 * The V format element has no input-consuming forward action;
+		 * preserve its historical behavior and reject leftovers otherwise.
+		 */
+		if (!IS_MULTI(Np->Num) &&
+			Np->inout_p < Np->inout + from_char_input_len)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+					 errmsg("invalid number")));
+
 		if (*(Np->number_p - 1) == '.')
 			*(Np->number_p - 1) = '\0';
 		else
@@ -7999,6 +8131,29 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 
 				case NUM_L:
 					pattern = Np->L_currency_symbol;
+					if (Np->is_to_char)
+					{
+						/* Truncate symbol if it's potentially too long */
+						pattern_len = strlen(pattern);
+						if (unlikely(pattern_len > NUM_MAX_ITEM_SIZ))
+							pattern_len = pg_mbcliplen(pattern, pattern_len,
+													   NUM_MAX_ITEM_SIZ);
+
+						memcpy(Np->inout_p, pattern, pattern_len);
+						Np->inout_p += pattern_len - 1;
+					}
+					else
+					{
+						/* Here we do not truncate the symbol ... */
+						NUM_eat_non_data_chars(Np, pg_mbstrlen(pattern), input_len);
+						continue;
+					}
+					break;
+
+				case NUM_C:
+					if (DB_ORACLE != database_mode)
+						continue;
+					pattern = Np->L_iso_currency_symbol;
 					if (Np->is_to_char)
 					{
 						/* Truncate symbol if it's potentially too long */

@@ -2393,7 +2393,7 @@
   flags => 'GUC_NOT_IN_SAMPLE',
   variable => 'nls_currency',
   boot_val => '"$"',
-  check_hook => 'nls_length_check',
+  check_hook => 'nls_currency_check',
 },
 
 { name => 'nls_date_format', type => 'string', context => 'PGC_USERSET', group => 'COMPAT_ORACLE_OPTIONS',
