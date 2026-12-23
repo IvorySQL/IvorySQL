@@ -1053,3 +1053,103 @@ select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>')
  <a>A<b>B</b><c>C</c></a>
 (1 row)
 
+-- Reject any XPath expression selecting the document node in DELETEXML
+SELECT deletexml(XMLType('<a><b/></a>'), '/');
+ERROR:  Cannot remove document node with xpath ='/'
+SELECT deletexml(XMLType('<a><b/></a>'), ' / ');
+ERROR:  Cannot remove document node
+SELECT deletexml(XMLType('<a><b/></a>'), 'self::node()');
+ERROR:  Cannot remove document node
+SELECT deletexml(XMLType('<a><b/></a>'), '/.');
+ERROR:  Cannot remove document node
+SELECT deletexml(XMLType('<a><b/></a>'), '/a/..');
+ERROR:  Cannot remove document node
+SELECT deletexml(XMLType('<a><b/></a>'), '(/)');
+ERROR:  Cannot remove document node
+SELECT deletexml(XMLType('<a><b/></a>'), '/ | /a');
+ERROR:  Cannot remove document node
+SELECT deletexml(XMLType('<a><b/></a>'), '/a | /');
+ERROR:  Cannot remove document node
+SELECT deletexml(XMLType('<a><b/></a>'), '//b/ancestor::node()');
+ERROR:  Cannot remove document node
+-- Namespace-aware DELETEXML (3-arg) must also reject document-node targets
+SELECT deletexml(XMLType('<p:a xmlns:p="urn:test"><p:b/></p:a>'),
+                 ' / ', 'xmlns:p="urn:test"');
+ERROR:  Cannot remove document node
+SELECT deletexml(XMLType('<p:a xmlns:p="urn:test"><p:b/></p:a>'),
+                 '/p:a/..', 'xmlns:p="urn:test"');
+ERROR:  Cannot remove document node
+SELECT deletexml(XMLType('<p:a xmlns:p="urn:test"><p:b/></p:a>'),
+                 '/ | /p:a', 'xmlns:p="urn:test"');
+ERROR:  Cannot remove document node
+-- Valid DELETEXML operations remain unaffected
+SELECT deletexml(XMLType('<a id="1"><b/><c/></a>'), '/a/b');
+ deletexml  
+------------
+ <a id="1">+
+   <c/>    +
+ </a>
+(1 row)
+
+SELECT deletexml(XMLType('<a id="1"><b/><c/></a>'), '/a/@id');
+ deletexml 
+-----------
+ <a>      +
+   <b/>   +
+   <c/>   +
+ </a>
+(1 row)
+
+SELECT deletexml(XMLType('<a xmlns:p="urn:test"><p:b/><c/></a>'), '/a/namespace::p');
+       deletexml        
+------------------------
+ <a xmlns:p="urn:test">+
+   <p:b/>              +
+   <c/>                +
+ </a>
+(1 row)
+
+SELECT deletexml(XMLType('<a><b/></a>'), '/a/missing');
+ deletexml 
+-----------
+ <a>      +
+   <b/>   +
+ </a>
+(1 row)
+
+SELECT deletexml(XMLType('<a><b/></a>'), 'count(/a)');
+ deletexml 
+-----------
+ <a>      +
+   <b/>   +
+ </a>
+(1 row)
+
+SELECT deletexml(XMLType('<p:a xmlns:p="urn:test"><p:b/><p:c/></p:a>'),
+                 '/p:a/p:b', 'xmlns:p="urn:test"');
+        deletexml         
+--------------------------
+ <p:a xmlns:p="urn:test">+
+   <p:c/>                +
+ </p:a>
+(1 row)
+
+-- Sibling APPENDCHILDXML and INSERTXMLAFTER must also reject document-node targets
+SELECT appendchildxml(XMLType('<a>A</a>'), ' / ', XMLType('<b>B</b>'));
+ERROR:  Cannot append node to document node
+SELECT appendchildxml(XMLType('<a>A</a>'), 'self::node()', XMLType('<b>B</b>'));
+ERROR:  Cannot append node to document node
+SELECT appendchildxml(XMLType('<a>A</a>'), '/ | /a', XMLType('<b>B</b>'));
+ERROR:  Cannot append node to document node
+SELECT appendchildxml(XMLType('<p:a xmlns:p="urn:test"/>'), '/p:a/..',
+                      XMLType('<p:b xmlns:p="urn:test"/>'), 'xmlns:p="urn:test"');
+ERROR:  Cannot append node to document node
+SELECT insertxmlafter(XMLType('<a>A</a>'), ' / ', XMLType('<c>C</c>'));
+ERROR:  Cannot insert node at document node
+SELECT insertxmlafter(XMLType('<a>A</a>'), '/a/..', XMLType('<c>C</c>'));
+ERROR:  Cannot insert node at document node
+SELECT insertxmlafter(XMLType('<a>A</a>'), '/ | /a', XMLType('<c>C</c>'));
+ERROR:  Cannot insert node at document node
+SELECT insertxmlafter(XMLType('<p:a xmlns:p="urn:test"/>'), '/p:a/..',
+                      XMLType('<p:c xmlns:p="urn:test"/>'), 'xmlns:p="urn:test"');
+ERROR:  Cannot insert node at document node
