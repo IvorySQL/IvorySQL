@@ -671,8 +671,11 @@
        In <function>to_timestamp</function> and <function>to_date</function>,
        weekday names or numbers (<literal>DAY</literal>, <literal>D</literal>,
        and related field types) are accepted but are ignored for purposes of
-       computing the result.  The same is true for quarter
-       (<literal>Q</literal>) fields.
+       computing the result.  In PostgreSQL mode, the same is true for
+       quarter (<literal>Q</literal>) fields.  In Oracle mode,
+       <literal>Q</literal> is valid in <function>to_char</function> output
+       formats only.  To include a literal <literal>Q</literal> in an input
+       format, enclose it in double quotes, as in <literal>'YYYY-"Q"MM'</literal>.
       </para>
      </listitem>
 

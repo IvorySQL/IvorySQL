@@ -3407,8 +3407,24 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	/* cache localized days and months */
 	cache_locale_time();
 
-	for (n = node, s = in; n->type != NODE_TYPE_END && *s != '\0'; n++)
+	for (n = node, s = in; n->type != NODE_TYPE_END; n++)
 	{
+		/*
+		 * Oracle permits Q only in output formats.  Check even trailing
+		 * format items that would otherwise be skipped for a short input.
+		 */
+		if (ORA_PARSER == compatible_db && n->type == NODE_TYPE_ACTION &&
+			n->key->id == DCH_Q)
+			ereturn(escontext,,
+					(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+					 errmsg("quarter indicator is not allowed in a datetime input format")));
+
+		if (*s == '\0')
+		{
+			if (ORA_PARSER == compatible_db && !std)
+				continue;
+			break;
+		}
 
 		if(ORA_PARSER == compatible_db)
 			n->sep = false;
@@ -4037,7 +4053,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 			case DCH_Q:
 
 				/*
-				 * We ignore 'Q' when converting to date because it is unclear
+				 * PostgreSQL ignores 'Q' in input because it is unclear
 				 * which date in the quarter to use, and some people specify
 				 * both quarter and month, so if it was honored it might
 				 * conflict with the supplied month. That is also why we don't

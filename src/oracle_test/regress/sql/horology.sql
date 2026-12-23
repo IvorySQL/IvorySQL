@@ -551,7 +551,16 @@ SELECT i, to_timestamp('2018-11-02 12:34:56.12345', 'YYYY-MM-DD HH24:MI:SS.FF' |
 SELECT i, to_timestamp('2018-11-02 12:34:56.123456', 'YYYY-MM-DD HH24:MI:SS.FF' || i) FROM generate_series(1, 6) i;
 SELECT i, to_timestamp('2018-11-02 12:34:56.123456789', 'YYYY-MM-DD HH24:MI:SS.FF' || i) FROM generate_series(1, 6) i;
 
-SELECT to_date('1 4 1902', 'Q MM YYYY');  -- Q is ignored
+-- Q is output-only, even if the quarter agrees with the month or is omitted.
+SELECT to_date('1 4 1902', 'Q MM YYYY');
+SELECT to_timestamp('2024-04-10 2', 'YYYY-MM-DD q');
+SELECT to_timestamp_tz('2024-04-10 9', 'YYYY-MM-DD Q');
+SELECT to_date('2024-04-10', 'YYYY-MM-DD Q');
+-- A quoted Q is a literal.  The output format can still use Q.
+\pset format unaligned
+SELECT to_char(to_date('2024-Q04', 'YYYY-"Q"MM'), 'YYYY-MM-DD Q') AS quarter;
+\pset format aligned
+
 SELECT to_date('3 4 21 01', 'W MM CC YY');
 SELECT to_date('2458872', 'J');
 
