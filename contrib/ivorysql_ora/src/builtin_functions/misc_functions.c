@@ -32,8 +32,10 @@
 #include "miscadmin.h"
 #include "access/detoast.h"
 #include "utils/formatting.h"
+#include "utils/guc.h"
 #include "utils/lsyscache.h"
 #include "utils/numeric.h"
+#include "utils/ora_compatible.h"
 #include "varatt.h"
 #include "lib/stringinfo.h"
 #include "utils/builtins.h"
@@ -139,6 +141,15 @@ stragg_transfn(PG_FUNCTION_ARGS)
 	if (!PG_ARGISNULL(1))
 	{
 		text	   *value = PG_GETARG_TEXT_PP(1);
+
+		/* Expressions can produce empty text even when '' parses as NULL. */
+		if (compatible_db == ORA_PARSER && enable_emptystring_to_NULL &&
+			VARSIZE_ANY_EXHDR(value) == 0)
+		{
+			if (state == NULL)
+				PG_RETURN_NULL();
+			PG_RETURN_POINTER(state);
+		}
 
 		if (state == NULL)
 		{
