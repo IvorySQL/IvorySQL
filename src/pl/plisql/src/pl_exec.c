@@ -10299,6 +10299,17 @@ plisql_out_param(ExprState *state, ExprEvalStep *op)
 	HeapTupleData tmptup;
 	TupleDesc	tupdesc = NULL;
 
+	/*
+	 * A STRICT function may short-circuit and return NULL instead of a
+	 * composite OUT-parameter tuple; clear any stale resvalue datum and leave
+	 * OUT variables untouched.
+	 */
+	if (isNull)
+	{
+		*op->resvalue = (Datum) 0;
+		return;
+	}
+
 	old = MemoryContextSwitchTo(estate->datum_context);
 
 	tupdesc = deconstruct_composite_datum(value, &tmptup);
