@@ -32,6 +32,7 @@ tests += {
       't/021_row_visibility.pl',
       't/022_crash_temp_files.pl',
       't/023_pitr_prepared_xact.pl',
+      't/023_pitr_package.pl',
       't/024_archive_recovery.pl',
       't/025_stuck_on_old_timeline.pl',
       't/026_overwrite_contrecord.pl',
