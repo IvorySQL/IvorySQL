@@ -276,12 +276,21 @@ ORDER BY NAME;
        name       | type |         value          | default_value | isdefault | isses_modifiable | issys_modifiable |                            description                            
 ------------------+------+------------------------+---------------+-----------+------------------+------------------+-------------------------------------------------------------------
  application_name | 2    | pg_regress/ora_sysview |               | FALSE     | TRUE             | IMMEDIATE        | Sets the application name to be reported in statistics and logs.
- archive_command  | 2    | (disabled)             |               | FALSE     | FALSE            | IMMEDIATE        | Sets the shell command that will be called to archive a WAL file.
+ archive_command  | 2    | (disabled)             |               | TRUE      | FALSE            | IMMEDIATE        | Sets the shell command that will be called to archive a WAL file.
  archive_mode     | 2    | off                    | off           | TRUE      | FALSE            | FALSE            | Allows archiving of WAL files using "archive_command".
  block_size       | 3    | 8192                   | 8192          | TRUE      | FALSE            | FALSE            | Shows the size of a disk block.
  listen_addresses | 2    |                        | localhost     | FALSE     | FALSE            | FALSE            | Sets the host name or IP address(es) to listen to.
 (5 rows)
 
+-- Explicitly setting the boot value still overrides the default.
+SET enable_hashjoin TO on;
+SELECT isdefault FROM sys.v$parameter WHERE name = 'enable_hashjoin';
+ isdefault 
+-----------
+ FALSE
+(1 row)
+
+RESET enable_hashjoin;
 CREATE TABLE t_pk_single (id NUMBER PRIMARY KEY, name VARCHAR2(50));
 CREATE TABLE t_pk_composite (id1 NUMBER, id2 NUMBER, CONSTRAINT pk_composite PRIMARY KEY (id1, id2));
 CREATE TABLE t_unique (col1 INT, col2 VARCHAR2(20), CONSTRAINT uk_col1 UNIQUE (col1));
