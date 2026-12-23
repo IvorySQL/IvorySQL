@@ -6340,3 +6340,113 @@ DROP TABLE mdss;
 DROP SCHEMA shared_ns cascade;
 DROP ROLE role_owner;
 DROP ROLE role_attacker;
+
+-- Test that a package-typed parameter does not suppress %TYPE/%ROWTYPE
+-- protypenames tracking for subsequent parameters.
+CREATE TABLE regress_param_tbl (c1 INT, c2 VARCHAR2(10));
+
+CREATE OR REPLACE PACKAGE regress_param_pkg IS
+  g_id INT;
+END;
+/
+
+CREATE OR REPLACE FUNCTION regress_rel_first_fn(
+  p1 regress_param_tbl.c1%TYPE,
+  p2 regress_param_tbl%ROWTYPE,
+  p3 regress_param_pkg.g_id%TYPE,
+  p4 INT
+) RETURN INT IS
+BEGIN
+  RETURN 1;
+END;
+/
+
+CREATE OR REPLACE FUNCTION regress_pkg_first_fn(
+  p1 regress_param_pkg.g_id%TYPE,
+  p2 regress_param_tbl.c1%TYPE,
+  p3 regress_param_tbl%ROWTYPE,
+  p4 INT
+) RETURN INT IS
+BEGIN
+  RETURN 1;
+END;
+/
+
+CREATE OR REPLACE PROCEDURE regress_pkg_first_proc(
+  p1 regress_param_pkg.g_id%TYPE,
+  p2 OUT regress_param_tbl.c1%TYPE,
+  p3 regress_param_tbl%ROWTYPE
+) IS
+BEGIN
+  p2 := p3.c1;
+END;
+/
+
+SELECT proname,
+       proargtypes::regtype[],
+       proallargtypes::regtype[],
+       (octet_length(protypenames[1]) > 0) AS tn1,
+       (octet_length(protypenames[2]) > 0) AS tn2,
+       (octet_length(protypenames[3]) > 0) AS tn3,
+       (octet_length(protypenames[4]) > 0) AS tn4,
+       (protypenames[2] LIKE '%pct_type true%') AS p2_pct_type,
+       (protypenames[3] LIKE '%row_type true%') AS p3_row_type
+FROM pg_proc
+WHERE proname IN ('regress_rel_first_fn', 'regress_pkg_first_fn', 'regress_pkg_first_proc')
+ORDER BY proname;
+
+ALTER TABLE regress_param_tbl ALTER COLUMN c1 TYPE VARCHAR2(20);
+ALTER FUNCTION regress_rel_first_fn COMPILE;
+ALTER FUNCTION regress_pkg_first_fn COMPILE;
+ALTER PROCEDURE regress_pkg_first_proc COMPILE;
+
+SELECT proname, proargtypes::regtype[], proallargtypes::regtype[], prostatus
+FROM pg_proc
+WHERE proname IN ('regress_rel_first_fn', 'regress_pkg_first_fn', 'regress_pkg_first_proc')
+ORDER BY proname;
+
+DROP FUNCTION regress_rel_first_fn(varchar2, regress_param_tbl, integer, integer);
+DROP FUNCTION regress_pkg_first_fn(integer, varchar2, regress_param_tbl, integer);
+DROP PROCEDURE regress_pkg_first_proc(integer, varchar2, regress_param_tbl);
+
+-- Verify compute_function_hashkey() maps protypenames to input argument
+-- positions (skipping OUT parameters when nelems != pronargs) so a trailing
+-- polymorphic IN parameter keeps distinct compiled cache entries per call type.
+CREATE OR REPLACE PROCEDURE regress_pkg_out_poly_proc(
+  p1 regress_param_pkg.g_id%TYPE,
+  p2 OUT regress_param_tbl.c1%TYPE,
+  p3 ANYELEMENT
+) IS
+BEGIN
+  p2 := p1::varchar2;
+  RAISE NOTICE 'poly_proc: p2=%, typeof(p3)=%, p3=%', p2, pg_typeof(p3), p3;
+END;
+/
+
+CALL regress_pkg_out_poly_proc(1, NULL, 42::int);
+CALL regress_pkg_out_poly_proc(1, NULL, 'hello'::varchar2);
+CALL regress_pkg_out_poly_proc(2, NULL, 99::int);
+CALL regress_pkg_out_poly_proc(2, NULL, 'world'::varchar2);
+
+DROP PROCEDURE regress_pkg_out_poly_proc(integer, varchar2, anyelement);
+
+-- Verify relation dependencies are recorded in pg_depend for %TYPE parameters
+-- appearing after OUT parameters (protypenames length > pronargs).
+CREATE OR REPLACE PROCEDURE regress_out_dep_proc(
+  p1 OUT INT,
+  p2 regress_param_tbl.c1%TYPE
+) IS
+BEGIN
+  p1 := 1;
+END;
+/
+SELECT count(*) AS out_dep_count
+FROM pg_depend d
+JOIN pg_proc p ON p.oid = d.objid
+WHERE p.proname = 'regress_out_dep_proc'
+  AND d.refclassid = 'pg_class'::regclass
+  AND d.refobjid = 'regress_param_tbl'::regclass
+  AND d.deptype = 't';
+DROP PROCEDURE regress_out_dep_proc;
+DROP PACKAGE regress_param_pkg;
+DROP TABLE regress_param_tbl;

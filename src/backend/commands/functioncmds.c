@@ -289,6 +289,7 @@ interpret_function_parameter_list(ParseState *pstate,
 		TypeName   *t = fp->argType;
 		FunctionParameterMode fpmode = fp->mode;
 		bool		isinput = false;
+		bool		is_pkg_type = false;
 		Oid			toid;
 		Type		typtup;
 		AclResult	aclresult;
@@ -321,6 +322,7 @@ interpret_function_parameter_list(ParseState *pstate,
 			else
 				typeNames[i] = CStringGetTextDatum(nodeToString(t));
 			pfree(pkgtype);
+			is_pkg_type = true;
 			has_pkg_type = true;
 		}
 		else
@@ -596,7 +598,7 @@ interpret_function_parameter_list(ParseState *pstate,
 		 * Check if the datatype of function parameter is
 		 * tablename.columnname%TYPE
 		 */
-		if (!has_pkg_type &&
+		if (!is_pkg_type &&
 			compatible_db == ORA_PARSER &&
 			LANG_PLISQL_OID == languageOid &&
 			t->pct_type)
@@ -643,7 +645,7 @@ interpret_function_parameter_list(ParseState *pstate,
 				has_rel_type = true;
 			}
 		}
-		else if (!has_pkg_type &&
+		else if (!is_pkg_type &&
 				 compatible_db == ORA_PARSER &&
 				 LANG_PLISQL_OID == languageOid &&
 				 t->row_type)
