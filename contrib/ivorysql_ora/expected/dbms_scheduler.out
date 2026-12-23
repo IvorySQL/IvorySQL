@@ -122,6 +122,23 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
  2026-07-02 07:00:00.000000 +00:00
 (1 row)
 
+-- blanks around list separators and before a day name are accepted
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYHOUR=1 , 2',
+  '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00') AS blank_around_comma;
+        blank_around_comma         
+-----------------------------------
+ 2026-07-01 01:00:00.000000 +00:00
+(1 row)
+
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=MONTHLY;BYDAY=2 FRI;BYHOUR=10;BYMINUTE=0;BYSECOND=0',
+  '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00') AS blank_in_byday_ordinal;
+      blank_in_byday_ordinal       
+-----------------------------------
+ 2026-07-10 10:00:00.000000 +00:00
+(1 row)
+
 -- BYDATE: MMDD repeats every year, YYYYMMDD pins one absolute date
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;BYDATE=0101;BYHOUR=0;BYMINUTE=0;BYSECOND=0',
@@ -261,6 +278,27 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=WEEKLY;BYDAY=8', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 ERROR:  invalid calendar string "FREQ=WEEKLY;BYDAY=8"
 DETAIL:  BYDAY values must be day names (MON through SUN) or 1 through 7, with an optional ordinal.
+-- whitespace inside a token must not merge adjacent values
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYHOUR=1 2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "FREQ=DAILY;BYHOUR=1 2"
+DETAIL:  whitespace is not allowed inside a token.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYMINUTE=0 30', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "FREQ=DAILY;BYMINUTE=0 30"
+DETAIL:  whitespace is not allowed inside a token.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYMONTH=1 2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "FREQ=YEARLY;BYMONTH=1 2"
+DETAIL:  whitespace is not allowed inside a token.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;INTERVAL=1 2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "FREQ=DAILY;INTERVAL=1 2"
+DETAIL:  whitespace is not allowed inside a token.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=FORT NIGHTLY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "FREQ=FORT NIGHTLY"
+DETAIL:  whitespace is not allowed inside a token.
 -- BYDATE errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;BYDATE=123', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
