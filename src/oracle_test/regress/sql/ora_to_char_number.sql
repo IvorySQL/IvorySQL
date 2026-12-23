@@ -71,6 +71,18 @@ SELECT TO_CHAR('1e20'::float8, '.99') AS no_int_position,
        TO_CHAR('1e20'::float4, '.99') AS no_int_position_f4,
        TO_CHAR('1e20'::float4, '.0') AS one_decimal_f4;
 
+-- A wide field must not expose NaN or Infinity, or blank it as zero.
+\pset format unaligned
+SELECT TO_CHAR(binary_float_nan, '9999') AS nan_val,
+       TO_CHAR(binary_double_infinity, 'FMB999999999') AS inf,
+       TO_CHAR(-binary_double_infinity, '999999999PR') AS neg_inf,
+       '[' || TO_CHAR(0, 'FMB999999999') || ']' AS zero;
+SELECT TO_CHAR('NaN'::float4, 'FM9999.99') AS real_nan,
+       TO_CHAR('Infinity'::float8, '9,999,999,999.99') AS grouped,
+       TO_CHAR(binary_double_nan, '9.99EEEE') AS sci,
+       TO_CHAR(binary_double_infinity) AS no_format;
+\pset format aligned
+
 -- The overflow decision follows the session mode, not the mode the cluster was
 -- initialised with: an Oracle cluster whose session switched to PostgreSQL mode
 -- keeps the PostgreSQL output.  Without this the check could silently regress to
@@ -78,4 +90,8 @@ SELECT TO_CHAR('1e20'::float8, '.99') AS no_int_position,
 SET ivorysql.compatible_mode = pg;
 SELECT TO_CHAR(12345, '999') AS pg_session,
        TO_CHAR(12345, 'FM9999') AS pg_session_fm;
+\pset format unaligned
+SELECT TO_CHAR('NaN'::float4, 'FM9999.99') AS pg_nan,
+       TO_CHAR('Infinity'::float8, '9.99EEEE') AS pg_sci;
+\pset format aligned
 RESET ivorysql.compatible_mode;
