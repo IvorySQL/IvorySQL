@@ -101,6 +101,9 @@ option('gssapi', type: 'feature', value: 'auto',
 option('icu', type: 'feature', value: 'auto',
   description: 'ICU support')
 
+option('pg_hint_plan', type: 'boolean', value: false,
+  description: 'Build pg_hint_plan from locally supplied source')
+
 option('ldap', type: 'feature', value: 'auto',
   description: 'LDAP support')
 
