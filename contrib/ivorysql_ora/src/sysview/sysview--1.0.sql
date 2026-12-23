@@ -1192,7 +1192,8 @@ SELECT
     ELSE NULL
   END::numeric AS data_scale,
 
-  CASE WHEN pg_attribute.attnotnull THEN 'N' ELSE 'Y' END::varchar2(1) AS nullable,
+  CASE WHEN pg_attribute.attnotnull OR (pg_type.typtype = 'd' AND pg_type.typnotnull)
+       THEN 'N' ELSE 'Y' END::varchar2(1) AS nullable,
   def.adbin_text::varchar2(4000) AS data_default,
   NULL::numeric AS num_distinct,
   NULL::raw AS low_value,
