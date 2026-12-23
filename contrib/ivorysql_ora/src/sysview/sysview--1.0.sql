@@ -1180,8 +1180,8 @@ SELECT
     WHEN pg_type.typname = 'int2' THEN 5
     WHEN pg_type.typname = 'int4' THEN 10
     WHEN pg_type.typname = 'int8' THEN 19
-    WHEN pg_type.typname IN ('float4','binary_float') THEN 63
-    WHEN pg_type.typname IN ('float8','binary_double') THEN 126
+    WHEN pg_type.typname = 'float4' THEN 63
+    WHEN pg_type.typname = 'float8' THEN 126
     ELSE NULL
   END::numeric AS data_precision,
 
