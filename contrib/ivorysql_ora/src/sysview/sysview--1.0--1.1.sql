@@ -1,19 +1,47 @@
 DO $$
 DECLARE
+	view_name text;
 	flag_type text;
+	view_options text;
+	owner_column text;
+	row_filter text;
 BEGIN
-	/* The existing flag columns use the VARCHAR2 type selected at install time. */
-	SELECT pg_catalog.format('%I.%I', n.nspname, t.typname) INTO STRICT flag_type
-	FROM pg_catalog.pg_attribute a
-	JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
-	JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
-	WHERE a.attrelid = 'sys.all_sequences'::pg_catalog.regclass
-	  AND a.attname = 'scale_flag';
+	/* Update existing 1.0 installations as well as fresh installations. */
+	FOREACH view_name IN ARRAY ARRAY['all_sequences', 'dba_sequences', 'user_sequences']
+	LOOP
+		/* Preserve the installed VARCHAR2 type and any existing view options. */
+		SELECT pg_catalog.format('%I.%I', n.nspname, t.typname),
+			   (SELECT pg_catalog.string_agg(pg_catalog.format('%I = %L',
+						o.option_name, o.option_value), ', ')
+				FROM pg_catalog.pg_options_to_table(c.reloptions) o
+				WHERE view_name <> 'all_sequences' OR o.option_name <> 'security_barrier')
+		INTO STRICT flag_type, view_options
+		FROM pg_catalog.pg_class c
+		JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid
+		JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+		JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+		WHERE c.oid = ('sys.' || view_name)::pg_catalog.regclass
+		  AND a.attname = 'scale_flag';
 
-	EXECUTE pg_catalog.format($view$
-CREATE OR REPLACE VIEW sys.all_sequences WITH (security_barrier = true) AS
+		owner_column := 'c.relowner::regrole AS sequence_owner,';
+		row_filter := NULL;
+		IF view_name = 'all_sequences' THEN
+			view_options := pg_catalog.concat_ws(', ', view_options, 'security_barrier = true');
+			row_filter := $where$
+WHERE pg_catalog.has_schema_privilege(c.relnamespace, 'USAGE')
+  AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace)
+  AND (pg_catalog.pg_has_role(c.relowner, 'USAGE')
+       OR pg_catalog.has_sequence_privilege(c.oid, 'SELECT,USAGE,UPDATE'::text))
+$where$;
+		ELSIF view_name = 'user_sequences' THEN
+			owner_column := NULL;
+			row_filter := 'WHERE pg_catalog.pg_get_userbyid(c.relowner) = current_user';
+		END IF;
+
+		EXECUTE pg_catalog.format($view$
+CREATE OR REPLACE VIEW sys.%2$I %3$s AS
 SELECT
-	c.relowner::regrole AS sequence_owner,
+	%4$s
 	c.relname AS sequence_name,
 	s.seqmin AS min_value,
 	s.seqmax AS max_value,
@@ -23,7 +51,8 @@ SELECT
 	s.seqcache AS cache_size,
 	CASE
 		WHEN pg_catalog.has_sequence_privilege(c.oid, 'SELECT,USAGE'::text)
-			THEN pg_catalog.pg_sequence_last_value(c.oid::regclass)
+			THEN COALESCE(pg_catalog.pg_sequence_last_value(c.oid::regclass),
+				(pg_catalog.pg_get_sequence_data(c.oid::regclass)).last_value)::pg_catalog.int8
 		ELSE NULL::bigint
 	END AS last_number,
 	(CASE WHEN sys.bitand(s.flags, 16) = 16 THEN 'Y' ELSE 'N' END)::%1$s AS scale_flag,
@@ -33,11 +62,11 @@ SELECT
 	NULL AS keep_value
 FROM pg_catalog.pg_sequence s
 JOIN pg_catalog.pg_class c ON s.seqrelid = c.oid
-WHERE pg_catalog.has_schema_privilege(c.relnamespace, 'USAGE')
-  AND NOT pg_catalog.pg_is_other_temp_schema(c.relnamespace)
-  AND (pg_catalog.pg_has_role(c.relowner, 'USAGE')
-       OR pg_catalog.has_sequence_privilege(c.oid, 'SELECT,USAGE,UPDATE'::text))
-	$view$, flag_type);
+%5$s
+		$view$, flag_type, view_name,
+			CASE WHEN view_options IS NOT NULL THEN 'WITH (' || view_options || ')' END,
+			owner_column, row_filter);
+	END LOOP;
 END
 $$ LANGUAGE plpgsql;
 
