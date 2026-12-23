@@ -432,6 +432,10 @@ plisql_get_package_datum_rowtype(const char *typename, PLiSQL_function *func,
 			{
 				PLiSQL_var *var = (PLiSQL_var *) datum;
 
+				if (var->cursor_explicit_expr != NULL &&
+					flag == parse_by_var_rowtype)
+					plisql_report_cursor_rowtype_error(typename);
+
 				if (flag == parse_by_var_type)
 					return var->datatype;
 			}

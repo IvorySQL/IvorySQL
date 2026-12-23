@@ -2498,6 +2498,49 @@ plisql_parse_tripword(char *paramname, char *word1, char *word2, char *word3,
 }
 
 
+/*
+ * Return the PLiSQL_var underlying a namespace datum, unwrapping package
+ * variable references.  Returns NULL if the datum is not a variable.
+ */
+static PLiSQL_var *
+plisql_get_ns_variable(PLiSQL_datum *datum)
+{
+	while (datum != NULL && datum->dtype == PLISQL_DTYPE_PACKAGE_DATUM)
+		datum = ((PLiSQL_pkg_datum *) datum)->pkgvar;
+
+	if (datum != NULL && datum->dtype == PLISQL_DTYPE_VAR)
+		return (PLiSQL_var *) datum;
+
+	return NULL;
+}
+
+/*
+ * Explicit cursors have no stored result-row type at compile time, so they
+ * cannot be used as the anchor of a %ROWTYPE declaration.  %TYPE keeps its
+ * existing PL/iSQL meaning for cursor variables (REFCURSOR).
+ */
+void
+plisql_report_cursor_rowtype_error(const char *name)
+{
+	ereport(ERROR,
+			(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+			 errmsg("cursor \"%s\" cannot be used with %%ROWTYPE", name),
+			 errhint("Declare the variable with table%%ROWTYPE or as a RECORD variable.")));
+}
+
+static void
+plisql_check_cursor_datatype_ref(const char *name, PLiSQL_nsitem *nse)
+{
+	PLiSQL_var *var;
+
+	if (nse == NULL || nse->itemtype != PLISQL_NSTYPE_VAR)
+		return;
+
+	var = plisql_get_ns_variable(plisql_Datums[nse->itemno]);
+	if (var != NULL && var->cursor_explicit_expr != NULL)
+		plisql_report_cursor_rowtype_error(name);
+}
+
 /* ----------
  * plisql_parse_wordtype	The scanner found word%TYPE. word should be
  *				a pre-existing variable name.
@@ -2524,7 +2567,6 @@ plisql_parse_wordtype(char *ident)
 		switch (nse->itemtype)
 		{
 			case PLISQL_NSTYPE_VAR:
-
 				/*
 				 * Set the not null attribute of variable with notnull
 				 * attribute of dtype. For example, name has a NOT NULL
@@ -2751,7 +2793,13 @@ plisql_parse_wordrowtype(char *ident)
 	bool		missing_ok = false;
 	TypeName   *typeName;
 	ObjectAddress *refobj;
+	PLiSQL_nsitem *nse;
     MemoryContext oldCxt;
+
+	/* An explicit cursor cannot supply a compile-time row type. */
+	nse = plisql_ns_lookup(plisql_ns_top(), false,
+						   ident, NULL, NULL, NULL);
+	plisql_check_cursor_datatype_ref(ident, nse);
 
     /* Avoid memory leaks in long-term function context */
 	oldCxt = MemoryContextSwitchTo(plisql_compile_tmp_cxt);
@@ -2843,6 +2891,18 @@ plisql_parse_cwordrowtype(List *idents)
 	MemoryContext oldCxt;
 	PLiSQL_type *result;
 	TypeName   *typeName;
+	PLiSQL_nsitem *nse;
+
+	if (list_length(idents) == 2)
+	{
+		nse = plisql_ns_lookup(plisql_ns_top(), false,
+							   strVal(linitial(idents)),
+							   strVal(lsecond(idents)),
+							   NULL,
+							   NULL);
+		if (nse != NULL && nse->itemtype == PLISQL_NSTYPE_VAR)
+			plisql_check_cursor_datatype_ref(NameListToString(idents), nse);
+	}
 
 	result = plisql_parse_package_type(makeTypeNameFromNameList(idents),
 									   parse_by_var_rowtype, false);
