@@ -146,6 +146,8 @@ typedef struct _psqlSettings
 
 	bool		timing;			/* enable timing of all queries */
 	bool		show_invisible_columns; /* SQL*Plus COLINVISIBLE setting */
+	int			feedback_threshold; /* -1: default, 0: OFF, >0: minimum rows */
+	bool		feedback_only;	/* SQL*Plus SET FEEDBACK ONLY */
 
 	FILE	   *logfile;		/* session log file handle */
 

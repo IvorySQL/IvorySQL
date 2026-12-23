@@ -857,16 +857,70 @@ PrintNotifications(void)
  * Use the server-reported parser mode so SET and SET LOCAL affect display
  * immediately. Older servers have only psql's cached compatibility mode.
  */
+bool
+session_is_oracle(void)
+{
+	const char *mode = PQparameterStatus(pset.db, "ivorysql.compatible_mode");
+
+	return mode ? strcmp(mode, "oracle") == 0 : db_mode == DB_ORACLE;
+}
+
+/*
+ * Both the ordinary and bind-variable paths report command completion.
+ * Keep logging and LASTOID updates independent of terminal feedback.
+ */
+static bool
+show_command_status(void)
+{
+	return !pset.quiet &&
+		(pset.feedback_threshold != 0 || !session_is_oracle());
+}
+
 static void
 PrintQueryWithDisplayOptions(const PGresult *result, const printQueryOpt *opt,
 							 FILE *fout, bool is_pager)
 {
-	const char *mode = PQparameterStatus(pset.db, "ivorysql.compatible_mode");
-	bool		oracle_number_display =
-		mode ? strcmp(mode, "oracle") == 0 : db_mode == DB_ORACLE;
+	bool		oracle_mode = session_is_oracle();
+	printQueryOpt local_opt;
+
+	if (oracle_mode && pset.feedback_threshold >= 0)
+	{
+		unsigned long rows = opt->topt.prior_records + PQntuples(result);
+
+		/*
+		 * FETCH_COUNT sends a final empty result to finish the table.
+		 * Only that result knows the total.  Don't print partial counts
+		 * (in particular, if a later chunk fails).
+		 */
+		if (pset.feedback_only)
+		{
+			if (opt->topt.stop_table)
+			{
+				const char *fmt = ngettext("(%lu row)\n", "(%lu rows)\n", rows);
+
+				fprintf(fout, fmt, rows);
+				if (pset.logfile)
+					fprintf(pset.logfile, fmt, rows);
+			}
+			return;
+		}
+
+		/*
+		 * Never change the user's \pset or per-query \g options.  The
+		 * threshold can hide the default footer but cannot force one
+		 * into a format that would otherwise omit it.
+		 */
+		if (pset.feedback_threshold == 0 ||
+			rows < (unsigned long) pset.feedback_threshold)
+		{
+			local_opt = *opt;
+			local_opt.topt.default_footer = false;
+			opt = &local_opt;
+		}
+	}
 
 	printQueryWithNumberDisplay(result, opt, fout, is_pager, pset.logfile,
-								oracle_number_display);
+								oracle_mode);
 }
 
 /*
@@ -1116,7 +1170,7 @@ PrintQueryStatus(PGresult *result, FILE *printQueryFout)
 			return;
 	}
 
-	if (!pset.quiet)
+	if (show_command_status())
 	{
 		if (pset.popt.topt.format == PRINT_HTML)
 		{
@@ -2086,8 +2140,9 @@ ExecQueryAndProcessResults(const char *query,
 			if (gfile_fout)
 				tuples_fout = gfile_fout;
 
-			/* force use of pager for any chunked resultset going to stdout */
-			if (success && tuples_fout == stdout)
+			/* A count alone doesn't need a pager, even for chunked output. */
+			if (success && tuples_fout == stdout &&
+				!(pset.feedback_only && session_is_oracle()))
 			{
 				tuples_fout = PageOutput(INT_MAX, &(my_popt.topt));
 				is_pager = true;
@@ -3199,7 +3254,7 @@ IvyPrintQueryStatus(PGresult *results)
 {
 	char		buf[16];
 
-	if (!pset.quiet)
+	if (show_command_status())
 	{
 		if (pset.popt.topt.format == PRINT_HTML)
 		{
@@ -3277,7 +3332,7 @@ PrintQueryStatus2(PGresult *results, char *cmdstatus)
 {
 	char		buf[16];
 
-	if (!pset.quiet)
+	if (show_command_status())
 	{
 		if (pset.popt.topt.format == PRINT_HTML)
 		{

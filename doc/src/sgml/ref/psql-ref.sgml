@@ -764,6 +764,55 @@ testdb=&gt;
     </para>
   </refsect2>
 
+  <refsect2 id="app-psql-oracle-feedback">
+    <title>Query Feedback in Oracle Mode</title>
+
+    <para>
+    In an Oracle-mode <application>psql</application> session, use these
+    SQL*Plus commands on separate input lines at the start of a statement:
+<synopsis>
+SET FEED[BACK] [=] { ON | OFF | ONLY | <replaceable>n</replaceable> }
+SHOW FEED[BACK]
+</synopsis>
+    The final semicolon is optional.  Use standard input or
+    <option>-f</option> for scripts.  A SQL string passed to
+    <option>-c</option> goes directly to the server.
+    </para>
+
+    <para>
+    A positive <replaceable>n</replaceable> sets the minimum number of rows
+    needed to display the default row count footer.  <literal>ON</literal>
+    sets this threshold to one.  The count includes all batches when
+    <varname>FETCH_COUNT</varname> is set.  The threshold leaves the output
+    format and <command>\pset footer</command> unchanged, so it cannot
+    enable a footer in tuples-only mode, for example.
+    </para>
+
+    <para>
+    <literal>OFF</literal> or zero hides the default footer and successful
+    command confirmations, such as <literal>INSERT 0 1</literal>.  Returned
+    data, errors and the <varname>ROW_COUNT</varname> variable remain
+    available.  <literal>ONLY</literal> replaces the result table with its
+    row count, including a count of zero for an empty result.  It does not
+    change how <command>\gset</command> stores values,
+    <command>\gexec</command> executes them, or <command>COPY</command>
+    transfers data.
+    </para>
+
+    <para>
+    <command>SHOW FEEDBACK</command> displays the current setting.
+    Initially feedback is on with the usual <application>psql</application>
+    behavior, including a footer for empty results.  For example, to show
+    only the count for one query and then resume displaying data:
+<programlisting>
+SET FEEDBACK ONLY
+SELECT generate_series(1, 3);
+(3 rows)
+SET FEEDBACK ON
+</programlisting>
+    </para>
+  </refsect2>
+
   <refsect2 id="app-psql-meta-commands">
     <title>Meta-Commands</title>
 
