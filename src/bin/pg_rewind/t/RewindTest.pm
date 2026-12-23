@@ -210,7 +210,12 @@ sub run_pg_rewind
 	my $test_mode       = shift;
 	my $primary_pgdata  = $node_primary->data_dir;
 	my $standby_pgdata  = $node_standby->data_dir;
-	my $standby_connstr = $node_standby->connstr('postgres');
+	# Use the second listener in the Oracle test harness.  This exercises
+	# both rewind's SQL connection and the recovery configuration it writes.
+	my $use_oraport = $node_standby->can('oraport');
+	my $standby_connstr = $use_oraport
+	  ? $node_standby->connstr('postgres', 1)
+	  : $node_standby->connstr('postgres');
 	my $tmp_folder      = PostgreSQL::Test::Utils::tempdir;
 
 	# Append the rewind-specific role to the connection string.
@@ -377,6 +382,14 @@ primary_conninfo='port=$port_standby'));
 
 	# Restart the primary to check that rewind went correctly
 	$node_primary->start;
+
+	if ($test_mode eq 'remote')
+	{
+		my $source_port = $use_oraport ? $node_standby->oraport : $node_standby->port;
+		ok($node_primary->poll_query_until('postgres',
+			"SELECT sender_port = $source_port FROM pg_stat_wal_receiver WHERE status = 'streaming'"),
+			'rewound target streams from the selected source listener');
+	}
 
 	#### Now run the test-specific parts to check the result
 
