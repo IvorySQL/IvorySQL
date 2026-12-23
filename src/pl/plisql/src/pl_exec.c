@@ -2247,12 +2247,18 @@ exec_stmt_block(PLiSQL_execstate * estate, PLiSQL_stmt_block * block)
 					 * package functions) can access the exception context.
 					 */
 					exception_handling_estate = estate;
+					PG_TRY();
+					{
+						rc = exec_stmts(estate, exception->action);
+					}
+					PG_CATCH();
+					{
+						exception_handling_estate = save_exception_handling_estate;
+						PG_RE_THROW();
+					}
+					PG_END_TRY();
 
-					rc = exec_stmts(estate, exception->action);
-
-					/*
-					 * Restore exception_handling_estate after handler execution.
-					 */
+					/* Restore the prior handler context after normal completion. */
 					exception_handling_estate = save_exception_handling_estate;
 
 					break;
