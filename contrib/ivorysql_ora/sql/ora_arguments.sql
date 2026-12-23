@@ -96,6 +96,18 @@ ORDER BY subprogram_id, sequence;
 SELECT object_name, type_name, type_object_type, data_type, data_level
 FROM all_arguments WHERE package_name = 'ARGS_TYPES_PKG' AND object_name = 'ROW_ARG';
 
+-- CHAR_USED follows the declared type, not the setting at lookup time.
+BEGIN;
+SET LOCAL nls_length_semantics = char;
+CREATE PROCEDURE args_char(a CHAR, b VARCHAR2) IS BEGIN NULL; END;
+/
+SET LOCAL nls_length_semantics = byte;
+CREATE PROCEDURE args_byte(a CHAR, b VARCHAR2) IS BEGIN NULL; END;
+/
+SELECT object_name, argument_name, data_type, char_used FROM user_arguments
+WHERE object_name IN ('ARGS_CHAR', 'ARGS_BYTE') ORDER BY object_name, position;
+ROLLBACK;
+
 -- A replacement specification must invalidate cached argument metadata.
 CREATE PACKAGE args_replace AS PROCEDURE p(a NUMBER); END;
 /
