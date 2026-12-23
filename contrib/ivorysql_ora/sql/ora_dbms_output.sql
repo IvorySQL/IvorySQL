@@ -362,6 +362,29 @@ BEGIN
 END;
 /
 
+-- Test 5.3: Failed PUT_LINE on buffer overflow must not corrupt pending PUT text
+DECLARE
+    v_line TEXT;
+    v_status INTEGER;
+BEGIN
+    dbms_output.disable();
+    dbms_output.enable(2000);
+    dbms_output.put_line(rpad('A', 1900, 'A'));
+    dbms_output.put('HEAD:');
+    BEGIN
+        dbms_output.put_line(rpad('B', 200, 'B'));
+        RAISE NOTICE 'Test 5.3 - Unexpected success';
+    EXCEPTION WHEN OTHERS THEN
+        RAISE NOTICE 'Test 5.3 - Overflow rejected: %', SQLERRM;
+    END;
+    dbms_output.get_line(v_line, v_status);
+    dbms_output.put_line('OK');
+    dbms_output.get_line(v_line, v_status);
+    RAISE NOTICE 'Test 5.3 - Preserved pending PUT: [%] (len=%, status=%)',
+        v_line, length(v_line), v_status;
+END;
+/
+
 -- =============================================================================
 -- Section 6: GET_LINE and GET_LINES behavior
 -- =============================================================================

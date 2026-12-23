@@ -98,6 +98,7 @@ static DbmsOutputBuffer *output_buffer = NULL;
 /* Internal function declarations */
 static void init_output_buffer(int64 buffer_size);
 static void cleanup_output_buffer(void);
+static void check_buffer_capacity(int line_len);
 static void add_line_to_buffer(const char *line, int line_len);
 static DbmsOutputLine *pop_line_from_buffer(void);
 
@@ -195,6 +196,26 @@ cleanup_output_buffer(void)
  * - Only content bytes count toward user limit (not node overhead)
  * - Raises ORU-10027 if limit exceeded
  */
+/*
+ * check_buffer_capacity
+ *
+ * Verify that adding a line of line_len content bytes will not exceed the
+ * configured buffer size limit. Raises ORU-10027 before mutating buffer state.
+ */
+static void
+check_buffer_capacity(int line_len)
+{
+	if (output_buffer->buffer_size != DBMS_OUTPUT_UNLIMITED)
+	{
+		/* Use subtraction to avoid potential integer overflow in addition */
+		if (line_len > output_buffer->buffer_size - output_buffer->buffer_used)
+			ereport(ERROR,
+					(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+					 errmsg("ORU-10027: buffer overflow, limit of %lld bytes",
+							(long long) output_buffer->buffer_size)));
+	}
+}
+
 static void
 add_line_to_buffer(const char *line, int line_len)
 {
@@ -207,15 +228,7 @@ add_line_to_buffer(const char *line, int line_len)
 	 * Only content bytes count toward limit, not node overhead.
 	 * Skip check for unlimited buffer (buffer_size == -1).
 	 */
-	if (output_buffer->buffer_size != DBMS_OUTPUT_UNLIMITED)
-	{
-		/* Use subtraction to avoid potential integer overflow in addition */
-		if (line_len > output_buffer->buffer_size - output_buffer->buffer_used)
-			ereport(ERROR,
-					(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
-					 errmsg("ORU-10027: buffer overflow, limit of %lld bytes",
-							(long long) output_buffer->buffer_size)));
-	}
+	check_buffer_capacity(line_len);
 
 	/* Allocate node with embedded data in buffer memory context */
 	oldcontext = MemoryContextSwitchTo(output_buffer->buffer_mcxt);
@@ -373,12 +386,20 @@ ora_dbms_output_put_line(PG_FUNCTION_ARGS)
 	/* If there's pending PUT text, append it first (Oracle behavior) */
 	if (output_buffer->current_line->len > 0)
 	{
+		int			total_len = output_buffer->current_line->len + line_len;
+
 		/* Check line length limit BEFORE appending (Oracle behavior) */
-		if (output_buffer->current_line->len + line_len > DBMS_OUTPUT_MAX_LINE_LENGTH)
+		if (total_len > DBMS_OUTPUT_MAX_LINE_LENGTH)
 			ereport(ERROR,
 					(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
 					 errmsg("ORU-10028: line length overflow, limit of %d bytes per line",
 							DBMS_OUTPUT_MAX_LINE_LENGTH)));
+
+		/*
+		 * Check buffer capacity BEFORE mutating current_line so a rejected
+		 * PUT_LINE does not leak its suffix into subsequent PUT/PUT_LINE calls.
+		 */
+		check_buffer_capacity(total_len);
 
 		/* Append non-NULL text to current line */
 		if (!is_null)
@@ -399,6 +420,9 @@ ora_dbms_output_put_line(PG_FUNCTION_ARGS)
 		/* Just add the line (may be NULL) */
 		add_line_to_buffer(line_str, line_len);
 	}
+
+	if (line_str != NULL)
+		pfree(line_str);
 
 	PG_RETURN_VOID();
 }
@@ -437,6 +461,7 @@ ora_dbms_output_put(PG_FUNCTION_ARGS)
 
 	/* Accumulate in current_line without creating a line yet */
 	appendStringInfoString(output_buffer->current_line, str);
+	pfree(str);
 
 	PG_RETURN_VOID();
 }
