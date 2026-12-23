@@ -4811,29 +4811,33 @@ ExecEvalXmlExpr(ExprState *state, ExprEvalStep *op)
 
 		/* Begin - ReqID:SRS-SQL-XML */
 		case IS_UPDATEXML:
-		{
-			Datum	   *argvalue = op->d.xmlexpr.argvalue;
-			List	   *values = NIL;
-
-			if (list_length(xexpr->args) < 3)
-				ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
-						errmsg("invalid number of arguments")));
-
-			for (int i = 0; i < list_length(xexpr->args); i++)
 			{
-				values = lappend(values, DatumGetPointer(argvalue[i]));
-			}
+				Datum	   *argvalue = op->d.xmlexpr.argvalue;
+				bool	   *argnull = op->d.xmlexpr.argnull;
+				List	   *values = NIL;
 
-			if (values != NIL)
-			{
-				if (ora_updatexml_hook && compatible_db == ORA_PARSER)
-					*op->resvalue = PointerGetDatum((*ora_updatexml_hook)(values));
-				else
-					*op->resvalue = (Datum) 0;
-				*op->resnull = false;
+				if (list_length(xexpr->args) < 3)
+					ereport(ERROR, (errcode(ERRCODE_INTERNAL_ERROR),
+									errmsg("invalid number of arguments")));
+
+				for (int i = 0; i < list_length(xexpr->args); i++)
+				{
+					values = lappend(values,
+									 argnull[i] ? NULL : DatumGetPointer(argvalue[i]));
+				}
+
+				if (values != NIL && ora_updatexml_hook && compatible_db == ORA_PARSER)
+				{
+					xmltype    *res = (*ora_updatexml_hook) (values);
+
+					if (res != NULL)
+					{
+						*op->resvalue = PointerGetDatum(res);
+						*op->resnull = false;
+					}
+				}
 			}
-		}
-		break;
+			break;
 		/* End - ReqID:SRS-SQL-XML */
 
 		default:

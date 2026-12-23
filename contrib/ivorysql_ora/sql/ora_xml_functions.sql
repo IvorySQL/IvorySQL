@@ -418,4 +418,24 @@ select insertxmlafter(XMLtype('<a>A<b>B</b></a>'), '/', XMLType('<c>C</c>'));
 
 select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>'));
 
+-- UPDATEXML with NULL namespace must not crash
+select updatexml(xmltype('<a/>'), '/a', xmltype('<b/>'), null) from dual;
+
+-- UPDATEXML across multiple rows with NULL expression arguments must not dereference stale pointers
+create temp table updatexml_null_test (id int, val text, ns text);
+insert into updatexml_null_test values (1, '<y>2</y>', 'xmlns:p="http://example.com"'), (2, null, null);
+select id, updatexml(xmltype('<a><x>1</x></a>'), '/a/x', lower(val)) from updatexml_null_test order by id;
+select id, updatexml(xmltype('<a><x>1</x></a>'), '/a/x', xmltype('<y>2</y>'), lower(ns)) from updatexml_null_test order by id;
+drop table updatexml_null_test;
+
+-- UPDATEXML view evaluated in PG mode must return NULL cleanly instead of crashing
+create temp view updatexml_mode_view as
+  select updatexml(xmltype('<a/>'), '/a', xmltype('<b/>')) as x from dual;
+set ivorysql.compatible_mode = pg;
+set search_path = public, sys;
+select x is null as is_null from updatexml_mode_view;
+reset search_path;
+set ivorysql.compatible_mode = oracle;
+drop view updatexml_mode_view;
+
 
