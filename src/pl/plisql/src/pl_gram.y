@@ -5473,7 +5473,14 @@ read_cursor_args(PLiSQL_var *cursor, int until, YYSTYPE *yylvalp, YYLTYPE *yyllo
 			any_named = true;
 		}
 		else
+		{
+			if (any_named)
+				ereport(ERROR,
+						(errcode(ERRCODE_SYNTAX_ERROR),
+						 errmsg("positional argument cannot follow named argument"),
+						 parser_errposition(arglocation)));
 			argpos = argc;
+		}
 
 		if (argv[argpos] != NULL)
 			ereport(ERROR,
