@@ -1043,6 +1043,31 @@ SELECT job_name, status FROM user_scheduler_job_run_details
  REG_JOB_CTX    | s
 (3 rows)
 
+-- Enabling a disabled job starts a new run count.  Repeating ENABLE
+-- on an already enabled job must not discard its runs.
+SET client_min_messages TO error;
+BEGIN
+  dbms_scheduler.enable('reg_job_named');
+END;
+/
+SELECT enabled, run_count FROM user_scheduler_jobs WHERE job_name = 'REG_JOB_NAMED';
+ enabled | run_count 
+---------+-----------
+ t       |         0
+(1 row)
+
+BEGIN
+  dbms_scheduler.run_job('reg_job_named');
+  dbms_scheduler.enable('reg_job_named');
+END;
+/
+SELECT enabled, run_count FROM user_scheduler_jobs WHERE job_name = 'REG_JOB_NAMED';
+ enabled | run_count 
+---------+-----------
+ t       |         1
+(1 row)
+
+RESET client_min_messages;
 --
 -- quoted identifiers keep their case; unquoted ones are upper-cased
 --
