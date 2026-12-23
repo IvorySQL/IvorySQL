@@ -1259,7 +1259,7 @@ JOIN pg_attribute ON pg_class.oid = pg_attribute.attrelid
 -- Keep the declared name for display, but only use system type names
 -- for the built-in type, size, precision and character mappings above.
 JOIN (
-  SELECT oid, typnamespace, typowner, typname AS declared_name,
+  SELECT oid, typnamespace, typowner, typtype, typnotnull, typname AS declared_name,
          CASE WHEN typnamespace IN ('pg_catalog'::regnamespace, 'sys'::regnamespace)
               THEN typname END AS typname
   FROM pg_catalog.pg_type
