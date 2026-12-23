@@ -841,3 +841,26 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- ROUND(date, 'DAY'/'DY'/'D') must round BC dates to Sunday (start of week),
+-- consistent with AD dates and TRUNC(..., 'DAY').
+SELECT
+  to_char(d, 'SYYYY-MM-DD DY') AS input_date,
+  to_char(trunc(d, 'DAY'), 'SYYYY-MM-DD DY') AS trunc_day,
+  to_char(round(d, 'DAY'), 'SYYYY-MM-DD DY') AS round_day,
+  to_char(round(d, 'DY'),  'SYYYY-MM-DD DY') AS round_dy,
+  to_char(round(d, 'D'),   'SYYYY-MM-DD DY') AS round_d
+FROM (
+  SELECT to_date('-0004-05-' || to_char(n, 'FM09'), 'SYYYY-MM-DD') AS d
+  FROM generate_series(11, 17) AS n
+) t;
+
+-- Wednesday noon boundary and year-crossing week for BC dates and timestamps
+SELECT
+  to_char(round(to_date('-0004-05-14 11:59:59', 'SYYYY-MM-DD HH24:MI:SS'), 'DAY'), 'SYYYY-MM-DD HH24:MI:SS DY') AS wed_am,
+  to_char(round(to_date('-0004-05-14 12:00:00', 'SYYYY-MM-DD HH24:MI:SS'), 'DAY'), 'SYYYY-MM-DD HH24:MI:SS DY') AS wed_pm,
+  to_char(round(to_date('-0004-12-31 00:00:00', 'SYYYY-MM-DD HH24:MI:SS'), 'DAY'), 'SYYYY-MM-DD HH24:MI:SS DY') AS bc_yearend_am,
+  to_char(round(to_date('-0004-12-31 12:00:00', 'SYYYY-MM-DD HH24:MI:SS'), 'DAY'), 'SYYYY-MM-DD HH24:MI:SS DY') AS bc_yearend_pm,
+  to_char(round(to_timestamp('-0004-05-11 08:30:00', 'SYYYY-MM-DD HH24:MI:SS'), 'DY'), 'SYYYY-MM-DD HH24:MI:SS DY') AS ts_sun,
+  to_char(round(to_timestamp('-0004-05-15 08:30:00', 'SYYYY-MM-DD HH24:MI:SS'), 'D'), 'SYYYY-MM-DD HH24:MI:SS DY') AS ts_thu
+FROM dual;
