@@ -587,6 +587,7 @@ SELECT scale_seq.nextval FROM dual;--OK
 SELECT scale_seq.nextval FROM dual;--ERROR
 DROP SEQUENCE scale_seq;
 
+-- Widening MAXVALUE allows the previous scaled value to fit the new bounds.
 create sequence seq_scale1 minvalue 1 maxvalue 100 scale extend;
 select seq_scale1.nextval from dual;
 alter sequence seq_scale1 maxvalue 9999999999999 noscale;
@@ -597,6 +598,29 @@ create sequence seq_scale2 minvalue 1 maxvalue 100 scale extend;
 alter sequence seq_scale2 maxvalue 9999999999999 noscale;
 select seq_scale2.nextval from dual;
 DROP SEQUENCE seq_scale2;
+
+-- Without a new MAXVALUE, NOSCALE keeps the existing bounds and counter.
+CREATE SEQUENCE seq_noscale_up SCALE EXTEND CACHE 3;
+SELECT seq_noscale_up.nextval FROM dual;
+ALTER SEQUENCE seq_noscale_up NOSCALE;
+SELECT seqmax FROM pg_sequence WHERE seqrelid = 'seq_noscale_up'::regclass;
+SELECT seq_noscale_up.nextval FROM dual;
+DROP SEQUENCE seq_noscale_up;
+
+-- A CACHE rewrite alone does not make the scaled value fit the bounds.
+CREATE SEQUENCE seq_noscale_cache MINVALUE 1 MAXVALUE 100 SCALE EXTEND CACHE 3;
+SELECT seq_noscale_cache.nextval FROM dual;
+ALTER SEQUENCE seq_noscale_cache NOSCALE CACHE 5;
+SELECT seqmax FROM pg_sequence WHERE seqrelid = 'seq_noscale_cache'::regclass;
+SELECT seq_noscale_cache.nextval FROM dual;
+DROP SEQUENCE seq_noscale_cache;
+
+CREATE SEQUENCE seq_noscale_down INCREMENT BY -1 MINVALUE -100 MAXVALUE -1
+    SCALE EXTEND CACHE 3;
+SELECT seq_noscale_down.nextval FROM dual;
+ALTER SEQUENCE seq_noscale_down NOSCALE CACHE 4;
+SELECT seq_noscale_down.nextval FROM dual;
+DROP SEQUENCE seq_noscale_down;
 
 create sequence seq maxvalue -1 minvalue -99999999 start with -2 scale extend;
 select seq.nextval from dual;
