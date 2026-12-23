@@ -840,3 +840,12 @@ SELECT test_instr_time();
  t
 (1 row)
 
+-- pg_get_keywords must reject non-SRF scalar invocation cleanly without crashing
+CREATE FUNCTION test_pg_get_keywords_scalar()
+    RETURNS record
+    LANGUAGE internal
+    AS 'pg_get_keywords';
+/
+SELECT test_pg_get_keywords_scalar();
+ERROR:  set-valued function called in context that cannot accept a set
+DROP FUNCTION test_pg_get_keywords_scalar();

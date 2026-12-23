@@ -401,19 +401,9 @@ pg_get_keywords(PG_FUNCTION_ARGS)
 {
 	/* Slove the issue of using the same global variable in static lib and dynamic lib */
 	if (get_keywords_hook && compatible_db != PG_PARSER)
-	{
-		if (((ReturnSetInfo *) (fcinfo->resultinfo))->isDone != ExprEndResult)
-			PG_RETURN_DATUM((*get_keywords_hook) (fcinfo));
-		else
-			PG_RETURN_NULL();
-	}
+		return (*get_keywords_hook) (fcinfo);
 	else
-	{
-		if (((ReturnSetInfo *) (fcinfo->resultinfo))->isDone != ExprEndResult)
-			PG_RETURN_DATUM(standard_pg_get_keywords(fcinfo));
-		else
-			PG_RETURN_NULL();
-	}
+		return standard_pg_get_keywords(fcinfo);
 }
 
 static Datum

@@ -356,3 +356,11 @@ CREATE FUNCTION test_instr_time()
     AS :'regresslib'
     LANGUAGE C;
 SELECT test_instr_time();
+
+-- pg_get_keywords must reject non-SRF scalar invocation cleanly without crashing
+CREATE FUNCTION test_pg_get_keywords_scalar()
+    RETURNS record
+    LANGUAGE internal
+    AS 'pg_get_keywords';
+SELECT test_pg_get_keywords_scalar();
+DROP FUNCTION test_pg_get_keywords_scalar();
