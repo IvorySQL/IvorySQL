@@ -854,6 +854,8 @@ sched_enable_job(const SchedName *job)
 		v3[1] = CStringGetTextDatum(job->name);
 		v3[2] = TimestampTzGetDatum(next);
 		/*
+		 * Reset run_count only when re-enabling a disabled job, not when
+		 * ENABLE is repeated on an enabled job.
 		 * Clear failure_count, as Oracle's ENABLE does: otherwise a job the
 		 * scheduler_max_failures limit disabled would be back at the limit on
 		 * its very next failure.
@@ -866,7 +868,8 @@ sched_enable_job(const SchedName *job)
 		sched_meta_dml("UPDATE sys.scheduler_jobs SET enabled = true,"
 				  " state = CASE WHEN state = 'RUNNING' THEN state"
 				  "              ELSE 'SCHEDULED' END,"
-				  " next_run_date = $3, failure_count = 0"
+				  " next_run_date = $3, failure_count = 0,"
+				  " run_count = CASE WHEN enabled THEN run_count ELSE 0 END"
 				  " WHERE job_owner = $1 AND job_name = $2",
 				  3, at3, v3, NULL);
 	}
