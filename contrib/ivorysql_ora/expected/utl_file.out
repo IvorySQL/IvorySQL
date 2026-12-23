@@ -46,14 +46,10 @@ begin
     -- data reading
     i := 1;
     utl_file.get_line(f, line);
-    while line is not null and i < 11 loop
+    -- A blank line returns NULL, but the next line is still readable.
+    while i < 11 loop
         raise notice '[%] >>%<<', i, line;
-        begin
-            utl_file.get_line(f, line);
-        exception
-            when NO_DATA_FOUND then
-                line := null;
-        end;
+        utl_file.get_line(f, line);
         i:=i+1;
     end loop;
     while line is not null loop
@@ -80,11 +76,11 @@ NOTICE:  f.datatype = 0
 NOTICE:  [1] >>abc<<
 NOTICE:  [2] >>123<<
 NOTICE:  [3] >>-----<<
-NOTICE:  [4] >><<
+NOTICE:  [4] >><NULL><<
 NOTICE:  [5] >>-----<<
 NOTICE:  [6] >>-----<<
-NOTICE:  [7] >><<
-NOTICE:  [8] >><<
+NOTICE:  [7] >><NULL><<
+NOTICE:  [8] >><NULL><<
 NOTICE:  [9] >>-----<<
 NOTICE:  [10] >>ab<<
 NOTICE:  [11] >>[1=1, 2=2, 3=3, 4=4, 5=5]<<
