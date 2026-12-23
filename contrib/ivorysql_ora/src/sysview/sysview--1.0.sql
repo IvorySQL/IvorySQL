@@ -1134,6 +1134,8 @@ SELECT
     WHEN pg_type.typname IN ('bytea', 'blob') THEN 'BLOB'
     WHEN pg_type.typname IN ('date', 'oradate') THEN 'DATE'
     WHEN pg_type.typname IN ('timestamp', 'timestamptz', 'oratimestamp', 'oratimestamptz') THEN 'TIMESTAMP'
+    WHEN pg_type.typnamespace = 'sys'::regnamespace AND pg_type.typname IN ('yminterval', 'dsinterval')
+      THEN pg_catalog.upper(pg_catalog.format_type(pg_attribute.atttypid, pg_attribute.atttypmod))
     WHEN pg_type.typname = 'raw' THEN 'RAW'
     WHEN pg_type.typname = 'rowid' THEN 'ROWID'
     ELSE sys.ora_case_trans(pg_type.typname::varchar2)::varchar2(128)

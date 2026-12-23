@@ -321,6 +321,15 @@ SELECT COLLATION_NAME FROM SYS.ALL_TAB_COLUMNS WHERE TABLE_NAME = 'TEST_ALL_TAB_
 \set ON_ERROR_STOP on
 
 DROP TABLE IF EXISTS TEST_ALL_TAB_COLUMNS;
+-- Show the SQL declaration rather than an internal storage type name.
+CREATE TABLE test_interval_columns (
+    ym INTERVAL YEAR(4) TO MONTH,
+    ds INTERVAL DAY(3) TO SECOND(1),
+    def_ds INTERVAL DAY TO SECOND
+);
+SELECT column_name, data_type FROM sys.all_tab_columns
+ WHERE table_name = 'TEST_INTERVAL_COLUMNS' ORDER BY column_id;
+DROP TABLE test_interval_columns;
 
 --
 -- USER_* views and SYS_CONTEXT must work for roles whose names are not
