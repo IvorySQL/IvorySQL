@@ -4276,19 +4276,18 @@ SearchPathMatchesCurrentEnvironment(SearchPathMatcher *path)
 		else
 			return false;
 	}
-	/* If path->addCatalog, next item should be pg_catalog. */
-	if (path->addCatalog)
-	{
-		if (lc && lfirst_oid(lc) == PG_CATALOG_NAMESPACE)
-			lc = lnext(activeSearchPath, lc);
-		else
-			return false;
-	}
-
 	/* If path->addSys, next item should be sys. */
 	if (path->addSys)
 	{
 		if (lc && lfirst_oid(lc) == PG_SYS_NAMESPACE)
+			lc = lnext(activeSearchPath, lc);
+		else
+			return false;
+	}
+	/* If path->addCatalog, next item should be pg_catalog. */
+	if (path->addCatalog)
+	{
+		if (lc && lfirst_oid(lc) == PG_CATALOG_NAMESPACE)
 			lc = lnext(activeSearchPath, lc);
 		else
 			return false;
