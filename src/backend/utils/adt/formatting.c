@@ -441,6 +441,7 @@ typedef struct
 	int			tzh;
 	int			tzm;
 	int			ff;				/* fractional precision */
+	bool		ff_rounded;		/* did FF7-FF9 rounding carry into 1s? */
 	bool		has_tz;			/* was there a TZ field? */
 	int			gmtoffset;		/* GMT offset of fixed-offset zone abbrev */
 	pg_tz	   *tzp;			/* pg_tz for dynamic abbrev */
@@ -3712,6 +3713,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 					n->sep = true;
 				}
+				out->ff_rounded = false;
 				len = from_char_parse_int_len(&out->us, &s,
 											  n->key->id == DCH_US ? 6 :
 											  out->ff, n, escontext);
@@ -3745,26 +3747,35 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					len > 6)
 				{
 					/*
-					 * More than 1 second after rounding(eg:999999999) what action should we take ?
-					 * Perhaps we should use truncation instead of rounding in all cases!
+					 * Round non-negative sub-microsecond FF7-FF9 digits
+					 * half-up to microseconds; leave negative values untouched
+					 * so downstream validation rejects them. If rounding
+					 * carries to USECS_PER_SEC (1000000), leave tm unchanged so
+					 * timezone resolution uses the original local time and
+					 * tm2timestamp() adds the carried second to the instant.
 					 */
 					int	fsec = out->us;
 
-					switch(len)
+					if (len > 9)
+						ereport(ERROR,
+								(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+							  errmsg("Fractional seconds overflow, fractional seconds supports up to 9 digits.")));
+					else if (fsec >= 0)
 					{
-						case 7:
-							out->us = rint(fsec / 10.0);
-							break;
-						case 8:
-							out->us = rint(fsec / 100.0);
-							break;
-						case 9:
-							out->us = rint(fsec / 1000.0);
-							break;
-						default:
-							ereport(ERROR,
-									(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
-								  errmsg("Fractional seconds overflow, fractional seconds supports up to 9 digits.")));
+						switch (len)
+						{
+							case 7:
+								out->us = (fsec + 5) / 10;
+								break;
+							case 8:
+								out->us = (fsec + 50) / 100;
+								break;
+							case 9:
+								out->us = (fsec + 500) / 1000;
+								break;
+						}
+						if (out->us == USECS_PER_SEC)
+							out->ff_rounded = true;
 					}
 				}
 
@@ -5462,7 +5473,17 @@ do_to_timestamp(const text *date_txt, const text *fmt, Oid collid, bool std,
 	if (tm->tm_hour < 0 || tm->tm_hour >= HOURS_PER_DAY ||
 		tm->tm_min < 0 || tm->tm_min >= MINS_PER_HOUR ||
 		tm->tm_sec < 0 || tm->tm_sec >= SECS_PER_MINUTE ||
-		*fsec < INT64CONST(0) || *fsec >= USECS_PER_SEC)
+		*fsec < INT64CONST(0) ||
+		(*fsec >= USECS_PER_SEC &&
+		 !(ORA_PARSER == compatible_db && *fsec == USECS_PER_SEC && tmfc.ff_rounded && tmfc.ms == 0)))
+	{
+		DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
+						   date_str, "timestamp", escontext);
+		goto fail;
+	}
+
+	if (*fsec == USECS_PER_SEC &&
+		ValidateDate(fmask | DTK_DATE_M, true, false, false, tm) != 0)
 	{
 		DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
 						   date_str, "timestamp", escontext);
@@ -5584,7 +5605,7 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 	 * the value of 'YYYY', so we don`t know that the
 	 * year is there a leap year ? so check again
 	 */
-	if (out->tm_year != 0 && out->tm_mon != 0)
+	if (out->tm_mon != 0)
 	{
 		if (out->tm_mday > day_tab[isleap(out->tm_year)][out->tm_mon - 1])
 			ereport(ERROR,
@@ -5601,7 +5622,7 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 	{
 		int year = out->tm_year;
 
-		if (year == 0 || year > 9999 || year <= -4713)
+		if (year > 9999 || year < -4712)
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
@@ -5794,7 +5815,10 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	{
 		Assert(!tmfc.cc && !tmfc.year);
 		if (ORA_PARSER == compatible_db)
+		{
 			tm->tm_year = cur_tm.tm_year;
+			fmask |= DTK_M(YEAR);
+		}
 	}
 
 	if (tmfc.j)
@@ -5890,7 +5914,10 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	if (ORA_PARSER == compatible_db)
 	{
 		if (!tm->tm_mon)
+		{
 			tm->tm_mon = cur_tm.tm_mon;
+			fmask |= DTK_M(MONTH);
+		}
 	}
 
 	if (tmfc.ms)
@@ -5923,7 +5950,9 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	if (tm->tm_hour < 0 || tm->tm_hour >= HOURS_PER_DAY ||
 		tm->tm_min < 0 || tm->tm_min >= MINS_PER_HOUR ||
 		tm->tm_sec < 0 || tm->tm_sec >= SECS_PER_MINUTE ||
-		*fsec < INT64CONST(0) || *fsec > USECS_PER_SEC)
+		*fsec < INT64CONST(0) ||
+		(*fsec >= USECS_PER_SEC &&
+		 !(*fsec == USECS_PER_SEC && tmfc.ff_rounded && tmfc.ms == 0)))
 	{
 		DateTimeParseError(DTERR_FIELD_OVERFLOW, NULL,
 						   date_str, "timestamp", escontext);
@@ -5950,7 +5979,17 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	}
 
 	if (is_conv_func)
+	{
 		final_datetime_check_for_conv_func(tm);
+		if (ORA_PARSER == compatible_db && *fsec == USECS_PER_SEC &&
+			tm->tm_year == 9999 && tm->tm_mon == 12 && tm->tm_mday == 31 &&
+			tm->tm_hour == 23 && tm->tm_min == 59 && tm->tm_sec == 59)
+		{
+			ereport(ERROR,
+					(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+					 errmsg("The year value must be between -4713 and +9999, and can not be 0")));
+		}
+	}
 
 	DEBUG_TM(tm);
 
