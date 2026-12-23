@@ -503,5 +503,20 @@ SELECT indexrelid <> :old_index_oid AS storage_was_rebuilt, indisunusable
   FROM pg_index WHERE indrelid = 'unusable_altertype'::regclass;
 DROP TABLE unusable_altertype;
 
+-- U23: ALTER INDEX ... UNUSABLE mutates pg_index.indisunusable and must be
+-- rejected inside a read-only transaction
+BEGIN TRANSACTION READ ONLY;
+ALTER INDEX idx_unusable_val UNUSABLE;
+ROLLBACK;
+SELECT indisunusable FROM pg_index WHERE indexrelid = 'idx_unusable_val'::regclass;
+
+-- ALTER FUNCTION ... COMPILE must not emit "unrecognized node type" under log_statement = 'ddl'
+CREATE FUNCTION alter_idx_compile_check() RETURN int IS BEGIN RETURN 1; END;
+/
+SET log_statement = 'ddl';
+ALTER FUNCTION alter_idx_compile_check() COMPILE;
+RESET log_statement;
+DROP FUNCTION alter_idx_compile_check();
+
 -- Cleanup GROUP 9
 DROP TABLE unusable_t CASCADE;
