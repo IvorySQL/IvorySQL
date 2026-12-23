@@ -98,7 +98,7 @@ MainLoop(FILE *source)
 	/* main loop to get queries and execute them */
 	while (successResult == EXIT_SUCCESS)
 	{
-		bool	exec_dostmt = false;
+		volatile bool exec_dostmt = false;
 
 		/*
 		 * Clean up after a previous Control-C
@@ -142,6 +142,7 @@ MainLoop(FILE *source)
 			need_redisplay = false;
 			pset.stmt_lineno = 1;
 			cancel_pressed = false;
+			exec_dostmt = false;
 
 			if (pset.cur_cmd_interactive)
 			{
