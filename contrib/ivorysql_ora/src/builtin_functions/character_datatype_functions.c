@@ -2364,17 +2364,7 @@ ora_to_multi_byte(PG_FUNCTION_ARGS)
 	const char *s;
 	char	   *d;
 	int			srclen;
-
-#if defined(_MSC_VER) && (defined(_M_X64) || defined(__amd64__))
-
-	__int64			dstlen;
-
-#else
-
-	int			dstlen;
-
-	#endif
-
+	Size		dstsize;
 	int			i;
 	const char **map;
 
@@ -2400,12 +2390,46 @@ ora_to_multi_byte(PG_FUNCTION_ARGS)
 	src = PG_GETARG_TEXT_PP(0);
 	s = VARDATA_ANY(src);
 	srclen = VARSIZE_ANY_EXHDR(src);
-	dst = (text *) palloc(VARHDRSZ + srclen * MAX_CONVERSION_GROWTH);
+
+	/*
+	 * Keep the one-pass conversion when the worst case fits.  Otherwise
+	 * count only the expansion of printable ASCII bytes.  An input with
+	 * few such bytes can still produce a perfectly valid text datum.
+	 */
+	if ((Size) srclen <= (MaxAllocSize - VARHDRSZ) / MAX_CONVERSION_GROWTH)
+		dstsize = VARHDRSZ + (Size) srclen * MAX_CONVERSION_GROWTH;
+	else
+	{
+		dstsize = VARHDRSZ + (Size) srclen;
+		for (i = 0; i < srclen; i++)
+		{
+			unsigned char u = (unsigned char) s[i];
+
+			if ((i & 0xffff) == 0)
+				CHECK_FOR_INTERRUPTS();
+			if (0x20 <= u && u <= 0x7e)
+			{
+				dstsize += strlen(map[u - 0x20]) - 1;
+				if (!AllocSizeIsValid(dstsize))
+					ereport(ERROR,
+							(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+							 errmsg("result of to_multi_byte() is too large")));
+			}
+		}
+
+		if (dstsize == VARHDRSZ + (Size) srclen)
+			PG_RETURN_TEXT_P(src);
+	}
+
+	dst = (text *) palloc(dstsize);
 	d = VARDATA(dst);
 
 	for (i = 0; i < srclen; i++)
 	{
 		unsigned char	u = (unsigned char) s[i];
+
+		if ((i & 0xffff) == 0)
+			CHECK_FOR_INTERRUPTS();
 		if (0x20 <= u && u <= 0x7e)
 		{
 			const char *m = map[u - 0x20];
@@ -2420,8 +2444,7 @@ ora_to_multi_byte(PG_FUNCTION_ARGS)
 		}
 	}
 
-	dstlen = d - VARDATA(dst);
-	SET_VARSIZE(dst, VARHDRSZ + dstlen);
+	SET_VARSIZE(dst, VARHDRSZ + (d - VARDATA(dst)));
 
 	PG_RETURN_TEXT_P(dst);
 }

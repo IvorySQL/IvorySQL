@@ -75,6 +75,8 @@ cleansql:
 # whatever encoding initdb derives from the invoking environment's locale.
 ENCODING = UTF8
 
+# Run the memory-intensive TO_MULTI_BYTE boundary test separately with
+# make oracle-installcheck ORA_REGRESS=ora_to_multi_byte_large TAP_TESTS=
 ORA_REGRESS = \
 	ora_character \
 	ora_datetime \
