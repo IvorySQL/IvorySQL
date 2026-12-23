@@ -1,0 +1,62 @@
+# Copyright 2026 IvorySQL Global Development Team
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+# Exercise UPDATEXML output in databases with different server encodings.
+use strict;
+use warnings FATAL => 'all';
+
+use PostgreSQL::Test::Cluster;
+use PostgreSQL::Test::Utils;
+use Test::More;
+
+plan skip_all => 'requires libxml'
+  unless check_pg_config(qr/^#define USE_LIBXML 1/);
+
+my $node = PostgreSQL::Test::Cluster->new('updatexml');
+$node->init;
+$node->start;
+
+for my $enc (qw(LATIN1 LATIN9 EUC_JP KOI8R))
+{
+	my $db = lc $enc;
+	$node->safe_psql('postgres',
+		"CREATE DATABASE $db TEMPLATE template0 ENCODING '$enc' LOCALE 'C'");
+
+	is($node->safe_psql($db,
+			q{SELECT updatexml(XMLType('<r>old</r>'), '/r/text()', 'new')::text},
+			connect_to_oraport => 1),
+		'<r>new</r>', "$enc accepts a simple text replacement");
+
+	is($node->safe_psql($db,
+			q{SELECT existsnode(updatexml(XMLType('<r><x/></r>'), '/r/x',
+				'<b a="&#x4E2D;">&#233;</b>'),
+				'/r/b[string-length(@a)=1 and string-length(.)=1]')},
+			connect_to_oraport => 1),
+		'1', "$enc can read the replacement back");
+}
+
+# Compare the surviving comment in the database, before client conversion.
+is($node->safe_psql('latin1',
+		q{SELECT updatexml(XMLType('<!--' || chr(233) || '--><r/>'), '/', '')::text
+			= '<!--' || chr(233) || '-->'},
+		connect_to_oraport => 1),
+	't', 'removing the root preserves the LATIN1 comment');
+
+is($node->safe_psql('latin1',
+		q{SELECT length(updatexml(XMLType('<r/>'), '/', '')::text)},
+		connect_to_oraport => 1),
+	'0', 'removing the only element leaves no XML declaration');
+
+$node->stop;
+done_testing();
