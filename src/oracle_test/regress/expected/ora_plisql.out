@@ -1935,3 +1935,24 @@ DROP PROCEDURE p_nout_caller(number);
 DROP PROCEDURE p_nout(number, number);
 DROP ROLE regress_proc_out_exec;
 \pset format aligned
+-- Retain comments before the first package declaration in USER_SOURCE.
+CREATE PACKAGE source_comments_pkg AS
+  -- spec_source_marker
+  FUNCTION f RETURN integer;
+END;
+/
+CREATE PACKAGE BODY source_comments_pkg IS
+  /* body_source_marker */
+  FUNCTION f RETURN integer IS BEGIN RETURN 42; END;
+END;
+/
+\pset format unaligned
+SELECT type, count(*) FILTER (WHERE text LIKE '%source_marker%') AS markers
+FROM user_source WHERE lower(name) = 'source_comments_pkg'
+GROUP BY type ORDER BY type;
+type|markers
+package|1
+package body|1
+(2 rows)
+\pset format aligned
+DROP PACKAGE source_comments_pkg;
