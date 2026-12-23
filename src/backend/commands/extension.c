@@ -156,6 +156,28 @@ typedef struct ExtensionVersionInfo
 } ExtensionVersionInfo;
 
 /*
+ * Each source span is exactly "@extowner@".  The quoted replacement has
+ * the same byte length at every site, even after later substitutions
+ * move it.  Source offsets are relative to the script after removing \echo.
+ */
+typedef struct
+{
+	int			source;
+	int			dest;
+} OwnerSpan;
+
+typedef struct
+{
+	const char *sql;
+	List	   *spans;
+	int			length;
+	int			next;
+} ScriptOwners;
+
+/* Borrowed only during the top-level pg_parse_query call. */
+static ScriptOwners *parsingOwners;
+
+/*
  * Information for script_error_callback()
  */
 typedef struct
@@ -1132,7 +1154,7 @@ script_error_callback(void *arg)
  * could be very long.
  */
 static void
-execute_sql_string(const char *sql, const char *filename)
+execute_sql_string(const char *sql, const char *filename, ScriptOwners *owners)
 {
 	script_error_callback_arg callback_arg;
 	ErrorContextCallback scripterrcontext;
@@ -1156,7 +1178,10 @@ execute_sql_string(const char *sql, const char *filename)
 	/*
 	 * Parse the SQL string into a list of raw parse trees.
 	 */
+	owners->sql = sql;
+	parsingOwners = owners->spans ? owners : NULL;
 	raw_parsetree_list = pg_parse_query(sql);
+	parsingOwners = NULL;
 
 	/* All output from SELECTs goes to the bit bucket */
 	dest = CreateDestReceiver(DestNone);
@@ -1271,6 +1296,95 @@ extension_is_trusted(ExtensionControlFile *control)
 	aclresult = object_aclcheck(DatabaseRelationId, MyDatabaseId, GetUserId(), ACL_CREATE);
 	if (aclresult == ACLCHECK_OK)
 		return true;
+	return false;
+}
+
+/*
+ * Record the byte ranges of quoted owner expansions, never their spelling.
+ * Later substitutions shift only the ranges in the unchanged chunks.
+ * Follow replace_text's non-overlapping C-locale matches at character
+ * boundaries.  In GB18030, even '@' can be part of a multibyte character.
+ */
+static Datum
+replace_script_text(Datum sql, const char *token, const char *value,
+					ScriptOwners *owners, bool record)
+{
+	Datum		result;
+	text	   *input;
+	const char *src;
+	const char *end;
+	const char *p;
+	int			fromlen = strlen(token);
+	int			tolen = strlen(value);
+	int			shift = 0;
+	int			chunk = 0;
+	ListCell   *lc = list_head(owners->spans);
+
+	result = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, sql,
+									 CStringGetTextDatum(token),
+									 CStringGetTextDatum(value));
+	if (result == sql || (!record && !lc))
+		return result;
+
+	input = DatumGetTextPP(sql);
+	src = VARDATA_ANY(input);
+	end = src + VARSIZE_ANY_EXHDR(input);
+	p = src;
+	while (record || lc)
+	{
+		CHECK_FOR_INTERRUPTS();
+		while (p < end && (end - p < fromlen || memcmp(p, token, fromlen)))
+			p += pg_mblen_range(p, end);
+
+		/* Move the spans in the bytes preceding this replacement. */
+		while (lc)
+		{
+			OwnerSpan  *span = lfirst(lc);
+
+			if (span->dest >= p - src)
+				break;
+			if (span->dest < chunk || span->dest + owners->length > p - src)
+				span->dest = -1;	/* overwritten by another substitution */
+			else
+				span->dest += shift;
+			lc = lnext(owners->spans, lc);
+		}
+		if (p == end)
+			break;
+		if (record)
+		{
+			OwnerSpan  *span = palloc_object(OwnerSpan);
+
+			span->source = p - src;
+			span->dest = span->source + shift;
+			owners->length = tolen;
+			owners->spans = lappend(owners->spans, span);
+		}
+		shift += tolen - fromlen;
+		p += fromlen;
+		chunk = p - src;
+	}
+	return result;
+}
+
+/* Only the original input of this raw parse can have owner spans. */
+bool
+extension_owner_identifier(const char *sql, int start, int end)
+{
+	ScriptOwners *owners = parsingOwners;
+
+	if (!owners || owners->sql != sql || end - start != owners->length)
+		return false;
+
+	/* The scanner visits tokens in byte order. */
+	while (owners->next < list_length(owners->spans))
+	{
+		OwnerSpan  *span = list_nth(owners->spans, owners->next);
+
+		if (span->dest >= start)
+			return span->dest == start;
+		owners->next++;
+	}
 	return false;
 }
 
@@ -1436,6 +1550,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 	{
 		char	   *c_sql = read_extension_script_file(control, filename);
 		Datum		t_sql;
+		ScriptOwners owners = {0};
 
 		/*
 		 * We filter each substitution through quote_identifier().  When the
@@ -1471,11 +1586,9 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			const char *userName = GetUserNameFromId(uid, false);
 			const char *qUserName = quote_identifier(userName);
 
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum("@extowner@"),
-											CStringGetTextDatum(qUserName));
+			t_sql = replace_script_text(t_sql, "@extowner@", qUserName,
+										&owners, DB_ORACLE == database_mode &&
+										qUserName[0] == '"');
 			if (strpbrk(userName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1495,11 +1608,8 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			Datum		old = t_sql;
 			const char *qSchemaName = quote_identifier(schemaName);
 
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum("@extschema@"),
-											CStringGetTextDatum(qSchemaName));
+			t_sql = replace_script_text(t_sql, "@extschema@", qSchemaName,
+										&owners, false);
 			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1522,11 +1632,8 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			char	   *repltoken;
 
 			repltoken = psprintf("@extschema:%s@", reqextname);
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum(repltoken),
-											CStringGetTextDatum(qSchemaName));
+			t_sql = replace_script_text(t_sql, repltoken, qSchemaName,
+										&owners, false);
 			if (t_sql != old && strpbrk(schemaName, quoting_relevant_chars))
 				ereport(ERROR,
 						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
@@ -1540,22 +1647,20 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 		 */
 		if (control->module_pathname)
 		{
-			t_sql = DirectFunctionCall3Coll(replace_text,
-											C_COLLATION_OID,
-											t_sql,
-											CStringGetTextDatum("MODULE_PATHNAME"),
-											CStringGetTextDatum(control->module_pathname));
+			t_sql = replace_script_text(t_sql, "MODULE_PATHNAME",
+										control->module_pathname, &owners, false);
 		}
 
 		/* And now back to C string */
 		c_sql = text_to_cstring(DatumGetTextPP(t_sql));
 
-		execute_sql_string(c_sql, filename);
+		execute_sql_string(c_sql, filename, &owners);
 	}
 	PG_FINALLY();
 	{
 		creating_extension = false;
 		CurrentExtensionObject = InvalidOid;
+		parsingOwners = NULL;	/* in case raw parsing failed */
 		extension_script_pg_dialect = false;	/* IvorySQL */
 	}
 	PG_END_TRY();
