@@ -1058,21 +1058,23 @@ select regexp_count(cast('ab' as char(3 byte)), ' ') as padded_space,
 from dual;
 
 -- Re-parsing a view must preserve implicit padding and explicit trimming.
-create table rc_pad_src(c char(3 byte), m char(3 char));
-insert into rc_pad_src values ('ab', '中文');
+create table rc_pad_src(c char(3 byte), m char(3 char),
+                        u char(5 byte) collate pg_c_utf8);
+insert into rc_pad_src values ('ab', '中文', '中');
 create view rc_pad_view as
 select regexp_count(c, ' ') as padded,
        regexp_count(c, '$', 3) as last_pos,
        regexp_count(m, '$', 3.9) as mb_last,
        regexp_count(c::text, ' ') as as_text,
-       regexp_count(c::varchar2, '$', 3) as as_varchar
+       regexp_count(c::varchar2, '$', 3) as as_varchar,
+       regexp_count(u, '[[:alpha:]]') as unicode_alpha
 from rc_pad_src;
+select * from rc_pad_view;
 -- Later overloads must not capture calls when the view is restored.
 create function public.regexp_count(char, text) returns integer
 language sql as 'select 77';
 create function public.regexp_count(char, text, integer) returns integer
 language sql as 'select 99';
-select * from rc_pad_view;
 select 'create view rc_pad_copy as ' || pg_get_viewdef('rc_pad_view'::regclass) \gexec
 select * from rc_pad_copy;
 drop view rc_pad_copy;

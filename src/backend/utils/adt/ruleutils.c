@@ -11991,6 +11991,11 @@ get_func_expr(FuncExpr *expr, deparse_context *context,
 							 "oracharbyteout" : "oracharcharout");
 			get_rule_expr(first_arg, context, true);
 			appendStringInfoString(buf, "))");
+			/* The cstring step loses the call's input collation. */
+			if (OidIsValid(expr->inputcollid) &&
+				expr->inputcollid != get_typcollation(TEXTOID))
+				appendStringInfo(buf, " COLLATE %s",
+								 generate_collation_name(expr->inputcollid));
 		}
 		else
 			get_rule_expr(nargs == 1 && first_arg ? first_arg : arg,
