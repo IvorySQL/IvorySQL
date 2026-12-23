@@ -5677,6 +5677,33 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 		/* dump_index(DCH_keywords, DCH_index); */
 #endif
 
+		/*
+		 * FF and FF1..FF9 all describe the same input field.  Check the
+		 * entire model, even if the input ends before the second field.
+		 */
+		if (ORA_PARSER == compatible_db)
+		{
+			bool		seen_ff = false;
+
+			for (FormatNode *n = format; n->type != NODE_TYPE_END; n++)
+			{
+				if (n->type != NODE_TYPE_ACTION ||
+					(n->key->id != DCH_FF &&
+					 (n->key->id < DCH_FF1 || n->key->id > DCH_FF9)))
+					continue;
+
+				if (seen_ff)
+				{
+					pfree(fmt_str);
+					errsave(escontext,
+							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+							 errmsg("fractional seconds may only be specified once")));
+					goto fail;
+				}
+				seen_ff = true;
+			}
+		}
+
 		DCH_from_char(format, date_str, &tmfc, collid, std, escontext);
 
 		if (!is_conv_func)
