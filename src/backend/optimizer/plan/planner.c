@@ -243,6 +243,7 @@ static void optimize_window_clauses(PlannerInfo *root,
 									WindowFuncLists *wflists);
 static List *select_active_windows(PlannerInfo *root, WindowFuncLists *wflists);
 static void name_active_windows(List *activeWindows);
+static bool contain_rownum_outside_aggs(Node *node, void *context);
 static PathTarget *make_window_input_target(PlannerInfo *root,
 											PathTarget *final_target,
 											List *activeWindows);
@@ -6896,6 +6897,22 @@ common_prefix_cmp(const void *a, const void *b)
 }
 
 /*
+ * contain_rownum_outside_aggs
+ *		Does the expression contain an Oracle ROWNUM outside of any Aggref?
+ */
+static bool
+contain_rownum_outside_aggs(Node *node, void *context)
+{
+	if (node == NULL)
+		return false;
+	if (IsA(node, RownumExpr))
+		return true;
+	if (IsA(node, Aggref))
+		return false;
+	return expression_tree_walker(node, contain_rownum_outside_aggs, context);
+}
+
+/*
  * make_window_input_target
  *	  Generate appropriate PathTarget for initial input to WindowAgg nodes.
  *
@@ -7027,6 +7044,27 @@ make_window_input_target(PlannerInfo *root,
 									   PVC_RECURSE_WINDOWFUNCS |
 									   PVC_INCLUDE_PLACEHOLDERS);
 	add_new_columns_to_pathtarget(input_target, flattenable_vars);
+
+	/*
+	 * Oracle ROWNUM numbers rows in the order they are read from the query's
+	 * row source, and analytic functions are evaluated after that.  A
+	 * WindowAgg buffers its input before emitting rows, so a ROWNUM computed
+	 * in its target list would see the counter value left after the whole
+	 * input was read, giving every row the same number.  Compute ROWNUM below
+	 * the first WindowAgg, like a plain column; setrefs then makes the upper
+	 * references point at it.  (In a grouped query ROWNUM can only appear as
+	 * a GROUP BY item, which was already added to the input target above.)
+	 */
+	if (root->parse->groupClause == NIL &&
+		root->parse->groupingSets == NIL &&
+		!root->parse->hasAggs &&
+		contain_rownum_outside_aggs((Node *) flattenable_cols, NULL))
+	{
+		RownumExpr *rownum = makeNode(RownumExpr);
+
+		rownum->location = -1;
+		add_new_column_to_pathtarget(input_target, (Expr *) rownum);
+	}
 
 	/* clean up cruft */
 	list_free(flattenable_vars);
@@ -7232,6 +7270,20 @@ make_sort_input_target(PlannerInfo *root,
 				/* We'll decide below whether these are postponable */
 				col_is_srf[i] = true;
 				have_srf = true;
+			}
+			else if (parse->hasWindowFuncs &&
+					 parse->groupClause == NIL &&
+					 parse->groupingSets == NIL &&
+					 !parse->hasAggs &&
+					 contain_rownum_outside_aggs((Node *) expr, NULL))
+			{
+				/*
+				 * Oracle ROWNUM in a query with window functions has been
+				 * computed below the first WindowAgg (see
+				 * make_window_input_target), so it is just a column of the
+				 * sort input here.  Do not postpone it past the sort, where
+				 * it would be evaluated again after all rows were read.
+				 */
 			}
 			else if (contain_volatile_functions((Node *) expr))
 			{

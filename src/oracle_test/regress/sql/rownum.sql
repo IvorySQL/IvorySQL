@@ -978,6 +978,43 @@ SELECT rownum.id FROM alias_test rownum;
 DROP TABLE alias_test;
 
 --
+-- ROWNUM together with window (analytic) functions
+-- ROWNUM numbers the rows as they are selected; analytic functions are
+-- evaluated afterwards.  ROWNUM must therefore be computed below the
+-- WindowAgg, not after it has buffered all rows.
+--
+
+CREATE TABLE rownum_win (id int, grp varchar2(10));
+INSERT INTO rownum_win SELECT g, 'g' || mod(g, 3) FROM generate_series(1, 50) g;
+
+-- expect rn 1..4 with cnt 4
+SELECT ROWNUM rn, id, count(*) OVER () cnt FROM rownum_win WHERE ROWNUM <= 4;
+
+-- with a final ORDER BY: rn follows id
+SELECT ROWNUM rn, id, count(*) OVER () cnt FROM rownum_win WHERE ROWNUM <= 4 ORDER BY id DESC;
+
+-- ROWNUM in an expression and as window function argument
+SELECT id, ROWNUM * 10 r10, sum(ROWNUM) OVER (ORDER BY id) running, lag(ROWNUM) OVER (ORDER BY id) prev
+  FROM rownum_win WHERE ROWNUM < 5;
+
+-- several windows, PARTITION BY and a final ORDER BY (used to fail with
+-- "WindowFunc found in non-WindowAgg plan node")
+SELECT id, grp, ROWNUM rn, sum(ROWNUM) OVER (PARTITION BY grp) s, count(*) OVER () cnt,
+       max(ROWNUM) OVER () mx, min(ROWNUM) OVER () mn
+  FROM rownum_win WHERE ROWNUM < 5 ORDER BY id;
+
+-- pagination with a total row count: expect rn 4, 5, 6 with total 6
+SELECT * FROM (SELECT ROWNUM rn, id, count(*) OVER () total FROM rownum_win WHERE ROWNUM <= 6) WHERE rn > 3;
+
+-- ROWNUM in GROUP BY together with a window function is unchanged
+SELECT ROWNUM, count(*) OVER () FROM rownum_win WHERE ROWNUM < 4 GROUP BY ROWNUM ORDER BY 1;
+
+EXPLAIN (COSTS OFF, VERBOSE)
+SELECT ROWNUM rn, id, count(*) OVER () cnt FROM rownum_win WHERE ROWNUM <= 4 ORDER BY id;
+
+DROP TABLE rownum_win;
+
+--
 -- Cleanup
 --
 
