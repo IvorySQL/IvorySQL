@@ -1144,17 +1144,17 @@ DefineRelation(CreateStmt *stmt, char relkind, Oid ownerId,
 		else
 			has_visible_col = true;
 
-		/*
-		* Verify that we have at least one visible column
-		* when there is invisible ones
-		*/
-		if (attnum > 1 && !has_visible_col)
-			ereport(ERROR,
-					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
-					errmsg("a table must have at least one visible column")));
-
 		populate_compact_attribute(descriptor, attnum - 1);
 	}
+
+	/*
+	 * Verify that we have at least one visible column when the table has
+	 * columns.
+	 */
+	if (attnum > 0 && !has_visible_col)
+		ereport(ERROR,
+				(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+				 errmsg("a table must have at least one visible column")));
 
 	TupleDescFinalize(descriptor);
 
