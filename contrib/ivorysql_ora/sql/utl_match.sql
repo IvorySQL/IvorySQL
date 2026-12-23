@@ -235,3 +235,18 @@ SELECT sys.ora_utl_match_edit_distance(left_value, right_value) = 0 AS ed,
        sys.ora_utl_match_jaro_winkler_similarity(left_value, right_value) = 100 AS jws
 FROM utl_match_equal_input;
 DROP TABLE utl_match_equal_input;
+
+-- Exercise the saved diagonal and updated left cell in the distance matrix.
+SELECT label, sys.ora_utl_match_edit_distance(a, b) AS forward,
+       sys.ora_utl_match_edit_distance(b, a) AS backward,
+       sys.ora_utl_match_edit_distance_similarity(a, b) AS similarity
+FROM (VALUES
+  ('alternating', 'abababab', 'babababa'),
+  ('different', 'abcdef', 'UVWXYZ'),
+  ('asymmetric', 'a', 'baaaaaaaab'),
+  ('insertion', 'kitten', 'sitting'),
+  ('repeated', 'aaaaabaaaa', 'aaaacaaaa'),
+  ('utf8', '中文测试', '中文测A'),
+  ('empty', pg_catalog.left('x', 0), 'abc'),
+  ('null', NULL, 'abc')
+) AS cases(label, a, b) ORDER BY label;
