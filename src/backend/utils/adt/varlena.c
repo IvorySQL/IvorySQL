@@ -3357,11 +3357,16 @@ check_replace_text_has_escape(const text *replace_text)
  * Append replace_text to str, substituting regexp back references for
  * \n escapes.  start_ptr is the start of the match in the source string,
  * at logical character position data_pos.
+ *
+ * Oracle treats references to nonexistent groups as literal text.  An
+ * existing group that did not participate still expands to an empty string.
+ * Pass NULL for PostgreSQL replacement syntax, which also supports \&.
  */
 static void
 appendStringInfoRegexpSubstr(StringInfo str, text *replace_text,
 							 regmatch_t *pmatch,
-							 char *start_ptr, int data_pos)
+							 char *start_ptr, int data_pos,
+							 const regex_t *ora_re)
 {
 	const char *p = VARDATA_ANY(replace_text);
 	const char *p_end = p + VARSIZE_ANY_EXHDR(replace_text);
@@ -3393,7 +3398,8 @@ appendStringInfoRegexpSubstr(StringInfo str, text *replace_text,
 			break;
 		}
 
-		if (*p >= '1' && *p <= '9')
+		if (*p >= '1' && *p <= '9' &&
+			(ora_re == NULL || (size_t) (*p - '0') <= ora_re->re_nsub))
 		{
 			/* Use the back reference of regexp. */
 			int			idx = *p - '0';
@@ -3402,7 +3408,7 @@ appendStringInfoRegexpSubstr(StringInfo str, text *replace_text,
 			eo = pmatch[idx].rm_eo;
 			p++;
 		}
-		else if (*p == '&')
+		else if (*p == '&' && ora_re == NULL)
 		{
 			/* Use the entire matched string. */
 			so = pmatch[0].rm_so;
@@ -3573,7 +3579,7 @@ replace_text_regexp(text *src_text, text *pattern_text,
 		 */
 		if (escape_status > 0)
 			appendStringInfoRegexpSubstr(&buf, replace_text, pmatch,
-										 start_ptr, data_pos);
+										 start_ptr, data_pos, NULL);
 		else
 			appendStringInfoText(&buf, replace_text);
 
@@ -3964,7 +3970,7 @@ ora_replace_text_regexp(text *src_text, regex_t *regexp,
 		{
 			if (escape_status > 0)
 				appendStringInfoRegexpSubstr(&buf, replace_text, pmatch,
-											 start_ptr, data_pos);
+											 start_ptr, data_pos, re);
 			else
 				appendStringInfoText(&buf, replace_text);
 		}

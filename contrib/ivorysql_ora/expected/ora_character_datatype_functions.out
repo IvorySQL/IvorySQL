@@ -449,6 +449,24 @@ ROLLBACK;
  * regexp_replace
  */
 set ivorysql.enable_emptystring_to_null to on;
+-- Missing capture groups stay literal. Unmatched optional groups expand to empty.
+\pset format unaligned
+SELECT sys.regexp_replace('order 123', '[0-9]+', 'T\1') AS "no_group",
+       sys.regexp_replace('123', '([0-9]+)', '\1/\2') AS "one_group",
+       sys.regexp_replace('b', '(a)?b', '[\1][\2]') AS "optional_group",
+       sys.regexp_replace('x', 'x', '[\&]') AS "ampersand"
+FROM dual;
+no_group|one_group|optional_group|ampersand
+order T\1|123/\2|[][\2]|[\&]
+(1 row)
+SELECT sys.regexp_replace('12 34', '([0-9]+)', '\\1-\1-\9', 1, 2) AS "escaped",
+       sys.regexp_replace('abcdefghi', '(a)(b)(c)(d)(e)(f)(g)(h)(i)', '\9\1') AS "ninth",
+       pg_catalog.regexp_replace('x', 'x', '[\&][\1]') AS "pg_control"
+FROM dual;
+escaped|ninth|pg_control
+12 \1-34-\9|ia|[x][]
+(1 row)
+\pset format aligned
 -- Removing all matching characters returns NULL.
 SELECT regexp_replace(translate(name, 'hello', ' '), ' ') IS NULL AS is_empty
 FROM (VALUES ('hello'::varchar2), (' '::varchar2)) AS test(name);
