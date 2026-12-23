@@ -72,7 +72,7 @@ CREATE OR REPLACE VIEW sys.user_procedures AS
 		CASE
 			WHEN p.prokind = 'p'
 				THEN 'PROCEDURE'
-			WHEN p.prokind = 'f'
+			WHEN p.prokind IN ('f', 'a', 'w')
 				THEN 'FUNCTION'
 			ELSE NULL
 		END::%1$s(13) AS object_type,
