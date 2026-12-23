@@ -1,0 +1,76 @@
+SET ivorysql.compatible_mode = oracle;
+-- Issue #2417: Oracle-compatible SYS.ALL_TABLES view
+CREATE TABLE ora_all_tab_basic (id int);
+INSERT INTO ora_all_tab_basic VALUES (1), (2), (3);
+ANALYZE ora_all_tab_basic;
+SELECT owner IS NOT NULL AS has_owner,
+       table_name,
+       tablespace_name IS NOT NULL AS has_ts,
+       status,
+       num_rows,
+       last_analyzed IS NOT NULL AS analyzed,
+       partitioned,
+       temporary,
+       logging,
+       row_movement
+FROM all_tables
+WHERE table_name = 'ORA_ALL_TAB_BASIC';
+ has_owner |    table_name     | has_ts | status | num_rows | analyzed | partitioned | temporary | logging | row_movement 
+-----------+-------------------+--------+--------+----------+----------+-------------+-----------+---------+--------------
+ t         | ORA_ALL_TAB_BASIC | t      | VALID  |        3 | t        | NO          | N         | YES     | DISABLED
+(1 row)
+
+-- Partitioned table reports PARTITIONED = 'YES', NULL tablespace/logging, ENABLED row_movement
+CREATE TABLE ora_all_tab_part (id int) PARTITION BY RANGE (id);
+CREATE TABLE ora_all_tab_part_p1 PARTITION OF ora_all_tab_part FOR VALUES FROM (1) TO (100);
+SELECT table_name,
+       tablespace_name IS NULL AS ts_null,
+       status,
+       partitioned,
+       temporary,
+       logging IS NULL AS log_null,
+       row_movement
+FROM all_tables
+WHERE table_name = 'ORA_ALL_TAB_PART';
+    table_name    | ts_null | status | partitioned | temporary | log_null | row_movement 
+------------------+---------+--------+-------------+-----------+----------+--------------
+ ORA_ALL_TAB_PART | t       | VALID  | YES         | N         | t        | ENABLED
+(1 row)
+
+-- Temporary table reports TEMPORARY = 'Y' and NULL tablespace
+CREATE TEMP TABLE ora_all_tab_tmp (id int);
+SELECT table_name,
+       tablespace_name IS NULL AS ts_null,
+       status,
+       partitioned,
+       temporary
+FROM all_tables
+WHERE table_name = 'ORA_ALL_TAB_TMP';
+   table_name    | ts_null | status | partitioned | temporary 
+-----------------+---------+--------+-------------+-----------
+ ORA_ALL_TAB_TMP | t       | VALID  | NO          | Y
+(1 row)
+
+-- Restricted role visibility and column-level privilege access
+CREATE USER regress_ora_all_tab_reader;
+SET SESSION AUTHORIZATION regress_ora_all_tab_reader;
+SELECT table_name FROM all_tables WHERE table_name = 'ORA_ALL_TAB_BASIC';
+ table_name 
+------------
+(0 rows)
+
+RESET SESSION AUTHORIZATION;
+GRANT SELECT (id) ON ora_all_tab_basic TO regress_ora_all_tab_reader;
+SET SESSION AUTHORIZATION regress_ora_all_tab_reader;
+SELECT table_name FROM all_tables WHERE table_name = 'ORA_ALL_TAB_BASIC';
+    table_name     
+-------------------
+ ORA_ALL_TAB_BASIC
+(1 row)
+
+RESET SESSION AUTHORIZATION;
+REVOKE ALL ON ora_all_tab_basic FROM regress_ora_all_tab_reader;
+DROP USER regress_ora_all_tab_reader;
+DROP TABLE ora_all_tab_tmp;
+DROP TABLE ora_all_tab_part;
+DROP TABLE ora_all_tab_basic;
