@@ -1255,10 +1255,29 @@ BeforeShmemExit_Files(int code, Datum arg)
 static void
 put_lines(FILE *fd, int lines)
 {
-	for (int i = 0; i < lines; i++)
+	char		newlines[256];
+
+	/* Avoid preparing a batch for the common one- and two-line calls. */
+	if (lines <= 2)
 	{
-		if (fputc('\n', fd) == EOF)
-		    CHECK_ERRNO_PUT();
+		for (int i = 0; i < lines; i++)
+		{
+			if (fputc('\n', fd) == EOF)
+				CHECK_ERRNO_PUT();
+		}
+		return;
+	}
+
+	/* Bound stack usage while amortizing stdio overhead for blank lines. */
+	memset(newlines, '\n', sizeof(newlines));
+	while (lines > 0)
+	{
+		size_t		len = Min((size_t) lines, sizeof(newlines));
+
+		/* Use stdio so text-mode newline translation is preserved. */
+		if (fwrite(newlines, 1, len, fd) != len)
+			CHECK_ERRNO_PUT();
+		lines -= (int) len;
 	}
 }
 
