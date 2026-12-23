@@ -413,10 +413,14 @@ call dbms_transaction.rollback_savepoint('other_user_sp');
 commit;
 
 -- COMMIT/ROLLBACK also work for a non-owner role, same as for the owner
-insert into regress_dbms_tx_other_user_t values (1);
-call dbms_transaction.commit();
-insert into regress_dbms_tx_other_user_t values (2);
-call dbms_transaction.rollback();
+-- Keep the writes inside the block so psql cannot commit each one first.
+BEGIN
+    insert into regress_dbms_tx_other_user_t values (1);
+    dbms_transaction.commit();
+    insert into regress_dbms_tx_other_user_t values (2);
+    dbms_transaction.rollback();
+END;
+/
 select * from regress_dbms_tx_other_user_t order by id;
 
 -- READ_ONLY/READ_WRITE also work for a non-owner role
