@@ -142,6 +142,11 @@ FROM SYS.V$PARAMETER
 WHERE NAME IN ('listen_addresses','application_name','archive_command','archive_mode','block_size')
 ORDER BY NAME;
 
+-- Explicitly setting the boot value still overrides the default.
+SET enable_hashjoin TO on;
+SELECT isdefault FROM sys.v$parameter WHERE name = 'enable_hashjoin';
+RESET enable_hashjoin;
+
 CREATE TABLE t_pk_single (id NUMBER PRIMARY KEY, name VARCHAR2(50));
 CREATE TABLE t_pk_composite (id1 NUMBER, id2 NUMBER, CONSTRAINT pk_composite PRIMARY KEY (id1, id2));
 

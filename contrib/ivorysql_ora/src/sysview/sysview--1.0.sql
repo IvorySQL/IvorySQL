@@ -981,9 +981,9 @@ SELECT
     END::NUMBER AS TYPE,
     SETTING::VARCHAR2(4000) AS VALUE,
     BOOT_VAL::VARCHAR2(255) AS DEFAULT_VALUE,
-    -- Mapping update levels
+    -- Display values can differ from boot_val even for default settings.
     CASE
-        WHEN setting IS NOT DISTINCT FROM boot_val THEN 'TRUE'
+        WHEN source = 'default' THEN 'TRUE'
         ELSE 'FALSE'
     END::VARCHAR2(5) AS ISDEFAULT,
     CASE
