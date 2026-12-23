@@ -666,6 +666,48 @@ out:
 
 
 /*
+ * strip_merge_insert_qualifiers
+ *
+ * Oracle lets each column in the INSERT column list of a MERGE be qualified
+ * with the target table's alias, or with the table name when no alias is
+ * given, e.g. "WHEN NOT MATCHED THEN INSERT (t.c1, t.c2) VALUES (...)".
+ * Return a copy of the list with such qualifiers removed, so that
+ * checkInsertTargets() sees plain column names.  A name that is itself a
+ * column of the target table is left alone, so "col.field" assignments to
+ * composite columns keep their meaning.
+ */
+static List *
+strip_merge_insert_qualifiers(ParseState *pstate, List *cols)
+{
+	List	   *result = NIL;
+	const char *qualname = pstate->p_target_nsitem->p_names->aliasname;
+	ListCell   *lc;
+
+	foreach(lc, cols)
+	{
+		ResTarget  *col = lfirst_node(ResTarget, lc);
+
+		if (col->indirection != NIL &&
+			IsA(linitial(col->indirection), String) &&
+			strcmp(col->name, qualname) == 0 &&
+			attnameAttNum(pstate->p_target_relation, col->name,
+						  false) == InvalidAttrNumber)
+		{
+			ResTarget  *newcol = makeNode(ResTarget);
+
+			newcol->name = strVal(linitial(col->indirection));
+			newcol->indirection = list_copy_tail(col->indirection, 1);
+			newcol->val = col->val;
+			newcol->location = col->location;
+			col = newcol;
+		}
+		result = lappend(result, col);
+	}
+
+	return result;
+}
+
+/*
  * IvytransformMergeStmt
  *
  * transform oracle Merge statement
@@ -892,7 +934,8 @@ IvytransformMergeStmt(ParseState *pstate, MergeStmt *stmt)
 					List	   *attrnos;
 
 					icolumns = checkInsertTargets(pstate,
-												  mergeWhenClause->targetList,
+												  strip_merge_insert_qualifiers(pstate,
+																				mergeWhenClause->targetList),
 												  &attrnos);
 					Assert(list_length(icolumns) == list_length(attrnos));
 
