@@ -485,8 +485,9 @@ select cache_size from all_sequences where sequence_name='seq_cache3';
 DROP SEQUENCE seq_cache3;
 
 create sequence seq_scale4 minvalue 1 maxvalue 100 noscale;
-select seq_scale5.nextval from dual;
-DROP SEQUENCE seq_cache4;
+select scale_flag from all_sequences where sequence_name='seq_scale4';
+select seq_scale4.nextval from dual;
+DROP SEQUENCE seq_scale4;
 
 create sequence seq_session1 session ;
 select session_flag from all_sequences where sequence_name='seq_session1';
