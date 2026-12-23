@@ -2013,7 +2013,12 @@ get_func_real_rettype(HeapTuple proc_tup)
 			tname = (TypeName *) stringToNode(rettypename);
 			pkgtype = LookupPkgTypeByTypename(tname->names, false);
 
-			if (pkgtype == NULL)
+			if (pkgtype != NULL)
+			{
+				retoid = pkgtype->basetypid;
+				pfree(pkgtype);
+			}
+			else if (!IsDroppedPkgTypeName(tname))
 			{
 				Type	typtup;
 
@@ -2034,11 +2039,6 @@ get_func_real_rettype(HeapTuple proc_tup)
 				{
 					elog(ERROR, "package, relation or view does not exist");
 				}
-			}
-			else
-			{
-				retoid = pkgtype->basetypid;
-				pfree(pkgtype);
 			}
 			pfree(tname);
 		}
@@ -2120,7 +2120,12 @@ repl_func_real_argtype(HeapTuple proc_tup, Oid *args, int nargs)
 					TypeName *tname = stringToNode(p_argtypeNames[i]);
 					PkgType *pkgtype = LookupPkgTypeByTypename(tname->names, false);
 
-					if (pkgtype == NULL)
+					if (pkgtype != NULL)
+					{
+						args[j] = pkgtype->basetypid;
+						pfree(pkgtype);
+					}
+					else if (!IsDroppedPkgTypeName(tname))
 					{
 						Type		typtup;
 
@@ -2141,11 +2146,6 @@ repl_func_real_argtype(HeapTuple proc_tup, Oid *args, int nargs)
 						{
 							elog(ERROR, "package, relation or view does not exist");
 						}
-					}
-					else
-					{
-						args[j] = pkgtype->basetypid;
-						pfree(pkgtype);
 					}
 
 					pfree(tname);
@@ -2211,7 +2211,12 @@ get_func_real_allargtype(HeapTuple proc_tup)
 					TypeName *tname = stringToNode(p_argtypeNames[i]);
 					PkgType *pkgtype = LookupPkgTypeByTypename(tname->names, false);
 
-					if (pkgtype == NULL)
+					if (pkgtype != NULL)
+					{
+						proargtypes[i] = pkgtype->basetypid;
+						pfree(pkgtype);
+					}
+					else if (!IsDroppedPkgTypeName(tname))
 					{
 						Type		typtup;
 
@@ -2232,11 +2237,6 @@ get_func_real_allargtype(HeapTuple proc_tup)
 						{
 							elog(ERROR, "package, relation or view does not exist");
 						}
-					}
-					else
-					{
-						proargtypes[i] = pkgtype->basetypid;
-						pfree(pkgtype);
 					}
 
 					pfree(tname);

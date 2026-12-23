@@ -383,6 +383,69 @@ LookupPkgTypeByTypename(const List *names, bool missing_ok)
 
 
 /*
+ * IsDroppedPkgTypeName
+ *		Return true if typeName is a package type reference whose package
+ *		can no longer be resolved.
+ *
+ * Oracle-mode routines store package argument and return types as
+ * schema.package.type in pg_proc.protypenames.  After DROP PACKAGE ...
+ * CASCADE the routine remains but that name no longer resolves.  Such a name
+ * must not be passed to LookupOraTypeName(), which would read the three names
+ * as a database.schema.type reference and raise a cross-database error.
+ *
+ * A stored package type name has three components.  When its first component
+ * is not the current database name it cannot be a valid SQL type reference,
+ * so it is a package reference.  When its first component *is* the current
+ * database name, the name is also syntactically a valid database-qualified
+ * SQL type name (database.schema.type).  In that case keep the SQL reading
+ * whenever the schema and type actually exist; otherwise the package was in
+ * a schema whose name equals the database name and has been dropped.
+ *
+ * Use LookupNamespaceNoError() rather than get_namespace_oid() so that the
+ * pg_temp schema alias is expanded the same way the subsequent SQL type
+ * lookup expands it.  Otherwise a valid database.pg_temp.type reference
+ * would be mistaken for a dropped package type.
+ *
+ * Callers should use this after LookupPkgTypeByTypename() returned NULL and
+ * keep the type OID already stored in pg_proc.proargtypes/prorettype.
+ */
+bool
+IsDroppedPkgTypeName(const TypeName *typeName)
+{
+	char	   *database_name;
+	bool		result;
+
+	if (typeName == NULL ||
+		typeName->pct_type || typeName->row_type ||
+		list_length(typeName->names) != 3)
+		return false;
+
+	database_name = get_database_name(MyDatabaseId);
+	if (database_name == NULL)
+		return false;
+
+	if (strcmp(strVal(linitial(typeName->names)), database_name) != 0)
+		result = true;
+	else
+	{
+		char	   *schemaname = strVal(lsecond(typeName->names));
+		char	   *typname = strVal(lthird(typeName->names));
+		Oid			namespaceId;
+
+		namespaceId = LookupNamespaceNoError(schemaname);
+		result = !OidIsValid(namespaceId) ||
+			!OidIsValid(GetSysCacheOid2(TYPENAMENSP, Anum_pg_type_oid,
+										PointerGetDatum(typname),
+										ObjectIdGetDatum(namespaceId)));
+	}
+
+	pfree(database_name);
+
+	return result;
+}
+
+
+/*
  * find var in a package
  */
 PkgVar *
