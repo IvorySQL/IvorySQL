@@ -563,3 +563,31 @@ select * from wq_target_TIMU048170046;
 DROP function merge_when_and_write_TIMU048170046;
 DROP table wq_target_TIMU048170046;
 DROP table wq_source_TIMU048170046;
+-- DELETE WHERE must enforce the DELETE RLS policy on the updated row.
+CREATE ROLE ora_merge_rls_user;
+CREATE TABLE merge_rls_target (id integer PRIMARY KEY, val integer);
+CREATE TABLE merge_rls_source (id integer PRIMARY KEY, val integer);
+INSERT INTO merge_rls_target VALUES (1, 1);
+INSERT INTO merge_rls_source VALUES (1, 2);
+ALTER TABLE merge_rls_target ENABLE ROW LEVEL SECURITY;
+CREATE POLICY merge_rls_select ON merge_rls_target FOR SELECT USING (true);
+CREATE POLICY merge_rls_update ON merge_rls_target FOR UPDATE USING (true) WITH CHECK (true);
+CREATE POLICY merge_rls_deny_delete ON merge_rls_target FOR DELETE USING (false);
+GRANT SELECT, UPDATE, DELETE ON merge_rls_target TO ora_merge_rls_user;
+GRANT SELECT ON merge_rls_source TO ora_merge_rls_user;
+SET ROLE ora_merge_rls_user;
+MERGE INTO merge_rls_target t
+USING merge_rls_source s ON (t.id = s.id)
+WHEN MATCHED THEN UPDATE SET val = s.val
+  DELETE WHERE t.val = 2;
+ERROR:  target row violates row-level security policy (USING expression) for table "merge_rls_target"
+SELECT * FROM merge_rls_target;
+ id | val 
+----+-----
+  1 |   1
+(1 row)
+
+RESET ROLE;
+DROP TABLE merge_rls_source;
+DROP TABLE merge_rls_target;
+DROP ROLE ora_merge_rls_user;
