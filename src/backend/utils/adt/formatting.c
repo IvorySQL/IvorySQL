@@ -8200,6 +8200,27 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 }
 
 /*
+ * Oracle requires MI and PR to end the format model.  Check the parsed
+ * actions, not the raw text (which may contain quoted literals).  A model
+ * cached in PostgreSQL mode must still be checked on Oracle output.
+ */
+static void
+ora_check_trailing_signs(const FormatNode *format)
+{
+	const FormatNode *n;
+
+	for (n = format; n->type != NODE_TYPE_END; n++)
+	{
+		if (n->type == NODE_TYPE_ACTION &&
+			(n->key->id == NUM_MI || n->key->id == NUM_PR) &&
+			(n + 1)->type != NODE_TYPE_END)
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+					 errmsg("invalid number format model")));
+	}
+}
+
+/*
  * MACRO: Start part of NUM - for all NUM's to_char variants
  *	(sorry, but I hate copy same code - macro is better..)
  */
@@ -8210,6 +8231,8 @@ do { \
 		PG_RETURN_TEXT_P(cstring_to_text("")); \
 	result	= (text *) palloc0((len * NUM_MAX_ITEM_SIZ) + 1 + VARHDRSZ);	\
 	format	= NUM_cache(len, &Num, fmt, &shouldFree);		\
+	if (ORA_PARSER == compatible_db && (IS_MINUS(&Num) || IS_BRACKET(&Num))) \
+		ora_check_trailing_signs(format); \
 } while (0)
 
 /*
