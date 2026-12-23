@@ -5328,6 +5328,7 @@ ExecInitFuncWithOutParams(Expr *node, ExprState *state,
 										(errcode(ERRCODE_DATA_EXCEPTION),
 										 errmsg("OUT or IN OUT arguments of the function %s must be variables ",
 												funcname)));
+							paramids[nout++] = -1;
 						}
 						else
 							paramids[nout++] = ((Param *) arg)->paramid - 1;

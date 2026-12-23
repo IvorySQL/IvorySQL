@@ -10311,6 +10311,9 @@ plisql_out_param(ExprState *state, ExprEvalStep *op)
 		int32		valtypmod = -1;
 		PLiSQL_datum *target;
 
+		if (paramids[i] < 0)
+			continue;
+
 		target = estate->datums[paramids[i]];
 
 		valtype = TupleDescAttr(tupdesc, i)->atttypid;
