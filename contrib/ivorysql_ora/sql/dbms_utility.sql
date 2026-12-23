@@ -323,6 +323,37 @@ CALL test_error_stack_no_error();
 
 DROP PROCEDURE test_error_stack_no_error;
 
+-- FORMAT_ERROR_STACK is limited to 2000 bytes without splitting characters.
+DO $$
+DECLARE
+  v_stack text;
+  n integer;
+BEGIN
+  FOREACH n IN ARRAY ARRAY[1, 1987, 1988, 1989, 2100] LOOP
+    BEGIN
+      RAISE EXCEPTION '%', repeat('x', n);
+    EXCEPTION WHEN OTHERS THEN
+      v_stack := DBMS_UTILITY.FORMAT_ERROR_STACK;
+      RAISE INFO 'input bytes %, stack bytes %', n, octet_length(v_stack);
+    END;
+  END LOOP;
+  BEGIN
+    RAISE EXCEPTION '%', repeat('中', 1000);
+  EXCEPTION WHEN OTHERS THEN
+    v_stack := DBMS_UTILITY.FORMAT_ERROR_STACK;
+    RAISE INFO 'utf8 stack bytes %, complete character %',
+      octet_length(v_stack), right(v_stack, 1) = '中';
+  END;
+  BEGIN
+    RAISE EXCEPTION '%', 'x' || repeat('中', 1000);
+  EXCEPTION WHEN OTHERS THEN
+    v_stack := DBMS_UTILITY.FORMAT_ERROR_STACK;
+    RAISE INFO 'split boundary bytes %, complete character %',
+      octet_length(v_stack), right(v_stack, 1) = '中';
+  END;
+END;
+$$;
+
 -- ============================================================
 -- Tests for FORMAT_CALL_STACK
 -- ============================================================
