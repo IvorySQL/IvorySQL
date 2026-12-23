@@ -1159,6 +1159,7 @@ ora_DecodeISO8601Interval(char *str,
 {
 	bool		datepart = true;
 	bool		havefield = false;
+	const char *remaining = NULL;
 
 	*dtype = DTK_DELTA;
 	memset(tm, 0, sizeof(struct tm));
@@ -1177,6 +1178,8 @@ ora_DecodeISO8601Interval(char *str,
 
 		if (*str == 'T')		/* T indicates the beginning of the time part */
 		{
+			if (!datepart)
+				return DTERR_BAD_FORMAT;
 			datepart = false;
 			havefield = false;
 			str++;
@@ -1193,6 +1196,17 @@ ora_DecodeISO8601Interval(char *str,
 		 * *must* exit the loop if unit == '\0'.
 		 */
 		unit = *str++;
+
+		/* Each designator can appear once, in order, within its part. */
+		if (unit >= 'A' && unit <= 'Z' && unit != 'T')
+		{
+			if (!havefield)
+				remaining = datepart ? "YMWD" : "HMS";
+			remaining = strchr(remaining, unit);
+			if (remaining == NULL)
+				return DTERR_BAD_FORMAT;
+			remaining++;
+		}
 
 		if (datepart)
 		{
@@ -1255,11 +1269,7 @@ ora_DecodeISO8601Interval(char *str,
 					if (*str == '\0')
 						return 0;
 					if (*str == 'T')
-					{
-						datepart = false;
-						havefield = false;
-						continue;
-					}
+						continue;	/* consume T at the top of the loop */
 					if (*str != '-')
 						return DTERR_BAD_FORMAT;
 					str++;
@@ -1272,11 +1282,7 @@ ora_DecodeISO8601Interval(char *str,
 					if (*str == '\0')
 						return 0;
 					if (*str == 'T')
-					{
-						datepart = false;
-						havefield = false;
-						continue;
-					}
+						continue;	/* consume T at the top of the loop */
 					return DTERR_BAD_FORMAT;
 				default:
 					/* not a valid date unit suffix */
@@ -1350,7 +1356,8 @@ ora_DecodeISO8601Interval(char *str,
 		havefield = true;
 	}
 
-	return 0;
+	/* A time separator must be followed by at least one field. */
+	return havefield ? 0 : DTERR_BAD_FORMAT;
 }
 
 /* interval2tm()

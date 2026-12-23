@@ -172,3 +172,18 @@ CREATE INDEX test_dsinterval_brin on TEST_DSINTERVAL USING brin (a);
 DROP TABLE TEST_YMINTERVAL;
 
 DROP TABLE TEST_DSINTERVAL;
+
+-- ISO fields occur once and in order; T must introduce a time field.
+SELECT TO_DSINTERVAL('PT1H2H');
+SELECT TO_DSINTERVAL('PT1M2H');
+SELECT TO_DSINTERVAL('PT');
+SELECT TO_DSINTERVAL('P2DT');
+SELECT 'PT1HT2M'::interval day to second;
+SELECT TO_YMINTERVAL('P1Y2Y');
+SELECT TO_YMINTERVAL('P1M2Y');
+SELECT 'P1Y2MT'::interval year to month;
+-- Date and time M are distinct. Omitted fields and explicit zeroes are valid.
+SELECT TO_YMINTERVAL('P1Y2MT3M') = TO_YMINTERVAL('1-2') AS month_minute;
+SELECT TO_DSINTERVAL('P2DT1H2M3.5S') = TO_DSINTERVAL('2 01:02:03.5') AS full_duration;
+SELECT TO_DSINTERVAL('PT0S') = TO_DSINTERVAL('0 00:00:00') AS zero_seconds;
+SELECT TO_DSINTERVAL('P2DT4M') = TO_DSINTERVAL('2 00:04:00') AS minutes_only;
