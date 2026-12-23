@@ -1271,6 +1271,10 @@ from (values ('abc'), (''), (' '), ('今天'),
              (chr(4370)||chr(4449)||chr(4523)),
              (chr(119070)),
              (repeat('a',5000)||'e'||chr(769)),
+             (repeat('x',4096)||'e'||chr(769)||repeat('y',4096)),
+             ('e'||chr(769)||'x'), (chr(769)||'e'),
+             ('a'||chr(2392)||'b'), (repeat('x',5000)||'今'||'end'),
+             ('x'||chr(4370)||chr(4449)||chr(4523)||repeat('y',5000)),
              (repeat('今',5000)||'e'||chr(769)),
              (repeat('e'||chr(769), 5000))
       ) t(s);
@@ -1580,3 +1584,24 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+-- Reverse matches may overlap, but must start at or before the requested
+-- position. Check both ends and the interior of each candidate window.
+\pset format unaligned
+SELECT instr('aaaaa', 'aaa', -1, 3), instr('aaaaa', 'aaa', -2, 2),
+       instr('ababa', 'aba', -4, 1), instr('abcabc', 'abc', -1, 3);
+SELECT instr('甲乙甲乙甲', '甲乙甲', -1, 2), instr('甲乙甲', '甲', -2),
+       instrb('甲乙甲乙甲', '甲乙甲', -1), instrb('甲乙甲乙甲', '甲乙甲', -1, 2);
+SELECT instr(repeat('x', 4096), repeat('x', 255) || 'y', -1),
+       instrb(repeat('x', 4096), repeat('x', 255) || 'y', -1),
+       instr('axabaca', 'aba', -1), instrb('axabaca', 'aba', -1);
+\pset format aligned
+
+-- ASCII spans on either side of escapes and a long, unchanged input.
+\pset format unaligned
+SELECT asciistr(repeat('ab', 4096)) = repeat('ab', 4096) AS unchanged,
+       asciistr(repeat('ab', 1024) || chr(92) || '你' || 'tail') =
+           repeat('ab', 1024) || chr(92) || '005C' || chr(92) || '4F60' || 'tail' AS mixed,
+       asciistr('😊' || repeat('a', 4096) || 'Ä') =
+           chr(92) || 'D83D' || chr(92) || 'DE0A' || repeat('a', 4096) || chr(92) || '00C4' AS pair;
+\pset format aligned

@@ -11,6 +11,21 @@ SELECT REPLACE('hello world', NULL, 'x') AS null_search,
 SELECT REPLACE(NULL, 'world', 'x') IS NULL AS null_source,
        REPLACE('', 'world', 'x') IS NULL AS empty_source;
 
+-- Keep external values intact on no-op paths, including a runtime empty search.
+\pset format unaligned
+CREATE TEMP TABLE replace_large (s text);
+ALTER TABLE replace_large ALTER COLUMN s SET STORAGE EXTERNAL;
+INSERT INTO replace_large VALUES (repeat('abc', 4000));
+SELECT sys.replace(s, NULL::text, 'x'::text) = s AS null_search,
+       sys.replace(s, repeat('x', 0), 'y'::text) = s AS empty_search,
+       sys.replace(s, 'abc'::text, 'abc'::text) = s AS identical,
+       sys.replace(s, 'abc'::text, 'ABC'::text) = repeat('ABC', 4000) AS changed
+FROM replace_large;
+SELECT sys.replace(repeat('x', 0), 'a'::text, 'a'::text) IS NULL AS empty_source,
+       sys.replace(repeat('x', 0), NULL::text, 'x'::text) IS NULL AS both_empty;
+DROP TABLE replace_large;
+\pset format aligned
+
 -- Completely removing the source yields NULL, not a non-NULL empty text.
 SELECT REPLACE('world', 'world', '') IS NULL AS fully_deleted,
        REPLACE('world', 'world', NULL) IS NULL AS null_replacement,

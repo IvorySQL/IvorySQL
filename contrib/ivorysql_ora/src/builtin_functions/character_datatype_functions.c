@@ -41,6 +41,7 @@
 #include "utils/fmgrprotos.h"
 #include "utils/memutils.h"
 #include "utils/numeric.h"
+#include "utils/pg_locale.h"
 
 
 #include "../include/common_datatypes.h"
@@ -106,7 +107,8 @@ typedef struct
 
 static text *ora_substr_internal(Datum str, int32 start, int32 length, bool length_not_specified);
 static text *text_substring_byte(Datum str, int32 start, int32 length, bool length_not_specified);
-static void text_position_setup(text *t1, text *t2, TextPositionState *state, bool isbyte);
+static void text_position_setup(text *t1, text *t2, TextPositionState *state,
+								bool isbyte, bool forward);
 static void text_position_cleanup(TextPositionState *state);
 static int	text_position_next(int start_pos, TextPositionState *state);
 static int text_instring(text *str, text *search_str, int32 position, int32 occurrence, bool isByte);
@@ -178,16 +180,15 @@ ora_like_escape(PG_FUNCTION_ARGS)
 Datum
 oracharlen(PG_FUNCTION_ARGS)
 {
-	BpChar	   *arg = PG_GETARG_BPCHAR_PP(0);
-	int			len;
+	text	   *arg;
 
-	len = VARSIZE_ANY_EXHDR(arg);
+	/* All character types count padding, including fixed-width CHAR. */
+	if (pg_database_encoding_max_length() == 1)
+		PG_RETURN_INT32(toast_raw_datum_size(PG_GETARG_DATUM(0)) - VARHDRSZ);
 
-	/* in multibyte encoding, convert to number of characters */
-	if (pg_database_encoding_max_length() != 1)
-		len = pg_mbstrlen_with_len(VARDATA_ANY(arg), len);
-
-	PG_RETURN_INT32(len);
+	arg = PG_GETARG_TEXT_PP(0);
+	PG_RETURN_INT32(pg_mbstrlen_with_len(VARDATA_ANY(arg),
+									   VARSIZE_ANY_EXHDR(arg)));
 }
 
 Datum
@@ -205,18 +206,7 @@ oracharoctetlen(PG_FUNCTION_ARGS)
 Datum
 oravarcharlen(PG_FUNCTION_ARGS)
 {
-	Datum	   str = PG_GETARG_DATUM(0);
-
-	/* fastpath when max encoding length is one */
-	if (pg_database_encoding_max_length() == 1)
-		PG_RETURN_INT32(toast_raw_datum_size(str) - VARHDRSZ);
-	else
-	{
-		VarChar	   *t = DatumGetVarCharPP(str);
-
-		PG_RETURN_INT32(pg_mbstrlen_with_len(VARDATA_ANY(t),
-									 VARSIZE_ANY_EXHDR(t)));
-	}
+	return oracharlen(fcinfo);
 }
 
 Datum
@@ -261,10 +251,11 @@ oravarcharoctetlen(PG_FUNCTION_ARGS)
 Datum
 ora_lengthc(PG_FUNCTION_ARGS)
 {
-	text	   *arg = PG_GETARG_TEXT_PP(0);
-	const unsigned char *str = (const unsigned char *) VARDATA_ANY(arg);
-	int			nbytes = VARSIZE_ANY_EXHDR(arg);
+	text	   *arg;
+	const unsigned char *str;
+	int			nbytes;
 	int			nchars;
+	int			ascii_chars;
 	int			result;
 	char32_t   *input_chars;
 	char32_t   *output_chars;
@@ -272,28 +263,16 @@ ora_lengthc(PG_FUNCTION_ARGS)
 	int			i;
 
 	/*
-	 * Single-byte server encodings: one byte is one character, and a
-	 * decomposed sequence is not even representable, so every string is
-	 * already in NFC and LENGTHC == LENGTH == LENGTHB.
-	 */
-	if (pg_database_encoding_max_length() == 1)
-		PG_RETURN_INT32(nbytes);
-
-	/*
-	 * Canonical composition is only defined for Unicode.  The legacy
-	 * multibyte server encodings (EUC_*, MULE_INTERNAL) have no standalone
-	 * combining marks in their repertoire, so again every string is already
-	 * in NFC and the plain character count is the right answer.
-	 *
-	 * Note we intentionally do not raise an error the way
-	 * pg_catalog.normalize() does: Oracle's LENGTHC is perfectly usable in a
-	 * non-Unicode database character set, where it simply behaves like
-	 * LENGTH, and failing here would make the function unusable on such
-	 * clusters -- including the SQL_ASCII cluster that "make oracle-check"
-	 * produces under LANG=C.
+	 * Preserve LENGTH semantics for non-UTF8 databases.  Delegate before
+	 * fetching the payload so single-byte encodings (including SQL_ASCII)
+	 * can use the raw size of compressed and external values.
 	 */
 	if (GetDatabaseEncoding() != PG_UTF8)
-		PG_RETURN_INT32(pg_mbstrlen_with_len((const char *) str, nbytes));
+		return oracharlen(fcinfo);
+
+	arg = PG_GETARG_TEXT_PP(0);
+	str = (const unsigned char *) VARDATA_ANY(arg);
+	nbytes = VARSIZE_ANY_EXHDR(arg);
 
 	/*
 	 * Fast path: a pure ASCII string needs no work at all.  Every ASCII code
@@ -309,6 +288,21 @@ ora_lengthc(PG_FUNCTION_ARGS)
 	}
 	if (i == nbytes)
 		PG_RETURN_INT32(nbytes);
+
+	/*
+	 * Leave runs of ASCII at the ends out of the normalization buffer.
+	 * Keep the last ASCII starter before the first non-ASCII byte: a
+	 * following combining mark can still compose with it (e.g., e + U+0301).
+	 * Trailing ASCII starts a new segment and cannot compose backwards.
+	 */
+	ascii_chars = Max(i - 1, 0);
+	str += ascii_chars;
+	nbytes -= ascii_chars;
+	while (str[nbytes - 1] < 0x80)
+	{
+		nbytes--;
+		ascii_chars++;
+	}
 
 	nchars = pg_mbstrlen_with_len((const char *) str, nbytes);
 
@@ -344,13 +338,13 @@ ora_lengthc(PG_FUNCTION_ARGS)
 	if (unicode_is_normalized_quickcheck(UNICODE_NFC, input_chars) == UNICODE_NORM_QC_YES)
 	{
 		pfree(input_chars);
-		PG_RETURN_INT32(nchars);
+		PG_RETURN_INT32(ascii_chars + nchars);
 	}
 
 	output_chars = unicode_normalize(UNICODE_NFC, input_chars);
 	pfree(input_chars);
 
-	result = 0;
+	result = ascii_chars;
 	for (char32_t *wp = output_chars; *wp; wp++)
 		result++;
 
@@ -1171,33 +1165,49 @@ ora_substrb_no_length(PG_FUNCTION_ARGS)
 Datum
 ora_replace(PG_FUNCTION_ARGS)
 {
-	text	   *src_text;
+	Datum		src_text;
 	text	   *from_sub_text;
 	text	   *to_sub_text;
 	text	   *result;
 
-	/* A NULL search leaves the source unchanged; a NULL replacement deletes. */
 	if (PG_ARGISNULL(0))
 		PG_RETURN_NULL();
 
-	src_text = PG_GETARG_TEXT_PP(0);
-	if (VARSIZE_ANY_EXHDR(src_text) == 0)
+	/* Check for an empty source without fetching a TOASTed value. */
+	src_text = PG_GETARG_DATUM(0);
+	if (toast_raw_datum_size(src_text) == VARHDRSZ)
 		PG_RETURN_NULL();
-	if (PG_ARGISNULL(1))
-		PG_RETURN_TEXT_P(src_text);
 
+	/* A NULL or empty search leaves the source unchanged. */
+	if (PG_ARGISNULL(1))
+		PG_RETURN_DATUM(src_text);
 	from_sub_text = PG_GETARG_TEXT_PP(1);
+	if (VARSIZE_ANY_EXHDR(from_sub_text) == 0)
+		PG_RETURN_DATUM(src_text);
+
 	if (PG_ARGISNULL(2))
 		to_sub_text = cstring_to_text("");
 	else
 		to_sub_text = PG_GETARG_TEXT_PP(2);
 
-	/* Retain PostgreSQL's handling of deterministic and ICU collations. */
+	/*
+	 * An identical replacement is a no-op only under deterministic
+	 * collations.  Otherwise a match can have different bytes (e.g.,
+	 * replacing 'a' with 'a' may also change 'A').  Leave unresolved
+	 * collations to replace_text() for the usual error.
+	 */
+	if (VARSIZE_ANY_EXHDR(from_sub_text) == VARSIZE_ANY_EXHDR(to_sub_text) &&
+		memcmp(VARDATA_ANY(from_sub_text), VARDATA_ANY(to_sub_text),
+			   VARSIZE_ANY_EXHDR(from_sub_text)) == 0 &&
+		OidIsValid(PG_GET_COLLATION()) &&
+		pg_newlocale_from_collation(PG_GET_COLLATION())->deterministic)
+		PG_RETURN_DATUM(src_text);
+
 	result = DatumGetTextP(DirectFunctionCall3Coll(replace_text,
-												PG_GET_COLLATION(),
-												PointerGetDatum(src_text),
-												PointerGetDatum(from_sub_text),
-												PointerGetDatum(to_sub_text)));
+												 PG_GET_COLLATION(),
+												 src_text,
+												 PointerGetDatum(from_sub_text),
+												 PointerGetDatum(to_sub_text)));
 
 	/* Deleting the entire source produces Oracle's NULL string. */
 	if (VARSIZE_ANY_EXHDR(result) == 0)
@@ -1458,7 +1468,8 @@ text_substring_byte(Datum str, int32 start, int32 length, bool length_not_specif
  *  in single byte encoding.
  */
 static void
-text_position_setup(text *t1, text *t2, TextPositionState *state, bool isbyte)
+text_position_setup(text *t1, text *t2, TextPositionState *state,
+					bool isbyte, bool forward)
 {
 	int			len1 = VARSIZE_ANY_EXHDR(t1);
 	int			len2 = VARSIZE_ANY_EXHDR(t2);
@@ -1492,16 +1503,16 @@ text_position_setup(text *t1, text *t2, TextPositionState *state, bool isbyte)
 	}
 
 	/*
-	 * Prepare the skip table for Boyer-Moore-Horspool searching.  In these
-	 * notes we use the terminology that the "haystack" is the string to be
-	 * searched (t1) and the "needle" is the pattern being sought (t2).
+	 * Only forward searches use the Boyer-Moore-Horspool skip table.
+	 * The "haystack" is the string to be searched (t1) and the "needle"
+	 * is the pattern being sought (t2).
 	 *
 	 * If the needle is empty or bigger than the haystack then there is no
 	 * point in wasting cycles initializing the table.  We also choose not to
 	 * use B-M-H for needles of length 1, since the skip table can't possibly
 	 * save anything in that case.
 	 */
-	if (len1 >= len2 && len2 > 1)
+	if (forward && len1 >= len2 && len2 > 1)
 	{
 		int			searchlength = len1 - len2;
 		int			skiptablemask;
@@ -1728,7 +1739,7 @@ text_instring(text *str, text *search_str, int32 position, int32 occurrence, boo
 	int32	result;
 	TextPositionState	state = {0};
 
-	text_position_setup(str, search_str, &state, isByte);
+	text_position_setup(str, search_str, &state, isByte, position > 0);
 
 	src_text_len = state.len1;
 	sub_text_len = state.len2;
@@ -1795,111 +1806,64 @@ text_instring(text *str, text *search_str, int32 position, int32 occurrence, boo
 }
 
 /*
- *	text_position_prev - 
- *	searches substring backward from specify position.
+ * Search backwards from a one-based candidate start.  After a match at
+ * position one the caller may ask for an earlier match with start_pos = 0.
  *
- *	This function is used to implement oracle 'instr' function,
- *	when the instr function's position parameter is negative.
+ * Check both ends of the window before comparing its contents.  Otherwise
+ * a repeated prefix can force a full comparison at every position.  Both
+ * representations use fixed-size units, so memcmp suffices for equality.
  */
 static int
 text_position_prev(int start_pos, TextPositionState *state)
 {
-	int			pos = 0,
-				p,
-				px;
+	int			p = Min(start_pos - 1, state->len1 - state->len2);
+	int			last = state->len2 - 1;
 
-	/* start_pos is one-based */
-	Assert(start_pos > 0);
-
-	if (state->len2 <= 0)
-		return start_pos;	/* result for empty pattern */
+	Assert(start_pos >= 0);
+	Assert(state->len2 > 0);
 
 	if (!state->use_wchar)
 	{
-		/* simple case - single byte encoding */
-		char	   *p1 = state->str1;
-		char	   *p2 = state->str2;
+		const char *haystack = state->str1;
+		const char *needle = state->str2;
 
-		/*
-		 *	Assuming that the end of the string is a matching substring,
-		 *	calculate the start of the last substring, that is the value
-		 *	of 'px'. If the specified starting position(start_pos) is
-		 *	greater than 'px', then 'px' equal to the position of the
-		 *	last substring. otherwise 'px' equal to the specified start
-		 *	position(start_pos).
-		 *
-		 *	Note that 'p' and 'px' is zero-based.
-		 */
-		px = (state->len1 - state->len2);
-		if (start_pos - 1 < px)
-			px = start_pos - 1;
-
-		p1 += px;
-
-		if (state->len2 == 1)
+		if (last == 0)
 		{
-			for (p = px; p >= 0; p--)
-			{
-				if (*p1 == *p2)
-				{
-					pos = p + 1;
-					break;
-				}
-				p1--;
-			}
+			for (; p >= 0; p--)
+				if (haystack[p] == needle[0])
+					return p + 1;
 		}
 		else
 		{
-			for (p = px; p >= 0; p--)
-			{
-				if ((*p1 == *p2) && (strncmp(p1, p2, state->len2) == 0))
-				{
-					pos = p + 1;
-					break;
-				}
-				p1--;
-			}
+			for (; p >= 0; p--)
+				if (haystack[p] == needle[0] &&
+					haystack[p + last] == needle[last] &&
+					memcmp(haystack + p, needle, state->len2) == 0)
+					return p + 1;
 		}
 	}
 	else
 	{
-		/* not as simple - multibyte encoding */
-		pg_wchar   *p1 = state->wstr1;
-		pg_wchar   *p2 = state->wstr2;
+		const pg_wchar *haystack = state->wstr1;
+		const pg_wchar *needle = state->wstr2;
 
-		px = (state->len1 - state->len2);
-		if (start_pos - 1 < px)
-			px = start_pos - 1;
-
-		p1 += px;
-
-		if (state->len2 == 1)
+		if (last == 0)
 		{
-			for (p = px; p >= 0; p--)
-			{
-				if (*p1 == *p2)
-				{
-					pos = p + 1;
-					break;
-				}
-				p1--;
-			}
+			for (; p >= 0; p--)
+				if (haystack[p] == needle[0])
+					return p + 1;
 		}
 		else
 		{
-			for (p = px; p >= 0; p--)
-			{
-				if ((*p1 == *p2) && (pg_wchar_strncmp(p1, p2, state->len2) == 0))
-				{
-					pos = p + 1;
-					break;
-				}
-				p1--;
-			}
+			for (; p >= 0; p--)
+				if (haystack[p] == needle[0] &&
+					haystack[p + last] == needle[last] &&
+					memcmp(haystack + p, needle,
+						   state->len2 * sizeof(pg_wchar)) == 0)
+					return p + 1;
 		}
 	}
-
-	return pos;
+	return 0;
 }
 
 /*
@@ -1974,61 +1938,82 @@ oracle_instr_4 (PG_FUNCTION_ARGS)
  *   Non-ASCII characters are converted to the form \xxxx, 
  *   where xxxx represents a UTF-16 code unit. 
  ********************************************************************/
-Datum 
-ora_asciistr(PG_FUNCTION_ARGS) {
-	StringInfoData 	output;
-	text 			*str_arg = NULL;
-	char 			*str = NULL;
-    char			*end = NULL;
-	
+/* Stop before a backslash or the first byte of a non-ASCII character. */
+static inline const char *
+asciistr_ascii_end(const char *p, const char *end)
+{
+	while (p < end && (unsigned char) *p < 0x80 && *p != '\\')
+		p++;
+	return p;
+}
+
+Datum
+ora_asciistr(PG_FUNCTION_ARGS)
+{
+	text	   *arg = PG_GETARG_TEXT_PP(0);
+	const char *start = VARDATA_ANY(arg);
+	const char *end = start + VARSIZE_ANY_EXHDR(arg);
+	const char *suffix = asciistr_ascii_end(start, end);
+	const char *str;
+	char	   *utf8;
+	StringInfoData output;
+	text	   *result;
+
+	if (suffix == end)
+		PG_RETURN_TEXT_P(arg);
+
+	/* Build the varlena in place instead of copying the escaped string. */
 	initStringInfo(&output);
-	str_arg = PG_GETARG_TEXT_PP(0);
-	str = VARDATA_ANY(str_arg);
-	end = str + VARSIZE_ANY_EXHDR(str_arg);
+	appendStringInfoSpaces(&output, VARHDRSZ);
+	appendBinaryStringInfo(&output, start, suffix - start);
 
-    while (str < end) {
-        unsigned char c = *str;
-        uint32_t codePoint;
-		
-		if (c == '\\') {
-			/* Handle backslash character */
-			appendUTF16Escape(&output, 0x005C);  // UTF-16 representation of backslash
+	/* Only a converted buffer is guaranteed to be NUL-terminated. */
+	utf8 = pg_server_to_any(suffix, end - suffix, PG_UTF8);
+	if (utf8 != suffix)
+		end = utf8 + strlen(utf8);
+	str = utf8;
+
+	while (str < end)
+	{
+		unsigned char c = *str;
+
+		if (c == '\\')
+		{
+			appendUTF16Escape(&output, 0x005C);
 			str++;
-        } 
-        else if (c < 0x80) {
-            /* ASCII character */
-            appendStringInfoChar(&output, c);
-            str++;
-        } else if ((c & 0xE0) == 0xC0) {
-            /* Two-byte UTF-8 sequence */
-            codePoint = ((c & 0x1F) << 6) | (str[1] & 0x3F);
-            appendUTF16Escape(&output, (uint16_t) codePoint);
-            str += 2;
-        } else if ((c & 0xF0) == 0xE0) {
-            /* Three-byte UTF-8 sequence */
-            codePoint = ((c & 0x0F) << 12) | ((str[1] & 0x3F) << 6) | (str[2] & 0x3F);
-            appendUTF16Escape(&output, (uint16_t) codePoint);
-            str += 3;
-        } else if ((c & 0xF8) == 0xF0) {
-            /* Four-byte UTF-8 sequence */
-			uint16_t highSurrogate, lowSurrogate;
+		}
+		else if (c < 0x80)
+		{
+			const char *next = asciistr_ascii_end(str, end);
 
-            codePoint = ((c & 0x07) << 18) | ((str[1] & 0x3F) << 12) | ((str[2] & 0x3F) << 6) | (str[3] & 0x3F);
-            codePoint -= 0x10000;
-            highSurrogate = 0xD800 | (codePoint >> 10);
-            lowSurrogate = 0xDC00 | (codePoint & 0x3FF);
-            appendUTF16Escape(&output, highSurrogate);
-            appendUTF16Escape(&output, lowSurrogate);
-            str += 4;
-        } else {
-            /* Invalid UTF-8 byte */
-			ereport(ERROR,
-			(errcode(ERRCODE_INVALID_PARAMETER_VALUE), errmsg("Invalid bytes")));
-            str++;
-        }
-    }
-	
-    PG_RETURN_TEXT_P(cstring_to_text_with_len(output.data, output.len));
+			appendBinaryStringInfo(&output, str, next - str);
+			str = next;
+		}
+		else
+		{
+			int			len = pg_encoding_verifymbchar(PG_UTF8, str, end - str);
+			char32_t	code;
+
+			if (unlikely(len < 0))
+				report_invalid_encoding(PG_UTF8, str, end - str);
+			code = utf8_to_unicode((const unsigned char *) str);
+			str += len;
+			if (code <= 0xFFFF)
+				appendUTF16Escape(&output, (uint16_t) code);
+			else
+			{
+				code -= 0x10000;
+				appendUTF16Escape(&output, 0xD800 | (code >> 10));
+				appendUTF16Escape(&output, 0xDC00 | (code & 0x3FF));
+			}
+		}
+	}
+	if (utf8 != suffix)
+		pfree(utf8);
+
+	result = (text *) output.data;
+	SET_VARSIZE(result, output.len);
+	PG_RETURN_TEXT_P(result);
 }
 
 
