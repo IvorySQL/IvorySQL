@@ -336,6 +336,13 @@ UPDATE mvtest_case SET val = 21 WHERE id = 2;
 REFRESH MATERIALIZED VIEW CONCURRENTLY "mvtest_case";
 SELECT * FROM mvtest_case ORDER BY id;
 SELECT * FROM "mvtest_case" ORDER BY id;
+-- the temporary tables' names are also quoted with this setting
+SET quote_all_identifiers = on;
+UPDATE mvtest_case SET val = 11 WHERE id = 1;
+REFRESH MATERIALIZED VIEW CONCURRENTLY "mvtest_case";
+RESET quote_all_identifiers;
+SELECT * FROM mvtest_case ORDER BY id;
+SELECT * FROM "mvtest_case" ORDER BY id;
 DROP MATERIALIZED VIEW "mvtest_case";
 DROP TABLE mvtest_case;
 

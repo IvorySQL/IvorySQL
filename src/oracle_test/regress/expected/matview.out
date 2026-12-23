@@ -735,6 +735,26 @@ SELECT * FROM "mvtest_case" ORDER BY id;
   2 |  21
 (2 rows)
 
+-- the temporary tables' names are also quoted with this setting
+SET quote_all_identifiers = on;
+UPDATE mvtest_case SET val = 11 WHERE id = 1;
+REFRESH MATERIALIZED VIEW CONCURRENTLY "mvtest_case";
+RESET quote_all_identifiers;
+SELECT * FROM mvtest_case ORDER BY id;
+ id | val 
+----+-----
+  1 |  11
+  2 |  21
+  3 |  30
+(3 rows)
+
+SELECT * FROM "mvtest_case" ORDER BY id;
+ id | val 
+----+-----
+  1 |  11
+  2 |  21
+(2 rows)
+
 DROP MATERIALIZED VIEW "mvtest_case";
 DROP TABLE mvtest_case;
 -- quoted schema and column names, including reserved words
