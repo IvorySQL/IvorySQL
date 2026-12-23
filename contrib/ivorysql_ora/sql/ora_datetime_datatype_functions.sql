@@ -262,6 +262,35 @@ insert into datetest values (TRUNC(to_date('2018-7-25 13:29:31'),'mi'));
 select * from datetest;
 drop table datetest;
 
+-- Whole microseconds should survive scaling each NUMTODSINTERVAL unit.
+\pset format unaligned
+SELECT NUMTODSINTERVAL(0.000249, 'second') = TO_DSINTERVAL('0 00:00:00.000249') AS "seconds_ok",
+       NUMTODSINTERVAL(-0.000065, 'minute') = TO_DSINTERVAL('-0 00:00:00.003900') AS "minutes_ok",
+       NUMTODSINTERVAL(0.000035, 'hour') = TO_DSINTERVAL('0 00:00:00.126000') AS "hours_ok",
+       NUMTODSINTERVAL(1.000004, 'day') = TO_DSINTERVAL('1 00:00:00.345600') AS "days_ok";
+SELECT TIMESTAMP '2024-12-31 23:59:59.999751' + NUMTODSINTERVAL(0.000249, 'second')
+       = TIMESTAMP '2025-01-01 00:00:00' AS "midnight_ok";
+-- Genuine sub-microsecond fractions still truncate toward zero.
+SELECT NUMTODSINTERVAL(0.0000019, 'second') = TO_DSINTERVAL('0 00:00:00.000001') AS "positive_ok",
+       NUMTODSINTERVAL(-0.0000019, 'second') = TO_DSINTERVAL('-0 00:00:00.000001') AS "negative_ok";
+-- Recombine the whole day before checking for a microsecond round trip.
+SELECT NUMTODSINTERVAL(86400569153::float8 / 3600000000::float8, 'hour')
+       = TO_DSINTERVAL('1 00:00:00.569153') AS "one_day_ok";
+-- Split large valid intervals before scaling the sub-day part.
+SELECT NUMTODSINTERVAL(999999999, 'day') = TO_DSINTERVAL('999999999 00:00:00') AS "max_days",
+       NUMTODSINTERVAL(-23999999999.25, 'hour') = TO_DSINTERVAL('-999999999 23:15:00') AS "hours_ok",
+       NUMTODSINTERVAL(1439999998561, 'minute') = TO_DSINTERVAL('999999999 00:01:00') AS "minutes_ok",
+       NUMTODSINTERVAL(86399999999999, 'second') = TO_DSINTERVAL('999999999 23:59:59') AS "seconds_ok";
+-- IS NULL avoids invoking the interval output function on a bad result.
+SELECT NUMTODSINTERVAL('NaN'::float8, 'day') IS NULL;
+SELECT NUMTODSINTERVAL('Infinity'::float8, 'hour') IS NULL;
+SELECT NUMTODSINTERVAL('-Infinity'::float8, 'minute') IS NULL;
+SELECT NUMTODSINTERVAL('1e308'::float8, 'second') IS NULL;
+SELECT NUMTODSINTERVAL(1000000000, 'day') IS NULL;
+SELECT NUMTODSINTERVAL(-86400000000000, 'second') IS NULL;
+
+\pset format aligned
+
 --NUMTODSINTERVAL
 
 create table datetest (aa interval day(3) to second);
