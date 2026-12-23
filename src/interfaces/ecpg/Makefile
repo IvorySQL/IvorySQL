@@ -36,5 +36,6 @@ checktcp: | temp-install
 check checktcp installcheck:
 	$(MAKE) -C test $@
 
+oracle-checktcp: | oracle-temp-install
 oracle-check oracle-checktcp oracle-installcheck:
 	$(MAKE) -C oracle_test $@
