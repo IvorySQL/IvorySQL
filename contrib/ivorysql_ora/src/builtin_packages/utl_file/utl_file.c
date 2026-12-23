@@ -506,7 +506,7 @@ ora_utl_file_fcopy(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				errmsg("end_line must be positive (%d passed)", end_line)));
 
-	srcfile = fopen(srcpath, "rt");
+	srcfile = fopen(srcpath, "rb");
 
 	if (srcfile == NULL)
 	{
@@ -514,7 +514,7 @@ ora_utl_file_fcopy(PG_FUNCTION_ARGS)
 		IO_EXCEPTION();
 	}
 
-	dstfile = fopen(dstpath, "wt");
+	dstfile = fopen(dstpath, "wb");
 
 	if (dstfile == NULL)
 	{
@@ -1175,43 +1175,43 @@ close_all_files(void)
 static int
 copy_text_file(FILE *srcfile, FILE *dstfile, int start_line, int end_line)
 {
-	char	   *buffer;
+	char		buffer[BUFSIZ];
+	int64		line = 1;
+	bool		after_cr = false;
 	size_t		len;
-	int			i;
 
-	buffer = palloc(MAX_LINESIZE);
-
-	errno = 0;
-
-	/* skip first start_line. */
-	for (i = 1; i < start_line; i++)
+	while ((len = fread(buffer, 1, sizeof(buffer), srcfile)) > 0)
 	{
+		size_t		start = 0;
+		size_t		i;
+
 		CHECK_FOR_INTERRUPTS();
-		do
+		for (i = 0; i < len; i++)
 		{
-			if (fgets(buffer, MAX_LINESIZE, srcfile) == NULL)
-				return errno;  /* EOF or error */
-			len = strlen(buffer);
-		}while(len > 0 && buffer[len - 1] != '\n');
+			char		c = buffer[i];
+
+			/*
+			 * GET_LINE accepts CR, LF and CRLF.  Defer counting a CR until
+			 * the next byte so a CRLF split across buffers counts as one line
+			 * ending and both bytes belong to the same line.
+			 */
+			if (after_cr && c != '\n')
+				line++;
+			if (line > end_line)
+				break;
+			if (line < start_line)
+				start = i + 1;
+			after_cr = (c == '\r');
+			if (c == '\n')
+				line++;
+		}
+
+		if (i > start && fwrite(buffer + start, 1, i - start, dstfile) != i - start)
+			return errno;
+		if (i < len)
+			return 0;
 	}
-
-	/* copy until end_line. */
-	for (; i <= end_line; i++)
-	{
-		CHECK_FOR_INTERRUPTS();
-		do
-		{
-			if (fgets(buffer, MAX_LINESIZE, srcfile) == NULL)
-				return errno;  /* EOF or error */
-			len = strlen(buffer);
-			if (fwrite(buffer, 1, len, dstfile) != len)
-				return errno;
-		} while(len > 0 && buffer[len - 1] != '\n');
-	}
-
-	pfree(buffer);
-
-	return 0;
+	return ferror(srcfile) ? errno : 0;
 }
 
 /*
