@@ -184,6 +184,42 @@ select length(dbms_random.string('U', 11.22)) as fractional_len;
              11
 (1 row)
 
+select dbms_random.string('U', 0.4) is null as len_0_4_is_null from dual;
+ len_0_4_is_null 
+-----------------
+ t
+(1 row)
+
+select length(dbms_random.string('U', 0.5)) as len_0_5 from dual;
+ len_0_5 
+---------
+       1
+(1 row)
+
+select length(dbms_random.string('U', 4.5)) as len_4_5 from dual;
+ len_4_5 
+---------
+       5
+(1 row)
+
+select length(dbms_random.string('U', 5.5)) as len_5_5 from dual;
+ len_5_5 
+---------
+       6
+(1 row)
+
+select length(dbms_random.string('U', 5.9)) as len_5_9 from dual;
+ len_5_9 
+---------
+       6
+(1 row)
+
+select dbms_random.string('U', -0.6) is null as len_neg_0_6_is_null from dual;
+ len_neg_0_6_is_null 
+---------------------
+ t
+(1 row)
+
 select length(dbms_random.string('U', '32767')) as capped_text_len;
  capped_text_len 
 -----------------
@@ -194,6 +230,20 @@ select length(dbms_random.string('U', '32768')) as capped_text_len_over;
  capped_text_len_over 
 ----------------------
                  4000
+(1 row)
+
+select length(dbms_random.string('U', cast(repeat('9', 131072) || '.5' as number))) = 4000
+    as huge_positive_capped from dual;
+ huge_positive_capped 
+----------------------
+ t
+(1 row)
+
+select dbms_random.string('U', cast('-' || repeat('9', 131072) || '.5' as number)) is null
+    as huge_negative_null from dual;
+ huge_negative_null 
+--------------------
+ t
 (1 row)
 
 -- unknown character classes default to uppercase; malformed input is rejected
