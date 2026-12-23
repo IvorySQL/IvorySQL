@@ -42,7 +42,8 @@ OBJS = \
 	src/builtin_packages/dbms_scheduler/dbms_scheduler.o \
 	src/builtin_packages/dbms_scheduler/scheduler_calendar.o \
 	src/builtin_packages/dbms_scheduler/scheduler_launcher.o \
-	src/builtin_packages/dbms_scheduler/scheduler_worker.o
+	src/builtin_packages/dbms_scheduler/scheduler_worker.o \
+	src/builtin_packages/utl_inaddr/utl_inaddr.o
 
 EXTENSION = ivorysql_ora
 
@@ -114,6 +115,7 @@ ORA_REGRESS = \
 	utl_raw \
 	utl_encode \
 	utl_url \
+	utl_inaddr \
 	dbms_session \
 	dbms_transaction \
 	dbms_random \
