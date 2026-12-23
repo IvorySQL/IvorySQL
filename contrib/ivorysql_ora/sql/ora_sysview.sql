@@ -406,6 +406,18 @@ RESET SESSION AUTHORIZATION;
 DROP OWNED BY "1234567", "regress_Mixed-Case";
 DROP ROLE "1234567";
 DROP ROLE "regress_Mixed-Case";
+-- Sampled fractions estimate a count; the particular sample can vary.
+CREATE TABLE stats_sample (v integer);
+INSERT INTO stats_sample SELECT CASE WHEN i % 3 = 0 THEN NULL ELSE i END
+FROM generate_series(1, 1009) g(i);
+ALTER TABLE stats_sample ALTER COLUMN v SET STATISTICS 1;
+SELECT num_nulls IS NULL AS unknown_count FROM sys.all_tab_columns
+WHERE table_name = 'STATS_SAMPLE';
+ANALYZE stats_sample;
+SELECT num_nulls = round(num_nulls) AND num_nulls BETWEEN 0 AND 1009 AS valid_count
+FROM sys.all_tab_columns WHERE table_name = 'STATS_SAMPLE';
+DROP TABLE stats_sample;
+
 -- ALL_SEQUENCES must follow the current user's schema and sequence privileges.
 \pset format unaligned
 CREATE USER regress_ora_seq_1;
