@@ -418,4 +418,54 @@ select insertxmlafter(XMLtype('<a>A<b>B</b></a>'), '/', XMLType('<c>C</c>'));
 
 select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>'));
 
+-- EXTRACTVALUE and EXTRACT return SQL NULL (not empty string) on no match / empty element
+SELECT extractvalue(XMLType('<a><b>100</b></a>'), '/a/c') IS NULL AS ev_missing,
+       extractvalue(XMLType('<a><b/></a>'), '/a/b') IS NULL AS ev_empty_self,
+       extractvalue(XMLType('<a><b></b></a>'), '/a/b') IS NULL AS ev_empty_pair,
+       extractvalue(XMLType('<a><b> </b></a>'), '/a/b') IS NULL AS ev_space_is_null,
+       '[' || extractvalue(XMLType('<a><b> </b></a>'), '/a/b') || ']' AS ev_space_val,
+       NVL(extractvalue(XMLType('<a><b/></a>'), '/a/b'), 'fallback') AS ev_nvl
+FROM dual;
+
+SELECT extractvalue(XMLType('<a xmlns="urn:x"><b>1</b></a>'), '/x:a/x:b', 'xmlns:x="urn:x"') AS ev_ns_hit,
+       extractvalue(XMLType('<a xmlns="urn:x"><b>1</b></a>'), '/x:a/x:c', 'xmlns:x="urn:x"') IS NULL AS ev_ns_missing,
+       extractvalue(XMLType('<a xmlns="urn:x"><b/></a>'), '/x:a/x:b', 'xmlns:x="urn:x"') IS NULL AS ev_ns_empty_self,
+       extractvalue(XMLType('<a xmlns="urn:x"><b></b></a>'), '/x:a/x:b', 'xmlns:x="urn:x"') IS NULL AS ev_ns_empty_pair
+FROM dual;
+
+SELECT sys.extract(XMLType('<a><b>100</b></a>'), '/a/c') IS NULL AS ex_missing,
+       sys.extract(XMLType('<a><b>100</b></a>'), '/a/b') IS NULL AS ex_hit_null,
+       sys.extract(XMLType('<a><b/></a>'), '/a/b') IS NULL AS ex_empty_el_null,
+       sys.extract(XMLType('<a><b></b></a>'), '/a/b/text()') IS NULL AS ex_empty_txt_null,
+       sys.extract(XMLType('<a xmlns="urn:x"><b>1</b></a>'), '/x:a/x:c', 'xmlns:x="urn:x"') IS NULL AS ex_ns_missing,
+       sys.extract(XMLType('<a xmlns="urn:x"><b>1</b></a>'), '/x:a/x:b', 'xmlns:x="urn:x"') IS NULL AS ex_ns_hit_null
+FROM dual;
+
+-- Direct values (verified on Oracle): a match returns the text, text that is
+-- only whitespace is not NULL, and the NULL result reaches NVL()
+SELECT extractvalue(XMLType('<a><b>100</b></a>'), '/a/b') AS ev_hit,
+       extractvalue(XMLType('<a><b> x </b></a>'), '/a/b') AS ev_inner_ws,
+       '[' || extractvalue(XMLType('<a><b> </b></a>'), '/a/b') || ']' AS ev_ws_val,
+       NVL(extractvalue(XMLType('<a><b/></a>'), '/a/b'), 'fallback') AS ev_nvl
+FROM dual;
+SELECT extractvalue(XMLType('<a xmlns="urn:x"><b>1</b></a>'), '/x:a/x:b', 'xmlns:x="urn:x"') AS ev_ns_hit,
+       NVL(extractvalue(XMLType('<a xmlns="urn:x"><b/></a>'), '/x:a/x:b', 'xmlns:x="urn:x"'), 'fallback') AS ev_ns_nvl
+FROM dual;
+SELECT sys.extract(XMLType('<a><b>100</b></a>'), '/a/b') AS ex_hit,
+       sys.extract(XMLType('<a><b/></a>'), '/a/b') AS ex_empty_el,
+       sys.extract(XMLType('<a><b>100</b></a>'), '/a/b/text()') AS ex_text_hit,
+       NVL(sys.extract(XMLType('<a><b>100</b></a>'), '/a/c'), XMLType('<none/>')) AS ex_nvl
+FROM dual;
+SELECT sys.extract(XMLType('<a xmlns="urn:x"><b>1</b></a>'), '/x:a/x:b', 'xmlns:x="urn:x"') AS ex_ns_hit,
+       NVL(sys.extract(XMLType('<a xmlns="urn:x"><b>1</b></a>'), '/x:a/x:c', 'xmlns:x="urn:x"'), XMLType('<none/>')) AS ex_ns_nvl
+FROM dual;
+
+\pset null '<NULL>'
+SELECT sys.extract(XMLType('<a><b>100</b></a>'), '/a/c') AS ex_missing_val FROM dual;
+SELECT sys.extract(XMLType('<a xmlns="urn:x"><b>1</b></a>'), '/x:a/x:c', 'xmlns:x="urn:x"') AS ex_ns_missing_val FROM dual;
+SELECT extractvalue(XMLType('<a><b/></a>'), '/a/b') AS ev_empty_val FROM dual;
+SELECT extractvalue(XMLType('<a xmlns="urn:x"><b/></a>'), '/x:a/x:b', 'xmlns:x="urn:x"') AS ev_ns_empty_val FROM dual;
+\pset null ''
+
+
 
