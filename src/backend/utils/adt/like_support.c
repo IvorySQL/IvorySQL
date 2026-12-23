@@ -1014,8 +1014,11 @@ like_fixed_prefix(Const *patt_const, Const **prefix_const,
 
 	match = palloc(pattlen + 1);
 	match_pos = 0;
-	for (pos = 0; pos < pattlen; pos++)
+	pos = 0;
+	while (pos < pattlen)
 	{
+		int			clen;
+
 		/* % and _ are wildcard characters in LIKE */
 		if (patt[pos] == '%' ||
 			patt[pos] == '_')
@@ -1029,7 +1032,18 @@ like_fixed_prefix(Const *patt_const, Const **prefix_const,
 				break;
 		}
 
-		match[match_pos++] = patt[pos];
+		/*
+		 * Copy a complete character.  In some encodings, such as GB18030,
+		 * a non-first byte can equal an ASCII wildcard or escape byte.
+		 */
+		if (typeid == BYTEAOID)
+			clen = 1;
+		else
+			clen = pg_mblen_with_len(patt + pos, pattlen - pos);
+
+		memcpy(match + match_pos, patt + pos, clen);
+		match_pos += clen;
+		pos += clen;
 	}
 
 	match[match_pos] = '\0';
