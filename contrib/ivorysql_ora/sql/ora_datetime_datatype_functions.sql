@@ -141,6 +141,25 @@ select attname, typname from pg_attribute, pg_type where attrelid in (select oid
 
 drop table datetest;
 
+-- Oracle timestamps follow each statement, even in one transaction.
+-- A non-UTC zone also exercises the conversion to local wall time.
+BEGIN;
+SET LOCAL TIME ZONE 'Asia/Kathmandu';
+SELECT systimestamp = stmt_time AS sys_ok,
+       current_timestamp = stmt_time AS current_ok,
+       current_timestamp(6) = stmt_time AS current_p_ok,
+       localtimestamp = stmt_time::pg_catalog.timestamp AS local_ok,
+       localtimestamp(6) = stmt_time::pg_catalog.timestamp AS local_p_ok
+FROM (SELECT pg_catalog.statement_timestamp() AS stmt_time) s;
+-- Check rounding from the same statement clock at millisecond precision.
+SELECT current_timestamp(3) = stmt_time::pg_catalog.timestamptz(3) AS current_ms,
+       localtimestamp(3) = stmt_time::pg_catalog.timestamp(3) AS local_ms
+FROM (SELECT pg_catalog.statement_timestamp() AS stmt_time) s;
+-- Exercise the shared Oracle precision helper on both sides of the cutoff.
+SELECT timestamp '2026-01-01 00:00:00.123499'::timestamp(3) = timestamp '2026-01-01 00:00:00.123' AS round_down,
+       timestamp '2026-01-01 00:00:00.123500'::timestamp(3) = timestamp '2026-01-01 00:00:00.124' AS round_up;
+ROLLBACK;
+
 --to_char
 create table datetest (aa varchar2(100),bb number);
 
