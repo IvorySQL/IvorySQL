@@ -334,6 +334,8 @@ sqlstate_to_ora_errnum(int sqlerrcode)
 	 */
 	switch (sqlerrcode)
 	{
+		case ERRCODE_UNDEFINED_TABLE:
+			return "ORA-00942";		/* table or view does not exist */
 		case ERRCODE_DIVISION_BY_ZERO:
 			return "ORA-01476";		/* divisor is equal to zero */
 		case ERRCODE_NO_DATA_FOUND:

@@ -301,6 +301,20 @@ CALL test_error_stack_divzero();
 INFO:  Division error stack: ORA-01476: division by zero
 
 DROP PROCEDURE test_error_stack_divzero;
+-- FORMAT_ERROR_STACK should report ORA-00942 for a missing table.
+DO $$
+DECLARE
+  v_count INTEGER;
+  v_stack VARCHAR2(4000);
+BEGIN
+  SELECT COUNT(*) INTO v_count FROM pg_catalog.dbms_utility_missing_table;
+EXCEPTION
+  WHEN OTHERS THEN
+    v_stack := DBMS_UTILITY.FORMAT_ERROR_STACK;
+    RAISE INFO 'Missing table: %', SUBSTR(v_stack, 1, 9);
+END;
+$$;
+INFO:  Missing table: ORA-00942
 -- Test 13: FORMAT_ERROR_STACK - No exception (should return NULL)
 CREATE OR REPLACE PROCEDURE test_error_stack_no_error AS
   v_stack VARCHAR2(4000);
