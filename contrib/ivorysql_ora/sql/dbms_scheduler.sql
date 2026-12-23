@@ -628,6 +628,76 @@ BEGIN
   dbms_scheduler.drop_job('reg_job_blank ');
 END;
 /
+-- blanks around the dot after a double-quoted owner are accepted, while
+-- trailing tokens without a dot are still rejected
+BEGIN
+  dbms_scheduler.create_job(
+      job_name => ' "regress_dbms_scheduler" . "quoted_dot_job" ',
+      job_type => 'PLSQL_BLOCK', job_action => 'BEGIN NULL; END;');
+  dbms_scheduler.create_job(
+      job_name => '"regress_dbms_scheduler" . unquoted_dot_job',
+      job_type => 'PLSQL_BLOCK', job_action => 'BEGIN NULL; END;');
+END;
+/
+SELECT job_name FROM user_scheduler_jobs
+  WHERE job_name IN ('quoted_dot_job', 'UNQUOTED_DOT_JOB')
+  ORDER BY job_name;
+BEGIN
+  dbms_scheduler.drop_job('"regress_dbms_scheduler" . "quoted_dot_job"');
+  dbms_scheduler.drop_job('"regress_dbms_scheduler" . unquoted_dot_job');
+END;
+/
+BEGIN
+  dbms_scheduler.create_job(
+      job_name => '"regress_dbms_scheduler" extra_job',
+      job_type => 'PLSQL_BLOCK', job_action => 'BEGIN NULL; END;');
+END;
+/
+-- leading and trailing blanks on simple argument names (quoted and unquoted)
+BEGIN
+  dbms_scheduler.create_program('reg_prog_ws', 'STORED_PROCEDURE',
+      'sched_reg_proc', 2, FALSE);
+  dbms_scheduler.define_program_argument(program_name => 'reg_prog_ws',
+      argument_position => 1, argument_name => ' arg_ws_num ',
+      argument_type => 'NUMBER', default_value => '1');
+  dbms_scheduler.define_program_argument(program_name => 'reg_prog_ws',
+      argument_position => 2, argument_name => ' "argWsMix" ',
+      argument_type => 'VARCHAR2', default_value => 'init');
+  dbms_scheduler.enable('reg_prog_ws');
+  dbms_scheduler.create_job(job_name => 'reg_job_ws',
+      program_name => 'reg_prog_ws', schedule_name => 'reg_sched');
+  dbms_scheduler.set_job_argument_value('reg_job_ws', 'arg_ws_num', '77');
+  dbms_scheduler.set_job_argument_value('reg_job_ws', ' "argWsMix" ', 'ok');
+END;
+/
+SELECT argument_position, argument_name, length(argument_name) AS name_len
+  FROM user_scheduler_program_args
+  WHERE program_name = 'REG_PROG_WS'
+  ORDER BY argument_position;
+SELECT argument_position, value
+  FROM user_scheduler_job_args
+  WHERE job_name = 'REG_JOB_WS'
+  ORDER BY argument_position;
+-- invalid simple argument names (blank-only or owner-qualified) are rejected
+BEGIN
+  dbms_scheduler.define_program_argument(program_name => 'reg_prog_ws',
+      argument_position => 1, argument_name => '   ',
+      argument_type => 'NUMBER');
+END;
+/
+BEGIN
+  dbms_scheduler.define_program_argument(program_name => 'reg_prog_ws',
+      argument_position => 1, argument_name => ' "a" . "b" ',
+      argument_type => 'NUMBER');
+END;
+/
+BEGIN
+  dbms_scheduler.drop_program_argument('reg_prog_ws', 'arg_ws_num');
+  dbms_scheduler.drop_program_argument('reg_prog_ws', '"argWsMix"');
+  dbms_scheduler.drop_job('reg_job_ws');
+  dbms_scheduler.drop_program('reg_prog_ws');
+END;
+/
 
 --
 -- ownership and dictionary views

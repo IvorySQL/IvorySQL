@@ -296,6 +296,8 @@ sched_normalize_simple(const char *raw, const char *what)
 	const char *p = raw;
 	char	   *result;
 
+	while (*p == ' ' || *p == '\t')
+		p++;
 	result = sched_parse_name_part(&p, raw, what);
 	while (*p == ' ' || *p == '\t')
 		p++;
@@ -329,6 +331,8 @@ sched_parse_name(const char *raw, const char *what, SchedName *result)
 	p = raw;
 
 	part1 = sched_parse_name_part(&p, raw, what);
+	while (*p == ' ' || *p == '\t')
+		p++;
 	if (*p == '.')
 	{
 		p++;
