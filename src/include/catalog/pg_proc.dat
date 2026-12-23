@@ -255,10 +255,12 @@
   proname => 'textlen', prorettype => 'int4', proargtypes => 'text',
   prosrc => 'textlen' },
 
-# Change proisstrict to false.
 { oid => '1258',
   proname => 'textcat', prorettype => 'text', proargtypes => 'text text',
-  proisstrict => 'f', prosrc => 'textcat' },
+  prosrc => 'textcat' },
+{ oid => '9851', descr => 'Oracle-compatible concatenation (NULL treated as empty)',
+  proname => 'oratextcat', proisstrict => 'f', prorettype => 'text',
+  proargtypes => 'text text', prosrc => 'oratextcat' },
 
 { oid => '84',
   proname => 'boolne', proleakproof => 't', prorettype => 'bool',

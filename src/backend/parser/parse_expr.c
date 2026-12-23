@@ -1417,6 +1417,25 @@ transformAExprOp(ParseState *pstate, A_Expr *a)
 			list_length(a->name) == 1 && strcmp(strVal(linitial(a->name)), "=") == 0)
 			result = transformOracleSourceNameMatch(pstate, castNode(OpExpr, result),
 												  lexpr, rexpr);
+
+		/*
+		 * In Oracle mode bind "text || text" to oratextcat, so that the
+		 * NULL-as-empty semantics are fixed at parse time and do not depend
+		 * on the compatible_mode of whichever session later evaluates the
+		 * stored expression (view, index, generated column, ...).
+		 */
+		if (compatible_db == ORA_PARSER && IsA(result, OpExpr) &&
+			((OpExpr *) result)->opfuncid == F_TEXTCAT)
+		{
+			OpExpr	   *op = (OpExpr *) result;
+			FuncExpr   *fexpr;
+
+			fexpr = makeFuncExpr(F_ORATEXTCAT, op->opresulttype, op->args,
+								 op->opcollid, op->inputcollid,
+								 COERCE_SQL_SYNTAX);
+			fexpr->location = op->location;
+			result = (Node *) fexpr;
+		}
 	}
 
 	return result;

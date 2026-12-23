@@ -449,30 +449,37 @@ textoctetlen(PG_FUNCTION_ARGS)
 Datum
 textcat(PG_FUNCTION_ARGS)
 {
-	text	   *t1 = NULL;
-	text	   *t2 = NULL;
-
-	if (ORA_PARSER == compatible_db)
-	{
-		if (PG_ARGISNULL(0) && PG_ARGISNULL(1))
-			PG_RETURN_NULL();
-		else if (!PG_ARGISNULL(0) && PG_ARGISNULL(1))
-			PG_RETURN_TEXT_P(PG_GETARG_TEXT_PP(0));
-		else if (!PG_ARGISNULL(1) && PG_ARGISNULL(0))
-			PG_RETURN_TEXT_P(PG_GETARG_TEXT_PP(1));
-	}
-	else
-	{
-		if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
-		{
-			PG_RETURN_NULL();
-		}
-	}
-
-	t1 = PG_GETARG_TEXT_PP(0);
-	t2 = PG_GETARG_TEXT_PP(1);
+	text	   *t1 = PG_GETARG_TEXT_PP(0);
+	text	   *t2 = PG_GETARG_TEXT_PP(1);
 
 	PG_RETURN_TEXT_P(text_catenate(t1, t2));
+}
+
+/*
+ * oratextcat -
+ *	  Oracle-compatible concatenation: a NULL operand is treated as an empty
+ *	  string, and the result is NULL only when both operands are NULL.
+ *
+ * In Oracle compatibility mode the parser binds "text || text" to this
+ * function instead of textcat (see transformAExprOp), so the semantics are
+ * fixed when an expression is parsed.  They used to be chosen at run time
+ * from ivorysql.compatible_mode inside textcat, which made an IMMUTABLE
+ * function return different results for the same arguments depending on
+ * the session, and let expression indexes, unique indexes and stored
+ * generated columns disagree with the table data.
+ */
+Datum
+oratextcat(PG_FUNCTION_ARGS)
+{
+	if (PG_ARGISNULL(0) && PG_ARGISNULL(1))
+		PG_RETURN_NULL();
+	if (PG_ARGISNULL(1))
+		PG_RETURN_TEXT_P(PG_GETARG_TEXT_PP(0));
+	if (PG_ARGISNULL(0))
+		PG_RETURN_TEXT_P(PG_GETARG_TEXT_PP(1));
+
+	PG_RETURN_TEXT_P(text_catenate(PG_GETARG_TEXT_PP(0),
+								   PG_GETARG_TEXT_PP(1)));
 }
 
 /*

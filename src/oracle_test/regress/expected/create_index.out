@@ -1342,8 +1342,6 @@ ERROR:  duplicate key value violates unique constraint "func_index_index"
 DETAIL:  Key (textcat(f1, f2))=(ABCDEF) already exists.
 -- but this shouldn't:
 INSERT INTO func_index_heap VALUES('QWERTY');
-ERROR:  duplicate key value violates unique constraint "func_index_index"
-DETAIL:  Key (textcat(f1, f2))=(QWERTY) already exists.
 -- while we're here, see that the metadata looks sane
 \d func_index_heap
          Table "public.func_index_heap"
