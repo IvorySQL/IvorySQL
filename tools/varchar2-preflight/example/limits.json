@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "encoding": "UTF8",
+  "schema": "public",
+  "table": "shipment",
+  "columns": [
+    {"name": "region_code", "unit": "BYTE", "limit": 4},
+    {"name": "label", "unit": "CHAR", "limit": 4}
+  ]
+}
