@@ -3389,6 +3389,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	const char *s;
 	int			len,
 				value;
+	const bool	caller_std = std;
 	bool		fx_mode = std;
 	bool		pmamflg = false;
 
@@ -3407,8 +3408,13 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 	/* cache localized days and months */
 	cache_locale_time();
 
-	for (n = node, s = in; n->type != NODE_TYPE_END && *s != '\0'; n++)
+	for (n = node, s = in; n->type != NODE_TYPE_END; n++)
 	{
+		/* A trailing Oracle FX modifier does not consume input. */
+		if (*s == '\0' &&
+			!(ORA_PARSER == compatible_db && n->type == NODE_TYPE_ACTION &&
+			  n->key->id == DCH_FX))
+			break;
 
 		if(ORA_PARSER == compatible_db)
 			n->sep = false;
@@ -3516,12 +3522,15 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 		switch (n->key->id)
 		{
 			case DCH_FX:
-				fx_mode = true;
 				if (ORA_PARSER == compatible_db)
 				{
-					fx_mode1 = true;
-					std = true;
+					/* Oracle FX toggles exact matching for subsequent fields. */
+					fx_mode1 = !fx_mode1;
+					std = caller_std || fx_mode1;
+					fx_mode = std;
 				}
+				else
+					fx_mode = true;
 				break;
 			case DCH_A_M:
 			case DCH_P_M:

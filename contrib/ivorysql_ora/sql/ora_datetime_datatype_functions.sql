@@ -645,6 +645,18 @@ drop table date_tb;
 
 
 
+-- Oracle FX toggles exact matching on each occurrence, without consuming input.
+\pset format unaligned
+SELECT TO_CHAR(TO_DATE('2024-02/9', 'FXYYYY-MMfx-DD'), 'YYYY-MM-DD') FROM dual;
+SELECT TO_CHAR(TO_TIMESTAMP('2024-02-29 1:2:3', 'FXYYYY-MM-DDFX HH24:MI:SS'),
+               'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('2024-02-29', 'FXYYYY-MM-DDFX'), 'YYYY-MM-DD') FROM dual;
+SELECT TO_CHAR(TO_DATE('2024-2-09', 'FXYYYY-FXMM-FXDD'), 'YYYY-MM-DD') FROM dual;
+\pset format aligned
+SELECT TO_DATE('2024-2-9', 'FXYYYY-FXMM-FXDD') FROM dual;
+SELECT TO_DATE('2024/2-09', 'FXYYYY-FXMM-FXDD') FROM dual;
+SELECT TO_DATE('2024-02', 'FXYYYY-MM-DD') FROM dual;
+
 --timestamp:
 alter session set NLS_TIMESTAMP_FORMAT='YYYY-MM-DD HH24.MI.SS.FF';
 create table ts_tb(a timestamp);
