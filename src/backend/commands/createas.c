@@ -48,6 +48,17 @@
 #include "utils/rls.h"
 #include "utils/snapmgr.h"
 #include "parser/parse_clause.h"
+#include "access/htup_details.h"
+#include "access/sysattr.h"
+#include "catalog/pg_constraint.h"
+#include "nodes/bitmapset.h"
+#include "parser/parsetree.h"
+#include "utils/guc.h"
+#include "utils/ora_compatible.h"
+#include "utils/rel.h"
+#include "utils/relcache.h"
+#include "utils/syscache.h"
+#include "utils/plancache.h"
 
 typedef struct
 {
@@ -59,11 +70,18 @@ typedef struct
 	CommandId	output_cid;		/* cmin to insert in output tuples */
 	uint32		ti_options;		/* table_tuple_insert performance options */
 	BulkInsertState bistate;	/* bulk insert state */
+	List	   *notnull_cols;	/* Oracle mode: 1-based output columns that
+								 * inherit a NOT NULL constraint */
 } DR_intorel;
 
 /* utility functions for CTAS definition creation */
 static ObjectAddress create_ctas_internal(List *attrList, IntoClause *into);
-static ObjectAddress create_ctas_nodata(List *tlist, IntoClause *into);
+static ObjectAddress create_ctas_nodata(List *tlist, IntoClause *into,
+										List *notnull_cols);
+static List *ctas_inherited_notnull_cols(Query *query);
+static List *ctas_execute_notnull_cols(ExecuteStmt *estmt);
+static bool ctas_source_column_is_notnull(Oid relid, AttrNumber attnum,
+										  bool inh);
 
 /* DestReceiver routines for collecting data */
 static void intorel_startup(DestReceiver *self, int operation, TupleDesc typeinfo);
@@ -153,9 +171,10 @@ create_ctas_internal(List *attrList, IntoClause *into)
  * the targetlist of the SELECT or view definition.
  */
 static ObjectAddress
-create_ctas_nodata(List *tlist, IntoClause *into)
+create_ctas_nodata(List *tlist, IntoClause *into, List *notnull_cols)
 {
 	List	   *attrList;
+	int			colno = 0;
 	ListCell   *t,
 			   *lc;
 
@@ -175,6 +194,8 @@ create_ctas_nodata(List *tlist, IntoClause *into)
 			ColumnDef  *col;
 			char	   *colname;
 
+			colno++;
+
 			if (lc)
 			{
 				colname = strVal(lfirst(lc));
@@ -187,6 +208,8 @@ create_ctas_nodata(List *tlist, IntoClause *into)
 								exprType((Node *) tle->expr),
 								exprTypmod((Node *) tle->expr),
 								exprCollation((Node *) tle->expr));
+			if (list_member_int(notnull_cols, colno))
+				col->is_not_null = true;
 
 			/*
 			 * It's possible that the column is of a collatable type but the
@@ -232,6 +255,7 @@ ExecCreateTableAs(ParseState *pstate, CreateTableAsStmt *stmt,
 	bool		do_refresh = false;
 	DestReceiver *dest;
 	ObjectAddress address;
+	List	   *notnull_cols = NIL;
 
 	/* Check if the relation exists or not */
 	if (CreateTableAsRelExists(stmt))
@@ -259,6 +283,7 @@ ExecCreateTableAs(ParseState *pstate, CreateTableAsStmt *stmt,
 		ExecuteStmt *estmt = castNode(ExecuteStmt, query->utilityStmt);
 
 		Assert(!is_matview);	/* excluded by syntax */
+		((DR_intorel *) dest)->notnull_cols = ctas_execute_notnull_cols(estmt);
 		ExecuteQuery(pstate, estmt, into, params, dest, qc);
 
 		/* get object address that intorel_startup saved for us */
@@ -267,6 +292,14 @@ ExecCreateTableAs(ParseState *pstate, CreateTableAsStmt *stmt,
 		return address;
 	}
 	Assert(query->commandType == CMD_SELECT);
+
+	/*
+	 * In Oracle mode, CREATE TABLE AS carries over NOT NULL constraints of
+	 * columns the subquery selects directly; see ctas_inherited_notnull_cols.
+	 */
+	if (!is_matview)
+		notnull_cols = ctas_inherited_notnull_cols(query);
+	((DR_intorel *) dest)->notnull_cols = notnull_cols;
 
 	/*
 	 * For materialized views, always skip data during table creation, and use
@@ -286,7 +319,7 @@ ExecCreateTableAs(ParseState *pstate, CreateTableAsStmt *stmt,
 		 * similar to CREATE VIEW.  This avoids dump/restore problems stemming
 		 * from running the planner before all dependencies are set up.
 		 */
-		address = create_ctas_nodata(query->targetList, into);
+		address = create_ctas_nodata(query->targetList, into, notnull_cols);
 
 		/*
 		 * For materialized views, reuse the REFRESH logic, which locks down
@@ -437,6 +470,149 @@ CreateTableAsRelExists(CreateTableAsStmt *ctas)
 }
 
 /*
+ * ctas_inherited_notnull_cols
+ *
+ * Oracle Database automatically defines on the columns of a table created by
+ * CREATE TABLE ... AS subquery the NOT NULL constraints that were explicitly
+ * created on the corresponding columns of the selected table, if the
+ * subquery selects the column rather than an expression containing it.
+ * NOT NULL constraints implicitly created for primary keys are not carried
+ * over.
+ *
+ * Return the 1-based positions (among the non-junk target entries) of the
+ * output columns that should get a NOT NULL constraint.  Only done in Oracle
+ * mode.  We consider only a plain reference to a column of an ordinary or
+ * partitioned table in the query's own range table that cannot be nulled by
+ * an outer join or grouping sets; columns that belong to the primary key or
+ * are identity columns are skipped, as their NOT NULL is implied.
+ */
+static List *
+ctas_inherited_notnull_cols(Query *query)
+{
+	List	   *result = NIL;
+	ListCell   *lc;
+	int			colno = 0;
+
+	if (compatible_db != ORA_PARSER)
+		return NIL;
+
+	if (query->commandType != CMD_SELECT || query->setOperations != NULL)
+		return NIL;
+
+	foreach(lc, query->targetList)
+	{
+		TargetEntry *tle = (TargetEntry *) lfirst(lc);
+		Var		   *var;
+		RangeTblEntry *rte;
+
+		if (tle->resjunk)
+			continue;
+		colno++;
+
+		if (!IsA(tle->expr, Var))
+			continue;
+		var = (Var *) tle->expr;
+		if (var->varlevelsup != 0 || var->varattno <= 0 ||
+			!bms_is_empty(var->varnullingrels) ||
+			var->varno <= 0 || var->varno > list_length(query->rtable))
+			continue;
+
+		rte = rt_fetch(var->varno, query->rtable);
+		if (rte->rtekind != RTE_RELATION ||
+			(rte->relkind != RELKIND_RELATION &&
+			 rte->relkind != RELKIND_PARTITIONED_TABLE))
+			continue;
+
+		if (ctas_source_column_is_notnull(rte->relid, var->varattno, rte->inh))
+			result = lappend_int(result, colno);
+	}
+
+	return result;
+}
+
+/*
+ * ctas_execute_notnull_cols
+ *
+ * Same as ctas_inherited_notnull_cols, for CREATE TABLE ... AS EXECUTE: look
+ * at the prepared statement's query.  ExecuteQuery reports a missing or
+ * unsuitable prepared statement.
+ */
+static List *
+ctas_execute_notnull_cols(ExecuteStmt *estmt)
+{
+	PreparedStatement *entry;
+	CachedPlanSource *plansource;
+	ListCell   *lc;
+
+	if (compatible_db != ORA_PARSER)
+		return NIL;
+
+	entry = FetchPreparedStatement(estmt->name, false);
+	if (entry == NULL)
+		return NIL;
+	plansource = entry->plansource;
+
+	/* Make sure the query list is up to date (this revalidates it) */
+	if (CachedPlanGetTargetList(plansource, NULL) == NIL)
+		return NIL;
+
+	foreach(lc, plansource->query_list)
+	{
+		Query	   *q = lfirst_node(Query, lc);
+
+		if (q->canSetTag)
+			return ctas_inherited_notnull_cols(q);
+	}
+	return NIL;
+}
+
+/*
+ * Does the given table column have a validated NOT NULL constraint that was
+ * not implied by a primary key or an identity specification?  If the scan
+ * includes inheritance children (inh), a NO INHERIT constraint does not
+ * cover their rows and does not count.
+ */
+static bool
+ctas_source_column_is_notnull(Oid relid, AttrNumber attnum, bool inh)
+{
+	HeapTuple	atttup;
+	Form_pg_attribute att;
+	bool		result;
+	HeapTuple	contup;
+	Relation	rel;
+	Bitmapset  *pkattrs;
+
+	atttup = SearchSysCache2(ATTNUM, ObjectIdGetDatum(relid),
+							 Int16GetDatum(attnum));
+	if (!HeapTupleIsValid(atttup))
+		return false;
+	att = (Form_pg_attribute) GETSTRUCT(atttup);
+	result = att->attnotnull && !att->attisdropped &&
+		att->attidentity == '\0' && att->attgenerated == '\0';
+	ReleaseSysCache(atttup);
+	if (!result)
+		return false;
+
+	contup = findNotNullConstraintAttnum(relid, attnum);
+	if (!HeapTupleIsValid(contup))
+		return false;
+	result = ((Form_pg_constraint) GETSTRUCT(contup))->convalidated &&
+		!(inh && ((Form_pg_constraint) GETSTRUCT(contup))->connoinherit);
+	heap_freetuple(contup);
+	if (!result)
+		return false;
+
+	rel = relation_open(relid, AccessShareLock);
+	pkattrs = RelationGetIndexAttrBitmap(rel, INDEX_ATTR_BITMAP_PRIMARY_KEY);
+	if (bms_is_member(attnum - FirstLowInvalidHeapAttributeNumber, pkattrs))
+		result = false;
+	bms_free(pkattrs);
+	relation_close(rel, AccessShareLock);
+
+	return result;
+}
+
+/*
  * CreateIntoRelDestReceiver -- create a suitable DestReceiver object
  *
  * intoClause will be NULL if called from CreateDestReceiver(), in which
@@ -505,6 +681,8 @@ intorel_startup(DestReceiver *self, int operation, TupleDesc typeinfo)
 							attribute->atttypid,
 							attribute->atttypmod,
 							attribute->attcollation);
+		if (list_member_int(myState->notnull_cols, attnum + 1))
+			col->is_not_null = true;
 
 		/*
 		 * It's possible that the column is of a collatable type but the
