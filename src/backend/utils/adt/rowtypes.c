@@ -44,7 +44,7 @@
 #include "commands/packagecmds.h"
 #include "executor/spi.h"
 
-Datum ora_deref_internal(PG_FUNCTION_ARGS);
+Datum		ora_deref_internal(PG_FUNCTION_ARGS);
 
 /*
  * DEREF returns the current value of the referenced object-table row, or
@@ -61,30 +61,33 @@ ora_deref_internal(PG_FUNCTION_ARGS)
 	Datum		rowDatum;
 	Oid			refType;
 	Oid			baseRefType;
-	Oid		targetType;
-	Oid		tableId;
+	Oid			targetType;
+	Oid			tableId;
 	int64		rowNo;
 	bool		isnull;
 	Relation	relation;
 	StringInfoData sql;
-	Oid		argtypes[1] = {INT8OID};
+	Oid			argtypes[1] = {INT8OID};
 	Datum		values[1];
+	SPIPlanPtr	plan;
+	bool		save_case_switch = enable_case_switch;
 	int			spiResult;
 	Datum		result;
 	HeapTupleHeader output;
 	Size		outputSize;
 
 	/*
-	 * This helper is callable directly as well as through DEREF.  Validate the
-	 * SQL argument type before interpreting its Datum as a varlena pointer;
-	 * anyelement also accepts pass-by-value scalars and domains over them.
-	 * Direct calls with a genuine object_ref are intentionally supported and
-	 * run the SPI query with the caller's ordinary SELECT privileges.
+	 * This helper is callable directly as well as through DEREF.  Validate
+	 * the SQL argument type before interpreting its Datum as a varlena
+	 * pointer; anyelement also accepts pass-by-value scalars and domains over
+	 * them. Direct calls with a genuine object_ref are intentionally
+	 * supported and run the SPI query with the caller's ordinary SELECT
+	 * privileges.
 	 */
 	refType = get_fn_expr_argtype(fcinfo->flinfo, 0);
 	baseRefType = GetSysCacheOid2(TYPENAMENSP, Anum_pg_type_oid,
-								CStringGetDatum("object_ref"),
-								ObjectIdGetDatum(get_namespace_oid("sys", false)));
+								  CStringGetDatum("object_ref"),
+								  ObjectIdGetDatum(get_namespace_oid("sys", false)));
 	if (!OidIsValid(refType) || !OidIsValid(baseRefType) ||
 		getBaseType(refType) != baseRefType)
 		ereport(ERROR,
@@ -100,7 +103,7 @@ ora_deref_internal(PG_FUNCTION_ARGS)
 
 	ref = PG_GETARG_HEAPTUPLEHEADER(0);
 	desc = lookup_rowtype_tupdesc(HeapTupleHeaderGetTypeId(ref),
-									 HeapTupleHeaderGetTypMod(ref));
+								  HeapTupleHeaderGetTypMod(ref));
 	if (desc->natts != 2 ||
 		TupleDescAttr(desc, 0)->atttypid != REGCLASSOID ||
 		TupleDescAttr(desc, 1)->atttypid != INT8OID)
@@ -142,13 +145,31 @@ ora_deref_internal(PG_FUNCTION_ARGS)
 					 "WHERE (t.rowid).rowno = $1",
 					 format_type_be_qualified(targetType),
 					 quote_qualified_identifier(
-						 get_namespace_name(RelationGetNamespace(relation)),
-						 RelationGetRelationName(relation)));
+												get_namespace_name(RelationGetNamespace(relation)),
+												RelationGetRelationName(relation)));
 	values[0] = Int64GetDatum(rowNo);
 	if (SPI_connect() != SPI_OK_CONNECT)
 		elog(ERROR, "SPI_connect failed while dereferencing object");
-	spiResult = SPI_execute_with_args(sql.data, 1, argtypes, values,
-									 NULL, true, 1);
+
+	/*
+	 * The generated type, schema and table names already have their catalog
+	 * spelling.  Do not case-switch quoted identifiers a second time.  Limit
+	 * this to preparing the internal query so execution (including any row
+	 * security policies) sees the caller's normal settings.
+	 */
+	PG_TRY();
+	{
+		enable_case_switch = false;
+		plan = SPI_prepare(sql.data, 1, argtypes);
+	}
+	PG_FINALLY();
+	{
+		enable_case_switch = save_case_switch;
+	}
+	PG_END_TRY();
+	if (plan == NULL)
+		elog(ERROR, "could not prepare object table lookup");
+	spiResult = SPI_execute_plan(plan, values, NULL, true, 1);
 	if (spiResult != SPI_OK_SELECT)
 		elog(ERROR, "could not query object table while dereferencing");
 	if (SPI_processed == 0)

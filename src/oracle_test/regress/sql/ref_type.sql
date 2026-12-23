@@ -42,6 +42,29 @@ SELECT (DEREF(h.person)).name AS person_name FROM ref_reg_holder h;
 SELECT (DEREF(REF(p))).name = p.name AS round_trip
   FROM ref_reg_people p ORDER BY p.name;
 
+-- Catalog spellings must survive a second parse under interchange.
+SET ivorysql.identifier_case_switch = interchange;
+SET ivorysql.enable_case_switch = on;
+CREATE TABLE "ref_items" OF ref_reg_person;
+CREATE SCHEMA "ref_zone";
+CREATE TABLE "ref_zone"."MixedItems" OF ref_reg_person;
+INSERT INTO "ref_items" (name) VALUES ('table');
+INSERT INTO "ref_zone"."MixedItems" (name) VALUES ('schema');
+SELECT (DEREF(REF(p))).name AS item FROM "ref_items" p;
+SELECT (DEREF(REF(p))).name AS item FROM "ref_zone"."MixedItems" p;
+SET quote_all_identifiers = on;
+SELECT (DEREF(REF(p))).name = p.name AS ok FROM "ref_items" p;
+RESET quote_all_identifiers;
+SET ivorysql.compatible_mode = pg;
+SELECT (sys.ora_deref_internal(h.person, NULL::ref_reg_person)).name AS item
+  FROM ref_reg_holder h;
+SET ivorysql.compatible_mode = oracle;
+DROP TABLE "ref_zone"."MixedItems";
+DROP SCHEMA "ref_zone";
+DROP TABLE "ref_items";
+RESET ivorysql.enable_case_switch;
+RESET ivorysql.identifier_case_switch;
+
 -- A REF to a different object type violates the generated domain constraint.
 UPDATE ref_reg_people SET parent =
     (SELECT REF(o) FROM ref_reg_others o) WHERE name = 'child';
