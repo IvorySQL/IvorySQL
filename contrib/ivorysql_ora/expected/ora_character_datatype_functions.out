@@ -3998,6 +3998,20 @@ select asciistr(compose(decompose(unistr('\00E1\00E9\00ED\00F3\00FA')))) from du
  \00E1\00E9\00ED\00F3\00FA
 (1 row)
 
+-- ASCII option names must not follow the caller's Turkish I casing rules.
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_collation WHERE collname = 'tr-x-icu') THEN
+        IF sys.decompose('①', 'COMPATIBILITY' COLLATE pg_catalog.U&"tr-x-icu") IS DISTINCT FROM '1'
+           OR sys_context('USERENV', 'sid' COLLATE pg_catalog.U&"tr-x-icu")::text
+              IS DISTINCT FROM pg_backend_pid()::text
+           OR sys_context('sys_session_roles' COLLATE pg_catalog.U&"tr-x-icu", 'login')
+              IS DISTINCT FROM sys_context('SYS_SESSION_ROLES', 'LOGIN') THEN
+            RAISE EXCEPTION 'locale-dependent option lookup';
+        END IF;
+    END IF;
+END;
+$$;
 -- Tests for to_multi_byte
 select to_multi_byte('123$test');
   to_multi_byte   

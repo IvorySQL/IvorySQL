@@ -16,9 +16,9 @@ CREATE FUNCTION sys.decompose(text, text DEFAULT 'canonical')
 RETURNS text
 AS $$
 BEGIN
-    IF LOWER($2) = 'canonical' THEN
+    IF LOWER($2 COLLATE pg_catalog.U&"C") = 'canonical' THEN
         RETURN pg_catalog.normalize($1, 'NFD');
-    ELSIF LOWER($2) = 'compatibility' THEN
+    ELSIF LOWER($2 COLLATE pg_catalog.U&"C") = 'compatibility' THEN
         RETURN pg_catalog.normalize($1, 'NFKD');
     ELSE
         RAISE 'Invalid parameter string used in SQL function';
@@ -1645,8 +1645,8 @@ RETURNS varchar2 AS $$
 DECLARE
 	res varchar2;
 BEGIN
-	IF upper(a) = 'USERENV' THEN
-	  CASE upper(b)
+	IF upper(a COLLATE pg_catalog.U&"C") = 'USERENV' THEN
+	  CASE upper(b COLLATE pg_catalog.U&"C")
 		  WHEN 'CURRENT_SCHEMA' THEN
 			SELECT current_schema() INTO res;
 		  WHEN 'CURRENT_SCHEMAID' THEN
@@ -1768,8 +1768,8 @@ BEGIN
 		  ELSE
 			RAISE EXCEPTION 'invalid USERENV parameter: %', b;
 	  END CASE;
-	ELSIF upper(a) = 'SYS_SESSION_ROLES' THEN
-		CASE upper(b)
+	ELSIF upper(a COLLATE pg_catalog.U&"C") = 'SYS_SESSION_ROLES' THEN
+		CASE upper(b COLLATE pg_catalog.U&"C")
 			WHEN 'DBA' THEN
 				SELECT sys.get_isdba() INTO res;
 			WHEN 'LOGIN' THEN

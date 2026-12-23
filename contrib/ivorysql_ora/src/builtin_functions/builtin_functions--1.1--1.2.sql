@@ -111,8 +111,8 @@ RETURNS %3$s AS $$
 DECLARE
 	res %3$s;
 BEGIN
-	IF upper(a) = 'USERENV' THEN
-	  CASE upper(b)
+	IF upper(a COLLATE pg_catalog.U&"C") = 'USERENV' THEN
+	  CASE upper(b COLLATE pg_catalog.U&"C")
 		  WHEN 'CURRENT_SCHEMA' THEN
 			SELECT current_schema() INTO res;
 		  WHEN 'CURRENT_SCHEMAID' THEN
@@ -234,8 +234,8 @@ BEGIN
 		  ELSE
 			RAISE EXCEPTION 'invalid USERENV parameter: %%', b;
 	  END CASE;
-	ELSIF upper(a) = 'SYS_SESSION_ROLES' THEN
-		CASE upper(b)
+	ELSIF upper(a COLLATE pg_catalog.U&"C") = 'SYS_SESSION_ROLES' THEN
+		CASE upper(b COLLATE pg_catalog.U&"C")
 			WHEN 'DBA' THEN
 				SELECT sys.get_isdba() INTO res;
 			WHEN 'LOGIN' THEN
