@@ -74,6 +74,11 @@ BEGIN
     RAISE EXCEPTION 'unexpected EXTRACT result for YEAR TO MONTH interval';
   END IF;
 
+  IF pg_catalog.extract(NULL::text, interval_value) IS NOT NULL OR
+     pg_catalog.extract('YEAR', NULL::sys.yminterval) IS NOT NULL THEN
+    RAISE EXCEPTION 'EXTRACT should return NULL for NULL arguments';
+  END IF;
+
   BEGIN
     PERFORM EXTRACT(DAY FROM interval_value);
     RAISE EXCEPTION 'EXTRACT(DAY) should fail for YEAR TO MONTH interval';
