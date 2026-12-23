@@ -229,6 +229,7 @@ typedef enum
 							   0x002000 /* can't set in PG_AUTOCONF_FILENAME */
 #define GUC_RUNTIME_COMPUTED   0x004000 /* delay processing in 'postgres -C' */
 #define GUC_ALLOW_IN_PARALLEL  0x008000 /* allow setting in parallel mode */
+#define GUC_REPORT_PER_STMT    0x010000 /* report between simple query statements */
 
 #define GUC_DISALLOW_IN_DB_ROLE_SETTING  0x800000 /* IvorySQL: can't set via ALTER USER/DATABASE SET */
 
@@ -470,6 +471,7 @@ extern void RestrictSearchPath(void);
 extern void AtEOXact_GUC(bool isCommit, int nestLevel);
 extern void BeginReportingGUCOptions(void);
 extern void ReportChangedGUCOptions(void);
+extern void ReportStatementGUCOptions(void);
 extern void ParseLongOption(const char *string, char **name, char **value);
 extern const char *get_config_unit_name(int flags);
 extern bool parse_int(const char *value, int *result, int flags,
