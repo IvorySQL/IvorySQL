@@ -3506,35 +3506,56 @@ assign_value_internel(PGresult *res, char *column,
 			break;
 			case IVY_VALUE_INTEGER:
 			{
-				int int_value;
-				unsigned int diff = sizeof(int) - bindvar_size;
+				int			int_value = atoi(attrvalue->value);
 
-				int_value = atoi(attrvalue->value);
-				if (indp != NULL)
-					*indp = diff;
-				*((int *) bindvar) = int_value;
+				if (bindvar_size < sizeof(int))
+				{
+					if (indp != NULL)
+						*indp = (int) (sizeof(int) - bindvar_size);
+					memcpy(bindvar, &int_value, bindvar_size);
+				}
+				else
+				{
+					if (indp != NULL)
+						*indp = 0;
+					memcpy(bindvar, &int_value, sizeof(int));
+				}
 			}
 			break;
 			case IVY_VALUE_BIGINTEGER:
 			{
-				long long_value;
-				unsigned int diff = sizeof(long) - bindvar_size;
+				long		long_value = atol(attrvalue->value);
 
-				long_value = atol(attrvalue->value);
-				if (indp != NULL)
-					*indp = diff;
-				*((long *) bindvar) = long_value;
+				if (bindvar_size < sizeof(long))
+				{
+					if (indp != NULL)
+						*indp = (int) (sizeof(long) - bindvar_size);
+					memcpy(bindvar, &long_value, bindvar_size);
+				}
+				else
+				{
+					if (indp != NULL)
+						*indp = 0;
+					memcpy(bindvar, &long_value, sizeof(long));
+				}
 			}
 			break;
 			case IVY_VALUE_FLOAT:
 			{
-				float float_value;
-				unsigned int diff = sizeof(float) - bindvar_size;
+				float		float_value = atof(attrvalue->value);
 
-				float_value = atof(attrvalue->value);
-				if (indp != NULL)
-					*indp = diff;
-				*((float *) bindvar) = float_value;
+				if (bindvar_size < sizeof(float))
+				{
+					if (indp != NULL)
+						*indp = (int) (sizeof(float) - bindvar_size);
+					memcpy(bindvar, &float_value, bindvar_size);
+				}
+				else
+				{
+					if (indp != NULL)
+						*indp = 0;
+					memcpy(bindvar, &float_value, sizeof(float));
+				}
 			}
 			break;
 			default:
