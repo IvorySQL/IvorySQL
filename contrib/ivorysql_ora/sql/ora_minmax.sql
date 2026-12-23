@@ -66,7 +66,6 @@ SELECT GREATEST(1, NULL, DATE '2020-01-01');
 SET ivorysql.compatible_mode = pg;
 CREATE FUNCTION minmax_default(a integer DEFAULT 7, b integer DEFAULT 3)
 RETURNS integer LANGUAGE SQL IMMUTABLE AS 'SELECT a + b';
-/
 SET ivorysql.compatible_mode = oracle;
 SELECT id, GREATEST(n, minmax_default(b => 5)) AS named_default,
        LEAST(n, minmax_default()) AS all_defaults

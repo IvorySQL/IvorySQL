@@ -40,6 +40,33 @@ const Ora_psqlScanCallbacks Ora_psqlscan_callbacks = {
  * This loop is re-entrant. May be called by \i command
  *	which reads input from a file.
  */
+/*
+ * Split the first physical line off a possibly multi-line string.
+ *
+ * Readline hands a bracketed paste to MainLoop as a single "line" with
+ * embedded newlines.  Returning it one physical line per round keeps the
+ * compatible-mode refresh at the top of the main loop effective for every
+ * line of the paste, instead of only for the first one.  *rest receives
+ * the remaining lines (NULL when nothing is left).  The input buffer is
+ * not modified.
+ */
+static char *
+split_first_line(const char *input, char **rest)
+{
+	const char *nl = strchr(input, '\n');
+	char	   *first;
+
+	if (nl == NULL)
+	{
+		first = pg_strdup(input);
+		*rest = NULL;
+		return first;
+	}
+	first = pnstrdup(input, nl - input);
+	*rest = (nl[1] != '\0') ? pg_strdup(nl + 1) : NULL;
+	return first;
+}
+
 int
 MainLoop(FILE *source)
 {
@@ -53,6 +80,7 @@ MainLoop(FILE *source)
 	PQExpBuffer history_buf;	/* earlier lines of a multi-line command, not
 								 * yet saved to readline history */
 	char	   *line;			/* current line of input */
+	char	   *pending_line = NULL;	/* unprocessed lines of a multi-line paste */
 	int			added_nl_pos;
 	bool		success;
 	bool		line_saved_in_history;
@@ -99,6 +127,17 @@ MainLoop(FILE *source)
 	while (successResult == EXIT_SUCCESS)
 	{
 		bool	exec_dostmt = false;
+
+		/*
+		 * Sync our cached compatible mode with the value the server last
+		 * reported before choosing which parser to use for the next line, so
+		 * that SET ivorysql.compatible_mode (or connecting through the Oracle
+		 * listener port) switches the parser immediately instead of requiring
+		 * a manual \parser.  This only reads libpq's cached ParameterStatus,
+		 * adds no round-trip, and is a no-op against servers that do not
+		 * report the GUC.
+		 */
+		updateDbCompatibleModeIfReported(pset.db);
 
 		/*
 		 * Clean up after a previous Control-C
@@ -194,7 +233,16 @@ MainLoop(FILE *source)
 				need_redisplay = false;
 			}
 			/* Now we can fetch a line */
-			if (db_mode == DB_ORACLE)
+			if (pending_line != NULL)
+			{
+				/*
+				 * Serve the next physical line of a multi-line paste so it
+				 * goes through the compatible-mode refresh above like any
+				 * other line.
+				 */
+				line = split_first_line(pending_line, &pending_line);
+			}
+			else if (db_mode == DB_ORACLE)
 				line = gets_interactive(ora_get_prompt((Ora_promptStatus_t) prompt_status, cond_stack),
 									query_buf);
 			else
@@ -206,6 +254,19 @@ MainLoop(FILE *source)
 			line = gets_fromFile(source);
 			if (!line && ferror(source))
 				successResult = EXIT_FAILURE;
+		}
+
+		/*
+		 * A bracketed paste arrives with embedded newlines.  Split it now so
+		 * the remainder is processed in later rounds of this loop, each one
+		 * preceded by a compatible-mode refresh.
+		 */
+		if (line != NULL && strchr(line, '\n') != NULL)
+		{
+			char	   *first = split_first_line(line, &pending_line);
+
+			free(line);
+			line = first;
 		}
 
 		/*
@@ -942,7 +1003,9 @@ non_psqlplus_cmd:
 						/* rescan query_buf as new input */
 						psql_scan_finish(scan_state);
 						free(line);
-						line = pg_strdup(query_buf->data);
+						free(pending_line);
+						pending_line = NULL;
+						line = split_first_line(query_buf->data, &pending_line);
 						resetPQExpBuffer(query_buf);
 						/* reset parsing state since we are rescanning whole line */
 						psql_scan_reset(scan_state);
@@ -1185,7 +1248,9 @@ non_psqlplus_cmd:
 						/* rescan query_buf as new input */
 						ora_psql_scan_finish(ora_scan_state);
 						free(line);
-						line = pg_strdup(query_buf->data);
+						free(pending_line);
+						pending_line = NULL;
+						line = split_first_line(query_buf->data, &pending_line);
 						resetPQExpBuffer(query_buf);
 						/* reset parsing state since we are rescanning whole line */
 						ora_psql_scan_reset(ora_scan_state);
@@ -1308,6 +1373,8 @@ non_psqlplus_cmd:
 	pset.cur_cmd_source = prev_cmd_source;
 	pset.cur_cmd_interactive = prev_cmd_interactive;
 	pset.lineno = prev_lineno;
+
+	free(pending_line);
 
 	return successResult;
 }								/* MainLoop() */

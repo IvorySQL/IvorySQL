@@ -135,7 +135,6 @@ DROP TABLE args_dependency;
 SET IVORYSQL.COMPATIBLE_MODE TO PG;
 CREATE FUNCTION ora_args.args_unnamed(integer, text) RETURNS integer
 AS 'SELECT $1' LANGUAGE SQL;
-/
 SET IVORYSQL.COMPATIBLE_MODE TO ORACLE;
 SELECT object_name, argument_name, position, sequence, in_out
 FROM user_arguments WHERE object_name = 'ARGS_UNNAMED' ORDER BY sequence;
