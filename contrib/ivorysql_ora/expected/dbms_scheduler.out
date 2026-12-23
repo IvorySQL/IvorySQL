@@ -263,6 +263,18 @@ ERROR:  invalid calendar string "FREQ=WEEKLY;BYDAY=8"
 DETAIL:  BYDAY values must be day names (MON through SUN) or 1 through 7, with an optional ordinal.
 -- BYDATE errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYDATE=+701', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "FREQ=YEARLY;BYDATE=+701"
+DETAIL:  BYDATE values must be YYYYMMDD or MMDD.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYDATE=07+1', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "FREQ=YEARLY;BYDATE=07+1"
+DETAIL:  BYDATE values must be YYYYMMDD or MMDD.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYDATE=2026+701', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "FREQ=YEARLY;BYDATE=2026+701"
+DETAIL:  BYDATE values must be YYYYMMDD or MMDD.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;BYDATE=123', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 ERROR:  invalid calendar string "FREQ=YEARLY;BYDATE=123"
 DETAIL:  BYDATE values must be YYYYMMDD or MMDD.
