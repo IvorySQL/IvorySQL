@@ -1,0 +1,31 @@
+Parsed test spec with 3 sessions
+
+starting permutation: hold wait_for_table blocked release released
+step hold: LOCK TABLE session_lock IN ACCESS EXCLUSIVE MODE;
+step wait_for_table: SELECT count(*) FROM session_lock; <waiting ...>
+step blocked: 
+  SELECT w.blocking_session = h.sid AS correct_blocker, w.wait_class = 'Lock' AS lock_wait
+  FROM sys.v$session w, sys.v$session h
+  WHERE w.program = 'v_session_waiter' AND h.program = 'v_session_holder';
+
+correct_blocker|lock_wait
+---------------+---------
+t              |t        
+(1 row)
+
+step release: COMMIT;
+step wait_for_table: <... completed>
+count
+-----
+    0
+(1 row)
+
+step released: 
+  SELECT blocking_session IS NULL AS no_blocker FROM sys.v$session
+  WHERE program = 'v_session_waiter';
+
+no_blocker
+----------
+t         
+(1 row)
+
