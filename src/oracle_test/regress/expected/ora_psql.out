@@ -824,6 +824,46 @@ print a"b"
 ---
  
 
+-- Double-quoted and fallback PRINT variable names are case-insensitive and validated
+print "V1"
+  V1  
+------
+ 3.14
+
+print "v1" "V2"
+  V1  
+------
+ 3.14
+
+       V2       
+----------------
+ 3.1400001E+000
+
+print "A中文B"
+ A中文B 
+--------
+ 123456
+
+print "a?b"
+invalid host/bind variable name.
+
+print ""
+invalid host/bind variable name.
+
+print V1 a'b V2
+  V1  
+------
+ 3.14
+
+invalid host/bind variable name.
+
+       V2       
+----------------
+ 3.1400001E+000
+
+print "
+invalid host/bind variable name.
+
 --
 -- Referencing bind variables
 --

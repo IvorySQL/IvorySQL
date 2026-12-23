@@ -19,15 +19,19 @@
 #include "postgres_fe.h"
 #include "common/logging.h"
 #include "fe_utils/psqlscan_int.h"
+#include "libpq-fe.h"
+#include "mb/pg_wchar.h"
 #include "oracle_fe_utils/ora_psqlscan.h"
 #include "psqlplus.h"
 #include "settings.h"
+#include "variables.h"
 
 static psqlplus_cmd_var *make_variable_node(void);
 static psqlplus_cmd_print *make_print_node(void);
 static psqlplus_cmd_execute *make_exec_node(void);
 static BindVarType *make_bindvartype(int32 oid, int32 typmod, const char *typname);
 static char *get_guc_settings(const char *gucname);
+static void downcase_bind_varname(char *name);
 static print_item *make_print_item(char *name, bool valid);
 static print_list *make_print_list1(print_item *item);
 static print_list *merge_print_list(print_list *list1, print_list *list2);
@@ -433,9 +437,12 @@ print_items:
 			/*
 			 * When PRINT specifies a bind variable name,
 			 * it can be surrounded by double quotes but
-			 * not single quotes.
+			 * not single quotes.  Bind variable names are
+			 * stored case-insensitively (lowercased) and must
+			 * still satisfy ValidBindVariableName().
 			 */
-			$$ = make_print_list1(make_print_item($1, true));
+			downcase_bind_varname($1);
+			$$ = make_print_list1(make_print_item($1, ValidBindVariableName($1)));
 		}
 	| SQCONST
 		{
@@ -589,6 +596,31 @@ get_guc_settings(const char *gucname)
 	destroyPQExpBuffer(query);
 
 	return val;
+}
+
+/*
+ * Fold single-byte ASCII uppercase letters in a bind variable name to
+ * lowercase without corrupting multibyte trailing bytes that may overlap
+ * ASCII.  Invalid or truncated multibyte sequences advance by one byte.
+ */
+static void
+downcase_bind_varname(char *name)
+{
+	char	   *p = name;
+
+	while (*p)
+	{
+		int			mblen = PQmblenBounded(p, pset.encoding);
+
+		if (mblen > 1 &&
+			pg_encoding_verifymbchar(pset.encoding, p, mblen) < 0)
+			mblen = 1;
+
+		if (mblen == 1 && (unsigned char) *p < 0x80)
+			*p = (char) pg_tolower((unsigned char) *p);
+
+		p += mblen;
+	}
 }
 
 static print_item *

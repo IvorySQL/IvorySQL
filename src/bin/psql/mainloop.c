@@ -34,6 +34,31 @@ const Ora_psqlScanCallbacks Ora_psqlscan_callbacks = {
 };
 
 /*
+ * Fold single-byte ASCII uppercase letters in a bind variable name to
+ * lowercase without corrupting multibyte trailing bytes that may overlap
+ * ASCII.  Invalid or truncated multibyte sequences advance by one byte.
+ */
+static void
+downcase_bind_varname(char *name)
+{
+	char	   *p = name;
+
+	while (*p)
+	{
+		int			mblen = PQmblenBounded(p, pset.encoding);
+
+		if (mblen > 1 &&
+			pg_encoding_verifymbchar(pset.encoding, p, mblen) < 0)
+			mblen = 1;
+
+		if (mblen == 1 && (unsigned char) *p < 0x80)
+			*p = (char) pg_tolower((unsigned char) *p);
+
+		p += mblen;
+	}
+}
+
+/*
  * Main processing loop for reading lines of input
  *	and sending them to the backend.
  *
@@ -707,14 +732,19 @@ psqlplus_next:
 		                    pl->items = (print_item **) pg_realloc(pl->items, sizeof(print_item *) * pl->length);
 
 		                /* Remove leading and trailing double quotes */
-		                if (token[0] == '"' && token[strlen(token) - 1] == '"')
-		                {
-		                    token[strlen(token) - 1] = '\0';
-		                    token++;
-		                }
+						{
+							size_t		toklen = strlen(token);
+
+							if (toklen >= 2 && token[0] == '"' && token[toklen - 1] == '"')
+							{
+								token[toklen - 1] = '\0';
+								token++;
+							}
+						}
 
 		                item = pg_malloc0(sizeof(print_item));
 		                item->bv_name = pg_strdup(token);
+						downcase_bind_varname(item->bv_name);
 
 		                if (ValidBindVariableName(item->bv_name))
 		                    item->valid = true;

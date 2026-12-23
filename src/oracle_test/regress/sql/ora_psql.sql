@@ -322,6 +322,15 @@ print a 'b'
 print a "b"
 print a"b"
 
+-- Double-quoted and fallback PRINT variable names are case-insensitive and validated
+print "V1"
+print "v1" "V2"
+print "A中文B"
+print "a?b"
+print ""
+print V1 a'b V2
+print "
+
 --
 -- Referencing bind variables
 --
