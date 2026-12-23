@@ -80,6 +80,7 @@ tests += {
       't/100_vacuumdb.pl',
       't/101_vacuumdb_all.pl',
       't/102_vacuumdb_stages.pl',
+      't/110_oracle_port.pl',
       't/200_connstr.pl',
     ],
   },

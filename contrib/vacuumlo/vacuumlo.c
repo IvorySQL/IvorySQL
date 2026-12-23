@@ -64,6 +64,7 @@ vacuumlo(const char *database, const struct _param *param)
 	PGconn	   *conn;
 	PGresult   *res,
 			   *res2;
+	const char *compatible_mode;
 	char		buf[BUFSIZE];
 	long		matched;
 	long		deleted;
@@ -145,6 +146,27 @@ vacuumlo(const char *database, const struct _param *param)
 		return -1;
 	}
 	PQclear(res);
+
+	/*
+	 * We quote exact table and column names below.  Don't let the Oracle
+	 * grammar switch their case, or we could miss references to large objects
+	 * and remove ones that are still in use.
+	 */
+	compatible_mode = PQparameterStatus(conn, "ivorysql.compatible_mode");
+	if (compatible_mode && strcmp(compatible_mode, "oracle") == 0)
+	{
+		res = PQexec(conn, "SET ivorysql.identifier_case_switch = normal");
+		if (PQresultStatus(res) != PGRES_COMMAND_OK)
+		{
+			pg_log_error("failed to set \"%s\": %s",
+						 "ivorysql.identifier_case_switch",
+						 PQerrorMessage(conn));
+			PQclear(res);
+			PQfinish(conn);
+			return -1;
+		}
+		PQclear(res);
+	}
 
 	/*
 	 * First we create and populate the LO temp table
