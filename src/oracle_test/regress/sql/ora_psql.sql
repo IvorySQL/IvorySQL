@@ -200,6 +200,27 @@ print x
 variable x varchar2(10)='12'x'
 print x
 
+-- Unquoted literals starting with non-identifier characters must keep their first character
+variable x varchar2(20)=@hello
+print x
+variable x varchar2(20)=$100
+print x
+variable x varchar2(20)=!bang
+print x
+variable x varchar2(20)=_foo
+print x
+variable x varchar2(20)=#tag
+print x
+variable x varchar2(20)=@
+print x
+variable x varchar2(20)=@first second
+print x
+variable x = @updated
+print x
+-- SP2-0425: "$100" is not a valid NUMBER
+variable x number=$100
+print x
+
 -- string "'12''" missing terminating quote (').
 variable x varchar2(10)='12''
 -- string "'12''345" missing terminating quote (').
