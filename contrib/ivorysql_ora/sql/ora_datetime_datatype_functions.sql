@@ -505,6 +505,42 @@ select trunc(to_timestamp_tz('2020-02-29 14:40:50 + 08', 'YYYY-MM-DD HH24:MI:SS 
 /*
  * to_date
  */
+-- FX checks the width of each field even without separators.
+\pset format unaligned
+SELECT to_char(to_date('20240229', 'FXYYYYMMDD'), 'YYYY-MM-DD');
+SELECT to_char(to_date('240228', 'FXYYMMDD'), 'YY-MM-DD');
+SELECT to_char(to_date('2024-0229', 'FXYYYY-MMDD'), 'YYYY-MM-DD');
+SELECT to_char(to_timestamp('2024-02-29 235958', 'FXYYYY-MM-DD HH24MISS'), 'YYYY-MM-DD HH24:MI:SS');
+SELECT to_char(to_timestamp('20240229 110559 PM', 'FXYYYYMMDD HH12MISS PM'), 'HH24:MI:SS');
+SELECT to_char(to_timestamp_tz('20240229235958 +02:30', 'FXYYYYMMDDHH24MISS TZH:TZM') AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS');
+-- A fixed-width successor must not consume the next field or accept extra digits.
+SELECT to_char(to_date('2024060', 'FXYYYYDDD'), 'YYYY-MM-DD');
+SELECT to_date('202460', 'FXYYYYDDD');
+SELECT to_date('20240060', 'FXYYYYDDD');
+SELECT to_char(to_timestamp('2024060235958', 'FXYYYYDDDHH24MISS'), 'YYYY-MM-DD HH24:MI:SS');
+SELECT to_char(to_date('2020537', 'FXIYYYIWID'), 'YYYY-MM-DD');
+SELECT to_date('20205307', 'FXIYYYIWID');
+SELECT to_date('20241', 'FXYYYYWW');
+SELECT to_date('202436', 'FXIYYYIDDD');
+SELECT to_char(to_date('2024036', 'FXIYYYIDDD'), 'YYYY-MM-DD');
+SELECT to_date('2024011234', 'FXYYYYMMSSSSS');
+SELECT to_char(to_date('20240112345', 'FXYYYYMMSSSSS'), 'HH24:MI:SS');
+SELECT to_char(to_date('2024 60', 'YYYY DDD'), 'YYYY-MM-DD');
+SELECT to_date('2024022', 'FXYYYYMMDD');
+SELECT to_date('202402290', 'FXYYYYMMDD');
+SELECT to_date('2024-2-29', 'FXYYYY-MM-DD');
+SELECT to_timestamp('20240229 23595', 'FXYYYYMMDD HH24MISS');
+SELECT to_char(to_date('2024-2-29', 'YYYY-MM-DD'), 'YYYY-MM-DD');
+-- Reuse the same cached, non-FX templates after a short Oracle input.
+SELECT to_char(to_date('2024', 'YYYYMMDD'), 'YYYY');
+SELECT to_char(to_date('24', 'YYMMDD'), 'YY');
+SET ivorysql.compatible_mode = pg;
+SELECT to_char(to_date('20240229', 'YYYYMMDD'), 'YYYY-MM-DD');
+SELECT to_char(to_date('240229', 'YYMMDD'), 'YYYY-MM-DD');
+SELECT to_char(to_date('20240229', 'FXYYYYMMDD'), 'YYYY-MM-DD');
+RESET ivorysql.compatible_mode;
+SELECT to_char(to_date('20240229', 'FXYYYYMMDD'), 'YYYY-MM-DD');
+\pset format aligned
 select to_date('50-11-28 17:04:55','RR-MM-dd hh24:mi:ss') from dual;
 select to_date('50-11-28 17:04:55','YY-MM-dd hh24:mi:ss') from dual;
 select to_date('50-11-28','rr-MM-dd ') from dual;
