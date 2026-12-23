@@ -261,27 +261,22 @@ sub logfile
 
 =pod
 
-=item $node->connstr()
+=item $node->connstr([dbname, connect_to_oraport])
 
 Get a libpq connection string that will establish a connection to
-this node. Suitable for passing to psql, DBD::Pg, etc.
+this node. Suitable for passing to psql, DBD::Pg, etc.  A true
+B<connect_to_oraport> selects the Oracle listener.
 
 =cut
 
 sub connstr
 {
 	my ($self, $dbname, $connect_to_oraport) = @_;
-	my $pgport = $self->port;
-	my $oraport = $self->oraport;
+	my $port = $connect_to_oraport ? $self->oraport : $self->port;
 	my $pghost = $self->host;
 	if (!defined($dbname))
 	{
-		if (!defined($connect_to_oraport))
-		{
-			return "port=$pgport host=$pghost";
-		}
-
-		return "port=$oraport host=$pghost";
+		return "port=$port host=$pghost";
 	}
 
 	# Escape properly the database string before using it, only
@@ -289,12 +284,7 @@ sub connstr
 	$dbname =~ s#\\#\\\\#g;
 	$dbname =~ s#\'#\\\'#g;
 
-	if (!defined($connect_to_oraport))
-	{
-		return "port=$pgport host=$pghost dbname='$dbname'";
-	}
-
-	return "port=$oraport host=$pghost dbname='$dbname'";
+	return "port=$port host=$pghost dbname='$dbname'";
 }
 
 =pod
@@ -2179,6 +2169,11 @@ is set to true if the psql call times out.
 If set, use this as the connection string for the connection to the
 backend.
 
+=item connect_to_oraport => 1
+
+Use the Oracle listener when constructing the connection string.  A false
+value selects the PostgreSQL listener.  An explicit B<connstr> takes precedence.
+
 =item replication => B<value>
 
 If set, add B<replication=value> to the conninfo string.
@@ -2214,7 +2209,6 @@ sub psql
 
 	local %ENV = $self->_get_env();
 
-	my $connect_to_oraport = $params{connect_to_oraport};
 	my $stdout            = $params{stdout};
 	my $stderr            = $params{stderr};
 	my $replication       = $params{replication};
@@ -2229,14 +2223,7 @@ sub psql
 	}
 	else
 	{
-		if (defined $params{connect_to_oraport})
-		{
-			$psql_connstr = $self->connstr($dbname, $connect_to_oraport);
-		}
-		else
-		{
-			$psql_connstr = $self->connstr($dbname);
-		}
+		$psql_connstr = $self->connstr($dbname, $params{connect_to_oraport});
 	}
 	$psql_connstr .= defined $replication ? " replication=$replication" : "";
 
