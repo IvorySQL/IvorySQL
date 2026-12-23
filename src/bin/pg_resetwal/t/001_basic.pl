@@ -194,11 +194,29 @@ command_fails_like(
 	qr/error: invalid argument for option --char-signedness/,
 	'fails with incorrect --char-signedness option');
 
+# -g / --dbmode
+command_fails_like(
+	[ 'pg_resetwal', '-g' => 'foo', $node->data_dir ],
+	qr/error: invalid argument for option -g/,
+	'fails with incorrect -g option');
+command_fails_like(
+	[ 'pg_resetwal', '--dbmode' => 'oracel', $node->data_dir ],
+	qr/error: invalid argument for option -g/,
+	'fails with incorrect --dbmode option');
+
 # run with control override options
 
 my $out = (run_command([ 'pg_resetwal', '--dry-run', $node->data_dir ]))[0];
 $out =~ /^Database block size: *(\d+)$/m or die;
 my $blcksz = $1;
+$out =~ /^database mode: *(\d+)$/m or die;
+my $orig_dbmode = $1;
+my ($new_dbmode_arg, $new_dbmode_val) =
+  $orig_dbmode == 1 ? ('pg', 0) : ('oracle', 1);
+command_like(
+	[ 'pg_resetwal', '--dry-run', '-g' => $new_dbmode_arg, $node->data_dir ],
+	qr/Current pg_control values:[\s\S]*^database mode: *\Q$orig_dbmode\E$[\s\S]*Values to be changed:[\s\S]*^database mode: *\Q$new_dbmode_val\E$[\s\S]*^case conversion mode: *\Q$new_dbmode_val\E$/m,
+	'dry-run with -g preserves current database mode and reports new mode');
 
 my @cmd = ('pg_resetwal', '--pgdata' => $node->data_dir);
 
