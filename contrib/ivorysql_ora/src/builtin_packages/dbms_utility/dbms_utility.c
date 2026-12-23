@@ -345,6 +345,11 @@ sqlstate_to_ora_errnum(int sqlerrcode)
 			return "ORA-06502";		/* PL/SQL: numeric or value error */
 		case ERRCODE_INVALID_CURSOR_STATE:
 			return "ORA-01001";		/* invalid cursor */
+		case ERRCODE_INVALID_NAME:
+		case ERRCODE_UNDEFINED_COLUMN:
+			return "ORA-00904";		/* invalid identifier */
+		case ERRCODE_AMBIGUOUS_COLUMN:
+			return "ORA-00918";		/* column ambiguously specified */
 		case ERRCODE_RAISE_EXCEPTION:
 			return "ORA-06510";		/* PL/SQL: unhandled user-defined exception */
 		default:
