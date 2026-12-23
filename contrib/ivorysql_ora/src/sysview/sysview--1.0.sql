@@ -639,6 +639,9 @@ SELECT
 		ELSE 0
 	END::NUMBER AS CHAR_LENGTH,
 	CASE
+		WHEN T.TYPNAMESPACE = 'sys'::REGNAMESPACE
+			 AND T.TYPNAME IN ('oracharchar', 'oravarcharchar')
+			THEN 'C'
 		WHEN T.OID::REGTYPE::VARCHAR2(58) = ANY(ARRAY['char',
 													  'character',
 													  'varchar2'])
