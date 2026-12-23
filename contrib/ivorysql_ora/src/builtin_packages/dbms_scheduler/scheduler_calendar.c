@@ -59,20 +59,20 @@ typedef enum SchedFreq
 	FREQ_HOURLY,
 	FREQ_MINUTELY,
 	FREQ_SECONDLY
-} SchedFreq;
+}			SchedFreq;
 
 typedef struct SchedByDay
 {
 	int			dow;			/* 0 = Sunday .. 6 = Saturday */
 	int			ord;			/* 0 = every, else 1..5 / -1..-5 within month */
-} SchedByDay;
+}			SchedByDay;
 
 typedef struct SchedByDate
 {
 	int			year;			/* 0 = any year (MMDD form) */
 	int			mon;
 	int			mday;
-} SchedByDate;
+}			SchedByDate;
 
 typedef struct CalendarRule
 {
@@ -100,13 +100,13 @@ typedef struct CalendarRule
 
 	bool		bysecond[60];
 	bool		has_bysecond;
-} CalendarRule;
+}			CalendarRule;
 
-/* Search this many periods past the fast-forward point before giving up. */
+/* Bound the number of periods examined, excluding skipped ranges. */
 #define SCHED_MAX_PERIODS	4000
 
-static void parse_calendar(const char *calendar, CalendarRule *rule);
-static bool eval_calendar(const CalendarRule *rule, TimestampTz start,
+static void parse_calendar(const char *calendar, CalendarRule * rule);
+static bool eval_calendar(const CalendarRule * rule, TimestampTz start,
 						  TimestampTz after, TimestampTz *next);
 static int	days_in_month(int year, int month);
 
@@ -215,10 +215,10 @@ parse_int(const char *s, int len, int *result)
  * item.  Items are [start, end) substrings of "value".
  */
 typedef void (*item_cb) (const char *calendar, const char *item, int len,
-						 CalendarRule *rule);
+						 CalendarRule * rule);
 
 static void
-parse_list(const char *calendar, const char *value, CalendarRule *rule,
+parse_list(const char *calendar, const char *value, CalendarRule * rule,
 		   item_cb cb)
 {
 	const char *p = value;
@@ -241,7 +241,7 @@ parse_list(const char *calendar, const char *value, CalendarRule *rule,
 }
 
 static void
-bymonth_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+bymonth_cb(const char *calendar, const char *item, int len, CalendarRule * rule)
 {
 	int			val = -1;
 	int			i;
@@ -265,7 +265,7 @@ bymonth_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 }
 
 static void
-bymonthday_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+bymonthday_cb(const char *calendar, const char *item, int len, CalendarRule * rule)
 {
 	int			val;
 
@@ -277,7 +277,7 @@ bymonthday_cb(const char *calendar, const char *item, int len, CalendarRule *rul
 }
 
 static void
-byday_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+byday_cb(const char *calendar, const char *item, int len, CalendarRule * rule)
 {
 	int			ord = 0;
 	int			dow = -1;
@@ -324,7 +324,7 @@ byday_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
  * BYDATE item: YYYYMMDD pins an absolute date, MMDD repeats in every year.
  */
 static void
-bydate_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+bydate_cb(const char *calendar, const char *item, int len, CalendarRule * rule)
 {
 	int			year = 0;
 	int			mon;
@@ -364,7 +364,7 @@ bydate_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 }
 
 static void
-byhour_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+byhour_cb(const char *calendar, const char *item, int len, CalendarRule * rule)
 {
 	int			val;
 
@@ -374,7 +374,7 @@ byhour_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 }
 
 static void
-byminute_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+byminute_cb(const char *calendar, const char *item, int len, CalendarRule * rule)
 {
 	int			val;
 
@@ -384,7 +384,7 @@ byminute_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 }
 
 static void
-bysecond_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+bysecond_cb(const char *calendar, const char *item, int len, CalendarRule * rule)
 {
 	int			val;
 
@@ -394,7 +394,7 @@ bysecond_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 }
 
 static void
-parse_calendar(const char *calendar, CalendarRule *rule)
+parse_calendar(const char *calendar, CalendarRule * rule)
 {
 	char	   *norm;
 	char	   *clause;
@@ -555,19 +555,61 @@ days_in_month(int year, int month)
 
 /* Does (year, mon, mday) appear in the BYDATE list? */
 static bool
-bydate_matches(const CalendarRule *rule, int year, int mon, int mday)
+bydate_matches(const CalendarRule * rule, int year, int mon, int mday)
 {
 	int			i;
 
 	for (i = 0; i < rule->n_bydate; i++)
 	{
-		const SchedByDate *bd = &rule->bydate[i];
+		const		SchedByDate *bd = &rule->bydate[i];
 
 		if (bd->mon == mon && bd->mday == mday &&
 			(bd->year == 0 || bd->year == year))
 			return true;
 	}
 	return false;
+}
+
+/*
+ * Return the earliest BYDATE on or after jd, or -1 if the list is
+ * exhausted.  A bare MMDD repeats each year; a YYYYMMDD never rolls over.
+ * Ignore the other filters here so we can skip only provably empty days.
+ */
+static int
+next_bydate(const CalendarRule * rule, int jd)
+{
+	int			year,
+				mon,
+				mday;
+	int			best = -1;
+	int			i;
+
+	j2date(jd, &year, &mon, &mday);
+	for (i = 0; i < rule->n_bydate; i++)
+	{
+		const		SchedByDate *bd = &rule->bydate[i];
+		int			y = bd->year;
+		int			candidate;
+
+		if (y == 0)
+		{
+			y = year;
+			if (bd->mon < mon || (bd->mon == mon && bd->mday < mday))
+				y++;
+
+			/* bydate_cb validated all MMDDs against a leap year. */
+			if (bd->mon == 2 && bd->mday == 29)
+				while (!isleap(y))
+					y++;
+		}
+
+		candidate = date2j(y, bd->mon, bd->mday);
+		if (candidate == jd)
+			return jd;
+		if (candidate > jd && (best < 0 || candidate < best))
+			best = candidate;
+	}
+	return best;
 }
 
 /* Convert a local calendar time to TimestampTz in the session time zone. */
@@ -601,7 +643,7 @@ local_time_to_timestamptz(int year, int mon, int mday,
  * Returns the number of days stored in days[] (capacity 31).
  */
 static int
-month_day_list(const CalendarRule *rule, int year, int mon, int fallback_mday,
+month_day_list(const CalendarRule * rule, int year, int mon, int fallback_mday,
 			   int *days)
 {
 	int			dim = days_in_month(year, mon);
@@ -698,7 +740,7 @@ month_day_list(const CalendarRule *rule, int year, int mon, int fallback_mday,
 	{
 		for (i = 0; i < rule->n_bydate; i++)
 		{
-			const SchedByDate *bd = &rule->bydate[i];
+			const		SchedByDate *bd = &rule->bydate[i];
 
 			if (bd->mon != mon || (bd->year != 0 && bd->year != year))
 				continue;
@@ -758,7 +800,7 @@ set_to_list(const bool *set, int setsize, bool has_set, int fallback,
  * period already determines the date.
  */
 static bool
-date_matches(const CalendarRule *rule, int year, int mon, int mday)
+date_matches(const CalendarRule * rule, int year, int mon, int mday)
 {
 	int			i;
 
@@ -825,7 +867,7 @@ consider_candidate(TimestampTz cand, TimestampTz start, TimestampTz after,
  * BYHOUR/BYMINUTE lists (or the start_date component)".
  */
 static void
-scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
+scan_times_on_date(const CalendarRule * rule, int year, int mon, int mday,
 				   int hour_fixed, int min_fixed, int sec_fixed,
 				   const struct pg_tm *tm_start,
 				   TimestampTz start, TimestampTz after,
@@ -886,7 +928,7 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 }
 
 static bool
-eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
+eval_calendar(const CalendarRule * rule, TimestampTz start, TimestampTz after,
 			  TimestampTz *next)
 {
 	struct pg_tm tm_start;
@@ -895,6 +937,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 	const char *tzn;
 	int64		k,
 				k0 = 0;
+	int			attempt;
 	TimestampTz best = 0;
 	bool		found = false;
 
@@ -906,8 +949,8 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 	/*
 	 * Fast-forward: estimate the first period that could contain a candidate
 	 * greater than "after", so that e.g. FREQ=SECONDLY anchored years in the
-	 * past does not step through billions of periods.  Back off one period
-	 * to stay safe against boundary effects.
+	 * past does not step through billions of periods.  Back off one period to
+	 * stay safe against boundary effects.
 	 */
 	if (after > start)
 	{
@@ -941,7 +984,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 		k0 = periods > 2 ? periods - 2 : 0;
 	}
 
-	for (k = k0; k < k0 + SCHED_MAX_PERIODS; k++)
+	for (k = k0, attempt = 0; attempt < SCHED_MAX_PERIODS; k++, attempt++)
 	{
 		CHECK_FOR_INTERRUPTS();
 
@@ -1067,6 +1110,26 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 					int			year,
 								mon,
 								mday;
+
+					/*
+					 * A sparse BYDATE can be more than SCHED_MAX_PERIODS days
+					 * away.  Advance by whole intervals to stay on the
+					 * start_date grid.  If we round past the target, the
+					 * resulting day must still pass all filters below.
+					 */
+					if (rule->n_bydate > 0)
+					{
+						int			target = next_bydate(rule, jd);
+						int			skip;
+
+						if (target < 0)
+							return false;
+						skip = (target - jd + rule->interval - 1) / rule->interval;
+						k += skip;
+						jd += skip * rule->interval;
+						if (jd > TIMESTAMP_END_JULIAN)
+							return false;
+					}
 
 					j2date(jd, &year, &mon, &mday);
 					if (!date_matches(rule, year, mon, mday))
