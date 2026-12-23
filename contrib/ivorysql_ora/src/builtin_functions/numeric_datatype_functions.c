@@ -51,6 +51,7 @@ PG_FUNCTION_INFO_V1(ora_to_binary_double);
 
 static int ora_to_number_hex_width(text *fmt);
 static Numeric ora_to_number_hex(text *value, int width);
+static Numeric ora_to_number_with_format(text *value, text *fmt);
 
 /*
  * Recognize the hexadecimal number format separately from the shared decimal
@@ -144,6 +145,16 @@ number_bitand(PG_FUNCTION_ARGS)
 	PG_RETURN_NUMERIC(numeric_bitand(arg1, arg2));
 }
 
+static Numeric
+ora_to_number_with_format(text *value, text *fmt)
+{
+	int			hex_width = (fmt != NULL) ? ora_to_number_hex_width(fmt) : 0;
+
+	if (hex_width > 0)
+		return ora_to_number_hex(value, hex_width);
+	return ora_to_number_internal(value, fmt);
+}
+
 /*
  * ora_to_number
  * converts text to a value of NUMBER data type.
@@ -155,18 +166,11 @@ ora_to_number(PG_FUNCTION_ARGS)
 	text	   *fmt = NULL;
 	Numeric		result;
 	int			num = PG_NARGS();
-	int			hex_width = 0;
 
 	if (num > 1)
-	{
 		fmt = PG_GETARG_TEXT_P(1);
-		hex_width = ora_to_number_hex_width(fmt);
-	}
 
-	if (hex_width > 0)
-		result = ora_to_number_hex(value, hex_width);
-	else
-		result = ora_to_number_internal(value, fmt);
+	result = ora_to_number_with_format(value, fmt);
 
 	if (result == NULL)
 		PG_RETURN_NULL();
@@ -276,7 +280,7 @@ ora_to_binary_float_internal(text *value, text *fmt, bool *isnull)
 
 	if (fmt)
 	{
-		Numeric		num = ora_to_number_internal(value, fmt);
+		Numeric		num = ora_to_number_with_format(value, fmt);
 
 		if (num == NULL)
 		{
@@ -317,7 +321,7 @@ ora_to_binary_double_internal(text *value, text *fmt, bool *isnull)
 
 	if (fmt)
 	{
-		Numeric		num = ora_to_number_internal(value, fmt);
+		Numeric		num = ora_to_number_with_format(value, fmt);
 
 		if (num == NULL)
 		{

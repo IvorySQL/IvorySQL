@@ -67,6 +67,16 @@ SELECT to_number('15', '99') AS decimal_format,
        to_number('12.34', '99.99') AS decimal_fraction,
        to_number('-1122.34') AS no_format;
 
+-- TO_BINARY_FLOAT and TO_BINARY_DOUBLE share TO_NUMBER's hexadecimal format model.
+SELECT to_binary_float('ff', 'XX') AS bf_hex,
+       to_binary_double('ff', 'XX') AS bd_hex,
+       to_binary_float('0f', '0X') AS bf_zero_prefix,
+       to_binary_double('aB', 'FMXXXX') AS bd_fill_mode,
+       to_binary_float('  f  ', 'XX') AS bf_blanks,
+       to_binary_double('  10  ', 'XX') AS bd_blanks;
+SELECT to_binary_float('g', 'XX');
+SELECT to_binary_double('fff', 'XX');
+
 SET ivorysql.compatible_mode = pg;
 -- Only the Oracle implementation gains hexadecimal format support.
 SELECT pg_catalog.to_number('15', '99') AS pg_decimal;
