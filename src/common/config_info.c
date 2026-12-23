@@ -38,7 +38,7 @@ get_configdata(const char *my_exec_path, size_t *configdata_len)
 	int			i = 0;
 
 	/* Adjust this to match the number of items filled below */
-	*configdata_len = 23;
+	*configdata_len = 24;
 	configdata = palloc_array(ConfigData, *configdata_len);
 
 	configdata[i].name = pstrdup("BINDIR");
@@ -193,6 +193,10 @@ get_configdata(const char *my_exec_path, size_t *configdata_len)
 
 	configdata[i].name = pstrdup("VERSION");
 	configdata[i].setting = pstrdup("PostgreSQL " PG_VERSION);
+	i++;
+
+	configdata[i].name = pstrdup("IVORYSQL_VERSION");
+	configdata[i].setting = pstrdup("IvorySQL " PACKAGE_IVORYSQL_VERSION);
 	i++;
 
 	Assert(i == *configdata_len);
