@@ -2150,6 +2150,31 @@ NewGUCNestLevel(void)
 }
 
 /*
+ * IvorySQL: switch the NLS datetime formats to IVY_LOSSLESS_NLS_*_FORMAT.
+ * Returns the GUC nest level to pass to AtEOXact_GUC(true, nestlevel) once
+ * the values have been read, so that other code keeps seeing the session's
+ * own settings.
+ */
+int
+UseLosslessNlsFormats(void)
+{
+	int			nestlevel = NewGUCNestLevel();
+
+	(void) set_config_option("nls_date_format", IVY_LOSSLESS_NLS_DATE_FORMAT,
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	(void) set_config_option("nls_timestamp_format",
+							 IVY_LOSSLESS_NLS_TIMESTAMP_FORMAT,
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	(void) set_config_option("nls_timestamp_tz_format",
+							 IVY_LOSSLESS_NLS_TIMESTAMP_TZ_FORMAT,
+							 PGC_USERSET, PGC_S_SESSION,
+							 GUC_ACTION_SAVE, true, 0, false);
+	return nestlevel;
+}
+
+/*
  * Set search_path to a fixed value for maintenance operations. No effect
  * during bootstrap, when the search_path is already set to a fixed value and
  * cannot be changed.

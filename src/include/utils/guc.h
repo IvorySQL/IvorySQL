@@ -468,6 +468,19 @@ extern void AtStart_GUC(void);
 extern int	NewGUCNestLevel(void);
 extern void RestrictSearchPath(void);
 extern void AtEOXact_GUC(bool isCommit, int nestLevel);
+
+/*
+ * IvorySQL: the Oracle-compatible DATE and TIMESTAMP types are printed and
+ * read according to nls_date_format, nls_timestamp_format and
+ * nls_timestamp_tz_format rather than DateStyle.  The default
+ * nls_date_format has no time of day and formats such as DD-MON-RR drop the
+ * century, so code that ships values as text between servers, such as
+ * logical replication, uses these lossless formats on both ends.
+ */
+#define IVY_LOSSLESS_NLS_DATE_FORMAT		"YYYY-MM-DD HH24:MI:SS BC"
+#define IVY_LOSSLESS_NLS_TIMESTAMP_FORMAT	"YYYY-MM-DD HH24:MI:SS.FF6 BC"
+#define IVY_LOSSLESS_NLS_TIMESTAMP_TZ_FORMAT "YYYY-MM-DD HH24:MI:SS.FF6 BC TZH:TZM"
+extern int	UseLosslessNlsFormats(void);
 extern void BeginReportingGUCOptions(void);
 extern void ReportChangedGUCOptions(void);
 extern void ParseLongOption(const char *string, char **name, char **value);

@@ -1208,6 +1208,12 @@ copy_table(Relation rel)
 	attnamelist = make_copy_attnamelist(relmapentry);
 	cstate = BeginCopyFrom(pstate, rel, NULL, NULL, false, copy_read_data, attnamelist, options);
 
+	/*
+	 * The publisher prints Oracle-compatible datetime values in lossless NLS
+	 * formats (see libpqrcv_connect()); read them back the same way.
+	 */
+	CopyFromUseLosslessNls(cstate);
+
 	/* Do the copy */
 	(void) CopyFrom(cstate);
 	EndCopyFrom(cstate);
