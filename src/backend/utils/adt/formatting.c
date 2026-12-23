@@ -7732,6 +7732,7 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			   *Np = &_Np;
 	const char *pattern;
 	size_t		pattern_len;
+	bool		ora_trailing_sign = false;
 
 	MemSet(Np, 0, sizeof(NUMProc));
 
@@ -7895,9 +7896,8 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			/*
 			 * Create/read digit/zero/blank/sign/special-case
 			 *
-			 * 'NUM_S' note: The locale sign is anchored to number and we
-			 * read/write it when we work with first or last number
-			 * (NUM_0/NUM_9).  This is why NUM_S is missing in switch().
+			 * NUM_S is rendered with the first or last digit.  Its own
+			 * action only checks where it occurs in the format model.
 			 *
 			 * Notice the "Np->inout_p++" at the bottom of the loop.  This is
 			 * why most of the actions advance inout_p one less than you might
@@ -7906,12 +7906,28 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			 */
 			switch (n->key->id)
 			{
+				case NUM_S:
+					/*
+					 * Oracle's S must lead or trail the numeric field.  Once
+					 * a digit or decimal point precedes it, no more may
+					 * follow.  Modifiers such as FM do not count as digits.
+					 */
+					if (Np->is_to_char && ORA_PARSER == compatible_db &&
+						Np->num_curr > 0)
+						ora_trailing_sign = true;
+					continue;
+
 				case NUM_9:
 				case NUM_0:
 				case NUM_DEC:
 				case NUM_D:
 					if (Np->is_to_char)
 					{
+						if (ora_trailing_sign)
+							ereport(ERROR,
+									(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+									 errmsg("invalid number format model"),
+									 errdetail("\"S\" must be the first or last element of the numeric field.")));
 						NUM_numpart_to_char(Np, n->key->id);
 						continue;	/* for() */
 					}

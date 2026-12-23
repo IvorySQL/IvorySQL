@@ -79,3 +79,23 @@ SET ivorysql.compatible_mode = pg;
 SELECT TO_CHAR(12345, '999') AS pg_session,
        TO_CHAR(12345, 'FM9999') AS pg_session_fm;
 RESET ivorysql.compatible_mode;
+
+-- An S sign cannot split the numeric field in Oracle mode.
+SELECT TO_CHAR(-12, '9S9');
+SELECT TO_CHAR(12.3, '99S.9');
+SELECT TO_CHAR(-12.3, '99.9s9');
+SELECT TO_CHAR(123::int8, '0S0');
+SELECT TO_CHAR(1.2::float8, '9DS9');
+
+-- Leading and trailing signs, fill mode and quoted text remain valid.
+\pset format unaligned
+SELECT TO_CHAR(12, 'FMS99') AS leading_sign,
+       TO_CHAR(-12, 'FM99S') AS trailing_sign,
+       TO_CHAR(12, 'FM9"S"9') AS literal_s;
+
+-- Reusing the cached model after a mode switch must follow the current mode.
+SET ivorysql.compatible_mode = pg;
+SELECT pg_catalog.to_char((-12)::int4, '9S9') AS pg_sign;
+RESET ivorysql.compatible_mode;
+SELECT TO_CHAR(-12, '9S9');
+\pset format aligned
