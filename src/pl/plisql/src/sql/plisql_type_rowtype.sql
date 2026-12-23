@@ -2613,6 +2613,27 @@ SELECT object_name,procedure_name,subprogram_id,object_type,authid FROM ALL_PROC
 
 DROP FUNCTION fun2;
 
+--7.1 DROP SCHEMA ... CASCADE drops a table or package together with the
+--functions whose parameters use its %ROWTYPE or a type it declares
+CREATE SCHEMA drop_type_deps;
+CREATE TABLE drop_type_deps.tab(id int, name varchar(20));
+CREATE OR REPLACE FUNCTION drop_type_deps.uses_rowtype(r drop_type_deps.tab%ROWTYPE) RETURN int AS
+BEGIN
+  RETURN r.id;
+END;
+/
+CREATE OR REPLACE PACKAGE drop_type_deps.pkg IS
+  TYPE rec IS RECORD (id int);
+END;
+/
+CREATE OR REPLACE FUNCTION drop_type_deps.uses_pkg_type(r drop_type_deps.pkg.rec) RETURN int AS
+BEGIN
+  RETURN r.id;
+END;
+/
+DROP SCHEMA drop_type_deps CASCADE;
+SELECT count(*) FROM pg_namespace WHERE nspname = 'drop_type_deps';
+
 RESET IVORYSQL.COMPATIBLE_MODE;
 RESET IVORYSQL.IDENTIFIER_CASE_SWITCH;
 

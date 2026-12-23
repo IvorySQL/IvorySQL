@@ -1249,6 +1249,15 @@ findDependentObjects(const ObjectAddress *object,
 		}
 	}
 
+	/*
+	 * The same command may go on to drop one of these objects too, as DROP
+	 * SCHEMA ... CASCADE does when the schema also holds it.  Make the
+	 * dependency rows deleted and the pg_proc rows updated above visible, so
+	 * that the deletion works on their current versions.
+	 */
+	if (numDependentFuncPkgOids > 0)
+		CommandCounterIncrement();
+
 	pfree(dependentFuncPkgOids);
 
 	/*
