@@ -469,6 +469,9 @@ ora_parse_re_flags(pg_re_flags *flags, text *opts)
 	flags->cflags &= ~REG_NEWLINE;
 	flags->cflags |= REG_NLDOT;
 
+	/* Oracle distinguishes \Z (optional final newline) from \z (strict end). */
+	flags->cflags |= REG_ORAEND;
+
 	if (opts)
 	{
 		char	   *opt_p = VARDATA_ANY(opts);

@@ -1025,6 +1025,25 @@ select regexp_count('x' || chr(10) || 'b' || chr(10) || 'y',
                     '^b$', 1, 'm') as m_mode
 from dual;
 
+-- Only Oracle \Z accepts a position before the final newline.
+\pset format unaligned
+SELECT sys.regexp_like('A' || chr(10), 'A\Z') AS "before_lf",
+       sys.regexp_like('A' || chr(10) || 'B', 'A\Z', 'm') AS "internal_lf",
+       sys.regexp_like('A', 'A\Z') AS "end_only",
+       pg_catalog.regexp_like('A' || chr(10), 'A\Z') AS "pg_control"
+FROM dual;
+SELECT sys.regexp_like('A' || chr(10), 'A\z') AS "strict_before_lf",
+       sys.regexp_like('A', 'A\z') AS "strict_end"
+FROM dual;
+SELECT sys.regexp_instr('Line ' || chr(10), '\s\Z') AS "space_pos",
+       sys.regexp_instr('Line ' || chr(10), '\s\z') AS "lf_pos",
+       sys.regexp_count('A' || chr(10) || 'A' || chr(10), 'A\Z', 1, 'm') AS "cnt"
+FROM dual;
+SELECT sys.regexp_substr('A' || chr(10), 'A\Z', 1, 1, 'n') AS "hit",
+       sys.regexp_replace('A' || chr(10), '(A)\Z', '\1!') = 'A!' || chr(10) AS "kept_lf"
+FROM dual;
+\pset format aligned
+
 -- REGEXP_COUNT, SUBSTR, INSTR, and REPLACE share these semantics.
 select length(regexp_substr('X' || chr(10), 'X.', 1, 1))
        as default_mode,

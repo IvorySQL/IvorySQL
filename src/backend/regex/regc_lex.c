@@ -718,6 +718,11 @@ lexescape(struct vars *v)
 			RETV(NWBDRY, 0);
 			break;
 		case CHR('Z'):
+			RETV(SEND, (v->cflags & REG_ORAEND) != 0);
+			break;
+		case CHR('z'):
+			if (!(v->cflags & REG_ORAEND))
+				FAILW(REG_EESCAPE);
 			RETV(SEND, 0);
 			break;
 		case CHR('1'):
