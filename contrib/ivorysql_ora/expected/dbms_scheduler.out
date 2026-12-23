@@ -220,11 +220,40 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
  2026-07-05 06:00:00.000000 +00:00
 (1 row)
 
+-- leading empty clause before FREQ is still accepted
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  ';FREQ=DAILY;BYHOUR=9;BYMINUTE=30',
+  '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00') AS leading_semi_freq;
+         leading_semi_freq         
+-----------------------------------
+ 2026-07-02 09:30:00.000000 +00:00
+(1 row)
+
 -- calendar errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 ERROR:  invalid calendar string "BYHOUR=9"
 DETAIL:  FREQ clause is required.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'BYHOUR=9;FREQ=DAILY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "BYHOUR=9;FREQ=DAILY"
+DETAIL:  FREQ clause must be the first clause.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'BYHOUR=9;;FREQ=DAILY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "BYHOUR=9;;FREQ=DAILY"
+DETAIL:  FREQ clause must be the first clause.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'INTERVAL=2;FREQ=DAILY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "INTERVAL=2;FREQ=DAILY"
+DETAIL:  FREQ clause must be the first clause.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  ' byhour = 9 ; freq = daily ', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string " byhour = 9 ; freq = daily "
+DETAIL:  FREQ clause must be the first clause.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;FREQ=HOURLY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+ERROR:  invalid calendar string "FREQ=DAILY;FREQ=HOURLY"
+DETAIL:  duplicate FREQ clause.
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=FORTNIGHTLY', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 ERROR:  invalid calendar string "FREQ=FORTNIGHTLY"
