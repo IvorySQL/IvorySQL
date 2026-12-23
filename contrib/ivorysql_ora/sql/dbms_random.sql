@@ -19,9 +19,15 @@ call dbms_random.seed(cast(42 as number));
 select dbms_random.random() as r1_replayed,
        dbms_random.random() as r2_replayed;
 
--- text seeds are hashed
+-- The text seed hash depends on byte order. Repeating the seed must replay
+-- the same stream on each architecture.
 call dbms_random.seed('hello world');
-select dbms_random.random() as from_text_seed;
+select dbms_random.random() as first_draw, dbms_random.random() as second_draw \gset
+call dbms_random.seed('hello world');
+\pset format unaligned
+select dbms_random.random() = :first_draw as first_replayed,
+       dbms_random.random() = :second_draw as second_replayed;
+\pset format aligned
 
 --
 -- VALUE: [0, 1)
