@@ -139,3 +139,48 @@ language plisql;
 /
 call test_q1(2);
 drop procedure test_q1;
+
+-- Regression tests: q/Q delimiters followed by whitespace (space, tab, newline)
+select q'qhelloq' from dual;
+select Q'QhelloQ' as col from dual;
+select q'qhelloq' || ' ' || q'qworldq' from dual;
+select q'qhelloq'
+from dual;
+select q'qhelloq'	from dual;
+select q'[hello q' world]' from dual;
+
+-- Regression tests: multibyte delimiters where an interior character shares the
+-- opening delimiter's leading UTF-8 byte before a single quote and semicolon
+select q'改文';abc改' as mb3 from dual;
+select q'§£';abc§' as mb2 from dual;
+select q'😀😎';abc😀' as mb4 from dual;
+
+-- Regression tests: empty q-quoted literals honor ivorysql.enable_emptystring_to_NULL
+select q'[]' is null as sq,
+       q'()' is null as par,
+       q'{}' is null as cur,
+       q'<>' is null as ang,
+       q'!!' is null as bang,
+       q'qq' is null as qd,
+       q'''' is null as qt,
+       q'改改' is null as mb
+from dual;
+select nvl(q'[]', 'fallback') as nvl_res, length(q'[]') as len_res from dual;
+
+set ivorysql.enable_emptystring_to_NULL = off;
+select q'[]' is null as sq_off,
+       q'qq' is null as qd_off,
+       q'改改' is null as mb_off,
+       length(q'[]') as len_off
+from dual;
+reset ivorysql.enable_emptystring_to_NULL;
+
+-- Regression test: q/Q delimiter, multibyte delimiter, and empty q-quote inside PL/iSQL
+declare
+	v1 varchar2(20) := q'qhelloq' || '!';
+	v2 varchar2(20) := q'[]';
+	v3 varchar2(20) := q'改文';abc改';
+begin
+	raise notice 'v1=%, v2_is_null=%, v3=%', v1, v2 is null, v3;
+end;
+/

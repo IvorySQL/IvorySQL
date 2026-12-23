@@ -772,83 +772,86 @@ other			.
 
 <xdq>{dosymend}	{
 					/*
-					 * determine whether the character after q' is symmetrical
-					 * to the character before '.
+					 * Determine whether the character immediately before '\''
+					 * closes the opening delimiter that followed q'.  Walk by
+					 * complete multibyte characters so that a trailing byte of
+					 * a multibyte character cannot falsely match a single-byte
+					 * closing delimiter.
 					 */
-					bool 	 flag = false;
-					char 	*symstr = NULL;
-					int 	 first_symlen = 0;
-					int 	 last_symlen = 0;
-					int 	 symlen = 0;
+					bool		flag = false;
+					const char *symstr = yyextra->literalbuf;
+					int			symlen = yyextra->literallen;
+					int			first_symlen = 0;
 
-					symstr = litbufdup(yyscanner);
-					/* calculate the byte length of the first symmetric character */
-					first_symlen = pg_mblen(symstr);
-					symlen = strlen(symstr);
-
-					if (first_symlen == 1 && symlen >= 2)
+					if (symlen >= 2)
 					{
-						if (symstr[0] == '(' || symstr[0] == '[' || symstr[0] == '{' || symstr[0] == '<')
+						int			pos;
+						int			last_pos = 0;
+						int			last_symlen = 0;
+
+						first_symlen = pg_mblen_with_len(symstr, symlen);
+						pos = first_symlen;
+						while (pos < symlen)
 						{
-							if (symstr[0] == '(' && symstr[symlen - 1] == ')' )
-								flag = true;
-							if (symstr[0] == '{' && symstr[symlen - 1] == '}' )
-								flag =true;
-							if (symstr[0] == '[' && symstr[symlen - 1] == ']' )
-								flag =true;
-							if (symstr[0] == '<' && symstr[symlen - 1] == '>' )
-								flag =true;
+							int			clen = pg_mblen_with_len(symstr + pos,
+																 symlen - pos);
+
+							last_pos = pos;
+							last_symlen = clen;
+							pos += clen;
 						}
-						else if (symstr[0] == symstr[symlen- 1])
-							flag = true;
-						else
-							flag = false;
-					}
 
-					if (first_symlen > 1 && symlen >= first_symlen * 2)
-					{
-						char	*first = symstr;
-						char	*last = first + (symlen - first_symlen);
-
-						/* calculate the byte length of the next symmetric character */
-						last_symlen = pg_mblen(last);
-
-						if (first_symlen == last_symlen)
+						if (last_symlen > 0)
 						{
-							flag = (memcmp(first, last, first_symlen) == 0) ? true : false;
+							if (first_symlen == 1 && last_symlen == 1)
+							{
+								char		open_ch = symstr[0];
+								char		close_ch = symstr[last_pos];
+
+								if (open_ch == '(')
+									flag = (close_ch == ')');
+								else if (open_ch == '[')
+									flag = (close_ch == ']');
+								else if (open_ch == '{')
+									flag = (close_ch == '}');
+								else if (open_ch == '<')
+									flag = (close_ch == '>');
+								else
+									flag = (open_ch == close_ch);
+							}
+							else if (first_symlen == last_symlen)
+							{
+								flag = (memcmp(symstr, symstr + last_pos,
+											   first_symlen) == 0);
+							}
 						}
 					}
 
 					if (flag)
 					{
-						char	*oldstr = NULL;
-						char	*newstr = NULL;
-						int		len = 0;
+						int			content_len = symlen - first_symlen * 2;
+						char	   *newstr;
 
 						BEGIN(INITIAL);
-						/* get q' escaped character, the real character */
 
-						oldstr = litbufdup(yyscanner);
-						len = strlen(oldstr);
-						newstr = (char*)palloc(len + 1);
-						MemSet(newstr, 0x00, len + 1);
-						memcpy(newstr, oldstr + first_symlen, len - first_symlen * 2);
-						yylval->str = pstrdup(newstr);
-						pfree(newstr);
+						if (content_len == 0 &&
+							ORA_PARSER == compatible_db &&
+							enable_emptystring_to_NULL)
+						{
+							yylval->str = pstrdup("");
+							return NULL_P;
+						}
+
+						newstr = (char *) palloc(content_len + 1);
+						if (content_len > 0)
+							memcpy(newstr, symstr + first_symlen, content_len);
+						newstr[content_len] = '\0';
+						yylval->str = newstr;
 						return SCONST;
 					}
 					else
 						addlit(yytext, yyleng, yyscanner);
 				}
-
-<xdq>{dosymstart}	{
-						addlit(yytext, yyleng-1, yyscanner);
-						yyless(yyleng - 1);
-					}
-
-<xdq>{dosymfailed}	{
-						addlit(yytext, yyleng, yyscanner);
-					}
 
 <xdq>{newline} {
 					addlit(yytext, yyleng, yyscanner);

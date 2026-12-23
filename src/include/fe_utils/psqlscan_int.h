@@ -220,6 +220,7 @@ typedef struct PsqlScanStateData
 	 * and updated with its finishing state on exit.
 	 */
 	int			postion_len;	/* record the postion of the first symmetric char */
+	int			qquote_scan_pos;	/* bytes scanned since the q-quote delimiter */
 	int			start_state;	/* yylex's starting/finishing state */
 	int			state_before_str_stop;	/* start cond. before end quote */
 	int			paren_depth;	/* depth of nesting in parentheses */
