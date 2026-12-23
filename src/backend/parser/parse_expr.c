@@ -1876,6 +1876,28 @@ transformFuncCall(ParseState *pstate, FuncCall *fn)
 	ListCell   *args;
 	bool		oracle_like_escape;
 
+	/*
+	 * Keep the grammar independent of session settings.  Rewrite only a
+	 * plain IFNULL(a, b), before either argument is transformed, to retain
+	 * COALESCE's short-circuit evaluation and normal type resolution.
+	 */
+	if (mysql_compatible && compatible_db == PG_PARSER &&
+		list_length(fn->funcname) == 1 &&
+		strcmp(strVal(linitial(fn->funcname)), "ifnull") == 0 &&
+		list_length(fn->args) == 2 &&
+		!IsA(linitial(fn->args), NamedArgExpr) &&
+		!IsA(lsecond(fn->args), NamedArgExpr) &&
+		!fn->agg_order && !fn->agg_filter && !fn->over &&
+		!fn->agg_within_group && !fn->agg_star && !fn->agg_distinct &&
+		!fn->func_variadic && fn->ignore_nulls == NO_NULLTREATMENT)
+	{
+		CoalesceExpr *c = makeNode(CoalesceExpr);
+
+		c->args = fn->args;
+		c->location = fn->location;
+		return transformCoalesceExpr(pstate, c);
+	}
+
 	/* Preserve padding before LIKE's pattern/escape conversion, too. */
 	oracle_like_escape = compatible_db == ORA_PARSER &&
 		list_length(fn->funcname) == 2 &&

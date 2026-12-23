@@ -336,6 +336,7 @@ extern PGDLLIMPORT bool enable_case_switch;
 
 extern int     database_mode;
 extern PGDLLIMPORT int	compatible_db;
+extern PGDLLIMPORT bool mysql_compatible;
 
 extern PGDLLIMPORT bool	enable_emptystring_to_NULL;
 
