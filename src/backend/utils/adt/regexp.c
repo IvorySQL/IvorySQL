@@ -483,6 +483,9 @@ ora_parse_re_flags(pg_re_flags *flags, text *opts)
 				flags->cflags |= REG_NLANCH;
 		}
 	}
+
+	/* A backslash in an Oracle bracket expression denotes itself. */
+	flags->cflags |= REG_ORABRACKET;
 }
 
 /*

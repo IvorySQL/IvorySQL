@@ -71,6 +71,7 @@
 #undef REG_ICASE
 #undef REG_NOSUB
 #undef REG_EXPANDED
+#undef REG_ORABRACKET
 #undef REG_NLSTOP
 #undef REG_NLANCH
 #undef REG_NEWLINE
@@ -188,6 +189,7 @@ typedef struct
 #define REG_ICASE	000010		/* ignore case */
 #define REG_NOSUB	000020		/* caller doesn't need subexpr match data */
 #define REG_EXPANDED	000040	/* expanded format, white space & comments */
+#define REG_ORABRACKET 0200000	/* literal backslashes in bracket expressions */
 #define REG_NLSTOP	000100		/* \n doesn't match . or [^ ] */
 #define REG_NLANCH	000200		/* ^ matches after \n, $ before */
 #define REG_NEWLINE 000300		/* newlines are line terminators */
