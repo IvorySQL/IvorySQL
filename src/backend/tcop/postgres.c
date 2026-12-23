@@ -2550,7 +2550,14 @@ send_out_parameter_positions(CachedPlanSource *psrc)
 	{
 		Query	   *query = linitial_node(Query, psrc->query_list);
 
-		if (query->commandType == CMD_SELECT && query->rtable != NIL)
+		/*
+		 * A set operation takes its output names and Vars from the leftmost
+		 * arm, but another arm may supply the first row.  No single arm
+		 * establishes the origin of the returned OUT values.
+		 */
+		if (query->commandType == CMD_SELECT &&
+			query->setOperations == NULL &&
+			query->rtable != NIL)
 		{
 			ListCell   *lc;
 

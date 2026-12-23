@@ -1636,6 +1636,30 @@ print f_out2
 --------
  stale
 
+-- A set operation can return data from a different arm than the OUT columns.
+select * from f_null_out_test(:f_in, :f_out1, :f_out2) where 1 = 0
+union all
+select 99, 'other', 1 from dual;
+ _column_2 | _column_3 | _RETVAL_ 
+-----------+-----------+----------
+ 99        | other     |        1
+(1 row)
+
+print f_in
+ F_IN 
+------
+ 10
+
+print f_out1
+ F_OUT1 
+--------
+ 20
+
+print f_out2
+ F_OUT2 
+--------
+ stale
+
 drop function f_null_out_test;
 CREATE OR REPLACE PACKAGE pkg_null_out_test AS
     FUNCTION f(b OUT NUMBER, a IN NUMBER) RETURN INT;

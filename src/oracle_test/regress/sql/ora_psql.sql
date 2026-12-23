@@ -714,6 +714,13 @@ select * from f_null_out_test(:f_in, :f_out1, :f_out2) where 1 = 0;
 print f_in
 print f_out1
 print f_out2
+-- A set operation can return data from a different arm than the OUT columns.
+select * from f_null_out_test(:f_in, :f_out1, :f_out2) where 1 = 0
+union all
+select 99, 'other', 1 from dual;
+print f_in
+print f_out1
+print f_out2
 drop function f_null_out_test;
 
 CREATE OR REPLACE PACKAGE pkg_null_out_test AS
