@@ -12,6 +12,7 @@
 #include "hstore.h"
 #include "lib/stringinfo.h"
 #include "libpq/pqformat.h"
+#include "mb/pg_wchar.h"
 #include "nodes/miscnodes.h"
 #include "parser/scansup.h"
 #include "utils/builtins.h"
@@ -85,6 +86,32 @@ prseof(HSParser *state)
 	return false;
 }
 
+/*
+ * In a GB18030 database, the second byte of a multibyte character can be an
+ * ASCII byte such as '\\', ',', '=' or '"'.  Return the number of bytes at p
+ * that must be handled as a unit: 2 for a high-bit byte followed by another
+ * byte in such a database, else 1.  (The remaining two bytes of a four-byte
+ * character are again a high-bit byte followed by a digit.)
+ */
+static inline int
+hstore_char_bytes(const char *p, bool embeds_ascii)
+{
+	if (embeds_ascii && IS_HIGHBIT_SET(*p) && p[1] != '\0')
+		return 2;
+	return 1;
+}
+
+/* Append one whole character at state->ptr and advance over it. */
+#define APPEND_CHAR_AND_ADVANCE() \
+do { \
+		int _n = hstore_char_bytes(state->ptr, embeds_ascii); \
+		int _i; \
+		RESIZEPRSBUF; \
+		for (_i = 0; _i < _n; _i++) \
+			*state->cur++ = state->ptr[_i]; \
+		state->ptr += _n - 1; \
+} while (0)
+
 
 #define GV_WAITVAL 0
 #define GV_INVAL 1
@@ -96,6 +123,7 @@ static bool
 get_val(HSParser *state, bool ignoreeq, bool *escaped)
 {
 	int			st = GV_WAITVAL;
+	bool		embeds_ascii = (GetDatabaseEncoding() == PG_GB18030);
 
 	state->wordlen = 32;
 	state->cur = state->word = palloc(state->wordlen);
@@ -124,8 +152,7 @@ get_val(HSParser *state, bool ignoreeq, bool *escaped)
 			}
 			else if (!scanner_isspace((unsigned char) *(state->ptr)))
 			{
-				*(state->cur) = *(state->ptr);
-				state->cur++;
+				APPEND_CHAR_AND_ADVANCE();
 				st = GV_INVAL;
 			}
 		}
@@ -155,11 +182,7 @@ get_val(HSParser *state, bool ignoreeq, bool *escaped)
 				return true;
 			}
 			else
-			{
-				RESIZEPRSBUF;
-				*(state->cur) = *(state->ptr);
-				state->cur++;
-			}
+				APPEND_CHAR_AND_ADVANCE();
 		}
 		else if (st == GV_INESCVAL)
 		{
@@ -176,28 +199,20 @@ get_val(HSParser *state, bool ignoreeq, bool *escaped)
 				PRSEOF;
 			}
 			else
-			{
-				RESIZEPRSBUF;
-				*(state->cur) = *(state->ptr);
-				state->cur++;
-			}
+				APPEND_CHAR_AND_ADVANCE();
 		}
 		else if (st == GV_WAITESCIN)
 		{
 			if (*(state->ptr) == '\0')
 				PRSEOF;
-			RESIZEPRSBUF;
-			*(state->cur) = *(state->ptr);
-			state->cur++;
+			APPEND_CHAR_AND_ADVANCE();
 			st = GV_INVAL;
 		}
 		else if (st == GV_WAITESCESCIN)
 		{
 			if (*(state->ptr) == '\0')
 				PRSEOF;
-			RESIZEPRSBUF;
-			*(state->cur) = *(state->ptr);
-			state->cur++;
+			APPEND_CHAR_AND_ADVANCE();
 			st = GV_INESCVAL;
 		}
 		else
@@ -1211,12 +1226,25 @@ static char *
 cpw(char *dst, char *src, int len)
 {
 	char	   *ptr = src;
+	bool		embeds_ascii = (GetDatabaseEncoding() == PG_GB18030);
 
 	while (ptr - src < len)
 	{
-		if (*ptr == '"' || *ptr == '\\')
-			*dst++ = '\\';
-		*dst++ = *ptr++;
+		if (embeds_ascii && IS_HIGHBIT_SET(*ptr) && ptr - src + 1 < len)
+		{
+			/*
+			 * Copy the whole character; its second byte can look like '"'
+			 * or '\\' and must not be escaped.
+			 */
+			*dst++ = *ptr++;
+			*dst++ = *ptr++;
+		}
+		else
+		{
+			if (*ptr == '"' || *ptr == '\\')
+				*dst++ = '\\';
+			*dst++ = *ptr++;
+		}
 	}
 	return dst;
 }
