@@ -3255,4 +3255,20 @@ alter table modify_test modify (c number(10));
 alter table modify_test modify b varchar2(40);
 \d modify_test
 
+-- MODIFY ... DEFAULT (Oracle modify_col_properties)
+alter table modify_test modify c default 7;
+insert into modify_test (a, b) values ('d1', 'x');
+alter table modify_test modify (a default 'dflt', b varchar2(50) default 'bd');
+insert into modify_test (c) values (3);
+alter table modify_test modify (c number(12) default 9 not null);
+insert into modify_test (a, b) values ('d2', 'y');
+alter table modify_test modify b default upper('q') not null;
+insert into modify_test (a) values ('d3');
+alter table modify_test modify (c default null), modify c null;
+insert into modify_test (a, b) values ('d4', 'z');
+select a, b, c from modify_test where a like 'd%' order by a;
+\d modify_test
+alter table modify_test modify nosuch default 1; -- error
+alter table modify_test modify c default 'abc'; -- error
+
 drop table modify_test;
