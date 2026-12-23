@@ -72,6 +72,9 @@ extern PGDLLEXPORT Datum oratimestamptz_cmp(PG_FUNCTION_ARGS);
 extern PGDLLEXPORT Datum oratimestampltz_cmp(PG_FUNCTION_ARGS);
 
 /* dsinterval.c */
+struct tm;
+extern int ora_DecodeISO8601Interval(char *str, int *dtype, struct tm *tm,
+									 fsec_t *fsec);
 extern Datum dsinterval_out(PG_FUNCTION_ARGS);
 extern Datum dsinterval_in(PG_FUNCTION_ARGS);
 extern PGDLLEXPORT Datum dsinterval_mi(PG_FUNCTION_ARGS);
