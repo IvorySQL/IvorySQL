@@ -6,6 +6,13 @@
 -- and integration with SYS_CONTEXT (incl. row-level security).
 --
 
+-- USERENV.LANGUAGE identifies the database character set even for another client.
+begin;
+set local client_encoding = 'LATIN1';
+select sys_context('USERENV', 'LANGUAGE') like '%.' || current_setting('server_encoding')
+       as database_charset;
+rollback;
+
 --
 -- SET_CONTEXT + SYS_CONTEXT read-back
 --
