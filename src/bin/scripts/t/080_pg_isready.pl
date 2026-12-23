@@ -26,4 +26,22 @@ $node->command_ok(
 	],
 	'succeeds with server running');
 
+my $oracle_default = $node->safe_psql('postgres',
+	q{SELECT boot_val FROM pg_settings WHERE name = 'ivorysql.port'});
+{
+	local $ENV{PGPORT};
+	delete $ENV{PGPORT};
+	# An invalid sslmode reports the resolved port without contacting a server.
+	command_checks_all(
+		[ 'pg_isready', '-m', 'oracle', '-d', 'sslmode=invalid' ],
+		3, [qr/:$oracle_default - no attempt/], [],
+		'Oracle mode uses the compiled Oracle port');
+}
+$node->command_ok([ 'pg_isready', '--mode=oracle' ],
+	'PGPORT overrides the mode default');
+$node->command_ok([ 'pg_isready', '--mode=oracle', '-p', $node->port ],
+	'an explicit port overrides the mode default');
+command_checks_all([ 'pg_isready', '--mode=invalid' ],
+	3, [], [qr/unrecognized database mode/], 'invalid mode makes no attempt');
+
 done_testing();
