@@ -936,17 +936,31 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 	}
 	else
 	{
-		char	*paramstr = NULL;
+		const char *paramstr;
+		int			paramlen;
+		int			i;
 
 		match_param = PG_GETARG_TEXT_PP(3);
-		paramstr = text_to_cstring(match_param);
-		if (paramstr && paramstr[0] != '\0')
+
+		/*
+		 * Oracle allows only i, c, n, m and x in match_param, in any
+		 * combination, and errors on any other character.  Validate
+		 * every character, not just the first: the shared flag parser
+		 * also accepts PostgreSQL-only options (g, b, e, p, q, s, t,
+		 * w), some of which change the pattern language itself, so
+		 * letting them through would silently change the count
+		 * instead of raising the Oracle error.  Walk the value by
+		 * length, as ora_regexp_like() does, so an embedded NUL is
+		 * rejected too rather than truncating the check.
+		 */
+		paramstr = VARDATA_ANY(match_param);
+		paramlen = VARSIZE_ANY_EXHDR(match_param);
+		for (i = 0; i < paramlen; i++)
 		{
-			if (paramstr[0] != 'x' && paramstr[0] != 'm' && paramstr[0] != 'i' && 
-				paramstr[0] != 'c' && paramstr[0] != 'n' && paramstr[0] != 'g')
-					ereport(ERROR,
-							 (errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-								 errmsg("the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.")));
+			if (!MATCHPARAM(paramstr[i]))
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+						 errmsg("the 4th argument is illegal parameter for function. the parameter can be one of x, m, i, c, n.")));
 		}
 	}
 

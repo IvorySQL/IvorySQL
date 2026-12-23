@@ -92,3 +92,17 @@ CREATE FUNCTION sys.lengthc(pg_catalog.int8)
 RETURNS pg_catalog.int4
 LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
 RETURN sys.lengthc($1::pg_catalog.text);
+
+/*
+ * REGEXP_COUNT's match_param default was 'g', which is not an Oracle
+ * match parameter; omitted arguments must take the NULL (default
+ * options) path instead of being rejected by match_param validation.
+ */
+CREATE OR REPLACE FUNCTION sys.regexp_count(varchar2, varchar2,
+                                            number default 1,
+                                            varchar2 default NULL)
+RETURNS int
+AS 'MODULE_PATHNAME', 'ora_regexp_count'
+LANGUAGE C
+PARALLEL SAFE
+STABLE;
