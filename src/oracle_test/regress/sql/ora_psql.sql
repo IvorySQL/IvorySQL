@@ -621,3 +621,21 @@ print x
 
 -- host variable not exist
 exec :nohostvar := '123'
+
+--
+-- Declaration validation precedes initial value validation
+--
+var invalid_len char(0) = 'a'
+var invalid_len char(2001) = 'a'
+var invalid_len varchar2(0) = 'a'
+var invalid_len varchar2(32768) = 'a'
+var invalid_len
+\set shell_init_var 1
+var shell_init_var number = 'abc'
+var shell_init_var number = 123
+var shell_init_var
+var keep_bind number = 42
+var keep_bind char(0) = 'a'
+print keep_bind
+var keep_bind number = 'abc'
+print keep_bind

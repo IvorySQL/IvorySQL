@@ -54,12 +54,14 @@ valid_variable_name(const char *name)
 static char *
 valid_bind_variable_value(const int typoid, const int typmod, const char *value)
 {
-	PQExpBuffer query = createPQExpBuffer();
+	PQExpBuffer query;
 	PGresult	*res = NULL;
 	char		*val = NULL;
 
 	if (!value)
 		return NULL;
+
+	query = createPQExpBuffer();
 
 	switch(typoid)
 	{
@@ -743,7 +745,7 @@ SetBindVariable(VariableSpace space,
 {
 	struct _variable *current,
 			   *previous;
-	char	*value = valid_bind_variable_value(typoid, typmod, initval);
+	char	   *value;
 
 	if (!space || !name)
 		return false;
@@ -798,6 +800,7 @@ SetBindVariable(VariableSpace space,
 			if (current->varkind == PSQL_BIND_VAR)
 			{
 				/* found bind variable entry, reset it */
+				value = valid_bind_variable_value(typoid, typmod, initval);
 				current->typoid = typoid;
 				current->typmod = typmod;
 
@@ -822,6 +825,7 @@ SetBindVariable(VariableSpace space,
 	}
 
 	/* not present, make new entry */
+	value = valid_bind_variable_value(typoid, typmod, initval);
 	current = pg_malloc(sizeof *current);
 	current->name = pg_strdup(name);
 
