@@ -49,25 +49,6 @@ EXTENSION = ivorysql_ora
 # SQL(s) which need to be generated only if which is specified here.
 DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql ivorysql_ora--1.1--1.2.sql
 
-install: install-data
-
-clean: cleansql
-
-# SQL(s) merge using perl
-ivorysql_ora--1.1--1.2.sql: src/builtin_functions/builtin_functions--1.1--1.2.sql \
-	src/sysview/sysview--1.1--1.2.sql
-
-$(DATA_built): gensql.pl
-	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
-
-# Preload the compatible oracle misc sql script
-install-data:
-	$(INSTALL_DATA) $(srcdir)/preload_ora_misc.sql '$(DESTDIR)$(datadir)/preload_ora_misc.sql'
-
-# Clean the generated SQL(s).
-cleansql:
-	rm -f $(DATA_built)
-
 # REGRESS_OPTS mainly used for installcheck or debug.
 #REGRESS_OPTS = --port=1521
 # The utl_url regression tests exercise multibyte input and charset
@@ -135,6 +116,28 @@ top_builddir = ../..
 include $(top_builddir)/src/Makefile.global
 include $(top_srcdir)/contrib/contrib-global.mk
 endif
+
+# Keep custom rules after the includes so that "all" remains the default goal.
+
+install: install-data
+
+clean: cleansql
+
+# SQL(s) merge using perl
+ivorysql_ora--1.1--1.2.sql: src/builtin_functions/builtin_functions--1.1--1.2.sql \
+	src/sysview/sysview--1.1--1.2.sql
+
+$(DATA_built): gensql.pl
+	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
+
+# Preload the compatible oracle misc sql script
+install-data:
+	$(MKDIR_P) '$(DESTDIR)$(datadir)'
+	$(INSTALL_DATA) $(srcdir)/preload_ora_misc.sql '$(DESTDIR)$(datadir)/preload_ora_misc.sql'
+
+# Clean the generated SQL(s).
+cleansql:
+	rm -f $(DATA_built)
 
 ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
