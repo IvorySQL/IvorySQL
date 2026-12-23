@@ -505,7 +505,7 @@ push_back_token(int token, TokenAuxData *auxdata, yyscan_t yyscanner)
 }
 
 /*
- * Distinguish CURSOR name IS or CURSOR name (arg type ... from declarations
+ * Distinguish CURSOR name IS or CURSOR name (arg [IN] type ... from declarations
  * of a variable named cursor, including types with modifiers such as
  * cursor varchar(20).  The core scanner returns the unreserved IS as IDENT.
  */
@@ -533,7 +533,7 @@ is_cursor_definition(yyscan_t yyscanner)
 			{
 				tokens[3] = internal_yylex(&aux[3], yyscanner);
 				count = 4;
-				is_definition = tokens[3] == IDENT;
+				is_definition = tokens[3] == IDENT || tokens[3] == K_IN;
 			}
 		}
 	}

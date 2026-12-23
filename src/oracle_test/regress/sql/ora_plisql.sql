@@ -1568,3 +1568,32 @@ DROP PROCEDURE p_nout_caller(number);
 DROP PROCEDURE p_nout(number, number);
 DROP ROLE regress_proc_out_exec;
 \pset format aligned
+
+-- Explicit cursor input parameters can spell IN or omit it.
+DECLARE
+  CURSOR c(first_value IN integer, second_value integer) IS
+    SELECT first_value, second_value FROM dual;
+  a integer;
+  b integer;
+BEGIN
+  OPEN c(11, 22);
+  FETCH c INTO a, b;
+  CLOSE c;
+  RAISE NOTICE 'local cursor: %, %', a, b;
+END;
+/
+
+CREATE PACKAGE regress_cursor_modes IS
+  CURSOR c(p_value IN integer) IS SELECT p_value FROM dual;
+END;
+/
+DECLARE
+  n integer;
+BEGIN
+  OPEN regress_cursor_modes.c(42);
+  FETCH regress_cursor_modes.c INTO n;
+  CLOSE regress_cursor_modes.c;
+  RAISE NOTICE 'package cursor: %', n;
+END;
+/
+DROP PACKAGE regress_cursor_modes;
