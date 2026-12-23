@@ -14860,7 +14860,8 @@ returning_option_kind:
  *
  *****************************************************************************/
 
-DeleteStmt: opt_with_clause DELETE_P FROM relation_expr_opt_alias
+/* Oracle permits the FROM keyword to be omitted from DELETE statements. */
+DeleteStmt: opt_with_clause DELETE_P opt_delete_from relation_expr_opt_alias
 			using_clause where_or_current_clause returning_clause
 				{
 					DeleteStmt *n = makeNode(DeleteStmt);
@@ -14872,7 +14873,7 @@ DeleteStmt: opt_with_clause DELETE_P FROM relation_expr_opt_alias
 					n->withClause = $1;
 					$$ = (Node *) n;
 				}
-			| opt_with_clause DELETE_P FROM relation_expr
+			| opt_with_clause DELETE_P opt_delete_from relation_expr
 			for_portion_of_clause for_portion_of_opt_alias
 			using_clause where_or_current_clause returning_clause
 				{
@@ -14887,6 +14888,11 @@ DeleteStmt: opt_with_clause DELETE_P FROM relation_expr_opt_alias
 					n->withClause = $1;
 					$$ = (Node *) n;
 				}
+		;
+
+opt_delete_from:
+			FROM
+			| /* EMPTY */
 		;
 
 using_clause:
