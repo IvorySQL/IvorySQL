@@ -1002,3 +1002,23 @@ SELECT to_number('1e0') AS exp_zero;
 SELECT to_number('1e+0') AS exp_plus_zero;
 SELECT to_number('1e-0') AS exp_minus_zero;
 /* End - to_number scientific notation */
+
+-- Binary COPY must apply the receiving Oracle NUMBER column's typmod,
+-- including negative scales, even when the sender supplies unbounded NUMBER.
+\getenv number_builddir PG_ABS_BUILDDIR
+\set number_file :number_builddir '/results/ora_number_typmod.bin'
+CREATE TEMP TABLE number_wire_src (id integer, n number);
+CREATE TEMP TABLE number_wire_dst (id integer, n number(6,-1));
+INSERT INTO number_wire_src VALUES (1, 124.5), (2, -125), (3, NULL), (4, 1e12);
+COPY (SELECT * FROM number_wire_src ORDER BY id) TO :'number_file' (FORMAT binary);
+\pset format unaligned
+\set VERBOSITY sqlstate
+COPY number_wire_dst FROM :'number_file' (FORMAT binary);
+\set VERBOSITY default
+SELECT count(*) AS after_failed_load FROM number_wire_dst;
+COPY (SELECT * FROM number_wire_src WHERE id < 4 ORDER BY id)
+    TO :'number_file' (FORMAT binary);
+COPY number_wire_dst FROM :'number_file' (FORMAT binary);
+SELECT id, n, n IS NULL AS is_null FROM number_wire_dst ORDER BY id;
+\pset format aligned
+DROP TABLE number_wire_src, number_wire_dst;
