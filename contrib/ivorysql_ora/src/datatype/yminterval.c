@@ -258,6 +258,23 @@ AdjustFractDays(double frac, struct tm *tm, fsec_t *fsec, int scale)
 	AdjustFractSeconds(frac, tm, fsec, SECS_PER_DAY);
 }
 
+static bool
+AddScaledYears(struct tm *tm, bool *year_seen, int val, int scale)
+{
+	int64		years;
+
+	if (!*year_seen)
+	{
+		tm->tm_year = 0;
+		*year_seen = true;
+	}
+	years = (int64) tm->tm_year + (int64) val * scale;
+	if (years <= INT_MIN || years > INT_MAX)
+		return false;
+	tm->tm_year = (int) years;
+	return true;
+}
+
 /*
  * TrimTrailingZeros()
  * ... resulting from printing numbers with full precision.
@@ -443,6 +460,7 @@ DecodeYminterval(char **field, int *ftype, int nf, int range,
 				 int *dtype, struct tm *tm, fsec_t *fsec)
 {
 	bool		is_before = false;
+	bool		year_seen = false;
 	char	   *cp;
 	int			fmask = 0,
 				tmask,
@@ -682,21 +700,19 @@ DecodeYminterval(char **field, int *ftype, int nf, int range,
 						break;
 
 					case DTK_YEAR:
-						if (tm->tm_year == INT_MAX)
-							tm->tm_year = 0;
-						tm->tm_year += val;
+						if (!AddScaledYears(tm, &year_seen, val, 1))
+							return DTERR_FIELD_OVERFLOW;
 						if (fval != 0)
 							tm->tm_mon += fval * MONTHS_PER_YEAR;
 						tmask = DTK_M(YEAR);
 						break;
 
 					case DTK_DATE:
-						if (tm->tm_year == INT_MAX)
-							tm->tm_year = 0;
 						if (tm->tm_mon == INT_MAX)
 							tm->tm_mon = 0;
 
-						tm->tm_year += val;
+						if (!AddScaledYears(tm, &year_seen, val, 1))
+							return DTERR_FIELD_OVERFLOW;
 						tm->tm_mon += val2;
 
 						if (fval != 0)
@@ -705,9 +721,8 @@ DecodeYminterval(char **field, int *ftype, int nf, int range,
 						break;
 
 					case DTK_DECADE:
-						if (tm->tm_year == INT_MAX)
-							tm->tm_year = 0;
-						tm->tm_year += val * 10;
+						if (!AddScaledYears(tm, &year_seen, val, 10))
+							return DTERR_FIELD_OVERFLOW;
 						if (fval != 0)
 						{
 							if (tm->tm_mon == INT_MAX)
@@ -719,9 +734,8 @@ DecodeYminterval(char **field, int *ftype, int nf, int range,
 						break;
 
 					case DTK_CENTURY:
-						if (tm->tm_year == INT_MAX)
-							tm->tm_year = 0;
-						tm->tm_year += val * 100;
+						if (!AddScaledYears(tm, &year_seen, val, 100))
+							return DTERR_FIELD_OVERFLOW;
 						if (fval != 0)
 						{
 							if (tm->tm_mon == INT_MAX)
@@ -733,9 +747,8 @@ DecodeYminterval(char **field, int *ftype, int nf, int range,
 						break;
 
 					case DTK_MILLENNIUM:
-						if (tm->tm_year == INT_MAX)
-							tm->tm_year = 0;
-						tm->tm_year += val * 1000;
+						if (!AddScaledYears(tm, &year_seen, val, 1000))
+							return DTERR_FIELD_OVERFLOW;
 						if (fval != 0)
 						{
 							if (tm->tm_mon == INT_MAX)
@@ -854,7 +867,8 @@ DecodeYminterval(char **field, int *ftype, int nf, int range,
 		tm->tm_hour = (tm->tm_hour == INT_MAX) ? 0 : tm->tm_hour;
 		tm->tm_mday = (tm->tm_mday == INT_MAX) ? 0 : tm->tm_mday;
 		tm->tm_mon = (tm->tm_mon == INT_MAX) ? 0 : tm->tm_mon;
-		tm->tm_year = (tm->tm_year == INT_MAX) ? 0 : tm->tm_year;
+		if (!year_seen)
+			tm->tm_year = 0;
 
 		*fsec = -(*fsec);
 		tm->tm_sec = -tm->tm_sec;

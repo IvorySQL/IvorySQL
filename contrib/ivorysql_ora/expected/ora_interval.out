@@ -26,6 +26,12 @@ SELECT INTERVAL'356' YEAR(3);
  +356-00
 (1 row)
 
+-- Scaled year units must not wrap into a smaller interval.
+SELECT INTERVAL '42949673 centuries' YEAR;
+ERROR:  interval field value out of range: "42949673 centuries"
+LINE 1: SELECT INTERVAL '42949673 centuries' YEAR;
+                        ^
+
 SELECT INTERVAL'12' MONTH;
  yminterval 
 ------------

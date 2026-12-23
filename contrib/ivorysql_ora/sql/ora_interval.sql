@@ -11,6 +11,9 @@ SELECT INTERVAL'11' YEAR;
 
 SELECT INTERVAL'356' YEAR(3);
 
+-- Scaled year units must not wrap into a smaller interval.
+SELECT INTERVAL '42949673 centuries' YEAR;
+
 SELECT INTERVAL'12' MONTH;
 
 SELECT INTERVAL'1200' MONTH(3);
