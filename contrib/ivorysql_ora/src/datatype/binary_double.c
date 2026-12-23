@@ -412,6 +412,19 @@ ora_binary_double_div(PG_FUNCTION_ARGS)
 	PG_RETURN_FLOAT8(ora_binary_double_result(PG_GETARG_FLOAT8(0) / PG_GETARG_FLOAT8(1)));
 }
 
+PG_FUNCTION_INFO_V1(ora_binary_double_um);
+
+/*
+ * Prefix minus.  Without a BINARY_DOUBLE operator the parser resolves "-x"
+ * through pg_catalog.-(float8), so the result silently becomes float8 and
+ * is printed with PostgreSQL's text for infinity and NaN.
+ */
+Datum
+ora_binary_double_um(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_FLOAT8(ora_binary_double_result(-PG_GETARG_FLOAT8(0)));
+}
+
 /* binary_float OP binary_double -> binary_double */
 
 Datum
