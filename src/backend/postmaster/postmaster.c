@@ -1355,7 +1355,10 @@ PostmasterMain(int argc, char *argv[])
 			ereport(FATAL,
 					(errmsg("could not create any PostgreSQL Unix-domain sockets")));
 
-		/* Oracle unix domain socket */
+		/*
+		 * Open the Oracle sockets.  Keep the directory recorded above for the
+		 * PostgreSQL port in postmaster.pid.
+		 */
 		if (DB_ORACLE == database_mode)
 		{
 			success = 0;
@@ -1371,12 +1374,7 @@ PostmasterMain(int argc, char *argv[])
 									  MAXLISTEN);
 
 				if (status == STATUS_OK)
-				{
 					success++;
-					/* record the first successful Unix socket in lockfile */
-					if (success == 1)
-						AddToDataDirLockFile(LOCK_FILE_LINE_SOCKET_DIR, socketdir);
-				}
 				else
 					ereport(WARNING,
 							(errmsg("could not create Oracle Unix-domain socket in directory \"%s\"",
