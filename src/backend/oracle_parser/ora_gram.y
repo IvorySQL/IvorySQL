@@ -19651,6 +19651,25 @@ func_expr_common_subexpr:
 											   COERCE_SQL_SYNTAX,
 											   @1);
 				}
+			/*
+			 * EXTRACT(XMLType, XPath[, namespace]): the XML form is called
+			 * with the function-call syntax in Oracle, so allow the keyword
+			 * to be followed by an argument list as well.
+			 */
+			| EXTRACT '(' a_expr ',' a_expr ')'
+				{
+					$$ = (Node *) makeFuncCall(OracleSystemFuncName("extract"),
+											   list_make2($3, $5),
+											   COERCE_EXPLICIT_CALL,
+											   @1);
+				}
+			| EXTRACT '(' a_expr ',' a_expr ',' a_expr ')'
+				{
+					$$ = (Node *) makeFuncCall(OracleSystemFuncName("extract"),
+											   list_make3($3, $5, $7),
+											   COERCE_EXPLICIT_CALL,
+											   @1);
+				}
 			/* End - ReqID:SRS-SQL-XML */
 			| NORMALIZE '(' a_expr ')'
 				{
