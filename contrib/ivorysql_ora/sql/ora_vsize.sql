@@ -15,6 +15,23 @@ SELECT vsize('abc') = lengthb('abc') AS same_as_lengthb;
 -- multibyte data
 SELECT vsize('你好'::text);
 
+-- An explicit BYTE cast may leave no complete character for VSIZE to measure.
+SELECT CAST('中' AS VARCHAR2(2 BYTE)) IS NULL AS empty_prefix,
+       vsize(CAST('中' AS VARCHAR2(2 BYTE))) IS NULL AS null_size,
+       vsize(CAST('中' AS VARCHAR2(3 BYTE))) AS exact_fit,
+       vsize(CAST('A中' AS VARCHAR2(2 BYTE))) AS ascii_prefix,
+       vsize(CAST('中' AS VARCHAR2(1 CHAR))) AS char_semantics;
+
+-- COUNT skips only rows whose explicit cast leaves no complete character.
+SELECT count(CAST(v AS VARCHAR2(2 BYTE))) AS nonnull_prefixes
+FROM (VALUES ('中'::text), ('A中'::text)) AS t(v);
+
+-- Implicit assignment must still reject an oversized value.
+CREATE TEMP TABLE vsize_cast (v VARCHAR2(2 BYTE));
+INSERT INTO vsize_cast VALUES ('中'::text);
+\echo :SQLSTATE
+DROP TABLE vsize_cast;
+
 -- numeric data
 SELECT vsize(0::number);
 SELECT vsize(1::number);
