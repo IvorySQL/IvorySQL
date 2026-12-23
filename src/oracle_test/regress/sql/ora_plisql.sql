@@ -752,6 +752,94 @@ drop function test_proc;--error
 drop procedure test_proc;
 drop procedure test_pg_proc(integer);
 
+-- test ownership enforcement in ALTER FUNCTION/PROCEDURE COMPILE and EDITIONABLE
+create role regress_compile_nonowner;
+create table public.regress_compile_tbl(id integer);
+
+create or replace function public.regress_compile_fn(p regress_compile_tbl.id%type) return integer is
+begin
+  return p + 1;
+end;
+/
+
+create or replace procedure public.regress_compile_proc(p regress_compile_tbl.id%type) is
+  v integer;
+begin
+  v := p + 1;
+end;
+/
+
+create or replace function public.regress_compile_pg_fn() returns integer as $$
+begin
+  return 1;
+end;
+$$ language plpgsql;
+/
+
+create or replace procedure public.regress_compile_pg_proc() as $$
+begin
+  perform 1;
+end;
+$$ language plpgsql;
+/
+
+grant execute on function public.regress_compile_fn(integer) to regress_compile_nonowner;
+grant execute on procedure public.regress_compile_proc(integer) to regress_compile_nonowner;
+grant execute on function public.regress_compile_pg_fn() to regress_compile_nonowner;
+grant execute on procedure public.regress_compile_pg_proc() to regress_compile_nonowner;
+
+set role regress_compile_nonowner;
+set search_path = '';
+alter function public.regress_compile_fn compile;
+alter function public.regress_compile_fn editionable;
+alter function public.regress_compile_fn noneditionable;
+alter procedure public.regress_compile_proc compile;
+alter procedure public.regress_compile_proc editionable;
+alter procedure public.regress_compile_proc noneditionable;
+alter function public.regress_compile_pg_fn compile;
+alter procedure public.regress_compile_pg_proc editionable;
+reset search_path;
+reset role;
+
+-- owner routines must remain valid and callable
+select proname, prostatus
+from pg_proc
+where proname in ('regress_compile_fn', 'regress_compile_proc')
+order by proname;
+select public.regress_compile_fn(5) from dual;
+call public.regress_compile_proc(5);
+
+-- owner can still compile and toggle editionability
+alter function public.regress_compile_fn compile;
+alter procedure public.regress_compile_proc compile;
+
+-- non-superuser owner and member of owner role can compile and toggle editionability
+create role regress_compile_owner;
+create role regress_compile_member in role regress_compile_owner;
+alter function public.regress_compile_fn(integer) owner to regress_compile_owner;
+alter procedure public.regress_compile_proc(integer) owner to regress_compile_owner;
+
+set role regress_compile_owner;
+alter function public.regress_compile_fn compile;
+alter function public.regress_compile_fn editionable;
+alter procedure public.regress_compile_proc compile;
+alter procedure public.regress_compile_proc noneditionable;
+reset role;
+
+set role regress_compile_member;
+alter function public.regress_compile_fn compile;
+alter procedure public.regress_compile_proc compile;
+reset role;
+
+drop function public.regress_compile_fn(integer);
+drop procedure public.regress_compile_proc(integer);
+drop function public.regress_compile_pg_fn();
+drop procedure public.regress_compile_pg_proc();
+drop table public.regress_compile_tbl;
+drop role regress_compile_member;
+drop role regress_compile_owner;
+drop role regress_compile_nonowner;
+
 --
 -- Oracle anonymous block
 --
