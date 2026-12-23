@@ -234,3 +234,26 @@ BEGIN
     RAISE NOTICE 'should not get here: %', v_out;
 END;
 /
+-- Literal runs around decoded groups, including output buffer growth.
+SELECT n,
+       utl_url.unescape(repeat('a', n), 'UTF8') = repeat('a', n) AS literal,
+       utl_url.unescape(repeat('a', n) || '%20%2F' || repeat('z', n), 'UTF8') =
+           repeat('a', n) || ' /' || repeat('z', n) AS mixed,
+       utl_url.unescape('%41' || repeat('b', n) || '%43', 'UTF8') =
+           'A' || repeat('b', n) || 'C' AS ends
+FROM (VALUES (1), (1023), (1024), (2048)) AS sizes(n);
+
+-- Literal UTF8 bytes must stay separate from LATIN1-decoded groups.
+SELECT utl_url.unescape('中文/caf%E9/path/中文/%E0fin', 'LATIN1') =
+       '中文/café/path/中文/àfin' AS latin1_groups,
+       utl_url.unescape('prefix/%E4%B8%AD/middle/%C3%A9/suffix', 'UTF8') =
+       'prefix/中/middle/é/suffix' AS utf8_groups;
+
+-- Escape error details retain original byte offsets after long literal runs.
+SELECT utl_url.unescape(repeat('a', 1024) || '%', 'UTF8');
+SELECT utl_url.unescape('中文/plain%2G', 'UTF8');
+SELECT utl_url.unescape('prefix%41/middle%2', 'UTF8');
+
+-- A literal boundary must not join incomplete UTF8 groups.
+SELECT utl_url.unescape('prefix/%E4%B8literal%AD', 'UTF8');
+SELECT utl_url.unescape('prefix/%00/suffix', 'UTF8');
