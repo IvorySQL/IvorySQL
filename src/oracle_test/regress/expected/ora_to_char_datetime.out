@@ -55,3 +55,65 @@ SELECT TO_CHAR(TIMESTAMP '2024-02-29 00:00:05', 'FMHH24:SSSSS') AS fm_carried,
  0:5        | 0:00005        | 00:00005
 (1 row)
 
+-- FM is a toggle in Oracle mode: it applies to all following elements
+-- until the next FM turns it off again.
+SELECT to_char(date '2024-02-07', 'FMDD-MM-YYYY') FROM dual;
+ to_char  
+----------
+ 7-2-2024
+(1 row)
+
+SELECT to_char(date '2024-02-07', 'FMMonth DD, YYYY') FROM dual;
+     to_char      
+------------------
+ February 7, 2024
+(1 row)
+
+SELECT to_char(date '2024-02-07', 'FMDay, Month DD') FROM dual;
+        to_char        
+-----------------------
+ Wednesday, February 7
+(1 row)
+
+SELECT to_char(timestamp '2024-02-07 03:05:09', 'FMHH24:MI:SS') FROM dual;
+ to_char 
+---------
+ 3:5:9
+(1 row)
+
+SELECT to_char(timestamp '2024-02-07 03:05:09', 'FMHH:MI:SS AM') FROM dual;
+ to_char  
+----------
+ 3:5:9 AM
+(1 row)
+
+SELECT to_char(date '2024-02-07', 'FMDD FMMM') FROM dual;
+ to_char 
+---------
+ 7 02
+(1 row)
+
+SELECT to_char(date '2024-02-07', 'DD FMMM DD') FROM dual;
+ to_char 
+---------
+ 07 2 7
+(1 row)
+
+SELECT to_char(date '2024-02-07', 'FMDD FMMM FMDD') FROM dual;
+ to_char 
+---------
+ 7 02 7
+(1 row)
+
+SELECT to_char(date '2024-02-07', 'Month DD') FROM dual;
+   to_char    
+--------------
+ February  07
+(1 row)
+
+SELECT to_char(timestamp '2024-02-07 00:00:05', 'FMDD SSSSS') FROM dual;
+ to_char 
+---------
+ 7 5
+(1 row)
+

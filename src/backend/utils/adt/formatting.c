@@ -564,6 +564,20 @@ IS_SUFFIX_FM(uint8 _s)
 	return (_s & DCH_SUFFIX_FM);
 }
 
+/*
+ * Is fill mode in effect for a to_char() node?  In PostgreSQL FM modifies
+ * only the element it prefixes.  In Oracle mode FM is a toggle: it applies
+ * to every element that follows it until the next FM turns it off again,
+ * which parse_format() records as DCH_SUFFIX_FM_INH.
+ */
+static inline bool
+DCH_FM_IN_EFFECT(uint8 _s)
+{
+	if (ORA_PARSER == compatible_db)
+		return (_s & DCH_SUFFIX_FM_INH) != 0;
+	return IS_SUFFIX_FM(_s);
+}
+
 static inline bool
 IS_SUFFIX_TM(uint8 _s)
 {
@@ -1425,7 +1439,8 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 	/*
 	 * Oracle's FM applies to the elements that follow it until another FM
 	 * toggles it off again, so keep the state in effect across the format.
-	 * Only SSSSS uses it; the other fields keep their node-local behaviour.
+	 * DCH_to_char() uses this state instead of the node's own FM prefix in
+	 * Oracle mode.
 	 */
 	ora_fm = false;
 
@@ -2654,7 +2669,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				 * display time as shown on a 12-hour clock, even for
 				 * intervals
 				 */
-				sprintf(s, "%0*lld", IS_SUFFIX_FM(n->suffix) ? 0 : (tm->tm_hour >= 0) ? 2 : 3,
+				sprintf(s, "%0*lld", DCH_FM_IN_EFFECT(n->suffix) ? 0 : (tm->tm_hour >= 0) ? 2 : 3,
 						tm->tm_hour % (HOURS_PER_DAY / 2) == 0 ?
 						(long long) (HOURS_PER_DAY / 2) :
 						(long long) (tm->tm_hour % (HOURS_PER_DAY / 2)));
@@ -2663,21 +2678,21 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				s += strlen(s);
 				break;
 			case DCH_HH24:
-				sprintf(s, "%0*lld", IS_SUFFIX_FM(n->suffix) ? 0 : (tm->tm_hour >= 0) ? 2 : 3,
+				sprintf(s, "%0*lld", DCH_FM_IN_EFFECT(n->suffix) ? 0 : (tm->tm_hour >= 0) ? 2 : 3,
 						(long long) tm->tm_hour);
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
 				s += strlen(s);
 				break;
 			case DCH_MI:
-				sprintf(s, "%0*d", IS_SUFFIX_FM(n->suffix) ? 0 : (tm->tm_min >= 0) ? 2 : 3,
+				sprintf(s, "%0*d", DCH_FM_IN_EFFECT(n->suffix) ? 0 : (tm->tm_min >= 0) ? 2 : 3,
 						tm->tm_min);
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
 				s += strlen(s);
 				break;
 			case DCH_SS:
-				sprintf(s, "%0*d", IS_SUFFIX_FM(n->suffix) ? 0 : (tm->tm_sec >= 0) ? 2 : 3,
+				sprintf(s, "%0*d", DCH_FM_IN_EFFECT(n->suffix) ? 0 : (tm->tm_sec >= 0) ? 2 : 3,
 						tm->tm_sec);
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
@@ -2790,7 +2805,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				INVALID_FOR_INTERVAL;
 				sprintf(s, "%c%0*d",
 						(tm->tm_gmtoff >= 0) ? '+' : '-',
-						IS_SUFFIX_FM(n->suffix) ? 0 : 2,
+						DCH_FM_IN_EFFECT(n->suffix) ? 0 : 2,
 						abs((int) tm->tm_gmtoff) / SECS_PER_HOUR);
 				s += strlen(s);
 				if (abs((int) tm->tm_gmtoff) % SECS_PER_HOUR != 0)
@@ -2840,7 +2855,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 								 errmsg("localized string format value too long")));
 				}
 				else
-					sprintf(s, "%*s", IS_SUFFIX_FM(n->suffix) ? 0 : -9,
+					sprintf(s, "%*s", DCH_FM_IN_EFFECT(n->suffix) ? 0 : -9,
 							asc_toupper_z(months_full[tm->tm_mon - 1]));
 				s += strlen(s);
 				break;
@@ -2860,7 +2875,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 								 errmsg("localized string format value too long")));
 				}
 				else
-					sprintf(s, "%*s", IS_SUFFIX_FM(n->suffix) ? 0 : -9,
+					sprintf(s, "%*s", DCH_FM_IN_EFFECT(n->suffix) ? 0 : -9,
 							months_full[tm->tm_mon - 1]);
 				s += strlen(s);
 				break;
@@ -2880,7 +2895,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 								 errmsg("localized string format value too long")));
 				}
 				else
-					sprintf(s, "%*s", IS_SUFFIX_FM(n->suffix) ? 0 : -9,
+					sprintf(s, "%*s", DCH_FM_IN_EFFECT(n->suffix) ? 0 : -9,
 							asc_tolower_z(months_full[tm->tm_mon - 1]));
 				s += strlen(s);
 				break;
@@ -2942,7 +2957,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				s += strlen(s);
 				break;
 			case DCH_MM:
-				sprintf(s, "%0*d", IS_SUFFIX_FM(n->suffix) ? 0 : (tm->tm_mon >= 0) ? 2 : 3,
+				sprintf(s, "%0*d", DCH_FM_IN_EFFECT(n->suffix) ? 0 : (tm->tm_mon >= 0) ? 2 : 3,
 						tm->tm_mon);
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
@@ -2962,7 +2977,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 								 errmsg("localized string format value too long")));
 				}
 				else
-					sprintf(s, "%*s", IS_SUFFIX_FM(n->suffix) ? 0 : -9,
+					sprintf(s, "%*s", DCH_FM_IN_EFFECT(n->suffix) ? 0 : -9,
 							asc_toupper_z(days[tm->tm_wday]));
 				s += strlen(s);
 				break;
@@ -2980,7 +2995,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 								 errmsg("localized string format value too long")));
 				}
 				else
-					sprintf(s, "%*s", IS_SUFFIX_FM(n->suffix) ? 0 : -9,
+					sprintf(s, "%*s", DCH_FM_IN_EFFECT(n->suffix) ? 0 : -9,
 							days[tm->tm_wday]);
 				s += strlen(s);
 				break;
@@ -2998,7 +3013,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 								 errmsg("localized string format value too long")));
 				}
 				else
-					sprintf(s, "%*s", IS_SUFFIX_FM(n->suffix) ? 0 : -9,
+					sprintf(s, "%*s", DCH_FM_IN_EFFECT(n->suffix) ? 0 : -9,
 							asc_tolower_z(days[tm->tm_wday]));
 				s += strlen(s);
 				break;
@@ -3055,7 +3070,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				break;
 			case DCH_DDD:
 			case DCH_IDDD:
-				sprintf(s, "%0*d", IS_SUFFIX_FM(n->suffix) ? 0 : 3,
+				sprintf(s, "%0*d", DCH_FM_IN_EFFECT(n->suffix) ? 0 : 3,
 						(n->key->id == DCH_DDD) ?
 						tm->tm_yday :
 						date2isoyearday(tm->tm_year, tm->tm_mon, tm->tm_mday));
@@ -3064,7 +3079,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				s += strlen(s);
 				break;
 			case DCH_DD:
-				sprintf(s, "%0*d", IS_SUFFIX_FM(n->suffix) ? 0 : 2, tm->tm_mday);
+				sprintf(s, "%0*d", DCH_FM_IN_EFFECT(n->suffix) ? 0 : 2, tm->tm_mday);
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
 				s += strlen(s);
@@ -3117,14 +3132,14 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				s += strlen(s);
 				break;
 			case DCH_WW:
-				sprintf(s, "%0*d", IS_SUFFIX_FM(n->suffix) ? 0 : 2,
+				sprintf(s, "%0*d", DCH_FM_IN_EFFECT(n->suffix) ? 0 : 2,
 						(tm->tm_yday - 1) / 7 + 1);
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
 				s += strlen(s);
 				break;
 			case DCH_IW:
-				sprintf(s, "%0*d", IS_SUFFIX_FM(n->suffix) ? 0 : 2,
+				sprintf(s, "%0*d", DCH_FM_IN_EFFECT(n->suffix) ? 0 : 2,
 						date2isoweek(tm->tm_year, tm->tm_mon, tm->tm_mday));
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
@@ -3151,7 +3166,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 						i = tm->tm_year / 100 - 1;
 				}
 				if (i <= 99 && i >= -99)
-					sprintf(s, "%0*d", IS_SUFFIX_FM(n->suffix) ? 0 : (i >= 0) ? 2 : 3, i);
+					sprintf(s, "%0*d", DCH_FM_IN_EFFECT(n->suffix) ? 0 : (i >= 0) ? 2 : 3, i);
 				else
 					sprintf(s, "%d", i);
 				if (IS_SUFFIX_THth(n->suffix))
@@ -3168,7 +3183,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				break;
 			case DCH_SYYYY:
 				sprintf(s, "%0*d",
-						IS_SUFFIX_FM(n->suffix) ? 0 :
+						DCH_FM_IN_EFFECT(n->suffix) ? 0 :
 						(ORAADJUST_YEAR(tm->tm_year, is_interval) >= 0) ? 4 : 5,
 						ORAADJUST_YEAR(tm->tm_year, is_interval));
 				if (IS_SUFFIX_THth(n->suffix))
@@ -3179,7 +3194,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 			case DCH_IYYY:
 			case DCH_RRRR:
 				sprintf(s, "%0*d",
-						IS_SUFFIX_FM(n->suffix) ? 0 :
+						DCH_FM_IN_EFFECT(n->suffix) ? 0 :
 						(ADJUST_YEAR(tm->tm_year, is_interval) >= 0) ? 4 : 5,
 						((n->key->id == DCH_YYYY || n->key->id == DCH_RRRR) ?
 						 ADJUST_YEAR(tm->tm_year, is_interval) :
@@ -3194,7 +3209,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 			case DCH_YYY:
 			case DCH_IYY:
 				sprintf(s, "%0*d",
-						IS_SUFFIX_FM(n->suffix) ? 0 :
+						DCH_FM_IN_EFFECT(n->suffix) ? 0 :
 						(ADJUST_YEAR(tm->tm_year, is_interval) >= 0) ? 3 : 4,
 						(n->key->id == DCH_YYY ?
 						 ADJUST_YEAR(tm->tm_year, is_interval) :
@@ -3210,7 +3225,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 			case DCH_IY:
 			case DCH_RR:
 				sprintf(s, "%0*d",
-						IS_SUFFIX_FM(n->suffix) ? 0 :
+						DCH_FM_IN_EFFECT(n->suffix) ? 0 :
 						(ADJUST_YEAR(tm->tm_year, is_interval) >= 0) ? 2 : 3,
 						((n->key->id == DCH_YY || n->key->id == DCH_RR)?
 						 ADJUST_YEAR(tm->tm_year, is_interval) :
@@ -3287,7 +3302,7 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 						mon = MONTHS_PER_YEAR - tm->tm_mon;
 					}
 
-					sprintf(s, "%*s", IS_SUFFIX_FM(n->suffix) ? 0 : -4,
+					sprintf(s, "%*s", DCH_FM_IN_EFFECT(n->suffix) ? 0 : -4,
 							months[mon]);
 					s += strlen(s);
 				}

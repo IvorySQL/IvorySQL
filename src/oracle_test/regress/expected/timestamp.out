@@ -688,10 +688,10 @@ SELECT to_char(d1, 'DAY Day day DY Dy dy MONTH Month month RM MON Mon mon')
 
 SELECT to_char(d1, 'FMDAY FMDay FMday FMMONTH FMMonth FMmonth FMRM')
    FROM TIMESTAMP_TBL;
-                       to_char                        
-------------------------------------------------------
- THURSDAY Thursday thursday JANUARY January january I
- THURSDAY Thursday thursday JANUARY January january I
+                          to_char                          
+-----------------------------------------------------------
+ THURSDAY Thursday  thursday JANUARY   January january   I
+ THURSDAY Thursday  thursday JANUARY   January january   I
 (2 rows)
 
 SELECT to_char(d1, 'Y,YYY YYYY YYY YY Y CC Q MM WW DDD DD D J')
@@ -704,10 +704,10 @@ SELECT to_char(d1, 'Y,YYY YYYY YYY YY Y CC Q MM WW DDD DD D J')
 
 SELECT to_char(d1, 'FMY,YYY FMYYYY FMYYY FMYY FMY FMCC FMQ FMMM FMWW FMDDD FMDD FMD FMJ')
    FROM TIMESTAMP_TBL;
-                  to_char                   
---------------------------------------------
- 1,997 1997 997 97 7 20 1 1 1 2 2 5 2450451
- 1,997 1997 997 97 7 20 1 1 1 2 2 5 2450451
+                    to_char                    
+-----------------------------------------------
+ 1,997 1997 997 97 7 20 1 01 1 002 2 5 2450451
+ 1,997 1997 997 97 7 20 1 01 1 002 2 5 2450451
 (2 rows)
 
 SELECT to_char(d1, 'HH HH12 HH24 MI SS SSSS')
@@ -755,10 +755,10 @@ SELECT to_char(d1, 'IYYY IYY IY I IW IDDD ID')
 
 SELECT to_char(d1, 'FMIYYY FMIYY FMIY FMI FMIW FMIDDD FMID')
    FROM TIMESTAMP_TBL;
-       to_char       
----------------------
- 1997 997 97 7 1 4 4
- 1997 997 97 7 1 4 4
+        to_char        
+-----------------------
+ 1997 997 97 7 1 004 4
+ 1997 997 97 7 1 004 4
 (2 rows)
 
 SELECT to_char(d, 'FF1 FF2 FF3 FF4 FF5 FF6  ff1 ff2 ff3 ff4 ff5 ff6  MS US')
