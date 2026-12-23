@@ -712,6 +712,51 @@ include_dir 'conf.d'
       </listitem>
      </varlistentry>
 
+     <varlistentry id="guc-ivorysql-listen-addresses" xreflabel="ivorysql.listen_addresses">
+      <term><varname>ivorysql.listen_addresses</varname> (<type>string</type>)
+      <indexterm>
+       <primary><varname>ivorysql.listen_addresses</varname> configuration parameter</primary>
+      </indexterm>
+      </term>
+      <listitem>
+       <para>
+        Specifies the TCP/IP address(es) on which <productname>IvorySQL</productname>
+        listens for Oracle-compatibility connections on <xref linkend="guc-ivorysql-port"/>.
+        Like <xref linkend="guc-listen-addresses"/>, the value is a comma-separated list
+        of host names and/or numeric IP addresses, with <literal>*</literal> representing
+        all available IP interfaces and <systemitem class="systemname">localhost</systemitem>
+        as the default.
+       </para>
+       <para>
+        Oracle-mode listeners are created only when <xref linkend="guc-ivorysql-database-mode"/>
+        is <literal>oracle</literal>.  This parameter can only be set at server start.
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry id="guc-ivorysql-port" xreflabel="ivorysql.port">
+      <term><varname>ivorysql.port</varname> (<type>integer</type>)
+      <indexterm>
+       <primary><varname>ivorysql.port</varname> configuration parameter</primary>
+      </indexterm>
+      </term>
+      <listitem>
+       <para>
+        The TCP port (and corresponding Unix-domain socket port number) on which
+        <productname>IvorySQL</productname> accepts connections that start in Oracle
+        compatibility mode; <literal>1521</literal> by default (valid range
+        <literal>1</literal> to <literal>65535</literal>).  Connections arriving on this
+        port initialize <xref linkend="guc-ivorysql-compatible-mode"/> to
+        <literal>oracle</literal>, whereas connections arriving on <xref linkend="guc-port"/>
+        start in <literal>pg</literal> mode.
+       </para>
+       <para>
+        Oracle-mode listeners are created only when <xref linkend="guc-ivorysql-database-mode"/>
+        is <literal>oracle</literal>.  This parameter can only be set at server start.
+       </para>
+      </listitem>
+     </varlistentry>
+
      <varlistentry id="guc-max-connections" xreflabel="max_connections">
       <term><varname>max_connections</varname> (<type>integer</type>)
       <indexterm>
@@ -10979,6 +11024,48 @@ SET XML OPTION { DOCUMENT | CONTENT };
      </listitem>
      </varlistentry>
 
+     <varlistentry id="guc-ivorysql-compatible-mode" xreflabel="ivorysql.compatible_mode">
+      <term><varname>ivorysql.compatible_mode</varname> (<type>enum</type>)
+      <indexterm>
+       <primary><varname>ivorysql.compatible_mode</varname> configuration parameter</primary>
+      </indexterm>
+      </term>
+      <listitem>
+       <para>
+        Selects the SQL parser compatibility mode for the current session.
+        Valid values are <literal>pg</literal> and <literal>oracle</literal>;
+        the boot default is <literal>pg</literal>, and new client connections
+        initialize the mode according to whether they connect through
+        <xref linkend="guc-port"/> or <xref linkend="guc-ivorysql-port"/>.
+       </para>
+       <para>
+        This parameter cannot be set in configuration files or via
+        <command>ALTER DATABASE</command> / <command>ALTER ROLE</command>.
+        Switching to <literal>oracle</literal> is rejected in clusters whose
+        <xref linkend="guc-ivorysql-database-mode"/> is <literal>pg</literal>,
+        and requires the <literal>liboracle_parser</literal> and
+        <literal>ivorysql_ora</literal> libraries to be loaded (see
+        <xref linkend="guc-shared-preload-libraries"/>).
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry id="guc-ivorysql-enable-case-switch" xreflabel="ivorysql.enable_case_switch">
+      <term><varname>ivorysql.enable_case_switch</varname> (<type>boolean</type>)
+      <indexterm>
+       <primary><varname>ivorysql.enable_case_switch</varname> configuration parameter</primary>
+      </indexterm>
+      </term>
+      <listitem>
+       <para>
+        Enables or disables identifier case conversion controlled by
+        <xref linkend="guc-ivorysql-identifier-case-switch"/> when
+        <xref linkend="guc-ivorysql-compatible-mode"/> is <literal>oracle</literal>.
+        The default is <literal>on</literal>.
+       </para>
+      </listitem>
+     </varlistentry>
+
      </variablelist>
     </sect2>
      <sect2 id="runtime-config-client-format">
@@ -12062,6 +12149,68 @@ dynamic_library_path = '/usr/local/lib/postgresql:$libdir'
 
      </variablelist>
     </sect2>
+
+    <sect2 id="runtime-config-compatible-oracle">
+     <title>Oracle Compatibility</title>
+     <variablelist>
+
+     <varlistentry id="guc-ivorysql-identifier-case-switch" xreflabel="ivorysql.identifier_case_switch">
+      <term><varname>ivorysql.identifier_case_switch</varname> (<type>enum</type>)
+      <indexterm>
+       <primary><varname>ivorysql.identifier_case_switch</varname> configuration parameter</primary>
+      </indexterm>
+      </term>
+      <listitem>
+       <para>
+        Selects the identifier case conversion mode used when
+        <xref linkend="guc-ivorysql-compatible-mode"/> is <literal>oracle</literal>
+        and <xref linkend="guc-ivorysql-enable-case-switch"/> is <literal>on</literal>.
+        Valid named values are <literal>normal</literal>,
+        <literal>interchange</literal>, and <literal>lowercase</literal>; the default
+        is <literal>interchange</literal>, initialized from the cluster setting chosen
+        with <xref linkend="app-initdb"/>.
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry id="guc-ivorysql-enable-emptystring-to-null" xreflabel="ivorysql.enable_emptystring_to_NULL">
+      <term><varname>ivorysql.enable_emptystring_to_NULL</varname> (<type>boolean</type>)
+      <indexterm>
+       <primary><varname>ivorysql.enable_emptystring_to_NULL</varname> configuration parameter</primary>
+      </indexterm>
+      </term>
+      <listitem>
+       <para>
+        When <literal>on</literal> and <xref linkend="guc-ivorysql-compatible-mode"/>
+        is <literal>oracle</literal>, treats empty string literals (<literal>''</literal>)
+        and zero-length bound parameter values as <literal>NULL</literal> for Oracle
+        compatibility.  The compiled boot default is <literal>off</literal>; clusters
+        initialized in <literal>oracle</literal> mode enable this parameter in
+        <filename>ivorysql.conf</filename>.
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry id="guc-ivorysql-datetime-ignore-nls-mask" xreflabel="ivorysql.datetime_ignore_nls_mask">
+      <term><varname>ivorysql.datetime_ignore_nls_mask</varname> (<type>integer</type>)
+      <indexterm>
+       <primary><varname>ivorysql.datetime_ignore_nls_mask</varname> configuration parameter</primary>
+      </indexterm>
+      </term>
+      <listitem>
+       <para>
+        Bitmask (<literal>0</literal> to <literal>15</literal>; default <literal>0</literal>)
+        selecting which Oracle datetime types ignore <literal>nls_*_format</literal>
+        parameters during input parsing.  Bit values are <literal>1</literal> for
+        <type>oradate</type>, <literal>2</literal> for <type>oratimestamp</type>,
+        <literal>4</literal> for <type>oratimestamptz</type>, and <literal>8</literal>
+        for <type>oratimestampltz</type>; bits may be combined by addition.
+       </para>
+      </listitem>
+     </varlistentry>
+
+     </variablelist>
+    </sect2>
    </sect1>
 
    <sect1 id="runtime-config-error-handling">
@@ -12578,6 +12727,22 @@ dynamic_library_path = '/usr/local/lib/postgresql:$libdir'
        <para>
         Reports the size of write ahead log segments.  The default value is
         16MB. See <xref linkend="wal-configuration"/> for more information.
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry id="guc-ivorysql-database-mode" xreflabel="ivorysql.database_mode">
+      <term><varname>ivorysql.database_mode</varname> (<type>enum</type>)
+      <indexterm>
+       <primary><varname>ivorysql.database_mode</varname> configuration parameter</primary>
+      </indexterm>
+      </term>
+      <listitem>
+       <para>
+        Reports the cluster database mode selected when the data directory was
+        initialized with <xref linkend="app-initdb"/>.  Possible values are
+        <literal>pg</literal> and <literal>oracle</literal>.  This parameter is
+        read-only and cannot be changed in configuration files or at run time.
        </para>
       </listitem>
      </varlistentry>
