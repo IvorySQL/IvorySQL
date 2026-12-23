@@ -2073,6 +2073,7 @@ typedef struct CteScanState
 	/* The remaining fields are only valid in the "leader" CteScanState */
 	Tuplestorestate *cte_table; /* rows already read from the CTE query */
 	bool		eof_cte;		/* reached end of CTE query? */
+	int64		cte_rownum;		/* Oracle ROWNUM counter of the CTE query */
 } CteScanState;
 
 /* ----------------
