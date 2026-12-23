@@ -96,8 +96,11 @@
  */
 #include "postgres.h"
 #include "access/xact.h"
+#include "catalog/namespace.h"
+#include "commands/packagecmds.h"
 #include "executor/spi.h"
 #include "fmgr.h"
+#include "plisql.h"
 #include "utils/builtins.h"
 
 /*
@@ -141,21 +144,45 @@ get_savepoint_name(FunctionCallInfo fcinfo)
  * why this has no exemption for PRAGMA AUTONOMOUS_TRANSACTION.
  *
  * plisql_call_handler() (and every other PL/iSQL entry point) calls
- * SPI_connect_ext() once per invocation, so SPI_get_connected() reports 0
- * only when the routine currently running -- here, DBMS_TRANSACTION's own
- * SAVEPOINT/ROLLBACK_SAVEPOINT wrapper procedure -- is itself the outermost
- * SPI-connected call, i.e. was reached directly from a top-level CALL.  Any
- * higher value means one or more PL/iSQL routines are already running
- * underneath us, and control will return to them (not to
- * CommitTransactionCommand()) once we're done.
+ * SPI_get_connected() is -1 for a direct SQL invocation, 0 for the
+ * DBMS_TRANSACTION wrapper reached by a top-level CALL, and greater than 0
+ * when another PL/iSQL routine is still active underneath the wrapper.  The
+ * C bridge is safe only at level 0, where control returns to
+ * CommitTransactionCommand() after the CALL completes.
  */
 static void
 check_not_nested_in_pl_call(const char *stmtType)
 {
-	if (SPI_get_connected() > 0)
+	PLiSQL_function *func = NULL;
+	bool            in_dbms_transaction_wrapper = false;
+
+	/*
+	 * SPI level zero is also used by top-level DO blocks and user
+	 * procedures.  Only the package wrapper reached by a top-level CALL
+	 * may defer the transaction-state transition performed by the bridge.
+	 */
+	if (SPI_get_connected() == 0)
+	{
+		func = (PLiSQL_function *) SPI_get_func(0);
+
+		if (func != NULL && func->item != NULL &&
+			get_package_namespace(func->item->pkey) ==
+			get_namespace_oid("sys", true))
+		{
+			char *package_name = get_package_name(func->item->pkey);
+
+			in_dbms_transaction_wrapper =
+				package_name != NULL &&
+				pg_strcasecmp(package_name, "dbms_transaction") == 0;
+			if (package_name != NULL)
+				pfree(package_name);
+		}
+	}
+
+	if (!in_dbms_transaction_wrapper || !IsTransactionState())
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_TRANSACTION_STATE),
-				 errmsg("DBMS_TRANSACTION.%s cannot be called from within another PL/iSQL routine",
+				 errmsg("DBMS_TRANSACTION.%s must be called directly from a top-level CALL",
 						stmtType),
 				 errdetail("It must be the direct result of a top-level CALL, the same way a bare SQL "
 						   "SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement."),

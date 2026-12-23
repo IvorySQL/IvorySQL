@@ -320,7 +320,7 @@ end;
 set plisql.inside_autonomous_transaction = true;
 begin;
 call dbms_tx_wrapper_savepoint();
-ERROR:  DBMS_TRANSACTION.SAVEPOINT cannot be called from within another PL/iSQL routine
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be called directly from a top-level CALL
 DETAIL:  It must be the direct result of a top-level CALL, the same way a bare SQL SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement.
 HINT:  Move the call to DBMS_TRANSACTION.SAVEPOINT out to its own top-level CALL statement.
 CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_savepoint(savept)"
@@ -330,6 +330,61 @@ PL/iSQL function dbms_tx_wrapper_savepoint() line 2 at CALL
 rollback;
 reset plisql.inside_autonomous_transaction;
 drop procedure dbms_tx_wrapper_savepoint();
+-- Direct SQL has no SPI frame.  A top-level user procedure has one,
+-- just like the package wrapper, but cannot act as that wrapper.
+create or replace procedure dbms_tx_direct_bridge(do_rollback in int) as
+begin
+    if do_rollback = 1 then
+        perform sys.ora_dbms_transaction_rollback_savepoint('sp_direct');
+    else
+        perform sys.ora_dbms_transaction_savepoint('sp_direct');
+    end if;
+end;
+/
+\set VERBOSITY sqlstate
+begin;
+select sys.ora_dbms_transaction_savepoint('sp_direct');
+ERROR:  25000
+rollback;
+begin;
+savepoint sp_direct;
+select sys.ora_dbms_transaction_rollback_savepoint('sp_direct');
+ERROR:  25000
+rollback;
+begin;
+call dbms_tx_direct_bridge(0);
+ERROR:  25000
+rollback;
+begin;
+savepoint sp_direct;
+call dbms_tx_direct_bridge(1);
+ERROR:  25000
+rollback;
+-- Top-level anonymous PL/iSQL blocks must also reject direct bridge calls.
+begin;
+DO LANGUAGE plisql $$
+BEGIN
+    PERFORM sys.ora_dbms_transaction_savepoint('sp_do');
+END;
+$$;
+ERROR:  25000
+rollback;
+begin;
+savepoint sp_do;
+DO LANGUAGE plisql $$
+BEGIN
+    PERFORM sys.ora_dbms_transaction_rollback_savepoint('sp_do');
+END;
+$$;
+ERROR:  25000
+rollback;
+\set VERBOSITY default
+drop procedure dbms_tx_direct_bridge(int);
+-- Top-level package calls still work after the errors.
+begin;
+call dbms_transaction.savepoint('sp_recovery');
+call dbms_transaction.rollback_savepoint('sp_recovery');
+commit;
 --
 -- Skip the autonomous-transaction section entirely if dblink isn't even
 -- installable in this environment, instead of letting CREATE EXTENSION
@@ -395,7 +450,7 @@ FROM pg_available_extensions WHERE name = 'dblink' \gset
     end;
     /
     call dbms_tx_autonomous_savepoint();
-ERROR:  DBMS_TRANSACTION.SAVEPOINT cannot be called from within another PL/iSQL routine
+ERROR:  DBMS_TRANSACTION.SAVEPOINT must be called directly from a top-level CALL
 DETAIL:  It must be the direct result of a top-level CALL, the same way a bare SQL SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement.
 HINT:  Move the call to DBMS_TRANSACTION.SAVEPOINT out to its own top-level CALL statement.
 CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_savepoint(savept)"
@@ -412,7 +467,7 @@ PL/iSQL function dbms_tx_autonomous_savepoint() during function entry
     end;
     /
     call dbms_tx_autonomous_rbsp();
-ERROR:  DBMS_TRANSACTION.ROLLBACK_SAVEPOINT cannot be called from within another PL/iSQL routine
+ERROR:  DBMS_TRANSACTION.ROLLBACK_SAVEPOINT must be called directly from a top-level CALL
 DETAIL:  It must be the direct result of a top-level CALL, the same way a bare SQL SAVEPOINT/ROLLBACK TO SAVEPOINT statement must be its own complete statement.
 HINT:  Move the call to DBMS_TRANSACTION.ROLLBACK_SAVEPOINT out to its own top-level CALL statement.
 CONTEXT:  SQL statement "SELECT sys.ora_dbms_transaction_rollback_savepoint(savept)"
