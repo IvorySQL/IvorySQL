@@ -8251,9 +8251,8 @@ ora_fill_overflow(char *result, NUMDesc *num, FormatNode *format, char *numstr,
 		return;
 
 	/*
-	 * Scientific notation is handled separately by NUM_processor(): the '#'
-	 * it produces there stand for non-finite input rather than for an
-	 * overflowed prefix, so leave that rendering alone.
+	 * Scientific notation already supplies a complete field, including the
+	 * sign and exponent.  NUM_processor() just copies it.
 	 */
 	if (IS_EEEE(num))
 		return;
@@ -8709,6 +8708,29 @@ int8_to_char(PG_FUNCTION_ARGS)
 }
 
 /*
+ * With a number format, Oracle prints a field of '#' for NaN and infinity.
+ * Do not pass their text spellings through digit formatting: a wide model
+ * would display them literally, and B could even mistake them for zero.
+ */
+static char *
+ora_nonfinite_field(NUMDesc *num)
+{
+	char	   *str;
+
+	/* EEEE includes the sign, decimal point, E, exponent sign and digits. */
+	if (IS_EEEE(num))
+		return fill_str(palloc(num->pre + num->post + 7), '#',
+						num->pre + num->post + 6);
+
+	/* Use the normal overflow path to account for signs, FM and grouping. */
+	num->pre += num->multi;
+	str = palloc(num->pre + num->post + 2);
+	fill_str(str, '#', num->pre + num->post + 1);
+	str[num->pre] = '.';
+	return str;
+}
+
+/*
  * FLOAT4 to_char()
  */
 Datum
@@ -8740,6 +8762,12 @@ float4_to_char(PG_FUNCTION_ARGS)
 		else
 			intvalue = PG_INT32_MAX;
 		numstr = int_to_roman(intvalue);
+	}
+	else if (compatible_db == ORA_PARSER && (isnan(value) || isinf(value)))
+	{
+		overflow = true;
+		sign = '+';
+		numstr = ora_nonfinite_field(&Num);
 	}
 	else if (IS_EEEE(&Num))
 	{
@@ -8854,6 +8882,12 @@ float8_to_char(PG_FUNCTION_ARGS)
 		else
 			intvalue = PG_INT32_MAX;
 		numstr = int_to_roman(intvalue);
+	}
+	else if (compatible_db == ORA_PARSER && (isnan(value) || isinf(value)))
+	{
+		overflow = true;
+		sign = '+';
+		numstr = ora_nonfinite_field(&Num);
 	}
 	else if (IS_EEEE(&Num))
 	{
