@@ -1819,6 +1819,17 @@ dsinterval_out(PG_FUNCTION_ARGS)
 	fsec_t		fsec;
 	char		buf[MAXDATELEN + 1];
 
+	/*
+	 * Addition can leave the day and time fields with opposite signs. A DAY
+	 * TO SECOND literal has one sign for the entire duration. Adjust a copy
+	 * so text output can be read back, including for values already stored in
+	 * this form.
+	 */
+	if ((span->day > 0 && span->time < 0) ||
+		(span->day < 0 && span->time > 0))
+		span = DatumGetIntervalP(DirectFunctionCall1(interval_justify_hours,
+													 IntervalPGetDatum(span)));
+
 	if (interval2tm(*span, tm, &fsec) != 0)
 		elog(ERROR, "could not convert interval to tm");
 
