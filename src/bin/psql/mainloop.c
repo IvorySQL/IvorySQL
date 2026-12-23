@@ -402,8 +402,9 @@ MainLoop(FILE *source)
 #endif
 		}
 
-		/* echo back if flag is set, unless interactive */
-		if (pset.echo == PSQL_ECHO_ALL && !pset.cur_cmd_interactive)
+		/* SQL*Plus ECHO applies to script files, independently of -a. */
+		if ((pset.echo == PSQL_ECHO_ALL && !pset.cur_cmd_interactive) ||
+			(db_mode == DB_ORACLE && pset.sqlplus_echo && source != stdin))
 		{
 			puts(line);
 			fflush(stdout);
@@ -546,14 +547,20 @@ MainLoop(FILE *source)
 		                }
 		                break;
 					case PSQLPLUS_CMD_COLINVISIBLE:
+					case PSQLPLUS_CMD_ECHO:
 						{
-							psqlplus_cmd_colinvisible *cmd = (psqlplus_cmd_colinvisible *) psqlpluscmd;
+							psqlplus_cmd_switch *cmd = (psqlplus_cmd_switch *) psqlpluscmd;
 
 							if (conditional_active(cond_stack))
 							{
-								pset.show_invisible_columns = cmd->enabled;
-								if (!pset.quiet)
-									printf("colinvisible %s\n", cmd->enabled ? "ON" : "OFF");
+								if (cmd->cmd_type == PSQLPLUS_CMD_ECHO)
+									pset.sqlplus_echo = cmd->enabled;
+								else
+								{
+									pset.show_invisible_columns = cmd->enabled;
+									if (!pset.quiet)
+										printf("colinvisible %s\n", cmd->enabled ? "ON" : "OFF");
+								}
 							}
 							pg_free(cmd);
 							pstate->psqlpluscmd = NULL;
@@ -646,11 +653,15 @@ psqlplus_next:
 		        const char	*whitespace = " \t\n\r";
 
 				if (pstate->psqlpluscmd &&
-					pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE)
+					(pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_COLINVISIBLE ||
+					 pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_ECHO))
 				{
 					if (conditional_active(cond_stack))
 					{
-						pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
+						if (pstate->psqlpluscmd->cmd_type == PSQLPLUS_CMD_ECHO)
+							pg_log_error("Usage: SET ECHO [=] {ON | OFF}");
+						else
+							pg_log_error("Usage: SET COLINVISIBLE [=] {ON | OFF}");
 						if (pset.on_error_stop && !pset.cur_cmd_interactive)
 							successResult = EXIT_USER;
 					}

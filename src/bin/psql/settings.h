@@ -146,6 +146,7 @@ typedef struct _psqlSettings
 
 	bool		timing;			/* enable timing of all queries */
 	bool		show_invisible_columns; /* SQL*Plus COLINVISIBLE setting */
+	bool		sqlplus_echo;	/* echo Oracle script file input */
 
 	FILE	   *logfile;		/* session log file handle */
 
