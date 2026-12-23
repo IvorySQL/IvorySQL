@@ -805,6 +805,36 @@ SELECT job_owner, job_name, status FROM sys.scheduler_job_run_details
 
 -- cleanup
 RESET SESSION AUTHORIZATION;
+
+-- DROP_JOB must preserve a running job unless force or defer is requested.
+CALL dbms_scheduler.create_job(
+  job_name   => 'DROP_RUNNING',
+  job_type   => 'PLSQL_BLOCK',
+  job_action => 'BEGIN NULL; END;');
+INSERT INTO sys.scheduler_job_run_details(job_owner, job_name, job_id, status)
+  SELECT job_owner, job_name, job_id, 'r'
+    FROM sys.scheduler_jobs WHERE job_name = 'DROP_RUNNING';
+DO $$
+BEGIN
+  BEGIN
+    CALL dbms_scheduler.drop_job('DROP_RUNNING');
+    RAISE EXCEPTION 'DROP_JOB unexpectedly removed a running job';
+  EXCEPTION WHEN SQLSTATE '55000' THEN
+    NULL;
+  END;
+END;
+$$;
+SELECT count(*) AS running_job_preserved
+  FROM sys.scheduler_jobs WHERE job_name = 'DROP_RUNNING';
+CALL dbms_scheduler.drop_job('DROP_RUNNING', force => TRUE);
+-- A new job with the same name must not inherit the old job's running log.
+CALL dbms_scheduler.create_job(
+  job_name   => 'DROP_RUNNING',
+  job_type   => 'PLSQL_BLOCK',
+  job_action => 'BEGIN NULL; END;');
+CALL dbms_scheduler.drop_job('DROP_RUNNING');
+DELETE FROM sys.scheduler_job_run_details WHERE job_name = 'DROP_RUNNING';
+
 DROP USER sched_regress_u1;
 DROP USER sched_regress_u2;
 DROP TABLE sched_reg_t;
