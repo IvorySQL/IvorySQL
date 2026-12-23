@@ -81,6 +81,7 @@
 #undef REG_FAKE
 #undef REG_PROGRESS
 #undef REG_NLDOT
+#undef REG_NOHASH
 #undef REG_NOTBOL
 #undef REG_NOTEOL
 #undef REG_STARTEND
@@ -198,6 +199,7 @@ typedef struct
 #define REG_FAKE	010000		/* none of your business :-) */
 #define REG_PROGRESS	020000	/* none of your business :-) */
 #define REG_NLDOT	040000		/* \n doesn't match . */
+#define REG_NOHASH	0100000		/* # is literal in expanded mode */
 
 
 
