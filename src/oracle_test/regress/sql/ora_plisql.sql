@@ -1568,3 +1568,78 @@ DROP PROCEDURE p_nout_caller(number);
 DROP PROCEDURE p_nout(number, number);
 DROP ROLE regress_proc_out_exec;
 \pset format aligned
+
+--
+-- A DO block cannot take more USING parameters than FUNC_MAX_ARGS
+-- (max_function_args, 100 by default): the inline handler allocates one
+-- argument slot per parameter on its own stack, so a longer list overflows
+-- the frame and kills the backend.
+--
+-- The parameter counts are derived from max_function_args, and the generated
+-- DO statements are run with dynamic SQL inside a PL/iSQL block that catches
+-- the error, so neither the statements nor the error messages (which contain
+-- the counts) show up in the output.  This keeps the test independent of the
+-- build-time --with-max-funarg value.
+--
+-- Exactly max_function_args USING parameters must be accepted; one more than
+-- that, and twice the limit, must be rejected.
+--
+DO $$
+DECLARE
+	max_args	int := current_setting('max_function_args')::int;
+	n			int;
+	label		text;
+	stmt		text;
+	msg			text;
+BEGIN
+	FOREACH n IN ARRAY ARRAY[max_args, max_args + 1, max_args * 2]
+	LOOP
+		label := CASE n
+					WHEN max_args THEN 'max_function_args'
+					WHEN max_args + 1 THEN 'max_function_args + 1'
+					ELSE 'max_function_args * 2'
+				 END;
+
+		SELECT 'DO $body$ BEGIN NULL; END; $body$ LANGUAGE plisql USING '
+			   || string_agg(':p' || g || ' IN', ', ') || ';'
+		  INTO stmt
+		  FROM generate_series(1, n) g;
+
+		BEGIN
+			EXECUTE stmt;
+			RAISE NOTICE 'DO with % USING parameters succeeded', label;
+		EXCEPTION
+			WHEN program_limit_exceeded THEN
+				GET STACKED DIAGNOSTICS msg = MESSAGE_TEXT;
+				IF msg = format('DO statement has too many parameters: %s, the maximum is %s',
+								n, max_args) THEN
+					RAISE NOTICE 'DO with % USING parameters rejected: too many parameters', label;
+				ELSE
+					RAISE NOTICE 'DO with % USING parameters failed unexpectedly: %', label, msg;
+				END IF;
+		END;
+	END LOOP;
+END;
+$$;
+
+-- Bind actual values at the limit, not just a list of parameter declarations.
+-- Build the caller so its EXECUTE supplies one USING expression per slot.
+DO $$
+DECLARE
+	refs	text;
+	vals	text;
+	callee	text;
+BEGIN
+	SELECT string_agg('$' || i, ', ' ORDER BY i),
+		   string_agg(i::text, ', ' ORDER BY i)
+	  INTO refs, vals
+	  FROM generate_series(1, current_setting('max_function_args')::int) AS g(i);
+
+	callee := format('DO LANGUAGE plisql %L',
+		format('BEGIN IF ARRAY[%s] IS DISTINCT FROM ARRAY[%s] THEN '
+			   'RAISE EXCEPTION ''wrong bound values''; END IF; END;', refs, vals));
+	EXECUTE format('DO LANGUAGE plpgsql %L',
+		format('BEGIN EXECUTE %L USING %s; END;', callee, vals));
+	RAISE NOTICE 'all max_function_args bound values matched';
+END;
+$$;
