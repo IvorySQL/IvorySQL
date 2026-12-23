@@ -708,6 +708,31 @@ select * from (select * from f_null_out_test(:f_in, :f_out1, :f_out2)) sub;
 print f_in
 print f_out1
 print f_out2
+-- A ninth passthrough subquery must still propagate genuine OUT binds.
+var f_out1 number = 20
+var f_out2 varchar2(10) = 'stale'
+select * from (
+    select * from (
+        select * from (
+            select * from (
+                select * from (
+                    select * from (
+                        select * from (
+                            select * from (
+                                select * from (
+                                    select * from f_null_out_test(:f_in, :f_out1, :f_out2)
+                                ) s1
+                            ) s2
+                        ) s3
+                    ) s4
+                ) s5
+            ) s6
+        ) s7
+    ) s8
+) s9;
+print f_in
+print f_out1
+print f_out2
 var f_out1 number = 20
 var f_out2 varchar2(10) = 'stale'
 select * from f_null_out_test(:f_in, :f_out1, :f_out2) where 1 = 0;

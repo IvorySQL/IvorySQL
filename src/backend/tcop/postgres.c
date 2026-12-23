@@ -208,7 +208,7 @@ static void log_disconnections(int code, Datum arg);
 static void enable_statement_timeout(void);
 static void disable_statement_timeout(void);
 static void InitIvorysql(void);
-static int tle_function_out_bind_pos(Query *query, TargetEntry *tle, int depth);
+static int tle_function_out_bind_pos(Query *query, TargetEntry *tle);
 static bool tle_resname_is_shadowed(Query *query, TargetEntry *tle, const char *name);
 static void send_out_parameter_positions(CachedPlanSource *psrc);
 
@@ -2364,7 +2364,7 @@ tle_resname_is_shadowed(Query *query, TargetEntry *tle, const char *name)
  * return that 1-based bind position; otherwise return 0.
  */
 static int
-tle_function_out_bind_pos(Query *query, TargetEntry *tle, int depth)
+tle_function_out_bind_pos(Query *query, TargetEntry *tle)
 {
 	Var		   *var;
 	RangeTblEntry *rte;
@@ -2378,21 +2378,26 @@ tle_function_out_bind_pos(Query *query, TargetEntry *tle, int depth)
 	Node	   *arg = NULL;
 	ListCell   *lc;
 
-	if (depth > 8 || tle->resjunk || tle->resname == NULL || !IsA(tle->expr, Var))
-		return 0;
-
-	var = (Var *) tle->expr;
-	if (var->varlevelsup != 0 ||
-		var->varno < 1 ||
-		var->varno > list_length(query->rtable))
-		return 0;
-
-	rte = rt_fetch(var->varno, query->rtable);
-	if (rte->rtekind == RTE_SUBQUERY)
+	/* Follow passthrough columns without recursing or imposing a depth cap. */
+	for (;;)
 	{
-		Query	   *subquery = rte->subquery;
+		Query	   *subquery;
 		TargetEntry *sub_tle;
 
+		if (tle->resjunk || tle->resname == NULL || !IsA(tle->expr, Var))
+			return 0;
+
+		var = (Var *) tle->expr;
+		if (var->varlevelsup != 0 ||
+			var->varno < 1 ||
+			var->varno > list_length(query->rtable))
+			return 0;
+
+		rte = rt_fetch(var->varno, query->rtable);
+		if (rte->rtekind != RTE_SUBQUERY)
+			break;
+
+		subquery = rte->subquery;
 		if (subquery == NULL ||
 			subquery->commandType != CMD_SELECT ||
 			subquery->setOperations != NULL ||
@@ -2408,7 +2413,8 @@ tle_function_out_bind_pos(Query *query, TargetEntry *tle, int depth)
 			tle_resname_is_shadowed(query, tle, tle->resname))
 			return 0;
 
-		return tle_function_out_bind_pos(subquery, sub_tle, depth + 1);
+		query = subquery;
+		tle = sub_tle;
 	}
 
 	if (rte->rtekind != RTE_FUNCTION)
@@ -2564,7 +2570,7 @@ send_out_parameter_positions(CachedPlanSource *psrc)
 			foreach(lc, query->targetList)
 			{
 				TargetEntry *tle = lfirst_node(TargetEntry, lc);
-				int			pos = tle_function_out_bind_pos(query, tle, 0);
+				int			pos = tle_function_out_bind_pos(query, tle);
 
 				if (pos > 0)
 				{
