@@ -84,6 +84,13 @@ ora_to_number_hex_width(text *fmt)
 	return width;
 }
 
+/*
+ * Up to 15 hexadecimal digits (60 bits) fit in a non-negative int64 without
+ * overflow, allowing a single validation/accumulation pass via
+ * int64_to_numeric().
+ */
+#define ORA_HEX_INT64_MAX_DIGITS	15
+
 static Numeric
 ora_to_number_hex(text *value, int width)
 {
@@ -106,10 +113,37 @@ ora_to_number_hex(text *value, int width)
 				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
 				 errmsg("invalid number")));
 
+	/* Fast path for short hexadecimal integers that fit safely in int64. */
+	if (len <= ORA_HEX_INT64_MAX_DIGITS)
+	{
+		int64		acc = 0;
+
+		for (i = 0; i < len; i++)
+		{
+			unsigned char c = (unsigned char) start[i];
+			int			digit;
+
+			if (c >= '0' && c <= '9')
+				digit = c - '0';
+			else if (c >= 'A' && c <= 'F')
+				digit = c - 'A' + 10;
+			else if (c >= 'a' && c <= 'f')
+				digit = c - 'a' + 10;
+			else
+				ereport(ERROR,
+						(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+						 errmsg("invalid number")));
+
+			acc = (acc << 4) | digit;
+		}
+
+		return int64_to_numeric(acc);
+	}
+
 	/* Reject signs, prefixes, separators, and non-ASCII hexadecimal digits. */
 	for (i = 0; i < len; i++)
 	{
-		unsigned char c = start[i];
+		unsigned char c = (unsigned char) start[i];
 
 		if (!((c >= '0' && c <= '9') ||
 			  (c >= 'A' && c <= 'F') ||
