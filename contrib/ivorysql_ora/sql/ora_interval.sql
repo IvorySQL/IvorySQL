@@ -154,6 +154,16 @@ SELECT TEST_DSINTERVAL.a + interval'1 1:1:1' day to second FROM TEST_DSINTERVAL;
 -- "-" operator
 SELECT TEST_DSINTERVAL.a - interval'1 1:1:1' day to second FROM TEST_DSINTERVAL;
 
+-- Scale decimal factors without losing microseconds or rounding twice.
+\pset format unaligned
+SELECT TO_DSINTERVAL('100000 00:00:00') * 0.55 = TO_DSINTERVAL('55000 00:00:00') AS scaled,
+       0.55 * TO_DSINTERVAL('-100000 00:00:00') = TO_DSINTERVAL('-55000 00:00:00') AS reversed,
+       TO_DSINTERVAL('7000000 00:00:00') / 0.07 = TO_DSINTERVAL('100000000 00:00:00') AS divided;
+SELECT TO_DSINTERVAL('1 00:00:00.000004') / 7 = TO_DSINTERVAL('0 03:25:42.857143') AS mixed,
+       TO_DSINTERVAL('1 23:59:59.999999') / (-2) = TO_DSINTERVAL('-1 00:00:00') AS carry,
+       TO_DSINTERVAL('0 00:00:00.000005') * 0.5 = TO_DSINTERVAL('0 00:00:00.000002') AS tie;
+\pset format aligned
+
 -- AGGREGATE
 SELECT MAX(a) FROM TEST_DSINTERVAL;
 
