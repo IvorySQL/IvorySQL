@@ -88,3 +88,44 @@ CREATE FUNCTION sys.length(pg_catalog.int8)
 RETURNS pg_catalog.int4
 AS 'SELECT sys.length($1::pg_catalog.text)'
 LANGUAGE SQL PARALLEL SAFE STRICT IMMUTABLE;
+
+-- A unary sign must not promote an Oracle binary float to PostgreSQL float8.
+CREATE FUNCTION sys.binary_float_up(sys.binary_float)
+RETURNS sys.binary_float
+AS 'MODULE_PATHNAME', 'ora_binary_float_up'
+LANGUAGE C PARALLEL SAFE STRICT IMMUTABLE;
+
+CREATE OPERATOR sys.+ (
+	procedure = sys.binary_float_up,
+	rightarg = sys.binary_float
+);
+
+CREATE FUNCTION sys.binary_float_um(sys.binary_float)
+RETURNS sys.binary_float
+AS 'MODULE_PATHNAME', 'ora_binary_float_um'
+LANGUAGE C PARALLEL SAFE STRICT IMMUTABLE;
+
+CREATE OPERATOR sys.- (
+	procedure = sys.binary_float_um,
+	rightarg = sys.binary_float
+);
+
+CREATE FUNCTION sys.binary_double_up(sys.binary_double)
+RETURNS sys.binary_double
+AS 'MODULE_PATHNAME', 'ora_binary_double_up'
+LANGUAGE C PARALLEL SAFE STRICT IMMUTABLE;
+
+CREATE OPERATOR sys.+ (
+	procedure = sys.binary_double_up,
+	rightarg = sys.binary_double
+);
+
+CREATE FUNCTION sys.binary_double_um(sys.binary_double)
+RETURNS sys.binary_double
+AS 'MODULE_PATHNAME', 'ora_binary_double_um'
+LANGUAGE C PARALLEL SAFE STRICT IMMUTABLE;
+
+CREATE OPERATOR sys.- (
+	procedure = sys.binary_double_um,
+	rightarg = sys.binary_double
+);
