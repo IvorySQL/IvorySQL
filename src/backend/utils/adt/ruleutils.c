@@ -31,6 +31,7 @@
 #include "catalog/pg_constraint.h"
 #include "catalog/pg_depend.h"
 #include "catalog/pg_language.h"
+#include "catalog/pg_namespace.h"
 #include "catalog/pg_opclass.h"
 #include "catalog/pg_operator.h"
 #include "catalog/pg_partitioned_table.h"
@@ -11939,11 +11940,37 @@ get_func_expr(FuncExpr *expr, deparse_context *context,
 	nargs = 0;
 	foreach(l, expr->args)
 	{
+		Node	   *arg = lfirst(l);
+
 		if (nargs++ > 0)
 			appendStringInfoString(buf, ", ");
+
 		if (use_variadic && lnext(expr->args, l) == NULL)
 			appendStringInfoString(buf, "VARIADIC ");
-		get_rule_expr((Node *) lfirst(l), context, true);
+
+		/*
+		 * ParseFuncOrColumn preserves Oracle CHAR padding for REGEXP_COUNT.
+		 * Printing that relabel as an explicit cast would trim the blanks
+		 * when the dumped expression is parsed again.  Keep any casts the
+		 * caller actually wrote.
+		 */
+		if (nargs == 1 && IsA(arg, RelabelType) &&
+			FUNC_EXPR_FROM_PG_PROC(expr->function_from))
+		{
+			RelabelType *rel = (RelabelType *) arg;
+			Oid			source = exprType((Node *) rel->arg);
+
+			if (rel->relabelformat == COERCE_IMPLICIT_CAST &&
+				(source == ORACHARBYTEOID || source == ORACHARCHAROID) &&
+				(rel->resulttype == TEXTOID ||
+				 rel->resulttype == ORAVARCHARBYTEOID ||
+				 rel->resulttype == ORAVARCHARCHAROID) &&
+				(funcoid == F_REGEXP_COUNT_TEXT_TEXT ||
+				 (get_func_namespace(funcoid) == PG_SYS_NAMESPACE &&
+				  strcmp(get_func_name(funcoid), "regexp_count") == 0)))
+				arg = (Node *) rel->arg;
+		}
+		get_rule_expr(arg, context, true);
 	}
 	appendStringInfoChar(buf, ')');
 }
