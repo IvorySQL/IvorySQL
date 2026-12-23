@@ -410,6 +410,15 @@ contain_mutable_functions_walker(Node *node, void *context)
 {
 	if (node == NULL)
 		return false;
+
+	if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *expr = (FuncExpr *) node;
+
+		if (!FUNC_EXPR_FROM_PG_PROC(expr->function_from))
+			return true;
+	}
+
 	/* Check for mutable functions in node itself */
 	if (check_functions_in_node(node, contain_mutable_functions_checker,
 								context))
@@ -879,6 +888,25 @@ max_parallel_hazard_walker(Node *node, max_parallel_hazard_context *context)
 	if (node == NULL)
 		return false;
 
+	/*
+	 * Non-pg_proc functions (WITH FUNCTION, package functions, and PL/iSQL
+	 * subprograms) are skipped by check_functions_in_node() because their
+	 * funcid is not a pg_proc OID.  Treat them as parallel-unsafe: workers do
+	 * not receive leader-only WITH FUNCTION / subprogram state, and package
+	 * functions may access session-local package state or parallel-unsafe
+	 * operations such as sequences or DML.
+	 */
+	if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *expr = (FuncExpr *) node;
+
+		if (!FUNC_EXPR_FROM_PG_PROC(expr->function_from))
+		{
+			if (max_parallel_hazard_test(PROPARALLEL_UNSAFE, context))
+				return true;
+		}
+	}
+
 	/* Check for hazardous functions in node itself */
 	if (check_functions_in_node(node, max_parallel_hazard_checker,
 								context))
@@ -1054,6 +1082,13 @@ contain_nonstrict_functions_walker(Node *node, void *context)
 {
 	if (node == NULL)
 		return false;
+	if (IsA(node, FuncExpr))
+	{
+		FuncExpr   *expr = (FuncExpr *) node;
+
+		if (!FUNC_EXPR_FROM_PG_PROC(expr->function_from))
+			return true;
+	}
 	if (IsA(node, Aggref))
 	{
 		/* an aggregate could return non-null with null input */
