@@ -161,7 +161,6 @@ BEGIN
   END;
 END;
 $$;
-DO
 
 -- index 
 CREATE INDEX test_yminterval_btree on TEST_YMINTERVAL(a);

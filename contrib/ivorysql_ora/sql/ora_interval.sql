@@ -69,8 +69,8 @@ DO $$
 DECLARE
   interval_value sys.yminterval := '-2-7';
 BEGIN
-  IF EXTRACT(YEAR FROM interval_value) <> -2 OR
-     EXTRACT(MONTH FROM interval_value) <> -7 THEN
+  IF EXTRACT(YEAR FROM interval_value) IS DISTINCT FROM -2 OR
+     EXTRACT(MONTH FROM interval_value) IS DISTINCT FROM -7 THEN
     RAISE EXCEPTION 'unexpected EXTRACT result for YEAR TO MONTH interval';
   END IF;
 
