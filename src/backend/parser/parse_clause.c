@@ -2596,6 +2596,69 @@ extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 				if (ljs.var == NULL || rjs.var == NULL)
 				{
 					OraJoinState *marked = NULL;
+					OraJoinState *other = NULL;
+
+					if (ljs.var != NULL && ljs.cref->ora_join_op_exists)
+					{
+						marked = &ljs;
+						other = &rjs;
+					}
+					else if (rjs.var != NULL && rjs.cref->ora_join_op_exists)
+					{
+						marked = &rjs;
+						other = &ljs;
+					}
+
+					/*
+					 * The marked operand may also name a column of another
+					 * table of this query block, with the other operand
+					 * naming no column at all, as in "b.z(+) - a.x = 0" or
+					 * "b.d(+) - a.d BETWEEN 0 AND 10".  Oracle outer-joins b
+					 * to a on such a predicate, exactly as it does for the
+					 * equivalent "b.z(+) = a.x".  Treating it as a one-table
+					 * filter on b would leave it in WHERE when b has no other
+					 * (+) predicate, silently turning the outer join into an
+					 * inner join.  Use that column as the preserved side, so
+					 * the predicate is built as a join below.  If the operand
+					 * names columns of several other tables, leave it to the
+					 * one-table path as before.
+					 */
+					if (marked != NULL && other->var == NULL)
+					{
+						Var		   *pvar = NULL;
+						ColumnRef  *pcref = NULL;
+						bool		several = false;
+						ListCell   *lcv,
+								   *lcc;
+
+						forboth(lcv, marked->unmarked_vars,
+								lcc, marked->unmarked_crefs)
+						{
+							Var		   *v = (Var *) lfirst(lcv);
+
+							if (v->varlevelsup != 0 ||
+								v->varno == marked->var->varno)
+								continue;
+							if (pvar == NULL)
+							{
+								pvar = v;
+								pcref = (ColumnRef *) lfirst(lcc);
+							}
+							else if (pvar->varno != v->varno)
+								several = true;
+						}
+
+						if (pvar != NULL && !several)
+						{
+							other->var = pvar;
+							other->cref = pcref;
+						}
+					}
+				}
+
+				if (ljs.var == NULL || rjs.var == NULL)
+				{
+					OraJoinState *marked = NULL;
 
 					if (ljs.var != NULL && ljs.cref->ora_join_op_exists)
 						marked = &ljs;
