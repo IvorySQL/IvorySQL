@@ -379,6 +379,91 @@ SELECT 'SQLERRM with package EXCEPTION test passed (issue #1151)' AS result;
 (1 row)
 
 DROP PACKAGE test_sqlerrm_with_exc;
+--
+-- Test 13: Subprograms in namespace must not be mistaken for EXCEPTION datums
+--
+-- Test 13a: PRAGMA EXCEPTION_INIT on a subprocedure whose fno matches a
+-- declared EXCEPTION datum's dno must fail instead of modifying that datum.
+CREATE OR REPLACE PACKAGE test_pragma_subproc_collide IS
+  my_exc EXCEPTION;
+  PROCEDURE p0;
+  PROCEDURE p1;
+  PRAGMA EXCEPTION_INIT(p1, -20099);
+END test_pragma_subproc_collide;
+/
+ERROR:  "p1" is not an exception
+LINE 4:   PRAGMA EXCEPTION_INIT(p1, -20099);
+          ^
+QUERY:  my_exc EXCEPTION;
+  PROCEDURE p0;
+  PROCEDURE p1;
+  PRAGMA EXCEPTION_INIT(p1, -20099);
+END test_pragma_subproc_collide
+-- Test 13b: PRAGMA EXCEPTION_INIT on a subprocedure whose fno exceeds
+-- plisql_nDatums must fail cleanly instead of reading past plisql_Datums.
+CREATE OR REPLACE PACKAGE test_pragma_subproc_oob IS
+  PROCEDURE p0;
+  PROCEDURE p1;
+  PROCEDURE p2;
+  PROCEDURE p3;
+  PROCEDURE p4;
+  PRAGMA EXCEPTION_INIT(p4, -20099);
+END test_pragma_subproc_oob;
+/
+ERROR:  "p4" is not an exception
+LINE 6:   PRAGMA EXCEPTION_INIT(p4, -20099);
+          ^
+QUERY:  PROCEDURE p0;
+  PROCEDURE p1;
+  PROCEDURE p2;
+  PROCEDURE p3;
+  PROCEDURE p4;
+  PRAGMA EXCEPTION_INIT(p4, -20099);
+END test_pragma_subproc_oob
+-- Test 13c: WHEN handler naming a subprocedure whose fno collides with a
+-- declared EXCEPTION datum must fail instead of matching that exception.
+CREATE OR REPLACE PACKAGE test_when_subproc_collide IS
+  my_exc EXCEPTION;
+  PROCEDURE p0;
+  PROCEDURE p1;
+END test_when_subproc_collide;
+/
+CREATE OR REPLACE PACKAGE BODY test_when_subproc_collide IS
+  PROCEDURE p0 IS
+  BEGIN
+    RAISE my_exc;
+  EXCEPTION
+    WHEN p1 THEN
+      RAISE INFO 'should not compile';
+  END p0;
+  PROCEDURE p1 IS
+  BEGIN
+    NULL;
+  END p1;
+END test_when_subproc_collide;
+/
+ERROR:  unrecognized exception condition "p1"
+CONTEXT:  compilation of PL/iSQL package "test_when_subproc_collide" near line 4
+DROP PACKAGE test_when_subproc_collide;
+-- Test 13d: WHEN handler naming a subprocedure whose fno exceeds
+-- plisql_nDatums must fail cleanly instead of reading past plisql_Datums.
+CREATE OR REPLACE PROCEDURE test_when_subproc_oob IS
+  PROCEDURE p0 IS BEGIN NULL; END;
+  PROCEDURE p1 IS BEGIN NULL; END;
+  PROCEDURE p2 IS BEGIN NULL; END;
+  PROCEDURE p3 IS BEGIN NULL; END;
+  PROCEDURE p4 IS BEGIN NULL; END;
+  PROCEDURE p5 IS BEGIN NULL; END;
+BEGIN
+  NULL;
+EXCEPTION
+  WHEN p5 THEN
+    NULL;
+END;
+/
+WARNING:  compilation error
+HINT:  unrecognized exception condition "p5"
+DROP PROCEDURE test_when_subproc_oob;
 -- Cleanup
 DROP PACKAGE test_pragma_init;
 DROP PACKAGE test_pragma_raise;
