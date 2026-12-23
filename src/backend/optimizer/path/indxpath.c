@@ -3028,12 +3028,13 @@ match_funcclause_to_indexcol(PlannerInfo *root,
 	ListCell   *lc;
 
 	/*
-	 * Only functions originating from pg_proc are eligible here.
-	 * Subprocedure/package calls are not supported for index-qual matching
-	 * and should never reach this path.
+	 * Only functions originating from pg_proc can have a planner support
+	 * function.  Non-pg_proc calls (WITH FUNCTION, Oracle package functions,
+	 * PL/iSQL subprograms) cannot match an index column, so return NULL to
+	 * leave them as ordinary filter quals rather than aborting planning.
 	 */
 	if (!FUNC_EXPR_FROM_PG_PROC(clause->function_from))
-		elog(ERROR, "invalid FuncExpr: subprocedure/package calls are not supported for index-qual matching");
+		return NULL;
 
 	/*
 	 * We have no built-in intelligence about function clauses, but if there's
