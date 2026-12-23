@@ -96,6 +96,54 @@ ORDER BY subprogram_id, sequence;
 SELECT object_name, type_name, type_object_type, data_type, data_level
 FROM all_arguments WHERE package_name = 'ARGS_TYPES_PKG' AND object_name = 'ROW_ARG';
 
+
+-- Scale-only NUMBER metadata for package arguments and return values.
+CREATE TABLE args_star_types(
+    a NUMBER(*, 2),
+    b NUMBER(*, 0),
+    c NUMBER(*, -2)
+);
+
+CREATE PACKAGE args_star_pkg AS
+  FUNCTION f(a args_star_types.a%TYPE,
+             b args_star_types.b%TYPE,
+             c args_star_types.c%TYPE)
+    RETURN args_star_types.a%TYPE;
+END;
+/
+
+SELECT argument_name, position, data_precision, data_scale
+FROM all_arguments
+WHERE package_name = 'ARGS_STAR_PKG'
+ORDER BY position;
+
+
+-- Standalone routine metadata for scale-only NUMBER.
+ALTER TABLE args_star_types ADD COLUMN d NUMBER(6, -2);
+ALTER TABLE args_star_types ADD COLUMN e NUMBER;
+
+CREATE FUNCTION args_star_f(
+    a args_star_types.a%TYPE,
+    b args_star_types.b%TYPE,
+    c args_star_types.c%TYPE,
+    d args_star_types.d%TYPE,
+    e args_star_types.e%TYPE
+) RETURN args_star_types.c%TYPE IS
+BEGIN
+    RETURN c;
+END;
+/
+
+SELECT argument_name, position, data_precision, data_scale
+FROM all_arguments
+WHERE object_name = 'ARGS_STAR_F'
+ORDER BY position;
+
+DROP FUNCTION args_star_f;
+
+DROP PACKAGE args_star_pkg;
+DROP TABLE args_star_types;
+
 -- A replacement specification must invalidate cached argument metadata.
 CREATE PACKAGE args_replace AS PROCEDURE p(a NUMBER); END;
 /

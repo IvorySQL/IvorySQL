@@ -17366,7 +17366,24 @@ opt_type_modifiers: '(' expr_list ')'				{ $$ = $2; }
 numeric_opt_type_modifiers: opt_type_modifiers				{ $$ = $1; }
 					| '(' '*' ',' expr_list ')'
 						{
-							$$ = NIL;
+							/* Preserve unspecified precision and the supplied scale. */
+							Node *scale = (Node *) linitial($4);
+
+							/* Normalize an explicitly positive scale. */
+							if (list_length($4) == 1 && IsA(scale, A_Expr))
+							{
+								A_Expr *expr = (A_Expr *) scale;
+
+								if (expr->kind == AEXPR_OP &&
+									expr->lexpr == NULL &&
+									expr->rexpr != NULL &&
+									IsA(expr->rexpr, A_Const) &&
+									list_length(expr->name) == 1 &&
+									strcmp(strVal(linitial(expr->name)), "+") == 0)
+									linitial($4) = expr->rexpr;
+							}
+
+							$$ = lcons(makeStringConst("*", @2), $4);
 						}
 					| '(' expr_list ',' '*' ')'
 						{
