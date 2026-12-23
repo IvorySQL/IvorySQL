@@ -159,6 +159,7 @@ static void check_output_expressions(Query *subquery,
 static void compare_tlist_datatypes(List *tlist, List *colTypes,
 									pushdown_safety_info *safetyInfo);
 static bool targetIsInAllPartitionLists(TargetEntry *tle, Query *query);
+static bool contain_rownum_walker(Node *node, void *context);
 static pushdown_safe_type qual_is_pushdown_safe(Query *subquery, Index rti,
 												RestrictInfo *rinfo,
 												pushdown_safety_info *safetyInfo);
@@ -4480,6 +4481,20 @@ targetIsInAllPartitionLists(TargetEntry *tle, Query *query)
  * 5. rinfo's clause must not refer to any subquery output columns that were
  * found to be unsafe to reference by subquery_is_pushdown_safe().
  */
+/*
+ * contain_rownum_walker
+ *		Does the expression contain an Oracle ROWNUM?
+ */
+static bool
+contain_rownum_walker(Node *node, void *context)
+{
+	if (node == NULL)
+		return false;
+	if (IsA(node, RownumExpr))
+		return true;
+	return expression_tree_walker(node, contain_rownum_walker, context);
+}
+
 static pushdown_safe_type
 qual_is_pushdown_safe(Query *subquery, Index rti, RestrictInfo *rinfo,
 					  pushdown_safety_info *safetyInfo)
@@ -4501,6 +4516,16 @@ qual_is_pushdown_safe(Query *subquery, Index rti, RestrictInfo *rinfo,
 	/* Refuse leaky quals if told to (point 3) */
 	if (safetyInfo->unsafeLeaky &&
 		contain_leaked_vars(qual))
+		return PUSHDOWN_UNSAFE;
+
+	/*
+	 * Refuse quals that reference Oracle ROWNUM.  In the outer query, ROWNUM
+	 * numbers the rows as the subquery returns them; evaluated inside the
+	 * subquery it would number the subquery's input rows instead (before its
+	 * ORDER BY, DISTINCT, grouping and so on), so for example a top-N query
+	 * over an ordered subquery would keep the wrong rows.
+	 */
+	if (contain_rownum_walker(qual, NULL))
 		return PUSHDOWN_UNSAFE;
 
 	/*
