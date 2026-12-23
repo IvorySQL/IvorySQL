@@ -65,7 +65,7 @@ static const int	NumKeywords = lengthof(psqlplus_keywords);
 
 static const PsqlScanKeyword *PsqlplusKeywordLookup(const char *text);
 static int process_integer_literal(const char *token, YYSTYPE *lval);
-static char *psqlplus_downcase_identifier(const char *str, int len);
+static char *psqlplus_downcase_identifier(PsqlScanState state, const char *str, int len);
 static void startlit(yyscan_t yyscanner);
 static void addlitchar(unsigned char ychar, yyscan_t yyscanner);
 static void addlit(char *ytext, int yleng, yyscan_t yyscanner);
@@ -367,7 +367,7 @@ xlinside		[^ ]+
 						return keyword->value;
 					}
 
-					ident = psqlplus_downcase_identifier(yytext, yyleng);
+					ident = psqlplus_downcase_identifier(cur_state, yytext, yyleng);
 					yylval->str = ident;
 					cur_state->token_count++;
 					return IDENT;
@@ -463,18 +463,17 @@ psqlplus_scanner_finish(yyscan_t yyscanner)
  * Do downcasing and returns a palloc'd string.
  */
 static char *
-psqlplus_downcase_identifier(const char *str, int len)
+psqlplus_downcase_identifier(PsqlScanState state, const char *str, int len)
 {
-	char	   *result;
+	char	   *result = ora_psqlscan_extract_substring(state, str, len);
 	int			i;
 
-	result = (char *) pg_malloc(len + 1);
+	/* Do not case-fold an ASCII letter inside a multibyte character. */
 	for (i = 0; i < len; i++)
 	{
-		result[i] = (char) pg_tolower((unsigned char) str[i]);
+		if (state->safe_encoding || !IS_HIGHBIT_SET(str[i]))
+			result[i] = (char) pg_tolower((unsigned char) str[i]);
 	}
-
-	result[i] = '\0';
 
 	return result;
 }
@@ -604,7 +603,8 @@ addlit(char *ytext, int yleng, yyscan_t yyscanner)
 		state->literalbuf = (char *) repalloc(state->literalbuf, state->literalalloc);
 	}
 	/* append new data */
-	memcpy(state->literalbuf + state->literallen, ytext, yleng);
+	memcpy(state->literalbuf + state->literallen,
+		   psqlscan_token_source(state, ytext), yleng);
 	state->literallen += yleng;
 }
 
