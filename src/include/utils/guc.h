@@ -338,6 +338,7 @@ extern int     database_mode;
 extern PGDLLIMPORT int	compatible_db;
 
 extern PGDLLIMPORT bool	enable_emptystring_to_NULL;
+extern PGDLLIMPORT bool	attach_exchange_partition;
 
 extern PGDLLIMPORT int nls_length_semantics;
 extern PGDLLIMPORT char *nls_date_format;
