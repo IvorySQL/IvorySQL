@@ -42,6 +42,7 @@
 
 #include <limits.h>
 
+#include "common/int.h"
 #include "miscadmin.h"
 #include "pgtime.h"
 #include "utils/builtins.h"
@@ -911,8 +912,13 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 	 */
 	if (after > start)
 	{
-		int64		diff_usec = after - start;
+		int64		diff_usec;
 		int64		periods = 0;
+
+		if (pg_sub_s64_overflow(after, start, &diff_usec))
+			ereport(ERROR,
+					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+					 errmsg("timestamp difference out of range")));
 
 		switch (rule->freq)
 		{
@@ -1100,7 +1106,15 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 					else
 						step_usec = rule->interval * USECS_PER_SEC;
 
-					base = start + k * step_usec;
+					{
+						int64		step_offset;
+
+						if (pg_mul_s64_overflow(k, step_usec, &step_offset) ||
+							pg_add_s64_overflow(start, step_offset, &base))
+							ereport(ERROR,
+								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+								 errmsg("calendar timestamp out of range")));
+					}
 					if (timestamp2tm(base, &tz2, &tm, &f2, NULL, session_timezone) != 0)
 						break;
 
