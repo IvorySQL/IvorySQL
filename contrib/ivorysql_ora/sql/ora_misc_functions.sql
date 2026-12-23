@@ -139,6 +139,23 @@ SELECT NVL('sales', -1,2,3,4);--报错
 SELECT NVL( -1);--报错
 SELECT NVL( );--报错
 
+--expr1为text类型的字符表达式时,expr2转换为expr1的类型
+SELECT NVL('sa' || 'les', -1);
+SELECT NVL(upper(col1), 0) from test11;
+SELECT NVL(substr(col1, 1, 2), 0) from test11;
+SELECT NVL((SELECT 'sales' FROM dual), -1) FROM dual;
+SELECT NVL(CAST(NULL AS text), 2.5);
+SELECT NVL(CAST(NULL AS text), 'abc');
+SELECT NVL(CAST(NULL AS text), date'2018-08-01') AS r,
+       pg_typeof(NVL(CAST(NULL AS text), date'2018-08-01')) AS t;
+SELECT NVL(CAST(NULL AS text), timestamp'2018-08-01 12:34:56') AS r,
+       pg_typeof(NVL(CAST(NULL AS text), timestamp'2018-08-01 12:34:56')) AS t;
+SELECT NVL(CAST(NULL AS text), 0) AS r,
+       pg_typeof(NVL(CAST(NULL AS text), 0)) AS t;
+--COALESCE shares this conversion in Oracle mode
+SELECT COALESCE(CAST(NULL AS text), 0) AS r,
+       pg_typeof(COALESCE(CAST(NULL AS text), 0)) AS t;
+
 --参数expr1为任意数据类型
 --数值类型
 --1.smallint:
