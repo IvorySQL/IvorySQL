@@ -1200,7 +1200,7 @@ SELECT
   NULL::numeric AS density,
 
   CASE WHEN pg_class.reltuples >= 0
-    THEN (pg_stats.null_frac * pg_class.reltuples)::numeric
+    THEN round(pg_stats.null_frac::double precision * pg_class.reltuples)::numeric
     ELSE NULL
   END AS num_nulls,
 
