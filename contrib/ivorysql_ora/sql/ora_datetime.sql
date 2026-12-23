@@ -621,3 +621,29 @@ SELECT 123.456 * interval'365 11:11:11' day(3) to second;
 -- The operator "<=" supports a comparison between the "number" type and the "varchar2" type.
 SET NLS_DATE_FORMAT = 'YYYY-MM-DD';
 select 25::number <= to_char('1990-01-01'::oradate, 'yyyy');
+
+-- Oracle mode: meridian indicator (AM/PM/A.M./P.M.) without HH/HH12 defaults
+-- hour to 00 and does not shift or reject SSSSS values.
+SELECT TO_CHAR(TO_DATE('2025-05-01 AM', 'YYYY-MM-DD AM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('2025-05-01 PM', 'YYYY-MM-DD PM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('2025-05-01 A.M.', 'YYYY-MM-DD A.M.'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('2025-05-01 P.M.', 'YYYY-MM-DD P.M.'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('2025-05-01 30:45 PM', 'YYYY-MM-DD MI:SS PM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('PM 2025-05-01', 'PM YYYY-MM-DD'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_TIMESTAMP('2025-05-01 PM', 'YYYY-MM-DD PM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_TIMESTAMP_TZ('2025-05-01 PM +00:00', 'YYYY-MM-DD PM TZH:TZM') AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('2025-05-01 3661 PM', 'YYYY-MM-DD SSSSS PM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('2025-05-01 50000 AM', 'YYYY-MM-DD SSSSS AM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('2025-05-01 50000 PM', 'YYYY-MM-DD SSSSS PM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('2025-05-01 0 PM', 'YYYY-MM-DD SSSSS PM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+-- Invalid meridian string and explicit HH/HH12=0 are still rejected; HH/HH12+PM still works
+SELECT TO_DATE('2025-05-01 XX', 'YYYY-MM-DD AM') FROM dual;
+SELECT TO_DATE('2025-05-01 00:30 AM', 'YYYY-MM-DD HH12:MI AM') FROM dual;
+SELECT TO_DATE('2025-05-01 00:30', 'YYYY-MM-DD HH:MI') FROM dual;
+SELECT TO_CHAR(TO_DATE('2025-05-01 08:30 PM', 'YYYY-MM-DD HH12:MI PM'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+SELECT TO_CHAR(TO_DATE('PM 08:30 2025-05-01', 'PM HH:MI YYYY-MM-DD'), 'YYYY-MM-DD HH24:MI:SS') FROM dual;
+-- PostgreSQL mode preserves existing 12-hour clock error on AM/PM without hour
+SET ivorysql.compatible_mode = pg;
+SELECT to_timestamp('2025-05-01 PM', 'YYYY-MM-DD PM');
+RESET ivorysql.compatible_mode;
+RESET NLS_DATE_FORMAT;
