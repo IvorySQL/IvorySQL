@@ -63,6 +63,20 @@ SELECT to_timestamp_tz('10-9-2016 14:10:10.123000 +1:00', 'DD-MM-YYYY HH24:MI:SS
 SELECT to_timestamp_tz('10-9-2016 14:10:10.123000 -12:00', 'DD-MM-YYYY HH24:MI:SS.FF TZH:TZM') FROM DUAL;
 SELECT to_timestamp_tz('10-9-2016 14:10:10.123000 -13:00', 'DD-MM-YYYY HH24:MI:SS.FF TZH:TZM') FROM DUAL;
 
+-- A duplicate field must not replace the offset sign or a zero minute.
+SELECT to_timestamp_tz('2024-01-01 00:00:00 +08 -08',
+	'YYYY-MM-DD HH24:MI:SS TZH tzh') FROM DUAL;
+SELECT to_timestamp_tz('2024-01-01 00:00:00 +08:00 30',
+	'YYYY-MM-DD HH24:MI:SS TZH:tzm TZM') FROM DUAL;
+-- Reject repeated fields even with equal values or a missing final value.
+SELECT to_timestamp_tz('2024-01-01 +08 +08', 'YYYY-MM-DD TZH TZH') FROM DUAL;
+SELECT to_timestamp_tz('2024-01-01 +08:30', 'YYYY-MM-DD TZH:TZM TZM') FROM DUAL;
+-- Quoted field names are literals.  Preserve the sign on a zero-hour offset.
+SELECT to_timestamp_tz('2024-01-01 00:00 TZH -00:30 TZM',
+	'YYYY-MM-DD HH24:MI "TZH" tzh:tzm "TZM"') =
+	to_timestamp_tz('2024-01-01 00:30 +00:00',
+	'YYYY-MM-DD HH24:MI TZH:TZM') AS negative_offset FROM DUAL;
+
 /*
  * to_char
  */
