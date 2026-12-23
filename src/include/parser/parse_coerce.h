@@ -106,4 +106,8 @@ extern CoercionPathType find_coercion_pathway(Oid targetTypeId,
 extern CoercionPathType find_typmod_coercion_function(Oid typeId,
 													  Oid *funcid);
 
+/* Oracle mode: NUMBER arguments for integer parameters, see parse_coerce.c */
+extern PGDLLIMPORT bool ora_numeric_integer_arg_coercion;
+extern bool ora_is_noninteger_numeric_type(Oid typid);
+
 #endif							/* PARSE_COERCE_H */
