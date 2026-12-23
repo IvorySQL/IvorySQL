@@ -2473,6 +2473,10 @@ If given, it must be an array reference containing additional parameters to B<ps
 Cause the interactive B<psql> session to write its command history to B<path>.
 If not given, the history is sent to B</dev/null>.
 
+=item inputrc_file => B<path>
+
+Use B<path> as the Readline configuration file. If not given, use B</dev/null>.
+
 =back
 
 This requires IO::Pty in addition to IPC::Run.
@@ -2496,8 +2500,8 @@ sub interactive_psql
 
 	# Another pitfall for developers is that they might have a ~/.inputrc
 	# file that changes readline's behavior enough to affect the test.
-	# So ignore any such file.
-	$ENV{INPUTRC} = '/dev/null';
+	# Use only a configuration file the test explicitly requests.
+	$ENV{INPUTRC} = $params{inputrc_file} // '/dev/null';
 
 	# Unset TERM so that readline/libedit won't use any terminal-dependent
 	# escape sequences; that leads to way too many cross-version variations
