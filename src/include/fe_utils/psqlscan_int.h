@@ -86,7 +86,8 @@ typedef enum psqlplus_cmd_type
 	PSQLPLUS_CMD_VARIABLE,		/* VARIABLE command */
 	PSQLPLUS_CMD_EXECUTE,		/* EXECUTE command */
 	PSQLPLUS_CMD_PRINT,			/* PRINT command */
-	PSQLPLUS_CMD_COLINVISIBLE
+	PSQLPLUS_CMD_COLINVISIBLE,
+	PSQLPLUS_CMD_HEADING
 } psqlplus_cmd_type;
 
 /*
@@ -175,11 +176,12 @@ typedef struct psqlplus_cmd_execute
 	char				*plisqlstmts;	/* plisql statements text */
 } psqlplus_cmd_execute;
 
-typedef struct psqlplus_cmd_colinvisible
+/* SQL*Plus SET commands with an ON/OFF argument */
+typedef struct psqlplus_cmd_set
 {
 	psqlplus_cmd_type	cmd_type;
 	bool				enabled;
-} psqlplus_cmd_colinvisible;
+} psqlplus_cmd_set;
 
 /*
  * All working state of the lexer must be stored in PsqlScanStateData
@@ -285,6 +287,8 @@ typedef struct PsqlScanStateData
 
 	bool			is_sqlplus_cmd;	/* T if is a psqlplus command */
 	psqlplus_cmd	*psqlpluscmd;
+	char	   *paste_next;		/* next pasted line for a quoted argument */
+	size_t		last_semicolon; /* output offset after the last Oracle SQL semicolon */
 } PsqlScanStateData;
 
 

@@ -857,6 +857,8 @@ other			.
 					}
 
 					ECHO;
+					/* EXECUTE needs the final semicolon even inside a block. */
+					cur_state->last_semicolon = output_buf->len;
 					if (!skip_this_semi &&
 							cur_state->paren_depth == 0 &&
 							cur_state->begin_depth == 0 &&
@@ -1556,6 +1558,7 @@ ora_psql_scan_reset(PsqlScanState state)
 	state->maybe_anonymous_declare_start = false;
 	state->maybe_anonymous_begin_start = false;
 	state->cancel_semicolon_terminator = false;
+	state->last_semicolon = 0;
 	state->anonymous_label_start = false;
 	state->anonymous_label_ident = false;
 	state->anonymous_label_end = false;

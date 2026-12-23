@@ -17,6 +17,7 @@
  */
 
 #include "postgres_fe.h"
+#include "common.h"
 #include "common/string.h"
 #include "fe_utils/psqlscan_int.h"
 #include "libpq-fe.h"
@@ -44,6 +45,11 @@ static const PsqlScanKeyword psqlplus_keywords[] = {
 	PSQL_KEYWORD("colinvisible", K_COLINVISIBLE, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("exec", K_EXEC, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("execute", K_EXECUTE, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("hea", K_HEADING, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("head", K_HEADING, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("headi", K_HEADING, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("headin", K_HEADING, UNRESERVED_PSQL_KEYWORD)
+	PSQL_KEYWORD("heading", K_HEADING, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("nchar", K_NCHAR, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("number", K_NUMBER, UNRESERVED_PSQL_KEYWORD)
 	PSQL_KEYWORD("nvarchar2", K_NVARCHAR2, UNRESERVED_PSQL_KEYWORD)
@@ -70,6 +76,7 @@ static void startlit(yyscan_t yyscanner);
 static void addlitchar(unsigned char ychar, yyscan_t yyscanner);
 static void addlit(char *ytext, int yleng, yyscan_t yyscanner);
 static char *litbufdup(char *prefix, yyscan_t yyscanner);
+static bool continue_literal(PsqlScanState state, yyscan_t yyscanner);
 
 %}
 
@@ -224,6 +231,7 @@ xlinside		[^ ]+
 				}
 
 <<EOF>>			{
+					cur_state->xcstate = true;
 					return 0;
 				}
 } /* <xc> */
@@ -248,6 +256,8 @@ xlinside		[^ ]+
 				}
 
 <xq><<EOF>>		{
+					if (continue_literal(cur_state, yyscanner))
+						break;
 					/*
 					 * However, the expectation of this parser is that
 					 * no errors are produced and the parser runs quietly.
@@ -278,6 +288,8 @@ xlinside		[^ ]+
 				}
 
 <xd><<EOF>>		{
+					if (continue_literal(cur_state, yyscanner))
+						break;
 					BEGIN(INITIAL);
 					yylval->str = litbufdup("\"", yyscanner);
 					cur_state->token_count++;
@@ -405,6 +417,24 @@ xlinside		[^ ]+
 
 /* LCOV_EXCL_STOP */
 
+/*
+ * Only VARIABLE and PRINT read quoted arguments here.  SET has already
+ * built its command node and cannot take a quoted option value.  Keep a
+ * pointer to the original line for checking text after the last token.
+ */
+static bool
+continue_literal(PsqlScanState state, yyscan_t yyscanner)
+{
+	char	   *part = state->paste_next;
+
+	if (!state->is_sqlplus_cmd || state->psqlpluscmd ||
+		!psqlplus_continue_quote(state))
+		return false;
+	state->refline = part;
+	addlitchar('\n', yyscanner);
+	return true;
+}
+
 void orapsql_yyerror(yyscan_t yyscanner, const char *message)
 {
 	/* do nothing */
@@ -424,6 +454,7 @@ psqlplus_scanner_init(PsqlScanState state)
 
 	state->token_count = 0;
 	state->is_sqlplus_cmd = false;
+	state->xcstate = false;
 
 	/* initialize literal buffer */
 	state->literalalloc = 0;

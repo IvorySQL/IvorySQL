@@ -194,6 +194,144 @@ SQL
 		'a slash from variable expansion remains a division operator');
 	is($h->{stderr}, '', 'a substituted slash emits no error');
 
+	$h->query_safe("\\pset tuples_only off");
+	$h->query_safe("\\pset footer off");
+	my $headings = paste(<<'SQL');
+SET HEADING OFF
+SELECT 41 AS hidden FROM dual;
+SET HEA ON
+SELECT 42 AS visible FROM dual;
+SQL
+	like($headings, qr/^41\r?\nvisible\r?\n42\r?$/m,
+		'pasted SET HEADING commands affect the following queries in order');
+	unlike($headings, qr/^hidden\r?$/m,
+		'the first pasted query has no heading');
+	is($h->{stderr}, '', 'pasted SET HEADING emits no error');
+
+	# A candidate in quoted text must not hide the only real SET in a paste.
+	my $text = 'prefix set /* set /* still text';
+	for my $gap (' ', ' /* output */ ')
+	{
+		my $candidate = paste(<<SQL);
+SELECT '$text' AS marker FROM dual;
+sEt${gap}hEa OFF
+SELECT 49 AS hidden FROM dual;
+SQL
+		like($candidate, qr/^marker\r?\n\Q$text\E\r?\n49\r?$/m,
+			'a quoted comment opener does not hide a later SET HEA');
+		is($h->{stderr}, '', 'the later command is handled locally');
+		$h->query_safe('SET HEADING ON');
+	}
+
+	my $bind = paste(<<'SQL');
+SET HEADING OFF
+VARIABLE n NUMBER = 1
+EXECUTE :n := 43;
+PRINT n
+SET HEADING ON
+SQL
+	like($bind, qr/^43\r?$/m, 'pasted PRINT uses the assigned value');
+	unlike($bind, qr/^N\r?$/m, 'pasted PRINT honors HEADING OFF');
+	is($h->{stderr}, '', 'pasted SQL*Plus commands emit no error');
+
+	my $before = paste(<<'SQL');
+SELECT 1 AS first_row;
+VARIABLE x NUMBER = 43 /*
+SET HEADING OFF
+*/
+PRINT x
+SET HEADING OFF
+PRINT x
+SET HEADING ON
+SQL
+	like($before, qr/^first_row\r?\n1\r?\nX\r?\n43\r?\n43\r?$/m,
+		'VARIABLE and PRINT also work before the first pasted SET HEADING');
+	is($h->{stderr}, '', 'pasted commands leave no pending SQL');
+
+	my $echo = paste(<<'SQL');
+\echo 'first
+SET HEADING OFF
+last'
+SELECT 44 AS still_visible;
+SET HEADING OFF
+SELECT 45 AS hidden;
+SET HEADING ON
+SQL
+	like($echo,
+		qr/^first\r?\nSET HEADING OFF\r?\nlast\r?\nstill_visible\r?\n44\r?\n45\r?$/m,
+		'only a SET outside a quoted slash argument affects subsequent rows');
+	is($h->{stderr}, '', 'a quoted slash argument can span pasted lines');
+
+	my $values = paste(<<'SQL');
+VARIABLE msg VARCHAR2(100) = 'first
+SET HEADING OFF
+last' /*
+SET HEADING OFF
+*/
+PRINT msg
+EXECUTE :msg := q'[next]
+'line
+SET HEADING OFF
+value]';
+PRINT msg
+SET HEADING OFF
+EXECUTE NULL;
+SELECT 46 AS hidden;
+SET HEADING ON
+SQL
+	like($values, qr/^MSG\r?\nfirst\r?\nSET HEADING OFF\r?\nlast\r?$/m,
+		'VARIABLE preserves SET HEADING inside a pasted string');
+	like($values, qr/^MSG\r?\nnext\]\r?\n'line\r?\nSET HEADING OFF\r?\nvalue\r?$/m,
+		'EXECUTE keeps a closing bracket and a quote on separate lines');
+	like($values, qr/^46\r?$/m, 'the statement after EXECUTE NULL runs');
+	is($h->{stderr}, '', 'multiline VARIABLE and EXECUTE emit no errors');
+
+	# The wrapper must survive a final line comment.  Test the newline
+	# returned by Readline as well as a paste ending at the last character.
+	for my $tail (" -- note\n", "; -- note\n", " -- note;", "; /* note */", "")
+	{
+		$h->query_safe("VARIABLE msg = 'old'");
+		paste("EXEC :msg := 'first\nSET HEADING OFF\nlast'$tail");
+		is($h->{stderr}, '', 'the EXEC terminator is outside the comment');
+		like($h->query_safe("PRINT msg"),
+			qr/^MSG\r?\nfirst\r?\nSET HEADING OFF\r?\nlast\r?$/m,
+			'the assignment runs and the quoted SET remains data');
+	}
+
+	# Recall the last entry before query() sends its own separator commands.
+	my $entry = "SELECT 48 AS n; \\echo 'start\nSET HEADING OFF\nend'";
+	my $replay = $h->query("\e[200~$entry\e[201~\n\020\n", verbose => 0);
+	my @results =
+	  ($replay =~ /^n\r?\n48\r?\nstart\r?\nSET HEADING OFF\r?\nend\r?$/mg);
+	is(scalar @results, 2,
+		'Readline recalls the complete command including its quoted argument');
+	is($h->{stderr}, '', 'recalling the pasted line emits no error');
+
+	$h->query_safe("\\set stmt paste_arg");
+	my $quoted = paste(<<'SQL');
+PREPARE paste_arg(text) AS SELECT $1 AS arg;
+EXECUTE :stmt(':=');
+DEALLOCATE paste_arg;
+PREPARE paste_q AS SELECT 47 AS prepared;
+SELECT length(q'[
+SET HEADING OFF
+]') AS quoted FROM dual;
+EXECUTE paste_q;
+SET HEADING OFF
+EXECUTE paste_q;
+SET HEADING ON
+DEALLOCATE paste_q;
+SQL
+	like($quoted, qr/^arg\r?\n:=\r?$/m,
+		'an assignment operator in a prepared query argument remains text');
+	like($quoted, qr/^quoted\r?\n17\r?$/m,
+		'a pasted SET HEADING inside a quoted string remains text');
+	like($quoted, qr/^prepared\r?\n47\r?\n47\r?$/m,
+		'pasted SQL EXECUTE works before and after SET HEADING');
+	is($h->{stderr}, '', 'pasted quoted text and prepared query emit no errors');
+	$h->query_safe("\\pset tuples_only on");
+	$h->query_safe("\\pset footer on");
+
 	$h->query_safe("SET ivorysql.compatible_mode = pg;");
 	my $out = paste("SELECT 20 / 4 AS result;\n");
 	like($out, qr/^5\r?$/m, 'PostgreSQL mode still handles multiline input');

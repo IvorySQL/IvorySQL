@@ -17,6 +17,7 @@
  */
 
 #include "postgres_fe.h"
+#include "common.h"
 #include "common/logging.h"
 #include "fe_utils/psqlscan_int.h"
 #include "oracle_fe_utils/ora_psqlscan.h"
@@ -48,13 +49,15 @@ static print_list *merge_print_list(print_list *list1, print_list *list2);
 	char				*str;
 	const char			*keyword;
 	psqlplus_cmd		*psqlplus_cmd;
+	psqlplus_cmd_type	set_type;
 	BindVarType			*bindvartype;
 	print_list			*print_item_list;
 }
 
 %type <psqlplus_cmd> variable_stmt variable_spec print_stmt exec_stmt
-%type <psqlplus_cmd> colinvisible_stmt colinvisible_prefix
-%type <ival> colinvisible_value
+%type <psqlplus_cmd> set_stmt set_prefix
+%type <set_type> set_option
+%type <ival> set_value
 %type <bindvartype> bind_vartype
 %type <print_item_list> print_items_list print_items
 %type <keyword> unreserved_keyword
@@ -64,7 +67,7 @@ static print_list *merge_print_list(print_list *list1, print_list *list2);
 
 %token <keyword>	K_VAR K_VARIABLE K_CHAR K_BYTE K_NCHAR K_VARCHAR2 K_NVARCHAR2
 	K_NUMBER K_BINARY_FLOAT K_BINARY_DOUBLE K_PRINT K_EXECUTE K_EXEC
-	K_SET K_COLINVISIBLE K_ON K_OFF
+	K_SET K_COLINVISIBLE K_HEADING K_ON K_OFF
 %token <str>	IDENT FCONST LITERAL DQCONST SQCONST
 %token <ival>	ICONST
 %token <str>	SINGLE_QUOTE_NO_END DOUBLE_QUOTE_NO_END
@@ -86,29 +89,29 @@ psqlplus_toplevel_stmt:
 			{
 				psql_yyget_extra(yyscanner)->psqlpluscmd = $1;
 			}
-		| colinvisible_stmt opt_semi
+		| set_stmt opt_semi
 			{
 				psql_yyget_extra(yyscanner)->psqlpluscmd = $1;
 			}
 	;
 
-colinvisible_stmt:
-	colinvisible_prefix opt_colinvisible_equals colinvisible_value
+set_stmt:
+	set_prefix opt_set_equals set_value
 		{
-			psqlplus_cmd_colinvisible *cmd = (psqlplus_cmd_colinvisible *) $1;
+			psqlplus_cmd_set *cmd = (psqlplus_cmd_set *) $1;
 
 			cmd->enabled = $3;
 			$$ = $1;
 		}
 	;
 
-colinvisible_prefix:
-	K_SET K_COLINVISIBLE
+set_prefix:
+	K_SET set_option
 		{
 			PsqlScanState state = psql_yyget_extra(yyscanner);
-			psqlplus_cmd_colinvisible *cmd = pg_malloc0(sizeof(*cmd));
+			psqlplus_cmd_set *cmd = pg_malloc0(sizeof(*cmd));
 
-			cmd->cmd_type = PSQLPLUS_CMD_COLINVISIBLE;
+			cmd->cmd_type = $2;
 			$$ = (psqlplus_cmd *) cmd;
 			/* Recognize this prefix without intercepting other SQL SET commands. */
 			state->psqlpluscmd = $$;
@@ -116,12 +119,24 @@ colinvisible_prefix:
 		}
 	;
 
-opt_colinvisible_equals:
+set_option:
+		K_COLINVISIBLE	{ $$ = PSQLPLUS_CMD_COLINVISIBLE; }
+		| K_HEADING
+			{
+				if (!is_oracle_mode())
+					YYABORT;
+				$$ = PSQLPLUS_CMD_HEADING;
+			}
+		/* Leave qualified GUC names such as heading.foo to the server. */
+		| K_HEADING '.'	{ YYABORT; }
+	;
+
+opt_set_equals:
 		'='
 		| /* empty */
 	;
 
-colinvisible_value:
+set_value:
 		K_ON	{ $$ = true; }
 		| K_OFF	{ $$ = false; }
 	;
@@ -493,6 +508,7 @@ unreserved_keyword:
 		| K_COLINVISIBLE
 		| K_EXEC
 		| K_EXECUTE
+		| K_HEADING
 		| K_NCHAR
 		| K_NUMBER
 		| K_NVARCHAR2
