@@ -57,6 +57,7 @@ PG_FUNCTION_INFO_V1(ora_new_time);
 PG_FUNCTION_INFO_V1(ora_tz_offset);
 PG_FUNCTION_INFO_V1(months_between);
 PG_FUNCTION_INFO_V1(ora_from_tz);
+PG_FUNCTION_INFO_V1(ora_to_utc_timestamp_tz);
 PG_FUNCTION_INFO_V1(ora_sys_extract_utc);
 PG_FUNCTION_INFO_V1(ora_sessiontimezone);
 PG_FUNCTION_INFO_V1(ora_dbtimezone);
@@ -772,6 +773,116 @@ ora_from_tz(PG_FUNCTION_ARGS)
 	tm2timestamp(tm, fsec, &tz, &result);
 
 	PG_RETURN_TIMESTAMPTZ(result);
+}
+
+/* Read one fixed-width decimal field without consulting locale or NLS. */
+static int
+utc_iso_field(const char **cursor, int width)
+{
+	int			value = 0;
+
+	while (width-- > 0)
+	{
+		char		ch = **cursor;
+
+		if (ch < '0' || ch > '9')
+			ereport(ERROR,
+					(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+					 errmsg("invalid ISO 8601 timestamp")));
+		value = value * 10 + (ch - '0');
+		(*cursor)++;
+	}
+	return value;
+}
+
+/*
+ * TO_UTC_TIMESTAMP_TZ accepts YYYY-MM-DD with an optional complete time,
+ * fractional seconds (1..6 digits), and Z or a signed hh:mm offset.
+ * An omitted zone means UTC, regardless of the session time zone.
+ */
+Datum
+ora_to_utc_timestamp_tz(PG_FUNCTION_ARGS)
+{
+	const char *p = text_to_cstring(PG_GETARG_TEXT_PP(0));
+	struct pg_tm tm = {0};
+	fsec_t		fsec = 0;
+	int			tz = 0;
+	TimestampTz result;
+
+	tm.tm_year = utc_iso_field(&p, 4);
+	if (*p++ != '-')
+		goto bad_format;
+	tm.tm_mon = utc_iso_field(&p, 2);
+	if (*p++ != '-')
+		goto bad_format;
+	tm.tm_mday = utc_iso_field(&p, 2);
+	if (tm.tm_year == 0 || tm.tm_mon < 1 || tm.tm_mon > 12 ||
+		tm.tm_mday < 1 ||
+		tm.tm_mday > day_tab[isleap(tm.tm_year)][tm.tm_mon - 1])
+		goto out_of_range;
+
+	if (*p == 'T')
+	{
+		p++;
+		tm.tm_hour = utc_iso_field(&p, 2);
+		if (*p++ != ':')
+			goto bad_format;
+		tm.tm_min = utc_iso_field(&p, 2);
+		if (*p++ != ':')
+			goto bad_format;
+		tm.tm_sec = utc_iso_field(&p, 2);
+		if (tm.tm_hour > 23 || tm.tm_min > 59 || tm.tm_sec > 59)
+			goto out_of_range;
+
+		if (*p == '.')
+		{
+			int			scale = 100000;
+
+			p++;
+			do
+			{
+				fsec += utc_iso_field(&p, 1) * scale;
+				scale /= 10;
+			} while (scale > 0 && *p >= '0' && *p <= '9');
+		}
+
+		if (*p == 'Z')
+			p++;
+		else if (*p == '+' || *p == '-')
+		{
+			bool		negative = *p++ == '-';
+			int			hour = utc_iso_field(&p, 2);
+			int			minute;
+
+			if (*p++ != ':')
+				goto bad_format;
+			minute = utc_iso_field(&p, 2);
+			if (hour > 23 || minute > 59)
+				goto out_of_range;
+			if (negative && hour == 0 && minute == 0)
+				goto bad_format;
+
+			/* tm2timestamp expects seconds west of UTC. */
+			tz = (hour * SECS_PER_HOUR + minute * SECS_PER_MINUTE) *
+				(negative ? 1 : -1);
+		}
+	}
+
+	if (*p != '\0')
+		goto bad_format;
+	if (tm2timestamp(&tm, fsec, &tz, &result) != 0)
+		goto out_of_range;
+	PG_RETURN_TIMESTAMPTZ(result);
+
+bad_format:
+	ereport(ERROR,
+			(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+			 errmsg("invalid ISO 8601 timestamp")));
+out_of_range:
+	ereport(ERROR,
+			(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+			 errmsg("ISO 8601 timestamp field out of range")));
+	PG_RETURN_NULL();
 }
 
 /*

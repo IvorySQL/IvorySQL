@@ -2140,3 +2140,64 @@ count
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+-- TO_UTC_TIMESTAMP_TZ uses the ISO grammar even with unrelated NLS settings.
+BEGIN;
+SET LOCAL TIME ZONE 'Asia/Shanghai';
+SET LOCAL NLS_TIMESTAMP_TZ_FORMAT = 'DD-MON-YYYY HH24:MI:SS TZH:TZM';
+SET LOCAL NLS_TIMESTAMP_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF6';
+SELECT sys_extract_utc(to_utc_timestamp_tz('1998-01-01')) AS midnight_utc;
+        midnight_utc        
+----------------------------
+ 1998-01-01 00:00:00.000000
+(1 row)
+
+SELECT sys_extract_utc(to_utc_timestamp_tz('2024-03-01T00:15:00.1+05:30')) AS leap_day;
+          leap_day          
+----------------------------
+ 2024-02-29 18:45:00.100000
+(1 row)
+
+SELECT sys_extract_utc(to_utc_timestamp_tz('2023-12-31T23:59:59.123456-01:00')) AS next_year;
+         next_year          
+----------------------------
+ 2024-01-01 00:59:59.123456
+(1 row)
+
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52+02:00') =
+       to_utc_timestamp_tz('2018-10-26T19:32:52Z') AS same_instant;
+ same_instant 
+--------------
+ t
+(1 row)
+
+SET LOCAL TIME ZONE 'America/New_York';
+SELECT to_utc_timestamp_tz('2024-03-10T02:30:00') =
+       to_utc_timestamp_tz('2024-03-10T02:30:00+00:00') AS default_utc;
+ default_utc 
+-------------
+ t
+(1 row)
+
+SELECT to_utc_timestamp_tz(NULL) IS NULL AS null_input;
+ null_input 
+------------
+ t
+(1 row)
+
+ROLLBACK;
+SELECT to_utc_timestamp_tz('2023-02-29');
+ERROR:  ISO 8601 timestamp field out of range
+SELECT to_utc_timestamp_tz('2018-10-26T21:32');
+ERROR:  invalid ISO 8601 timestamp
+SELECT to_utc_timestamp_tz('2018-10-26T25:32:52');
+ERROR:  ISO 8601 timestamp field out of range
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52.1234567Z');
+ERROR:  invalid ISO 8601 timestamp
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52-00:00');
+ERROR:  invalid ISO 8601 timestamp
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52+01:60');
+ERROR:  ISO 8601 timestamp field out of range
+SELECT to_utc_timestamp_tz('20181026T213252');
+ERROR:  invalid ISO 8601 timestamp
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52Zx');
+ERROR:  invalid ISO 8601 timestamp

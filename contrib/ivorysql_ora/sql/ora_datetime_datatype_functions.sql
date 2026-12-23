@@ -841,3 +841,26 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+-- TO_UTC_TIMESTAMP_TZ uses the ISO grammar even with unrelated NLS settings.
+BEGIN;
+SET LOCAL TIME ZONE 'Asia/Shanghai';
+SET LOCAL NLS_TIMESTAMP_TZ_FORMAT = 'DD-MON-YYYY HH24:MI:SS TZH:TZM';
+SET LOCAL NLS_TIMESTAMP_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF6';
+SELECT sys_extract_utc(to_utc_timestamp_tz('1998-01-01')) AS midnight_utc;
+SELECT sys_extract_utc(to_utc_timestamp_tz('2024-03-01T00:15:00.1+05:30')) AS leap_day;
+SELECT sys_extract_utc(to_utc_timestamp_tz('2023-12-31T23:59:59.123456-01:00')) AS next_year;
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52+02:00') =
+       to_utc_timestamp_tz('2018-10-26T19:32:52Z') AS same_instant;
+SET LOCAL TIME ZONE 'America/New_York';
+SELECT to_utc_timestamp_tz('2024-03-10T02:30:00') =
+       to_utc_timestamp_tz('2024-03-10T02:30:00+00:00') AS default_utc;
+SELECT to_utc_timestamp_tz(NULL) IS NULL AS null_input;
+ROLLBACK;
+SELECT to_utc_timestamp_tz('2023-02-29');
+SELECT to_utc_timestamp_tz('2018-10-26T21:32');
+SELECT to_utc_timestamp_tz('2018-10-26T25:32:52');
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52.1234567Z');
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52-00:00');
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52+01:60');
+SELECT to_utc_timestamp_tz('20181026T213252');
+SELECT to_utc_timestamp_tz('2018-10-26T21:32:52Zx');
