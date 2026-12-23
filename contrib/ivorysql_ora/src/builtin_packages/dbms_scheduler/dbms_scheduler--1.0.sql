@@ -62,13 +62,13 @@ CREATE SEQUENCE sys.scheduler_log_id_seq;
 CREATE TABLE sys.scheduler_programs (
 	program_owner		name NOT NULL,
 	program_name		name NOT NULL,
-	program_type		text COLLATE "c" NOT NULL
+	program_type		text COLLATE pg_catalog.U&"C" NOT NULL
 		CHECK (program_type IN ('PLSQL_BLOCK', 'STORED_PROCEDURE')),
-	program_action		text COLLATE "c" NOT NULL,
+	program_action		text COLLATE pg_catalog.U&"C" NOT NULL,
 	number_of_arguments	int NOT NULL DEFAULT 0
 		CHECK (number_of_arguments >= 0 AND number_of_arguments <= 255),
 	enabled				boolean NOT NULL DEFAULT false,
-	comments			text COLLATE "c",
+	comments			text COLLATE pg_catalog.U&"C",
 	CONSTRAINT scheduler_programs_pkey PRIMARY KEY (program_owner, program_name)
 );
 
@@ -78,8 +78,8 @@ CREATE TABLE sys.scheduler_program_args (
 	argument_position	int NOT NULL
 		CHECK (argument_position >= 1 AND argument_position <= 255),
 	argument_name		name,
-	argument_type		text COLLATE "c",
-	default_value		text COLLATE "c",
+	argument_type		text COLLATE pg_catalog.U&"C",
+	default_value		text COLLATE pg_catalog.U&"C",
 	has_default			boolean NOT NULL DEFAULT false,
 	out_argument		boolean NOT NULL DEFAULT false,
 	CONSTRAINT scheduler_program_args_pkey
@@ -98,9 +98,9 @@ CREATE TABLE sys.scheduler_schedules (
 	schedule_owner		name NOT NULL,
 	schedule_name		name NOT NULL,
 	start_date			timestamptz,
-	repeat_interval		text COLLATE "c",
+	repeat_interval		text COLLATE pg_catalog.U&"C",
 	end_date			timestamptz,
-	comments			text COLLATE "c",
+	comments			text COLLATE pg_catalog.U&"C",
 	CONSTRAINT scheduler_schedules_pkey PRIMARY KEY (schedule_owner, schedule_name)
 );
 
@@ -109,9 +109,9 @@ CREATE TABLE sys.scheduler_jobs (
 	job_name			name NOT NULL,
 	job_id				bigint NOT NULL DEFAULT nextval('sys.scheduler_job_id_seq'),
 	/* inline-style jobs */
-	job_type			text COLLATE "c"
+	job_type			text COLLATE pg_catalog.U&"C"
 		CHECK (job_type IN ('PLSQL_BLOCK', 'STORED_PROCEDURE')),
-	job_action			text COLLATE "c",
+	job_action			text COLLATE pg_catalog.U&"C",
 	number_of_arguments	int NOT NULL DEFAULT 0
 		CHECK (number_of_arguments >= 0 AND number_of_arguments <= 255),
 	/* named-program jobs */
@@ -121,16 +121,16 @@ CREATE TABLE sys.scheduler_jobs (
 	schedule_name		name,
 	/* scheduling */
 	start_date			timestamptz,
-	repeat_interval		text COLLATE "c",
+	repeat_interval		text COLLATE pg_catalog.U&"C",
 	end_date			timestamptz,
 	next_run_date		timestamptz,
 	/* accepted for Oracle compatibility; not acted upon */
-	job_class			text COLLATE "c",
+	job_class			text COLLATE pg_catalog.U&"C",
 	auto_drop			boolean NOT NULL DEFAULT true,
-	comments			text COLLATE "c",
+	comments			text COLLATE pg_catalog.U&"C",
 	/* state */
 	enabled				boolean NOT NULL DEFAULT false,
-	state				text COLLATE "c" NOT NULL DEFAULT 'DISABLED'
+	state				text COLLATE pg_catalog.U&"C" NOT NULL DEFAULT 'DISABLED'
 		CHECK (state IN ('DISABLED', 'SCHEDULED', 'RUNNING',
 						 'SUCCEEDED', 'FAILED', 'COMPLETED')),
 	run_count			bigint NOT NULL DEFAULT 0,
@@ -163,7 +163,7 @@ CREATE TABLE sys.scheduler_job_args (
 	job_name			name NOT NULL,
 	argument_position	int NOT NULL
 		CHECK (argument_position >= 1 AND argument_position <= 255),
-	argument_value		text COLLATE "c",
+	argument_value		text COLLATE pg_catalog.U&"C",
 	CONSTRAINT scheduler_job_args_pkey
 		PRIMARY KEY (job_owner, job_name, argument_position),
 	CONSTRAINT scheduler_job_args_fk
@@ -182,9 +182,9 @@ CREATE TABLE sys.scheduler_job_run_details (
 	job_owner			name NOT NULL,
 	job_name			name NOT NULL,
 	job_id				bigint,
-	status				text COLLATE "c" NOT NULL CHECK (status IN ('r', 's', 'f')),
+	status				text COLLATE pg_catalog.U&"C" NOT NULL CHECK (status IN ('r', 's', 'f')),
 	error_no			int,
-	error_message		text COLLATE "c",
+	error_message		text COLLATE pg_catalog.U&"C",
 	req_start_date		timestamptz,
 	actual_start_date	timestamptz,
 	/*
