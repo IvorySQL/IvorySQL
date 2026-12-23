@@ -169,20 +169,24 @@ pg_ctl start -l "$logdir/postmaster1.log" -o "$POSTMASTER_OPTS" -w
 if [ ! -d results ] ; then
 	mkdir results
 fi
-cat regression.txt|while read line
+# Strip the CR left by read on CRLF checkouts in both passes.
+cr=$(printf '\r')
+while IFS= read -r line
 do
- ./$line >results/$line.out
-done
+	line=${line%"$cr"}
+	"./$line" >"results/$line.out"
+done < regression.txt
 pg_ctl -m fast stop
 
 #get result
-cat regression.txt|while read line
+while IFS= read -r line
 do
-if diff expected/$line.out results/$line.out >$line.diffs; then
-	echo "$line passed"
-else
-	echo "$line failed see details about $line.diffs"
-	exit 1
-fi
-done
+	line=${line%"$cr"}
+	if diff "expected/$line.out" "results/$line.out" >"$line.diffs"; then
+		echo "$line passed"
+	else
+		echo "$line failed see details about $line.diffs"
+		exit 1
+	fi
+done < regression.txt
 exit 0
