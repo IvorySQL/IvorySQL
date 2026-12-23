@@ -412,7 +412,7 @@ rv_newline(text *tv)
 
 	tmp = text_to_cstring(tv);
 	len = strlen(tmp);
-	if (tmp[len-1] == '\n')
+	if (len > 0 && tmp[len - 1] == '\n')
 		tmp[len-1] = '\0';
 	ret = cstring_to_text(tmp);
 
@@ -761,16 +761,8 @@ ivy_xml_setnodecontent(xmlXPathObjectPtr xpathobj, xmlChar *var)
 			for (i = 0; i < num; i++)
 			{
 				cur = xpathobj->nodesetval->nodeTab[i];
-				if (strcmp((char *)var, "") == 0 && cur->type == XML_ELEMENT_NODE)
-				{
-					xmlUnlinkNode(cur->children);
-					xmlFreeNode(cur->children);
-				}
-				else
-				{
-					if (cur->type == XML_TEXT_NODE)
-						xmlNodeSetContent(cur, var);
-				}
+				if (cur->type == XML_TEXT_NODE)
+					xmlNodeSetContent(cur, var);
 			}
 		}
 	}
@@ -889,32 +881,87 @@ ivy_xml_replacenode(xmlXPathObjectPtr xpathobj, const xmlChar* new_node)
 	int			i;
 	xmlDocPtr	n_node = NULL;
 	xmlNodePtr	cur = NULL;
+	List	   *volatile replaced = NIL;
 
-	if (xpathobj->type == XPATH_NODESET)
+	PG_TRY();
 	{
-		if (xpathobj->nodesetval != NULL)
+		if (xpathobj->type == XPATH_NODESET)
 		{
-			num = xpathobj->nodesetval->nodeNr;
-			for (i = 0; i < num; i++)
+			if (xpathobj->nodesetval != NULL)
 			{
-				cur = xpathobj->nodesetval->nodeTab[i];
-				if (strcmp((char *)new_node, "") == 0)
+				num = xpathobj->nodesetval->nodeNr;
+				for (i = 0; i < num; i++)
 				{
-						xmlUnlinkNode(cur->children);
-						xmlFreeNode(cur->children);
-				}
-				else
-				{
-					n_node = xmlParseDoc(new_node);
-					if (n_node == NULL)
-						ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
-								errmsg("could not parse XML new node")));
-					xmlReplaceNode(cur, (xmlNodePtr)n_node->children);
-					xmlFreeDoc(n_node);
+					cur = xpathobj->nodesetval->nodeTab[i];
+					if (cur->type == XML_NAMESPACE_DECL)
+						continue;
+					if (strcmp((char *) new_node, "") == 0)
+					{
+						if (cur->type == XML_TEXT_NODE ||
+							cur->type == XML_CDATA_SECTION_NODE)
+							xmlNodeSetContent(cur, new_node);
+						else if (cur->type == XML_DOCUMENT_NODE)
+						{
+							/* A document selection removes the root itself. */
+							xmlNodePtr	root = xmlDocGetRootElement((xmlDocPtr) cur);
+
+							if (root != NULL)
+							{
+								replaced = lappend((List *) replaced, root);
+								xmlUnlinkNode(root);
+							}
+						}
+						else if (cur->type == XML_ELEMENT_NODE ||
+								 cur->type == XML_ATTRIBUTE_NODE)
+						{
+							/* Retain each detached child. */
+							while (cur->children != NULL)
+							{
+								xmlNodePtr	child = cur->children;
+
+								replaced = lappend((List *) replaced, child);
+								xmlUnlinkNode(child);
+							}
+						}
+					}
+					else
+					{
+						xmlNodePtr	old;
+
+						n_node = xmlParseDoc(new_node);
+						if (n_node == NULL)
+							ereport(ERROR, (errcode(ERRCODE_INVALID_XML_DOCUMENT),
+											errmsg("could not parse XML new node")));
+						old = xmlReplaceNode(cur, (xmlNodePtr) n_node->children);
+						/* An incompatible replacement can leave old attached. */
+						if (old != NULL && old->parent == NULL)
+							replaced = lappend((List *) replaced, old);
+						xmlFreeDoc(n_node);
+					}
 				}
 			}
 		}
+
 	}
+	PG_FINALLY();
+	{
+		ListCell   *lc;
+
+		/*
+		 * Later matches can be descendants of an earlier replacement. Keep
+		 * detached nodes alive through the last match and through node-set
+		 * cleanup, which inspects the entries for namespaces.
+		 */
+		if (replaced != NIL)
+		{
+			xmlXPathFreeNodeSet(xpathobj->nodesetval);
+			xpathobj->nodesetval = NULL;
+		}
+		foreach(lc, (List *) replaced)
+			xmlFreeNode((xmlNodePtr) lfirst(lc));
+		list_free((List *) replaced);
+	}
+	PG_END_TRY();
 
 }
 
@@ -2406,7 +2453,8 @@ updatexml(List *args)
 
 		vdoc = xmlParseDoc(string);
 		/* update the node value */
-		if (vdoc == NULL && strstr(cxpath, "text()"))
+		/* Empty values share the deferred cleanup in ivy_xml_replacenode. */
+		if (string[0] != 0 && vdoc == NULL && strstr(cxpath, "text()"))
 		{
 			ivy_xml_setnodecontent(res, string);
 			ret = (xmltype *)ivy_xml_xmlnode2xmltype((xmlNodePtr)ws.doc);
