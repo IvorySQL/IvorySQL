@@ -142,7 +142,7 @@ longraw_typmodout(int32 typmod)
 Datum
 orabytea_to_raw_with_typmod(PG_FUNCTION_ARGS)
 {
-	bytea	   *source = PG_GETARG_BYTEA_P(0);
+	bytea	   *source = PG_GETARG_BYTEA_PP(0);
 	int32		maxlen = PG_GETARG_INT32(1);
 	bool		isExplicit = PG_GETARG_BOOL(2);
 	BpChar	   *result;
@@ -159,8 +159,8 @@ orabytea_to_raw_with_typmod(PG_FUNCTION_ARGS)
 	len = VARSIZE_ANY_EXHDR(source);
 	s = VARDATA_ANY(source);
 
-	/* No work if supplied data matches typmod already */
-	if (len == maxlen)
+	/* No work if supplied data fits the typmod already */
+	if (len <= maxlen)
 		PG_RETURN_BYTEA_P(source);
 
 	/*
@@ -191,7 +191,7 @@ orabytea_to_raw_with_typmod(PG_FUNCTION_ARGS)
 Datum
 orachar_to_long_with_typmod(PG_FUNCTION_ARGS)
 {
-	text	   *source = PG_GETARG_TEXT_P(0);
+	text	   *source = PG_GETARG_TEXT_PP(0);
 	int32		maxlen = PG_GETARG_INT32(1);
 	bool		isExplicit = PG_GETARG_BOOL(2);
 	BpChar	   *result;
@@ -208,8 +208,8 @@ orachar_to_long_with_typmod(PG_FUNCTION_ARGS)
 	len = VARSIZE_ANY_EXHDR(source);
 	s = VARDATA_ANY(source);
 
-	/* No work if supplied data matches typmod already */
-	if (len == maxlen)
+	/* No work if supplied data fits the typmod already */
+	if (len <= maxlen)
 		PG_RETURN_TEXT_P(source);
 
 	/*
