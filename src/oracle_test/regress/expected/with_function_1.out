@@ -309,6 +309,163 @@ SELECT nested_begin(5) FROM dual;
  10
 (1 row)
 
+-- T21: Sibling and recursive WITH FUNCTION calls omitting DEFAULT parameters
+WITH
+  FUNCTION greet(name VARCHAR2, greeting VARCHAR2 DEFAULT 'Hello') RETURN VARCHAR2 IS
+  BEGIN
+    RETURN greeting || ', ' || name || '!';
+  END;
+  FUNCTION welcome(name VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN greet(name);
+  END;
+SELECT welcome('World'), greet('World', 'Hi') FROM dual;
+    welcome    |   greet    
+---------------+------------
+ Hello, World! | Hi, World!
+(1 row)
+
+WITH
+  FUNCTION fact(n NUMBER, acc NUMBER DEFAULT 1) RETURN NUMBER IS
+  BEGIN
+    IF n <= 1 THEN RETURN acc; END IF;
+    RETURN fact(n - 1, acc * n);
+  END;
+  FUNCTION run_fact(n NUMBER) RETURN NUMBER IS
+  BEGIN
+    RETURN fact(n);
+  END;
+SELECT run_fact(5), fact(6) FROM dual;
+ run_fact | fact 
+----------+------
+ 120      | 720
+(1 row)
+
+-- Self-recursive WITH FUNCTION omitting trailing DEFAULT parameter
+WITH
+  FUNCTION countdown(n NUMBER, step NUMBER DEFAULT 1) RETURN NUMBER IS
+  BEGIN
+    IF n <= 0 THEN RETURN 0; END IF;
+    RETURN n + countdown(n - step);
+  END;
+SELECT countdown(4), countdown(4, 2) FROM dual;
+ countdown | countdown 
+-----------+-----------
+ 10        | 7
+(1 row)
+
+-- DEFAULT expression referencing an earlier sibling WITH FUNCTION
+WITH
+  FUNCTION wf_seed RETURN NUMBER IS
+  BEGIN RETURN 7; END;
+  FUNCTION f_seed(x NUMBER DEFAULT wf_seed()) RETURN NUMBER IS
+  BEGIN RETURN x; END;
+  FUNCTION call_f_seed RETURN NUMBER IS
+  BEGIN RETURN f_seed(); END;
+SELECT f_seed(2), f_seed(), call_f_seed() FROM dual;
+ f_seed | f_seed | call_f_seed 
+--------+--------+-------------
+ 2      | 7      | 7
+(1 row)
+
+-- T22: Calling WITH PROCEDURE (0-arg, IN, OUT, IN OUT, DEFAULT, nested, early RETURN)
+WITH
+  PROCEDURE p_noop IS
+  BEGIN
+    NULL;
+  END;
+  PROCEDURE p_in(x NUMBER) IS
+    y NUMBER;
+  BEGIN
+    y := x + 1;
+  END;
+  PROCEDURE set_val(x OUT NUMBER) IS
+  BEGIN
+    x := 42;
+  END;
+  PROCEDURE add_out(a NUMBER, b NUMBER, res OUT NUMBER) IS
+  BEGIN
+    res := a + b;
+  END;
+  PROCEDURE bump(x IN OUT NUMBER) IS
+  BEGIN
+    x := x + 5;
+  END;
+  PROCEDURE swap_num(a IN OUT NUMBER, b IN OUT NUMBER) IS
+    t NUMBER;
+  BEGIN
+    t := a; a := b; b := t;
+  END;
+  PROCEDURE add_off(x NUMBER, res OUT NUMBER, off NUMBER DEFAULT 5) IS
+  BEGIN
+    res := x + off;
+  END;
+  FUNCTION test_procs RETURN VARCHAR2 IS
+    v1 NUMBER;
+    v2 NUMBER;
+    v3 NUMBER := 10;
+    v4 NUMBER;
+    s1 NUMBER := 1;
+    s2 NUMBER := 9;
+  BEGIN
+    p_noop();
+    p_in(3);
+    set_val(v1);
+    add_out(10, 32, v2);
+    bump(v3);
+    swap_num(s1, s2);
+    add_off(10, v4);
+    RETURN v1 || ',' || v2 || ',' || v3 || ',' || v4 || ',' || s1 || ',' || s2;
+  END;
+SELECT test_procs() FROM dual;
+   test_procs    
+-----------------
+ 42,42,15,15,9,1
+(1 row)
+
+WITH
+  FUNCTION dbl(x NUMBER) RETURN NUMBER IS
+  BEGIN
+    RETURN x * 2;
+  END;
+  PROCEDURE inner_p(x NUMBER, r OUT NUMBER) IS
+  BEGIN
+    IF x = 0 THEN
+      RETURN;
+    END IF;
+    r := dbl(x) + 1;
+  END;
+  PROCEDURE outer_p(x NUMBER, r OUT NUMBER) IS
+    tmp NUMBER := 7;
+  BEGIN
+    inner_p(x, tmp);
+    r := COALESCE(tmp, -1);
+  END;
+  FUNCTION run_nested(x NUMBER) RETURN NUMBER IS
+    res NUMBER;
+  BEGIN
+    outer_p(x, res);
+    RETURN res;
+  END;
+SELECT run_nested(0), run_nested(5) FROM dual;
+ run_nested | run_nested 
+------------+------------
+ -1         | 11
+(1 row)
+
+-- Negative test: non-writable argument passed to WITH PROCEDURE OUT parameter
+WITH
+  PROCEDURE set_val(x OUT NUMBER) IS
+  BEGIN
+    x := 42;
+  END;
+  FUNCTION f_bad RETURN NUMBER IS
+  BEGIN
+    set_val(123);
+    RETURN 1;
+  END;
+SELECT f_bad() FROM dual;
+ERROR:  procedure parameter "x" is an output parameter but corresponding argument is not writable
 -- E07: Qualified name in WITH FUNCTION declaration — expect clear error
 WITH FUNCTION public.qual_func(n NUMBER) RETURN NUMBER IS
 BEGIN RETURN n; END;

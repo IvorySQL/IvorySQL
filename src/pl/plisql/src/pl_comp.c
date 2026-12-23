@@ -1387,6 +1387,8 @@ plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
 	if (inparams)
 	{
 		int			i;
+		PLiSQL_variable *out_arg_variables[FUNC_MAX_ARGS];
+		int			num_out_args = 0;
 
 		function->fn_nargs = inparams->numParams;
 		function->paramnames = inparams->paramnames;
@@ -1438,9 +1440,32 @@ plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
 				((PLiSQL_rec *) argvariable)->info = param->pmode;
 			}
 
+			if (initial_is_proc &&
+				(param->pmode == PROARGMODE_OUT ||
+				 param->pmode == PROARGMODE_INOUT))
+			{
+				if (num_out_args >= FUNC_MAX_ARGS)
+					ereport(ERROR,
+							(errcode(ERRCODE_TOO_MANY_ARGUMENTS),
+							 errmsg("too many OUT parameters")));
+				out_arg_variables[num_out_args++] = argvariable;
+			}
+
 			/* Add the $n name into namespace */
 			add_parameter_name(argitemtype, argvariable->dno, buf);
 			function->fn_argvarnos[i] = argvariable->dno;
+		}
+
+		if (initial_is_proc && num_out_args > 0)
+		{
+			PLiSQL_row *row = build_row_from_vars(out_arg_variables, num_out_args);
+
+			plisql_adddatum((PLiSQL_datum *) row);
+			function->out_param_varno = row->dno;
+			function->fn_rettype = RECORDOID;
+			function->fn_retistuple = true;
+			function->fn_retbyval = false;
+			function->fn_rettyplen = -1;
 		}
 
 		if (inparams->numParams > 0 &&
@@ -1467,10 +1492,11 @@ plisql_compile_inline(char *proc_source, ParamListInfo inparams, bool fromcall,
 		elog(ERROR, "plisql parser returned %d", parse_rc);
 
 	/*
-	 * If it returns VOID (always true at the moment), we allow control to
-	 * fall off the end without an explicit RETURN statement.
+	 * If it returns VOID or is a procedure returning OUT parameters, allow
+	 * control to fall off the end without an explicit RETURN statement.
 	 */
-	if (function->fn_rettype == VOIDOID)
+	if (function->fn_rettype == VOIDOID ||
+		(initial_is_proc && function->out_param_varno != -1))
 		add_dummy_return(function);
 
 	/*

@@ -64,6 +64,7 @@
 #include "parser/parse_func.h"
 #include "parser/parse_type.h"
 #include "parser/parse_package.h"
+#include "oracle_parser/ora_with_function.h"
 #include "pgstat.h"
 #include "tcop/pquery.h"
 #include "tcop/utility.h"
@@ -3169,6 +3170,8 @@ SKIP_PG_PROC_CHECK:
 	if (!FUNC_EXPR_FROM_PG_PROC(fexpr->function_from))
 	{
 		fmgr_subproc_info_cxt(fexpr->funcid, &flinfo, CurrentMemoryContext);
+		if (fexpr->function_from == FUNC_FROM_WITH_CLAUSE)
+			flinfo.fn_extra = plisql_active_with_func_estate;
 	}
 	else
 	{
