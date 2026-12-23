@@ -1015,7 +1015,7 @@ SELECT timestamp'2016-11-26 23:30:59.123456 +06:30' - 11.11;
 SELECT timestamp'2016-11-26 23:30:59.123456 +06:30' + interval'10-11' year to month;
            ?column?            
 -------------------------------
- 2027-10-26 09:00:59.123456000
+ 2027-10-26 10:00:59.123456000
 (1 row)
 
 -- oratimestamptz + interval day to second 
@@ -1134,7 +1134,7 @@ SELECT interval'365 11:11:11' day(3) to second + timestamp'2016-11-26 11:11:11.1
 SELECT interval'10-11' year to month + timestamp'2016-11-26 11:11:11.123456 +06:30';
            ?column?            
 -------------------------------
- 2027-10-25 20:41:11.123456000
+ 2027-10-25 21:41:11.123456000
 (1 row)
 
 -- interval day to second + oratimestamptz
@@ -1158,6 +1158,33 @@ SELECT interval'365 11:11:11' day(3) to second + timestamp '2016-12-12 14:41:11.
  2017-12-13 01:52:22.123456000
 (1 row)
 
+-- Zoned interval arithmetic is independent of the session's DST rules.
+\pset format unaligned
+BEGIN;
+SET LOCAL TIME ZONE 'America/New_York';
+SELECT TIMESTAMP '2024-03-09 17:00:00.123456 +00:00' + INTERVAL '1' DAY
+       = TIMESTAMP '2024-03-10 17:00:00.123456 +00:00' AS spring_forward,
+       TIMESTAMP '2024-11-03 16:00:00 +00:00' - INTERVAL '1' DAY
+       = TIMESTAMP '2024-11-02 16:00:00 +00:00' AS fall_back;
+spring_forward|fall_back
+t|t
+(1 row)
+SELECT INTERVAL '1' MONTH + TIMESTAMP '2024-03-01 18:00:00 +00:00'
+       = TIMESTAMP '2024-04-01 18:00:00 +00:00' AS month_left,
+       TIMESTAMP '2024-11-15 16:00:00 +00:00' - INTERVAL '1' MONTH
+       = TIMESTAMP '2024-10-15 16:00:00 +00:00' AS month_right;
+month_left|month_right
+t|t
+(1 row)
+SELECT INTERVAL '1' DAY + TIMESTAMP '2024-11-02 16:00:00 +00:00'::timestamp with local time zone
+       = TIMESTAMP '2024-11-03 16:00:00 +00:00' AS local_day,
+       TIMESTAMP '2024-03-01 18:00:00 +00:00'::timestamp with local time zone + INTERVAL '1' MONTH
+       = TIMESTAMP '2024-04-01 18:00:00 +00:00' AS local_month;
+local_day|local_month
+t|t
+(1 row)
+ROLLBACK;
+\pset format aligned
 -- interval year to month * number
 SELECT interval'10-11' year to month * 12.34;
    ?column?    
