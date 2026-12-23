@@ -841,3 +841,25 @@ SELECT count(*) FROM pg_parser_nls_timestamptz;
 DROP TABLE pg_parser_nls_timestamptz;
 RESET NLS_TIMESTAMP_TZ_FORMAT;
 RESET ivorysql.compatible_mode;
+
+-- SYS_EXTRACT_UTC on stored zoned values must produce the same unzoned
+-- timestamps when the session changes zone. The two 01:30 values refer
+-- to opposite sides of the autumn clock change.
+CREATE TEMP TABLE utc_instants (
+    id integer, zoned timestamp with time zone, expected timestamp);
+INSERT INTO utc_instants VALUES
+    (1, TIMESTAMP '2023-11-05 01:30:00 -04:00', TIMESTAMP '2023-11-05 05:30:00'),
+    (2, TIMESTAMP '2023-11-05 01:30:00 -05:00', TIMESTAMP '2023-11-05 06:30:00'),
+    (3, TIMESTAMP '2024-01-01 00:15:00.123456 +05:45', TIMESTAMP '2023-12-31 18:30:00.123456');
+BEGIN;
+SET LOCAL TIME ZONE 'America/New_York';
+\pset format unaligned
+SELECT id, sys_extract_utc(zoned) = expected AS utc_matches
+FROM utc_instants ORDER BY id;
+SET LOCAL TIME ZONE 'Asia/Kathmandu';
+SELECT id, sys_extract_utc(zoned) = expected AS utc_matches,
+       pg_typeof(sys_extract_utc(zoned)) = pg_typeof(expected) AS unzoned
+FROM utc_instants ORDER BY id;
+\pset format aligned
+COMMIT;
+DROP TABLE utc_instants;
