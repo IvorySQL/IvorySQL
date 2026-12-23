@@ -812,3 +812,109 @@ ALTER OPERATOR FAMILY gist_dsinterval_ops USING gist ADD
 	OPERATOR	15	<-> (sys.dsinterval, sys.dsinterval) FOR ORDER BY sys.dsinterval_ops ,
 	FUNCTION	8 (sys.dsinterval, sys.dsinterval) gbt_dsintv_distance (internal, sys.dsinterval, int2, oid, internal) ,
 	FUNCTION	9 (sys.dsinterval, sys.dsinterval) gbt_dsintv_fetch (internal) ;
+
+--
+--
+--
+-- orachar ops (sys.oracharchar and sys.oracharbyte)
+--
+--
+--
+CREATE FUNCTION sys.gbt_orachar_consistent(internal, sys.oracharchar, int2, oid, internal)
+RETURNS bool
+AS 'MODULE_PATHNAME'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION sys.gbt_orachar_consistent(internal, sys.oracharbyte, int2, oid, internal)
+RETURNS bool
+AS 'MODULE_PATHNAME'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION sys.gbt_orachar_compress(internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION sys.gbt_orachar_penalty(internal, internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION sys.gbt_orachar_picksplit(internal, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION sys.gbt_orachar_union(internal, internal)
+RETURNS sys.gbtreekey_var
+AS 'MODULE_PATHNAME'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION sys.gbt_orachar_same(sys.gbtreekey_var, sys.gbtreekey_var, internal)
+RETURNS internal
+AS 'MODULE_PATHNAME'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION sys.gbt_orachar_sortsupport(internal)
+RETURNS void
+AS 'MODULE_PATHNAME'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE OPERATOR FAMILY sys.gist_orachar_ops USING gist;
+
+CREATE OPERATOR CLASS sys.gist_oracharchar_ops
+DEFAULT FOR TYPE sys.oracharchar USING gist FAMILY sys.gist_orachar_ops
+AS
+	OPERATOR	1	<  ,
+	OPERATOR	2	<= ,
+	OPERATOR	3	=  ,
+	OPERATOR	4	>= ,
+	OPERATOR	5	>  ,
+	FUNCTION	1	sys.gbt_orachar_consistent (internal, sys.oracharchar, int2, oid, internal),
+	FUNCTION	2	sys.gbt_orachar_union (internal, internal),
+	FUNCTION	3	sys.gbt_orachar_compress (internal),
+	FUNCTION	4	sys.gbt_var_decompress (internal),
+	FUNCTION	5	sys.gbt_orachar_penalty (internal, internal, internal),
+	FUNCTION	6	sys.gbt_orachar_picksplit (internal, internal),
+	FUNCTION	7	sys.gbt_orachar_same (sys.gbtreekey_var, sys.gbtreekey_var, internal),
+	STORAGE		sys.gbtreekey_var;
+
+ALTER OPERATOR FAMILY sys.gist_orachar_ops USING gist ADD
+	OPERATOR	6	<> (sys.oracharchar, sys.oracharchar) ,
+	FUNCTION	9 (sys.oracharchar, sys.oracharchar) sys.gbt_var_fetch (internal) ,
+	FUNCTION	11 (sys.oracharchar, sys.oracharchar) sys.gbt_orachar_sortsupport (internal) ;
+
+CREATE OPERATOR CLASS sys.gist_oracharbyte_ops
+DEFAULT FOR TYPE sys.oracharbyte USING gist FAMILY sys.gist_orachar_ops
+AS
+	OPERATOR	1	<  ,
+	OPERATOR	2	<= ,
+	OPERATOR	3	=  ,
+	OPERATOR	4	>= ,
+	OPERATOR	5	>  ,
+	FUNCTION	1	sys.gbt_orachar_consistent (internal, sys.oracharbyte, int2, oid, internal),
+	FUNCTION	2	sys.gbt_orachar_union (internal, internal),
+	FUNCTION	3	sys.gbt_orachar_compress (internal),
+	FUNCTION	4	sys.gbt_var_decompress (internal),
+	FUNCTION	5	sys.gbt_orachar_penalty (internal, internal, internal),
+	FUNCTION	6	sys.gbt_orachar_picksplit (internal, internal),
+	FUNCTION	7	sys.gbt_orachar_same (sys.gbtreekey_var, sys.gbtreekey_var, internal),
+	STORAGE		sys.gbtreekey_var;
+
+ALTER OPERATOR FAMILY sys.gist_orachar_ops USING gist ADD
+	OPERATOR	6	<> (sys.oracharbyte, sys.oracharbyte) ,
+	FUNCTION	9 (sys.oracharbyte, sys.oracharbyte) sys.gbt_var_fetch (internal) ,
+	FUNCTION	11 (sys.oracharbyte, sys.oracharbyte) sys.gbt_orachar_sortsupport (internal) ,
+	-- Cross-semantics comparisons
+	OPERATOR	1	<  (sys.oracharchar, sys.oracharbyte) ,
+	OPERATOR	2	<= (sys.oracharchar, sys.oracharbyte) ,
+	OPERATOR	3	=  (sys.oracharchar, sys.oracharbyte) ,
+	OPERATOR	4	>= (sys.oracharchar, sys.oracharbyte) ,
+	OPERATOR	5	>  (sys.oracharchar, sys.oracharbyte) ,
+	OPERATOR	6	<> (sys.oracharchar, sys.oracharbyte) ,
+	OPERATOR	1	<  (sys.oracharbyte, sys.oracharchar) ,
+	OPERATOR	2	<= (sys.oracharbyte, sys.oracharchar) ,
+	OPERATOR	3	=  (sys.oracharbyte, sys.oracharchar) ,
+	OPERATOR	4	>= (sys.oracharbyte, sys.oracharchar) ,
+	OPERATOR	5	>  (sys.oracharbyte, sys.oracharchar) ,
+	OPERATOR	6	<> (sys.oracharbyte, sys.oracharchar) ;

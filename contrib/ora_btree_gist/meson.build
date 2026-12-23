@@ -8,6 +8,7 @@ btree_gist_sources = files(
   'btree_gist.c',
   'btree_interval.c',
   'btree_number.c',
+  'btree_orachar.c',
   'btree_timestamp.c',
   'btree_utils_num.c',
   'btree_utils_var.c',

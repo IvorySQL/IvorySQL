@@ -10,6 +10,7 @@ OBJS =  \
 	btree_binary_float.o \
 	btree_binary_double.o \
 	btree_varcharchar.o \
+	btree_orachar.o \
 	btree_timestamp.o \
 	btree_yminterval.o \
 	btree_dsinterval.o \
@@ -20,7 +21,7 @@ EXTENSION = ora_btree_gist
 DATA = ora_btree_gist--1.0.sql
 PGFILEDESC = "ora_btree_gist - B-tree equivalent GiST operator classes"
 
-ORA_REGRESS = init number varchar2 binary_float binary_double date \
+ORA_REGRESS = init number varchar2 orachar binary_float binary_double date \
 	  timestamp timestamptz timestampltz yminterval dsinterval
 EXTRA_INSTALL = contrib/ivorysql_ora
 
