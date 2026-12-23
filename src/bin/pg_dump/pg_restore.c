@@ -142,6 +142,7 @@ main(int argc, char **argv)
 		{"statistics-only", no_argument, &statistics_only, 1},
 		{"filter", required_argument, NULL, 4},
 		{"restrict-key", required_argument, NULL, 6},
+		{"package", required_argument, NULL, 7},
 
 		{NULL, 0, NULL, 0}
 	};
@@ -319,6 +320,11 @@ main(int argc, char **argv)
 
 			case 6:
 				opts->restrict_key = pg_strdup(optarg);
+				break;
+
+			case 7:
+				opts->selTypes = 1;
+				simple_string_list_append(&opts->packageNames, optarg);
 				break;
 
 			default:
@@ -581,12 +587,12 @@ usage(const char *progname)
 	printf(_("  --no-subscriptions           do not restore subscriptions\n"));
 	printf(_("  --no-table-access-method     do not restore table access methods\n"));
 	printf(_("  --no-tablespaces             do not restore tablespace assignments\n"));
+	printf(_("  --package=NAME               restore named Oracle package\n"));
 	printf(_("  --restrict-key=RESTRICT_KEY  use provided string as psql \\restrict key\n"));
 	printf(_("  --section=SECTION            restore named section (pre-data, data, or post-data)\n"));
 	printf(_("  --statistics                 restore the statistics\n"));
 	printf(_("  --statistics-only            restore only the statistics, not schema or data\n"));
-	printf(_("  --strict-names               require table and/or schema include patterns to\n"
-			 "                               match at least one entity each\n"));
+	printf(_("  --strict-names               require each included name to match an archive object\n"));
 	printf(_("  --transaction-size=N         commit after every N objects\n"));
 	printf(_("  --use-set-session-authorization\n"
 			 "                               use SET SESSION AUTHORIZATION commands instead of\n"
@@ -649,6 +655,10 @@ read_restore_filters(const char *filename, RestoreOptions *opts)
 					opts->selFunction = 1;
 					simple_string_list_append(&opts->functionNames, objname);
 					break;
+				case FILTER_OBJECT_TYPE_PACKAGE:
+					opts->selTypes = 1;
+					simple_string_list_append(&opts->packageNames, objname);
+					break;
 				case FILTER_OBJECT_TYPE_INDEX:
 					opts->selTypes = 1;
 					opts->selIndex = 1;
@@ -681,6 +691,7 @@ read_restore_filters(const char *filename, RestoreOptions *opts)
 				case FILTER_OBJECT_TYPE_EXTENSION:
 				case FILTER_OBJECT_TYPE_FOREIGN_DATA:
 				case FILTER_OBJECT_TYPE_FUNCTION:
+				case FILTER_OBJECT_TYPE_PACKAGE:
 				case FILTER_OBJECT_TYPE_INDEX:
 				case FILTER_OBJECT_TYPE_TABLE:
 				case FILTER_OBJECT_TYPE_TABLE_AND_CHILDREN:

@@ -137,6 +137,7 @@ typedef struct _restoreOptions
 	int			selTable;
 	SimpleStringList indexNames;
 	SimpleStringList functionNames;
+	SimpleStringList packageNames;
 	SimpleStringList schemaNames;
 	SimpleStringList schemaExcludeNames;
 	SimpleStringList triggerNames;
