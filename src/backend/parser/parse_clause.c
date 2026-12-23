@@ -218,10 +218,13 @@ setTargetTable(ParseState *pstate, RangeVar *relation,
 	pstate->p_target_relation = parserOpenTable(pstate, relation,
 												RowExclusiveLock);
 
-	if(rel_is_force_view(RelationGetRelid(pstate->p_target_relation)))
+	if (rel_is_force_view(RelationGetRelid(pstate->p_target_relation)))
 	{
+		Oid			viewoid = RelationGetRelid(pstate->p_target_relation);
+
 		relation_close(pstate->p_target_relation, RowExclusiveLock);
-		compile_force_view(RelationGetRelid(pstate->p_target_relation));
+		pstate->p_target_relation = NULL;
+		compile_force_view(viewoid);
 		pstate->p_target_relation = parserOpenTable(pstate, relation,
 													RowExclusiveLock);
 	}
