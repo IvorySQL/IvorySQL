@@ -102,6 +102,14 @@ SELECT LISTAGG(DISTINCT ename, ',') WITHIN GROUP (ORDER BY ename) IS NULL AS all
 FROM listagg_test WHERE deptno = 40;
 \pset format aligned
 
+-- The explicit ALL qualifier keeps duplicate measure values.
+SELECT LISTAGG(ALL ename, ',') WITHIN GROUP (ORDER BY ename)
+FROM listagg_test WHERE deptno = 10;
+
+-- DISTINCT requires ORDER BY expressions to appear in the argument list.
+SELECT LISTAGG(DISTINCT ename, ',') WITHIN GROUP (ORDER BY sal)
+FROM listagg_test WHERE deptno = 10;
+
 -- Cleanup
 DROP TABLE listagg_test;
 
