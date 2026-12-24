@@ -1483,6 +1483,8 @@ SELECT INSTR('abcabc', 'b', 3, 0) FROM DUAL;
 SELECT INSTR('abcabc', 'b', 1, -1) FROM DUAL;
 SELECT INSTR('abcabc', 'b', -1, 0) FROM DUAL;
 SELECT INSTRB('abcabc', 'b', 1, 0) FROM DUAL;
+SELECT INSTR('abcabc', 'b', 0, 0) FROM DUAL;
+SELECT INSTRB('abcabc', 'b', 0, 0) FROM DUAL;
 
 -- positions outside the string return 0, including the int4 extremes
 SELECT INSTR('abcabc', 'b', 7) FROM DUAL;
