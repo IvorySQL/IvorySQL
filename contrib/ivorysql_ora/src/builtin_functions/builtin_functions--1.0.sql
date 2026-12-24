@@ -1977,8 +1977,14 @@ STRICT
 PARALLEL SAFE
 IMMUTABLE;
 
+/*
+ * Oracle treats a zero-length character value as NULL.  TRANSLATE deletes
+ * characters when the replacement string is shorter than the search string,
+ * so normalize an empty result for the VARCHAR2/numeric/date paths.
+ */
 CREATE FUNCTION sys.translate(varchar2, varchar2, varchar2) RETURNS varchar2 AS
-$$ SELECT pg_catalog.translate($1::text, $2::text, $3::text); $$
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::text, $2::text, $3::text) AS r) s; $$
 LANGUAGE SQL
 STRICT
 PARALLEL SAFE
