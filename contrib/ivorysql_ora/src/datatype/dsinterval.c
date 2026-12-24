@@ -1545,6 +1545,31 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					 errmsg("the interval is invalid")));
 	}
 
+	/*
+	 * For a declared precision below microseconds, let
+	 * AdjustIntervalForTypmod perform the only rounding.  Otherwise
+	 * 59.999499999 rounds to 59.999500 first and then to 60.000 at
+	 * scale three.  Keep six digits in the tokenized SQL seconds
+	 * field, including the digit needed for the final rounding.
+	 * Leave the original string intact for the ISO parser.
+	 */
+	if (dterr == 0 && nf > 0 && typmod >= 0 &&
+		(range & INTERVAL_MASK(SECOND)) &&
+		INTERVAL_SECOND_PRECISION(typmod) < MAX_INTERVAL_PRECISION &&
+		(ftype[nf - 1] == DTK_TIME || ftype[nf - 1] == DTK_NUMBER ||
+		 ftype[nf - 1] == DTK_TZ))
+	{
+		char	   *dot = strchr(field[nf - 1], '.');
+
+		if (dot)
+		{
+			size_t		digits = strspn(dot + 1, "0123456789");
+
+			if (digits > MAX_INTERVAL_PRECISION && dot[digits + 1] == '\0')
+				dot[MAX_INTERVAL_PRECISION + 1] = '\0';
+		}
+	}
+
 	if (dterr == 0)
 		dterr = DecodeDsinterval(field, ftype, nf, range,
 								 &dtype, tm, &fsec);

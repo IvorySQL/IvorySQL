@@ -107,6 +107,17 @@ SELECT INTERVAL '120' HOUR(3);
 SELECT INTERVAL '30.12345' SECOND(2,4);
 
 
+-- Round the input once at the declared scale, including day boundaries.
+\pset format unaligned
+SELECT INTERVAL '2 23:59:59.999499999' DAY(2) TO SECOND(3) AS before_midnight,
+       INTERVAL '2 23:59:59.999500000' DAY(2) TO SECOND(3) AS midnight,
+       INTERVAL '-2 23:59:59.999499999' DAY(2) TO SECOND(3) AS negative_span;
+SELECT INTERVAL '1.234499999' SECOND(2,3) AS seconds_only,
+       INTERVAL '11:12:10.222449999' HOUR TO SECOND(4) AS from_hours,
+       INTERVAL '10:22.4999999' MINUTE TO SECOND(0) AS from_minutes,
+       INTERVAL '1.234499999' SECOND(2,6) AS microseconds;
+\pset format aligned
+
 -- The valid range of values for the trailing field are as follows:
 -- HOUR: 0 to 23
 -- MINUTE: 0 to 59
