@@ -10303,6 +10303,18 @@ plisql_out_param(ExprState *state, ExprEvalStep *op)
 
 		target = estate->datums[paramids[i]];
 
+		/*
+		 * OUT and IN OUT arguments of a function call are assignment
+		 * targets.  The grammar cannot check them, so enforce the numeric
+		 * FOR loop index read-only rule here, as make_callstmt_target() does
+		 * for procedure CALL output arguments.
+		 */
+		if (plisql_datum_is_numeric_for_index(target))
+			ereport(ERROR,
+					(errcode(ERRCODE_ERROR_IN_ASSIGNMENT),
+					 errmsg("loop index variable \"%s\" is read-only",
+							((PLiSQL_var *) target)->refname)));
+
 		valtype = TupleDescAttr(tupdesc, i)->atttypid;
 		valtypmod = TupleDescAttr(tupdesc, i)->atttypmod;
 		value = SPI_getbinval(&tmptup, tupdesc, i + 1, &isnull);

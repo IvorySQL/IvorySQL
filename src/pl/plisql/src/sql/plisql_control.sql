@@ -577,3 +577,59 @@ BEGIN
   END IF;
 END;
 /
+
+-- Numeric FOR indexes are also read-only OUT / IN OUT targets.
+CREATE OR REPLACE PROCEDURE for_index_out_proc(p OUT INTEGER) AS
+BEGIN
+  p := 7;
+END;
+/
+
+CREATE OR REPLACE FUNCTION for_index_inout_func(p IN OUT INTEGER) RETURN INTEGER AS
+BEGIN
+  p := 7;
+  RETURN p;
+END;
+/
+
+BEGIN
+  FOR i IN 1..2 LOOP
+    for_index_out_proc(i);
+  END LOOP;
+END;
+/
+
+DECLARE
+  r INTEGER;
+BEGIN
+  FOR i IN 1..2 LOOP
+    r := for_index_inout_func(i);
+  END LOOP;
+END;
+/
+
+-- A nested routine cannot assign to a captured numeric FOR index either.
+BEGIN
+  FOR i IN 1..2 LOOP
+    DECLARE
+      PROCEDURE write_index IS BEGIN i := 5; END;
+    BEGIN
+      write_index;
+    END;
+  END LOOP;
+END;
+/
+
+-- OUT and IN OUT arguments still update ordinary variables.
+DECLARE
+  x INTEGER := 1;
+BEGIN
+  for_index_out_proc(x);
+  RAISE NOTICE 'after OUT: %', x;
+  x := for_index_inout_func(x);
+  RAISE NOTICE 'after IN OUT: %', x;
+END;
+/
+
+DROP FUNCTION for_index_inout_func(INTEGER);
+DROP PROCEDURE for_index_out_proc(INTEGER);
