@@ -3324,15 +3324,24 @@ replace_text(PG_FUNCTION_ARGS)
 static const char *
 find_replace_text_escape(const char *p, const char *p_end)
 {
-	/* GB18030 is the only server encoding that can embed an ASCII byte. */
-	if (GetDatabaseEncoding() != PG_GB18030)
-		return memchr(p, '\\', p_end - p);
+	const char *escape = memchr(p, '\\', p_end - p);
 
-	while (p < p_end)
+	if (escape == NULL || GetDatabaseEncoding() != PG_GB18030)
+		return escape;
+
+	while (escape != NULL)
 	{
-		if (*p == '\\')
-			return p;
-		p += pg_mblen_with_len(p, p_end - p);
+		/* A GB18030 backslash can be a trail byte only after a lead byte. */
+		if (escape == p || !IS_HIGHBIT_SET(escape[-1]))
+			return escape;
+
+		/* Walk character boundaries only up to the ambiguous byte. */
+		while (p < escape)
+			p += IS_HIGHBIT_SET(*p) ? pg_mblen_with_len(p, p_end - p) : 1;
+		if (p == escape)
+			return escape;
+
+		escape = memchr(p, '\\', p_end - p);
 	}
 	return NULL;
 }

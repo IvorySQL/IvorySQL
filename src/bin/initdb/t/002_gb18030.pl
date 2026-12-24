@@ -73,8 +73,10 @@ for my $settings (
 				chr(92) || U&'\4E57' || chr(92) || '1'), 'UTF8'), 'hex');
 			SELECT encode(convert_to(
 				regexp_replace('x', 'x', U&'\4E57'), 'UTF8'), 'hex');
+			SELECT encode(convert_to(regexp_replace('x', '(x)',
+				U&'\4E00' || chr(92) || '1'), 'UTF8'), 'hex');
 		}),
-		"e4b99731\ne4b9973179\n5ce4b99778\ne4b997",
+		"e4b99731\ne4b9973179\n5ce4b99778\ne4b997\ne4b88078",
 		"$mode/$encoding REGEXP_REPLACE preserves multibyte replacement text");
 
 	$node->stop;
