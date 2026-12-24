@@ -2365,6 +2365,7 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 	Node	   *defresult;
 	Oid			ptype = InvalidOid;
 	List	   *whenexprs;
+	bool		coerce_character_search = false;
 
 	newc = makeNode(CaseExpr);
 
@@ -2388,6 +2389,27 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 			whenexprs = lappend(whenexprs, tmp);
 		}
 		ptype = select_common_type_for_nvl(pstate, whenexprs, "DECODE", NULL);
+
+		/*
+		 * A VARCHAR2 (or character literal) first search determines the
+		 * comparison domain.  Do not let operator resolution select numeric
+		 * or blank-padded equality separately for each search.  Fixed-width
+		 * selectors keep the legacy path; later fixed-width searches use
+		 * a padding-preserving conversion in this same comparison domain.
+		 */
+		if (ptype == ORAVARCHARBYTEOID || ptype == ORAVARCHARCHAROID)
+		{
+			Node	   *first = linitial(whenexprs);
+			Oid			firsttype = getBaseType(exprType(first));
+			Oid			argtype = getBaseType(exprType(arg));
+
+			coerce_character_search =
+				(firsttype == ORAVARCHARBYTEOID || firsttype == ORAVARCHARCHAROID ||
+				 (firsttype == UNKNOWNOID && IsA(first, Const) &&
+				  !((Const *) first)->constisnull)) &&
+				argtype != ORACHARBYTEOID && argtype != ORACHARCHAROID &&
+				argtype != BPCHAROID;
+		}
 
 		l = lnext(whenexprs, list_head(whenexprs));
 		while (l)
@@ -2465,6 +2487,7 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 		CaseWhen   *w = (CaseWhen *) lfirst(l);
 		CaseWhen   *neww = makeNode(CaseWhen);
 		Node	   *warg;
+		Node	   *orig_search = (Node *) w->orig_expr;
 
 		Assert(IsA(w, CaseWhen));
 
@@ -2509,7 +2532,7 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 				A_Const *ac1 = makeNode(A_Const);
 				TypeCast *tc = makeNode(TypeCast);
 				TypeCast *tc1 = makeNode(TypeCast);
-				
+
 				innernewexpr = makeNode(CaseExpr);
 				innerneww = makeNode(CaseWhen);
 					
@@ -2592,10 +2615,83 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 				 *  case when a is not null and b is not null and a = b then true
 				 *  current step: a = b
 				 */
-				aexpr = makeSimpleA_Expr(AEXPR_OP, "=",
-												 (Node *) c->arg,
-												 warg,
-												 w->location);
+				if (coerce_character_search)
+				{
+					Node	   *search = list_nth(whenexprs, foreach_current_index(l));
+					Oid			searchtype = getBaseType(exprType(search));
+					const char *output_func = NULL;
+					const char *output_schema = "sys";
+					TypeCast   *lhs = makeNode(TypeCast);
+					TypeCast   *rhs = makeNode(TypeCast);
+
+					lhs->arg = copyObject((Node *) c->arg);
+					rhs->arg = copyObject(warg);
+					switch (searchtype)
+					{
+						case ORACHARBYTEOID:
+							output_func = "oracharbyteout";
+							break;
+						case ORACHARCHAROID:
+							output_func = "oracharcharout";
+							break;
+						case BPCHAROID:
+							output_func = "bpcharout";
+							output_schema = "pg_catalog";
+							break;
+					}
+
+					if (output_func)
+					{
+						FuncCall   *output;
+						Node	   *collate_arg = warg;
+
+						/*
+						 * The usual CHAR-to-VARCHAR2 cast trims spaces.
+						 * These output functions preserve the padding,
+						 * and TEXT-to-VARCHAR2 is binary compatible.
+						 * Explicit calls avoid deparsing this conversion
+						 * as the ordinary space-trimming cast.
+						 */
+						output = makeFuncCall(list_make2(makeString(pstrdup(output_schema)),
+														makeString(pstrdup(output_func))),
+											  list_make1(rhs->arg), COERCE_EXPLICIT_CALL,
+											  w->location);
+						rhs->arg = (Node *) makeFuncCall(list_make2(makeString("pg_catalog"),
+																  makeString("textin")),
+														list_make1(output), COERCE_EXPLICIT_CALL,
+														w->location);
+						/*
+						 * cstring is not collatable. Reapply an explicit
+						 * COLLATE outside the I/O conversion, including a
+						 * clause carried through a collatable cast.
+						 */
+						while (IsA(collate_arg, TypeCast))
+						{
+							TypeCast   *cast = castNode(TypeCast, collate_arg);
+							Oid			casttype = LookupTypeNameOid(pstate, cast->typeName, false);
+
+							if (!type_is_collatable(casttype))
+								break;
+							collate_arg = cast->arg;
+						}
+						if (IsA(collate_arg, CollateClause))
+						{
+							CollateClause *collate = copyObject(castNode(CollateClause, collate_arg));
+
+							collate->arg = rhs->arg;
+							rhs->arg = (Node *) collate;
+						}
+						orig_search = copyObject(rhs->arg);
+					}
+					lhs->typeName = makeTypeNameFromOid(ptype, -1);
+					rhs->typeName = makeTypeNameFromOid(ptype, -1);
+					lhs->location = rhs->location = -1;
+					aexpr = makeSimpleA_Expr(AEXPR_OP, "=", (Node *) lhs, (Node *) rhs,
+											 w->location);
+				}
+				else
+					aexpr = makeSimpleA_Expr(AEXPR_OP, "=", (Node *) c->arg,
+											 warg, w->location);
 				blist1 = lappend(blist1, aexpr);
 
 				/* 
@@ -2648,7 +2744,7 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 													(Node *) neww->expr,
 													"DECODE");
 
-			warg = (Node *) w->orig_expr;
+			warg = orig_search;
 			neww->orig_expr = (Expr *) transformExprRecurse(pstate, warg);
 			if (OidIsValid(ptype))
 				neww->orig_expr = (Expr *) coerce_to_common_type(pstate,
