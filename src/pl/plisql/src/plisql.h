@@ -360,6 +360,9 @@ typedef struct PLiSQL_var
 	char		info; /* record the argument mode which may be IN, OUT or IN OUT.
 			       * If variable is built in plisql block locally, it is empty */
 
+	/* User code cannot change the index assigned by an integer FOR loop. */
+	bool		is_numeric_for_index;
+
 	/* Fields below here can change at runtime */
 
 	Datum		value;
@@ -373,6 +376,14 @@ typedef struct PLiSQL_var
 	 */
 	PLiSQL_promise_type promise;
 }			PLiSQL_var;
+
+static inline bool
+plisql_datum_is_numeric_for_index(const PLiSQL_datum *datum)
+{
+	return datum->dtype == PLISQL_DTYPE_VAR &&
+		((const PLiSQL_var *) datum)->is_numeric_for_index;
+}
+
 
 /*
  * Row variable - this represents one or more variables that are listed in an

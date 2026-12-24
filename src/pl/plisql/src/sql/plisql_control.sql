@@ -517,3 +517,141 @@ $$ language plisql immutable;
 /
 
 select case_comment(1);
+
+-- Numeric FOR indexes permit reads, not explicit assignments.
+BEGIN
+  FOR i IN 1..2 LOOP
+    i := 7;
+  END LOOP;
+END;
+/
+
+BEGIN
+  FOR i IN 1..2 LOOP
+    SELECT 7 INTO i FROM dual;
+  END LOOP;
+END;
+/
+
+DECLARE
+  i integer := 10;
+  total integer := 0;
+BEGIN
+  FOR i IN 1..2 LOOP
+    total := total + i;
+  END LOOP;
+  i := i + total;
+  RAISE NOTICE 'outer value after loop: %', i;
+END;
+/
+
+-- Nested routines can read the current value of a read-only loop index.
+DECLARE
+  total INTEGER := 0;
+BEGIN
+  FOR i IN 1..2 LOOP
+    DECLARE
+      PROCEDURE accumulate IS BEGIN total := total + i; END;
+    BEGIN
+      accumulate;
+    END;
+  END LOOP;
+  IF total IS NULL OR total <> 3 THEN
+    raise_application_error(-20001, 'wrong captured loop index in procedure');
+  END IF;
+END;
+/
+
+DECLARE
+  total INTEGER := 0;
+BEGIN
+  FOR i IN 1..2 LOOP
+    DECLARE
+      FUNCTION captured_index RETURN INTEGER IS BEGIN RETURN i; END;
+    BEGIN
+      total := total + captured_index();
+    END;
+  END LOOP;
+  IF total IS NULL OR total <> 3 THEN
+    raise_application_error(-20001, 'wrong captured loop index in function');
+  END IF;
+END;
+/
+
+-- Passing a numeric FOR index as an OUT or IN OUT actual argument is unchanged.
+CREATE OR REPLACE PROCEDURE for_index_out_proc(p OUT INTEGER) AS
+BEGIN
+  p := 7;
+END;
+/
+
+CREATE OR REPLACE FUNCTION for_index_inout_func(p IN OUT INTEGER) RETURN INTEGER AS
+BEGIN
+  p := 7;
+  RETURN p;
+END;
+/
+
+BEGIN
+  FOR i IN 1..2 LOOP
+    for_index_out_proc(i);
+    RAISE NOTICE 'loop index after OUT: %', i;
+  END LOOP;
+END;
+/
+
+DECLARE
+  r INTEGER;
+BEGIN
+  FOR i IN 1..2 LOOP
+    r := for_index_inout_func(i);
+    RAISE NOTICE 'loop index after IN OUT: %, result: %', i, r;
+  END LOOP;
+END;
+/
+
+DECLARE
+  r INTEGER;
+BEGIN
+  FOR i IN 1..2 LOOP
+    DECLARE
+      PROCEDURE update_loop_index IS
+      BEGIN
+        r := for_index_inout_func(i);
+        RAISE NOTICE 'nested loop index after IN OUT: %, result: %', i, r;
+      END;
+    BEGIN
+      update_loop_index;
+      RAISE NOTICE 'outer loop index after nested IN OUT: %', i;
+    END;
+  END LOOP;
+END;
+/
+
+-- A nested routine cannot assign to a captured numeric FOR index either.
+BEGIN
+  FOR i IN 1..2 LOOP
+    DECLARE
+      PROCEDURE write_index IS BEGIN i := 5; END;
+    BEGIN
+      write_index;
+    END;
+  END LOOP;
+END;
+/
+
+-- OUT and IN OUT arguments still update ordinary variables.
+DECLARE
+  x INTEGER := 1;
+  r INTEGER;
+BEGIN
+  for_index_out_proc(x);
+  RAISE NOTICE 'after OUT: %', x;
+  x := 1;
+  r := for_index_inout_func(x);
+  RAISE NOTICE 'after IN OUT: %, result: %', x, r;
+END;
+/
+
+DROP FUNCTION for_index_inout_func(INTEGER);
+DROP PROCEDURE for_index_out_proc(INTEGER);
