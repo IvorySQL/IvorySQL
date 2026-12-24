@@ -1503,3 +1503,44 @@ table two_int8s_tab;
  (42,42)
 (1 row)
 
+-- Resolve record fields before considering sequence pseudocolumns.
+create type seq_fields as (nextval integer, currval integer);
+create table seq_rows (nextval integer, currval integer);
+create sequence rec start with 100;
+do $$
+declare
+  rec record;
+  typed_row seq_fields;
+  table_row seq_rows%rowtype;
+begin
+  select 42 as nextval, 43 as currval into rec;
+  if rec.nextval is distinct from 42 or rec.currval is distinct from 43 then
+    raise exception 'wrong record fields';
+  end if;
+  typed_row := row(51, 52);
+  table_row := row(61, 62);
+  if typed_row.nextval is distinct from 51 or typed_row.currval is distinct from 52 then
+    raise exception 'wrong composite fields';
+  end if;
+  if table_row.nextval is distinct from 61 or table_row.currval is distinct from 62 then
+    raise exception 'wrong rowtype fields';
+  end if;
+  if nextval('rec') <> 100 then
+    raise exception 'record access advanced the sequence';
+  end if;
+end;
+$$ language plpgsql;
+-- With no record variable in scope, the sequence must still resolve.
+do $$
+begin
+  if rec.nextval <> 101 then
+    raise exception 'wrong sequence nextval';
+  end if;
+  if rec.currval <> 101 then
+    raise exception 'wrong sequence currval';
+  end if;
+end;
+$$ language plpgsql;
+drop sequence rec;
+drop table seq_rows;
+drop type seq_fields;
