@@ -1671,7 +1671,7 @@ drop table inytom_tb;
 alter session set NLS_DATE_FORMAT='D YYYY-MM-DD HH24.MI.SS';
 create table date_tb(date_clo date);
 insert into date_tb values('2022-08-22 11.11.11'); --err
-ERROR:  The value of month is invalid.
+ERROR:  The day of week value must be between 1 and 7.
 LINE 1: insert into date_tb values('2022-08-22 11.11.11');
                                    ^
 alter session set NLS_DATE_FORMAT='DDD YYYY-MM-DD HH24.MI.SS';
