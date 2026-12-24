@@ -40,7 +40,7 @@
  *
  * Oracle-compatible BASE64_ENCODE implementation:
  *   - Encodes binary (RAW/bytea) input to base64 ASCII bytes
- *   - Inserts a LF (\n) after every 64-character line, including the last
+ *   - Inserts CRLF (\r\n) between 64-character lines; the final line has no terminator
  *   - Empty input returns empty bytea
  *   - NULL input: handled by STRICT modifier in SQL registration
  *
@@ -79,8 +79,8 @@ ivorysql_utl_encode_base64_encode(PG_FUNCTION_ARGS)
 	/* Number of output lines: ceil(b64_len / 64) */
 	num_lines = (b64_len + UTL_ENCODE_B64_LINE_LEN - 1) / UTL_ENCODE_B64_LINE_LEN;
 
-	/* Total buffer: base64 characters + one LF per line */
-	result_len = b64_len + num_lines;
+	/* Total buffer: base64 characters + CRLF between lines */
+	result_len = b64_len + (num_lines - 1) * 2;
 
 	/* Encode input to raw base64 (no line breaks) */
 	raw_b64 = palloc(b64_len + 1);
@@ -90,7 +90,7 @@ ivorysql_utl_encode_base64_encode(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_INTERNAL_ERROR),
 				 errmsg("UTL_ENCODE.BASE64_ENCODE: encoding failed")));
 
-	/* Build output: copy 64-char chunks with LF terminator after each */
+	/* Build output: copy 64-char chunks with CRLF between lines */
 	result = (bytea *) palloc(VARHDRSZ + result_len);
 	dst = VARDATA(result);
 	p = raw_b64;
@@ -104,7 +104,11 @@ ivorysql_utl_encode_base64_encode(PG_FUNCTION_ARGS)
 		dst += chunk;
 		p += chunk;
 		remaining -= chunk;
-		*dst++ = '\n';
+		if (remaining > 0)
+		{
+			*dst++ = '\r';
+			*dst++ = '\n';
+		}
 	}
 
 	SET_VARSIZE(result, VARHDRSZ + (dst - VARDATA(result)));
@@ -119,7 +123,7 @@ ivorysql_utl_encode_base64_encode(PG_FUNCTION_ARGS)
  * Oracle-compatible BASE64_DECODE implementation:
  *   - Decodes base64 ASCII bytes (RAW/bytea) back to binary
  *   - Strips embedded whitespace (\n, \r, \t, space) before decoding,
- *     because Oracle's BASE64_ENCODE inserts LF every 64 chars and
+ *     because Oracle's BASE64_ENCODE inserts CRLF between 64-char lines and
  *     pg_b64_decode() rejects all whitespace characters
  *   - Whitespace-only input returns empty bytea
  *   - Empty input returns empty bytea
