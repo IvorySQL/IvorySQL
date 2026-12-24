@@ -169,6 +169,20 @@ SELECT to_char(
 (1 row)
 
 DROP TABLE to_char_tbl;
+-- Keep the RRRR year in DS distinct from a sliding two-digit RR year.
+\pset format unaligned
+SELECT TO_CHAR(DATE '0024-06-01', 'DS') AS early_year,
+       TO_CHAR(TIMESTAMP '0123-12-31 16:05:06', 'ds ts') AS with_time,
+       TO_CHAR(DATE '2024-06-01', 'DS') AS modern_year;
+early_year|with_time|modern_year
+6/1/0024|12/31/0123 4:05:06 PM|6/1/2024
+(1 row)
+SELECT TO_DATE(TO_CHAR(DATE '0024-06-01', 'DS'), 'MM/DD/RRRR')
+           = DATE '0024-06-01' AS round_trip;
+round_trip
+t
+(1 row)
+\pset format aligned
 -- to_char function for timestamp data type
 SET NLS_TIMESTAMP_FORMAT = 'MM-DD-YYYY HH24:MI:SS.FF9';
 CREATE TABLE to_char_tbl(a timestamp);

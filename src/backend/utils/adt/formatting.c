@@ -3071,7 +3071,8 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				break;
 			case DCH_DS:
 				/*
-				 * Oracle's short date: month and day without leading zeroes.
+				 * Oracle's short date has an RRRR year.  Dropping its leading
+				 * zeroes would turn a four-digit year into a sliding RR year.
 				 * PostgreSQL mode treats an unknown element as literal text, so
 				 * keep that output there.
 				 */
@@ -3079,9 +3080,10 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				if (ORA_PARSER != compatible_db)
 					strcpy(s, "DS");
 				else
-					sprintf(s, "%d/%d/%d",
+					sprintf(s, "%d/%d/%0*d",
 							tm->tm_mon,
 							tm->tm_mday,
+							IS_SUFFIX_FM(n->suffix) ? 0 : 4,
 							ADJUST_YEAR(tm->tm_year, is_interval));
 				s += strlen(s);
 				break;
