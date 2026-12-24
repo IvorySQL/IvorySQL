@@ -1017,15 +1017,20 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 
 			case FREQ_WEEKLY:
 				{
-					int			j0 = date2j(tm_start.tm_year, tm_start.tm_mon,
-											tm_start.tm_mday) +
+					int			j_start = date2j(tm_start.tm_year, tm_start.tm_mon,
+												  tm_start.tm_mday);
+					int			start_dow = j2day(j_start);
+					int			weekday = (start_dow + 6) % 7; /* Monday = 0 */
+					int			j0 = j_start - weekday +
 						(int) (k * rule->interval * 7);
 					int			d;
 
 					/*
-					 * The week window is anchored at start_date's weekday:
-					 * days j0 .. j0+6.  Without BYDAY only the anchor day
-					 * itself repeats.
+					 * Oracle weeks start on Monday.  Anchor each INTERVAL
+					 * window at the Monday of start_date's week so that days
+					 * before start_date's weekday belong to that week rather
+					 * than the next week in the interval.  Without BYDAY the
+					 * start_date weekday itself repeats.
 					 */
 					for (d = 0; d < 7 && !found; d++)
 					{
@@ -1046,7 +1051,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 							if (i >= rule->n_byday)
 								continue;
 						}
-						else if (d != 0)
+						else if (d != weekday)
 							continue;
 
 						j2date(jd, &year, &mon, &mday);
