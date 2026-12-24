@@ -26,6 +26,13 @@ SELECT DECODE(1, '01', 1, CAST('x' AS CHAR(1)), 2, 0) AS mixed_miss,
               CAST(NULL AS CHAR(2 BYTE)), 2, 0) AS null_match
 FROM dual;
 \pset format aligned
+-- Preserve explicit collation conflicts when converting a fixed-width search.
+\set VERBOSITY terse
+SELECT DECODE(CAST('a' AS VARCHAR2(3)) COLLATE "C", 'miss', 1,
+              CAST('a' AS CHAR(1 BYTE)) COLLATE "POSIX", 2, 0) FROM dual;
+SELECT DECODE(CAST('a' AS VARCHAR2(3)) COLLATE "C", 'miss', 1,
+              CAST(('a' COLLATE "POSIX") AS CHAR(1 BYTE)), 2, 0) FROM dual;
+\set VERBOSITY default
 -- Exercise runtime column values as well as constant-folded expressions.
 CREATE TEMP TABLE decode_search_keys (k NUMBER, s VARCHAR2(4));
 INSERT INTO decode_search_keys VALUES (1,'01'), (2,'1'), (3,NULL);
