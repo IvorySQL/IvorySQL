@@ -21,17 +21,23 @@ sub ora_sql
 ora_sql(q{
 	DROP EXTENSION ivorysql_ora CASCADE;
 	CREATE ROLE "1234567";
+	CREATE ROLE "regress-App";
 	CREATE FUNCTION sys.sys_context(text, text) RETURNS text
 		LANGUAGE sql AS 'SELECT $1';
 });
 
-for my $unit (qw(byte char))
+# IvorySQL 6.0.1 has version 1.2 without the role lookup fixes, so databases at
+# that version must receive them too.
+for my $case ([ 'byte', '1.1' ], [ 'char', '1.1' ],
+	[ 'byte', '1.2' ], [ 'char', '1.2' ])
 {
+	my ($unit, $from) = @$case;
+	my $name = "$unit, $from";
 	my $other = $unit eq 'byte' ? 'char' : 'byte';
 	ora_sql(qq{
 		SET nls_length_semantics = $unit;
 		CREATE EXTENSION ivorysql_ora VERSION '1.0';
-		ALTER EXTENSION ivorysql_ora UPDATE TO '1.1';
+		ALTER EXTENSION ivorysql_ora UPDATE TO '$from';
 	});
 	my $signature = q{
 		SELECT oid, proargtypes, prorettype FROM pg_proc
@@ -44,22 +50,33 @@ for my $unit (qw(byte char))
 		WHERE pronamespace = 'sys'::regnamespace AND proname = 'sys_context'
 		  AND pronargs = 2 AND proargtypes[0] = '$type'::regtype
 		  AND proargtypes[1] = '$type'::regtype AND prorettype = '$type'::regtype;
-	}), '1', "$unit: installed the expected VARCHAR2 signature");
+	}), '1', "$name: installed the expected VARCHAR2 signature");
+	is(ora_sql(q{
+		SELECT count(*) FROM pg_proc
+		WHERE pronamespace = 'sys'::regnamespace AND proname = 'sys_context'
+		  AND pronargs = 2 AND prosrc LIKE '%current_user::regrole%';
+	}), '1', "$name: released version has the old role lookup");
 	my $before = ora_sql($signature);
 	ora_sql(qq{
 		SET nls_length_semantics = $other;
 		ALTER EXTENSION ivorysql_ora UPDATE;
 	});
 	is(ora_sql(q{SELECT extversion FROM pg_extension WHERE extname = 'ivorysql_ora'}),
-		'1.2', "$unit: upgrade from 1.1 to the default version");
-	is(ora_sql($signature), $before, "$unit: preserve OIDs and signatures");
+		'1.3', "$name: upgrade to the default version");
+	is(ora_sql($signature), $before, "$name: preserve OIDs and signatures");
 	is(ora_sql(q{SELECT sys.sys_context('ok'::text, 'test'::text)}),
-		'ok', "$unit: leave the text overload alone");
+		'ok', "$name: leave the text overload alone");
 	is(ora_sql(qq{
 		SET ROLE "1234567";
 		SELECT sys.sys_context('USERENV'::$type, 'CURRENT_USERID'::$type)::text
 			= oid::text FROM pg_roles WHERE rolname = current_user;
-	}), 't', "$unit: numeric role resolves to its actual OID");
+	}), 't', "$name: numeric role resolves to its actual OID");
+	is(ora_sql(qq{
+		SET ROLE "regress-App";
+		SELECT sys.sys_context('USERENV'::$type, 'CURRENT_USERID'::$type)::text
+			= (SELECT oid::text FROM pg_roles WHERE rolname = current_user),
+			(SELECT count(*) FROM sys.user_procedures);
+	}), 't|0', "$name: role name that is not a valid identifier");
 	ora_sql('DROP EXTENSION ivorysql_ora CASCADE');
 }
 
