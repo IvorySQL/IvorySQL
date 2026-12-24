@@ -79,3 +79,18 @@ SET ivorysql.compatible_mode = pg;
 SELECT TO_CHAR(12345, '999') AS pg_session,
        TO_CHAR(12345, 'FM9999') AS pg_session_fm;
 RESET ivorysql.compatible_mode;
+
+-- A trailing S stays after the scaled digits, including in cached models.
+SELECT TO_CHAR(-12.34, 'FM999V99S') AS debit,
+       TO_CHAR(12.34, 'FM999V99S') AS credit,
+       TO_CHAR(-12.34, 'FMS999V99') AS leading;
+SELECT TO_CHAR((-12)::int4, 'FM999V99S') AS int_amount,
+       TO_CHAR(12::int8, 'fm999v99s') AS long_amount,
+       TO_CHAR((-1.25)::float8, 'FM999V99S') AS float_amount;
+SELECT TO_CHAR(0.25, 'FMV99S') AS scaled_only,
+       TO_CHAR(0.25, 'FMSV99') AS leading_scaled,
+       TO_CHAR(-12.34, 'FM999V99MI') AS minus;
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR(-12.34, 'FM999V99S') AS pg_sign;
+RESET ivorysql.compatible_mode;
+SELECT TO_CHAR(-12.34, 'FM999V99S') AS reused_sign;

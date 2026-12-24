@@ -7786,6 +7786,21 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 
 			if (Np->Num->lsign == NUM_LSIGN_PRE && Np->Num->pre == Np->Num->pre_lsign_num)
 				Np->Num->lsign = NUM_LSIGN_POST;
+			else if (ORA_PARSER == compatible_db && IS_MULTI(Num) && IS_LSIGN(Num))
+			{
+				/*
+				 * Scaling adds the digits after V to pre, but the location
+				 * saved for S does not include them.  Consult the parsed
+				 * picture to distinguish a terminal S from a leading one,
+				 * even when all digits follow V.
+				 */
+				for (n = node; n->type != NODE_TYPE_END; n++)
+				{
+					if (n->type == NODE_TYPE_ACTION && n->key->id == NUM_S &&
+						(n + 1)->type == NODE_TYPE_END)
+						Num->lsign = NUM_LSIGN_POST;
+				}
+			}
 		}
 	}
 	else
