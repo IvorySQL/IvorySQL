@@ -104,3 +104,14 @@ SELECT sys.TO_CHAR('39.5'::sys.binary_float) AS oracle_float,
 RESET extra_float_digits;
 SET ivorysql.compatible_mode = oracle;
 DROP TABLE ora_binary_float_format;
+
+-- Exactly representable halves must keep their requested decimal places.
+SELECT TO_CHAR(123456.5::float4, 'FM9999990.00') AS float_amount,
+       TO_CHAR(123456789012345.5d, 'FM999999999999990.00') AS double_amount;
+SELECT TO_CHAR((-123456.5)::float4, 'FM9999990.00MI') AS float_debit,
+       TO_CHAR(-123456789012345.5d, 'FM999999999999990.00MI') AS double_debit;
+SELECT TO_CHAR(1.125::float4, 'FM990.00000000') AS required_zeros,
+       TO_CHAR(123456.5::float4, 'FM999.00') AS too_wide;
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR(123456.5::float4, 'FM9999990.00') AS pg_float;
+SET ivorysql.compatible_mode = oracle;
