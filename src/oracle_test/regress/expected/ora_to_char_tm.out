@@ -90,6 +90,15 @@ SELECT '[' || TO_CHAR(0.1::float4, 'TM') || ']' AS float4_exact,
  [.100000001] | [1.23449997E+02] | [.10000000000000001] | [1.2345E+02]
 (1 row)
 
+SELECT '[' || TO_CHAR('1.5'::binary_float, 'TM') || ']' AS binary_float_tm,
+       '[' || TO_CHAR('0.1'::binary_float, 'TM') || ']' AS binary_float_exact,
+       '[' || TO_CHAR('123.45'::binary_float, 'TME') || ']' AS binary_float_sci,
+       '[' || TO_CHAR('0.1'::binary_double, 'TM') || ']' AS binary_double_exact;
+ binary_float_tm |  binary_float_exact  |     binary_float_sci     | binary_double_exact  
+-----------------+----------------------+--------------------------+----------------------
+ [1.5]           | [.10000000149011612] | [1.2344999694824219E+02] | [.10000000000000001]
+(1 row)
+
 -- other elements cannot be combined with TM/TM9/TME
 SELECT '[' || TO_CHAR(1.5, '9TM') || ']' AS nine_tm;
 ERROR:  "TM" is incompatible with other formats

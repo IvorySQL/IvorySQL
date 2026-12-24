@@ -54,6 +54,10 @@ SELECT '[' || TO_CHAR(0.1::float4, 'TM') || ']' AS float4_exact,
        '[' || TO_CHAR(123.45::float4, 'TME') || ']' AS float4_sci,
        '[' || TO_CHAR(0.1::float8, 'TM') || ']' AS float8_exact,
        '[' || TO_CHAR(123.45::float8, 'TME') || ']' AS float8_sci;
+SELECT '[' || TO_CHAR('1.5'::binary_float, 'TM') || ']' AS binary_float_tm,
+       '[' || TO_CHAR('0.1'::binary_float, 'TM') || ']' AS binary_float_exact,
+       '[' || TO_CHAR('123.45'::binary_float, 'TME') || ']' AS binary_float_sci,
+       '[' || TO_CHAR('0.1'::binary_double, 'TM') || ']' AS binary_double_exact;
 
 -- other elements cannot be combined with TM/TM9/TME
 SELECT '[' || TO_CHAR(1.5, '9TM') || ']' AS nine_tm;
