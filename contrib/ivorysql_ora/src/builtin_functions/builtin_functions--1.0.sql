@@ -1948,3 +1948,39 @@ LANGUAGE C
 STRICT
 IMMUTABLE;
 /* End - VSIZE */
+
+/* LOWER / UPPER / INITCAP / TRANSLATE */
+/*
+ * Oracle implicitly converts NUMBER and DATE arguments to VARCHAR2 when they
+ * are passed to character functions.  The PostgreSQL built-ins only accept
+ * text, so expose VARCHAR2 wrappers in sys that reuse the existing implicit
+ * casts to VARCHAR2.
+ */
+CREATE FUNCTION sys.lower(varchar2) RETURNS varchar2 AS
+$$ SELECT pg_catalog.lower($1::text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.upper(varchar2) RETURNS varchar2 AS
+$$ SELECT pg_catalog.upper($1::text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.initcap(varchar2) RETURNS varchar2 AS
+$$ SELECT pg_catalog.initcap($1::text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.translate(varchar2, varchar2, varchar2) RETURNS varchar2 AS
+$$ SELECT pg_catalog.translate($1::text, $2::text, $3::text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+/* End - LOWER / UPPER / INITCAP / TRANSLATE */

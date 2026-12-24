@@ -1580,3 +1580,19 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+/*
+ * LOWER/UPPER/INITCAP/TRANSLATE implicit conversion from NUMBER
+ */
+SELECT LOWER(12345), UPPER(12345), INITCAP(12345), TRANSLATE(12345, '2', 'x') FROM dual;
+SELECT LOWER(100+100) FROM dual;
+SELECT LOWER(123.45), UPPER(-123.45), TRANSLATE(12345, '23', 'xy') FROM dual;
+SELECT LOWER(CAST(NULL AS NUMBER)) IS NULL FROM dual;
+SELECT LOWER(DATE '2026-12-24') = LOWER(CAST(DATE '2026-12-24' AS VARCHAR2)) FROM dual;
+
+CREATE TABLE test_char_number_funcs (n NUMBER, v VARCHAR2(20), t TEXT);
+INSERT INTO test_char_number_funcs VALUES (12345, 'AbC', 'AbC');
+SELECT LOWER(n), UPPER(n), INITCAP(n), TRANSLATE(n, '2', 'x') FROM test_char_number_funcs;
+SELECT LOWER(v), UPPER(v), INITCAP(v), TRANSLATE(v, 'A', 'x') FROM test_char_number_funcs;
+SELECT LOWER(t), UPPER(t), INITCAP(t), TRANSLATE(t, 'A', 'x') FROM test_char_number_funcs;
+DROP TABLE test_char_number_funcs;

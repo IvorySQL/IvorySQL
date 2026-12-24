@@ -4120,3 +4120,57 @@ select to_single_byte(NULL);
  
 (1 row)
 
+/*
+ * LOWER/UPPER/INITCAP/TRANSLATE implicit conversion from NUMBER
+ */
+SELECT LOWER(12345), UPPER(12345), INITCAP(12345), TRANSLATE(12345, '2', 'x') FROM dual;
+ lower | upper | initcap | translate 
+-------+-------+---------+-----------
+ 12345 | 12345 | 12345   | 1x345
+(1 row)
+
+SELECT LOWER(100+100) FROM dual;
+ lower 
+-------
+ 200
+(1 row)
+
+SELECT LOWER(123.45), UPPER(-123.45), TRANSLATE(12345, '23', 'xy') FROM dual;
+ lower  |  upper  | translate 
+--------+---------+-----------
+ 123.45 | -123.45 | 1xy45
+(1 row)
+
+SELECT LOWER(CAST(NULL AS NUMBER)) IS NULL FROM dual;
+ ?column? 
+----------
+ t
+(1 row)
+
+SELECT LOWER(DATE '2026-12-24') = LOWER(CAST(DATE '2026-12-24' AS VARCHAR2)) FROM dual;
+ ?column? 
+----------
+ t
+(1 row)
+
+CREATE TABLE test_char_number_funcs (n NUMBER, v VARCHAR2(20), t TEXT);
+INSERT INTO test_char_number_funcs VALUES (12345, 'AbC', 'AbC');
+SELECT LOWER(n), UPPER(n), INITCAP(n), TRANSLATE(n, '2', 'x') FROM test_char_number_funcs;
+ lower | upper | initcap | translate 
+-------+-------+---------+-----------
+ 12345 | 12345 | 12345   | 1x345
+(1 row)
+
+SELECT LOWER(v), UPPER(v), INITCAP(v), TRANSLATE(v, 'A', 'x') FROM test_char_number_funcs;
+ lower | upper | initcap | translate 
+-------+-------+---------+-----------
+ abc   | ABC   | Abc     | xbC
+(1 row)
+
+SELECT LOWER(t), UPPER(t), INITCAP(t), TRANSLATE(t, 'A', 'x') FROM test_char_number_funcs;
+ lower | upper | initcap | translate 
+-------+-------+---------+-----------
+ abc   | ABC   | Abc     | xbC
+(1 row)
+
+DROP TABLE test_char_number_funcs;
