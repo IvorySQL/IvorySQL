@@ -4281,6 +4281,15 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 					n->sep = true;
 				if (from_char_parse_int(&out->j, &s, n, escontext) < 0)
 					return;
+				/*
+				 * tmfc.j == 0 means "not given", so a julian day of 0 would
+				 * otherwise be ignored and the default date returned.
+				 */
+				if (ORA_PARSER == compatible_db &&
+					(out->j < 1 || out->j > 5373484))
+					ereturn(escontext,,
+							(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+							 errmsg("julian date must be between 1 and 5373484")));
 				SKIP_THth(s, n->suffix);
 				break;
 		}
@@ -5574,7 +5583,7 @@ final_datetime_check(TmFromChar *out)
 }
 
 static void
-final_datetime_check_for_conv_func(struct pg_tm *out)
+final_datetime_check_for_conv_func(struct pg_tm *out, bool from_julian)
 {
 	/*
 	 * Final check for valid day of month
@@ -5601,7 +5610,8 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 	{
 		int year = out->tm_year;
 
-		if (year == 0 || year > 9999 || year <= -4713)
+		/* Julian day 1 is in 4714 BC, below the bound for an entered year */
+		if (year == 0 || year > 9999 || (year <= -4713 && !from_julian))
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
@@ -5950,7 +5960,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	}
 
 	if (is_conv_func)
-		final_datetime_check_for_conv_func(tm);
+		final_datetime_check_for_conv_func(tm, tmfc.j != 0);
 
 	DEBUG_TM(tm);
 
