@@ -127,3 +127,13 @@ IvorySQL is an open-source project built by and for the community. Whether you h
 * **Website:** [ivorysql.org](https://www.ivorysql.org/)
 * **Documentation:** [docs.ivorysql.org](https://docs.ivorysql.org/)
 * **Mailing lists:** [lists.ivorysql.org](https://lists.ivorysql.org/)
+
+## ®Trademark & Disclaimer
+
+Oracle® is a registered trademark of Oracle Corporation and/or its affiliates.
+
+PostgreSQL® is a registered trademark of the PostgreSQL Community Association of Canada.
+
+IvorySQL is an independent open-source database project and is not affiliated with, sponsored by, endorsed by, or certified by Oracle Corporation or the PostgreSQL Community. Any references to Oracle and PostgreSQL in this project are solely for the purpose of describing compatibility features and migration capabilities of IvorySQL.
+
+All other trademarks, service marks, and names referenced in this project are the property of their respective owners.
