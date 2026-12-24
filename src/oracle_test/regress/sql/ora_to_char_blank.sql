@@ -30,3 +30,16 @@ SELECT '[' || TO_CHAR(0, '9999') || ']' AS no_blank;
 SET ivorysql.compatible_mode = pg;
 SELECT '[' || TO_CHAR(0, 'B9999') || ']' AS pg_mode;
 RESET ivorysql.compatible_mode;
+
+-- B overrides mandatory integer zeros, not mandatory fractional zeros.
+SELECT '[' || TO_CHAR(0.30, 'B000.00') || ']' AS padded,
+       '[' || TO_CHAR(-0.30, 'B990.00') || ']' AS negative,
+       '[' || TO_CHAR(0.30, 'FMB000.00') || ']' AS compact;
+SELECT '[' || TO_CHAR(0.999, 'B000.00') || ']' AS rounds_up,
+       '[' || TO_CHAR(0.001, 'B000.00') || ']' AS rounds_down,
+       '[' || TO_CHAR(0.30, '000.00') || ']' AS no_blank;
+SELECT '[' || TO_CHAR(0.5::float8, 'B000.00') || ']' AS float_fraction,
+       '[' || TO_CHAR(12.5, 'B000.00') || ']' AS nonzero_integer;
+SET ivorysql.compatible_mode = pg;
+SELECT '[' || TO_CHAR(0.30, 'B000.00') || ']' AS pg_zeros;
+RESET ivorysql.compatible_mode;

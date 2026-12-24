@@ -7744,6 +7744,15 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 	Np->read_pre = 0;
 	Np->read_dec = false;
 
+	/*
+	 * Oracle's B takes precedence over leading zero positions when the
+	 * rounded integer part is zero.  Keep zero_end for mandatory fractional
+	 * digits in fill mode.  Only the per-call descriptor is modified.
+	 */
+	if (is_to_char && ORA_PARSER == compatible_db && IS_BLANK(Num) &&
+		IS_ZERO(Num) && number[0] == '0' && number[1] == '.')
+		Num->flag &= ~NUM_F_ZERO;
+
 	if (Np->Num->zero_start)
 		--Np->Num->zero_start;
 
