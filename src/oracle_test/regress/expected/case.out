@@ -84,13 +84,13 @@ SELECT '7' AS "None",
 SELECT CASE WHEN 1=0 THEN 1/0 WHEN 1=1 THEN 1 ELSE 2/0 END;
  case 
 ------
-    1
+ 1
 (1 row)
 
 SELECT CASE 1 WHEN 0 THEN 1/0 WHEN 1 THEN 1 ELSE 2/0 END;
  case 
 ------
-    1
+ 1
 (1 row)
 
 -- However we do not currently suppress folding of potentially

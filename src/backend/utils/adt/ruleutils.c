@@ -11826,10 +11826,20 @@ get_oper_expr(OpExpr *expr, deparse_context *context)
 		Node	   *arg2 = (Node *) lsecond(args);
 
 		get_rule_expr_paren(arg1, context, true, (Node *) expr);
-		appendStringInfo(buf, " %s ",
-						 generate_operator_name(opno,
-												exprType(arg1),
-												exprType(arg2)));
+
+		/*
+		 * Two int4 constants can deparse as bare literals.  In Oracle mode
+		 * reparsing their unqualified division would select NUMBER instead.
+		 * Other integer widths already carry explicit type casts.
+		 */
+		if (compatible_db == ORA_PARSER && IsA(arg1, Const) && IsA(arg2, Const) &&
+			opno < FirstNormalObjectId && get_opcode(opno) == F_INT4DIV)
+			appendStringInfoString(buf, " OPERATOR(pg_catalog./) ");
+		else
+			appendStringInfo(buf, " %s ",
+							 generate_operator_name(opno,
+													exprType(arg1),
+													exprType(arg2)));
 		get_rule_expr_paren(arg2, context, true, (Node *) expr);
 	}
 	else
