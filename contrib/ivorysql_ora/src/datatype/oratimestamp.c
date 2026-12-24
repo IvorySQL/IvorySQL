@@ -167,22 +167,17 @@ OraAdjustTimestampForTypmod(Timestamp *time, int32 typmod)
 							typmod, 0, MAX_TIMESTAMP_PRECISION)));
 
 		/*
-		 * Note: this round-to-nearest code is not completely consistent about
-		 * rounding values that are exactly halfway between integral values.
-		 * On most platforms, rint() will implement round-to-nearest-even, but
-		 * the integer code always rounds up (away from zero).  Is it worth
-		 * trying to be consistent?
+		 * Round fractional seconds forward at a tie, independently of the
+		 * timestamp epoch.  Before 2000-01-01, rounding the magnitude up
+		 * would move a tie backwards.  Subtract one microsecond from the
+		 * bias on that side so that only exact ties change direction.
 		 */
-		if (*time >= INT64CONST(0))
-		{
+		if (*time >= 0)
 			*time = ((*time + TimestampOffsets[typmod]) / TimestampScales[typmod]) *
 				TimestampScales[typmod];
-		}
 		else
-		{
-			*time = -((((-*time) + TimestampOffsets[typmod]) / TimestampScales[typmod])
-					  * TimestampScales[typmod]);
-		}
+			*time = -(((-*time + TimestampOffsets[typmod] - 1) / TimestampScales[typmod]) *
+					  TimestampScales[typmod]);
 	}
 }
 

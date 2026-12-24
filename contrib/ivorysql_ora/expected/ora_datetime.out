@@ -308,6 +308,29 @@ LINE 1: INSERT INTO TEST_TIMESTAMP VALUES('2000-2-30');
                                           ^
 INSERT INTO TEST_TIMESTAMP VALUES('2000-2-29');
 INSERT INTO TEST_TIMESTAMP VALUES('2000-2-28');
+-- A half-unit tie rounds forward on either side of 2000-01-01.
+\pset format unaligned
+SELECT CAST(TIMESTAMP '1999-12-31 23:59:59.500000' AS TIMESTAMP(0))
+           = TIMESTAMP '2000-01-01 00:00:00' AS year_carry,
+       CAST(TIMESTAMP '1999-12-31 23:59:59.499999' AS TIMESTAMP(0))
+           = TIMESTAMP '1999-12-31 23:59:59' AS below_half,
+       CAST(TIMESTAMP '2000-12-31 23:59:59.500000' AS TIMESTAMP(0))
+           = TIMESTAMP '2001-01-01 00:00:00' AS after_epoch;
+year_carry|below_half|after_epoch
+t|t|t
+(1 row)
+SELECT CAST(TIMESTAMP '1999-03-16 01:23:45.678500' AS TIMESTAMP(3))
+           = TIMESTAMP '1999-03-16 01:23:45.679' AS milliseconds,
+       CAST(TIMESTAMP '1999-03-16 01:23:45.678500 +00:00'
+            AS TIMESTAMP(3) WITH TIME ZONE)
+           = TIMESTAMP '1999-03-16 01:23:45.679 +00:00' AS zoned,
+       CAST(TIMESTAMP '1999-03-16 01:23:45.678500 +00:00'
+            AS TIMESTAMP(3) WITH LOCAL TIME ZONE)
+           = TIMESTAMP '1999-03-16 01:23:45.679 +00:00' AS local_zone;
+milliseconds|zoned|local_zone
+t|t|t
+(1 row)
+\pset format aligned
 -- TIMESTAMP literal
 SELECT TIMESTAMP'1990-1-1';		-- ERROR 
 ERROR:  datetime string and format model does not match
