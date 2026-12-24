@@ -74,6 +74,21 @@ SELECT to_char(to_date('5373484', 'J'), 'YYYY-MM-DD') FROM DUAL;
  9999-12-31
 (1 row)
 
+-- julian day 1 is valid; the year bound applies to entered years only
+SELECT to_char(to_date('1', 'J'), 'J') FROM DUAL;
+ to_char 
+---------
+ 1
+(1 row)
+
+SELECT to_char(to_timestamp('1', 'J'), 'J') FROM DUAL;
+ to_char 
+---------
+ 1
+(1 row)
+
+SELECT to_date('4714-12-01 BC', 'YYYY-MM-DD BC') FROM DUAL;	--ERROR
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
 /*
  * to_timestamp
  */

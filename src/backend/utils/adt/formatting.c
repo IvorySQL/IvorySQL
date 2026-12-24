@@ -5503,7 +5503,7 @@ final_datetime_check(TmFromChar *out)
 }
 
 static void
-final_datetime_check_for_conv_func(struct pg_tm *out)
+final_datetime_check_for_conv_func(struct pg_tm *out, bool from_julian)
 {
 	/*
 	 * Final check for valid day of month
@@ -5526,7 +5526,8 @@ final_datetime_check_for_conv_func(struct pg_tm *out)
 				(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
 			  errmsg("The value of datetime is invalid.")));
 
-	if (ORA_PARSER == compatible_db)
+	/* DCH_from_char already checked the range of a julian day */
+	if (ORA_PARSER == compatible_db && !from_julian)
 	{
 		int year = out->tm_year;
 
@@ -5879,7 +5880,7 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 	}
 
 	if (is_conv_func)
-		final_datetime_check_for_conv_func(tm);
+		final_datetime_check_for_conv_func(tm, tmfc.j != 0);
 
 	DEBUG_TM(tm);
 
