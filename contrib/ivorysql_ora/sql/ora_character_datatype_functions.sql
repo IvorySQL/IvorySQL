@@ -1580,3 +1580,15 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+-- Runtime empty strings must propagate NULL just like Oracle literals.
+SELECT INSTR('abc', repeat('x', 0)) IS NULL AS empty_key,
+       INSTR(left('x', 0), 'x', 1) IS NULL AS empty_source,
+       INSTR('abc', left('x', 0), -1, 1) IS NULL AS backward;
+SELECT INSTRB('abc', left('x', 0)) IS NULL AS empty_byte_key,
+       INSTRB(repeat('x', 0), 'x', 1, 1) IS NULL AS empty_byte_source;
+SELECT count(*) AS absent_keys
+FROM (VALUES (0), (1), (2)) t(n)
+WHERE INSTR('abc', left('ax', n)) = 0;
+SELECT INSTR('abc', 'z') AS no_match, INSTR('abc', 'b') AS matched,
+       INSTRB('abc', 'z') AS no_byte_match, INSTRB('abc', 'b') AS byte_match;

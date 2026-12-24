@@ -1209,6 +1209,17 @@ ora_replace(PG_FUNCTION_ARGS)
 	PG_RETURN_TEXT_P(result);
 }
 
+/*
+ * A zero-length expression can reach these strict functions as a non-NULL
+ * datum.  Treat it like the equivalent Oracle string literal, so a missing
+ * search key cannot turn into a successful INSTR(...) = 0 predicate.
+ */
+static inline bool
+instr_empty_input(text *str, text *pattern)
+{
+	return VARSIZE_ANY_EXHDR(str) == 0 || VARSIZE_ANY_EXHDR(pattern) == 0;
+}
+
 /**********************************************************************
  *
  * ora_instrb --- calculates strings using bytes instead of characters
@@ -1217,11 +1228,13 @@ ora_replace(PG_FUNCTION_ARGS)
 Datum
 ora_instrb(PG_FUNCTION_ARGS)
 {
-	text	*str = NULL;
-	text	*search_str = NULL;
+	text	   *str = PG_GETARG_TEXT_PP(0);
+	text	   *search_str = PG_GETARG_TEXT_PP(1);
 	int32	position = DatumGetInt32(DirectFunctionCall1(numeric_int4, DirectFunctionCall2(numeric_trunc, PG_GETARG_DATUM(2),Int32GetDatum(0))));
 	int32	occurrence = DatumGetInt32(DirectFunctionCall1(numeric_int4, DirectFunctionCall2(numeric_trunc, PG_GETARG_DATUM(3),Int32GetDatum(0))));
 
+	if (instr_empty_input(str, search_str))
+		PG_RETURN_NULL();
 	if (position == 0)
 		PG_RETURN_INT32(0);
 	
@@ -1229,9 +1242,6 @@ ora_instrb(PG_FUNCTION_ARGS)
 		ereport(ERROR,
 					(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
 					 errmsg("The parameter of occurrence must be positive")));
-
-	str = PG_GETARG_TEXT_PP(0);
-	search_str = PG_GETARG_TEXT_PP(1);
 
 	PG_RETURN_INT32(text_instring(str,
 								  search_str,
@@ -1940,6 +1950,9 @@ oracle_instr_2 (PG_FUNCTION_ARGS)
 	text *arg1 = PG_GETARG_TEXT_PP(0);
 	text *arg2 = PG_GETARG_TEXT_PP(1);
 
+	if (instr_empty_input(arg1, arg2))
+		PG_RETURN_NULL();
+
 	PG_RETURN_INT32(text_instring(arg1, arg2, 1, 1, false));
 }
 
@@ -1949,6 +1962,9 @@ oracle_instr_3 (PG_FUNCTION_ARGS)
 	text *arg1 = PG_GETARG_TEXT_PP(0);
 	text *arg2 = PG_GETARG_TEXT_PP(1);
 	int arg3 = PG_GETARG_INT32(2);
+
+	if (instr_empty_input(arg1, arg2))
+		PG_RETURN_NULL();
 
 	PG_RETURN_INT32(text_instring(arg1, arg2, arg3, 1, false));
 }
@@ -1960,6 +1976,9 @@ oracle_instr_4 (PG_FUNCTION_ARGS)
 	text *arg2 = PG_GETARG_TEXT_PP(1);
 	int arg3 = PG_GETARG_INT32(2);
 	int arg4 = PG_GETARG_INT32(3);
+
+	if (instr_empty_input(arg1, arg2))
+		PG_RETURN_NULL();
 
 	PG_RETURN_INT32(text_instring(arg1, arg2, arg3, arg4, false));
 }
