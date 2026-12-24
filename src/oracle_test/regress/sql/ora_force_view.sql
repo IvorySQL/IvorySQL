@@ -161,3 +161,26 @@ DROP VIEW noforce_plain, noforce_view;
 DROP TABLE noforce;
 DROP ROLE regress_noforce_reader;
 \pset format aligned
+
+-- Uncompiled force view must not crash get_view_query() in PG mode and must
+-- report as non-updatable in information_schema.views / pg_relation_is_updatable()
+-- in both Oracle and PG compatible modes.
+CREATE FORCE VIEW fv_no_rule AS SELECT * FROM nonexistent_fv_tbl;
+
+SELECT table_name, is_updatable, is_insertable_into
+  FROM information_schema.views
+ WHERE table_name = 'fv_no_rule';
+SELECT pg_relation_is_updatable('fv_no_rule'::regclass, false);
+
+SET ivorysql.compatible_mode = 'pg';
+SELECT table_name, is_updatable, is_insertable_into
+  FROM information_schema.views
+ WHERE table_name = 'fv_no_rule';
+SELECT pg_relation_is_updatable('fv_no_rule'::regclass, false);
+BEGIN;
+LOCK TABLE fv_no_rule IN ACCESS SHARE MODE;
+ROLLBACK;
+ALTER VIEW fv_no_rule SET (check_option = local);
+SET ivorysql.compatible_mode = 'oracle';
+
+DROP VIEW fv_no_rule;

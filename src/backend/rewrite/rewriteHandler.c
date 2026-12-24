@@ -2671,8 +2671,11 @@ get_view_query(Relation view)
 	 * this error, your SQL statement likely does not account for force views.
 	 * This could indicate an area where further modification is needed.
 	 */
-	if (ORA_PARSER == compatible_db && rel_is_force_view(RelationGetRelid(view)))
+	if (rel_is_force_view(RelationGetRelid(view)))
 		elog(ERROR, "force view does not have a Query tree");
+
+	if (view->rd_rules == NULL)
+		elog(ERROR, "failed to find _RETURN rule for view");
 
 	for (i = 0; i < view->rd_rules->numLocks; i++)
 	{
@@ -3159,7 +3162,9 @@ relation_is_updatable(Oid reloid,
 	}
 
 	/* Check if this is an automatically updatable view */
-	if (rel->rd_rel->relkind == RELKIND_VIEW)
+	if (rel->rd_rel->relkind == RELKIND_VIEW &&
+		rel->rd_rules != NULL &&
+		!rel_is_force_view(reloid))
 	{
 		Query	   *viewquery = get_view_query(rel);
 
