@@ -523,6 +523,25 @@ select to_date('2019/11/22') from dual;
 select to_date('2019/11/27 10:14:22') from dual;
 select to_date('2019/11/22', 'yyyy-mm-dd') from dual;
 reset NLS_DATE_FORMAT;
+-- Check the whole input model, even if a zero could be overwritten or
+-- the input ends before the repeated day field.
+SELECT to_date('2024-02-00 29', 'YYYY-MM-DD DD');
+SELECT to_timestamp('2024 000 060', 'YYYY DDD ddd');
+SELECT to_timestamp_tz('2024-02-29 29 +00:00', 'YYYY-MM-DD dd TZH:TZM');
+SELECT to_date('2024 060', 'YYYY DDD DDD');
+-- DD and DDD are distinct. Quoted text and repeated output fields are valid.
+SELECT to_char(to_date('2024-02-29 060 DD', 'YYYY-MM-DD DDD "DD"'),
+               'YYYY-MM-DD DD DDD') AS day_fields;
+-- JSONPath shares the input parser and can suppress conversion errors.
+SELECT jsonb_path_query('"2024-02-00 29"', '$.datetime("YYYY-MM-DD DD")');
+SELECT jsonb_path_query('"2024 060 060"', '$.datetime("YYYY DDD ddd")');
+SELECT jsonb_path_query('"2024-02-29"', '$.datetime("YYYY-MM-DD DD")');
+SELECT jsonb_path_query('"2024 000 060"', '$.datetime("YYYY DDD DDD")');
+SELECT jsonb_path_query('"2024 060"', '$.datetime("YYYY DDD DDD")');
+SELECT jsonb_path_query('"2024-02-29 29"', '$.datetime("YYYY-MM-DD dd")');
+SELECT jsonb_path_query_first('"2024-02-00 29"', '$.datetime("YYYY-MM-DD DD")', '{}', true) IS NULL AS suppressed;
+SELECT jsonb_path_query('"2024-02-29 060"', '$.datetime("YYYY-MM-DD DDD")');
+SELECT jsonb_path_query('"2024-02-29 DD"', '$.datetime("YYYY-MM-DD \"DD\"")');
 --select to_date('120','rr') from dual; --expect:0120-current month-01 00:00:00
 --select to_date('120','RR') from dual;	--expect:0120-current month-01 00:00:00
 --select to_date('2020','RR') from dual; --expect:2020-current month-01 00:00:00
