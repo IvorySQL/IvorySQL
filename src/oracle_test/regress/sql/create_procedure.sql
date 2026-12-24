@@ -208,8 +208,9 @@ $$;
 -- standard way to do a call:
 CALL ptest9(NULL);
 -- you can write an expression, but it's not evaluated
-CALL ptest9(1/0);  -- no error
+CALL ptest9(1::int4/0);  -- integer OUT argument, no error
 -- ... and it had better match the type of the parameter
+CALL ptest9(1/0);  -- NUMBER, not integer
 CALL ptest9(1./0.);  -- error
 
 -- check named-parameter matching

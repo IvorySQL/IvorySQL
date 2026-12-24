@@ -114,6 +114,28 @@ SELECT 2 + 2 / 2 AS three;
 
 SELECT (2 + 2) / 2 AS two;
 
+-- Oracle division of untyped integer literals uses NUMBER.  Expressions
+-- with explicit integer operands still use the integer operator.
+SELECT 10/4 AS pos, -10/4 AS neg, 2147483649/2 AS wide,
+       1/3 = CAST(1 AS NUMBER)/3 AS same_number;
+SELECT 1/0;
+BEGIN;
+CREATE TEMP VIEW div_literals AS
+    SELECT 5/2 AS fraction, 5::int4/2 AS typed, 5 OPERATOR(pg_catalog./) 2 AS pg;
+SELECT * FROM div_literals;
+SELECT 'CREATE TEMP VIEW div_replay AS ' || pg_get_viewdef('div_literals'::regclass) \gexec
+SELECT * FROM div_replay;
+-- An exact user-defined operator must still win.
+CREATE SCHEMA div_test;
+CREATE OPERATOR div_test./ (LEFTARG = int4, RIGHTARG = int4, FUNCTION = pg_catalog.int4pl);
+SET LOCAL search_path = div_test, sys, pg_catalog;
+SELECT 5/2 AS custom;
+ROLLBACK;
+BEGIN;
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT 5/2 AS pg;
+ROLLBACK;
+
 -- corner case
 SELECT (-1::int4<<31)::text;
 SELECT ((-1::int4<<31)+1)::text;

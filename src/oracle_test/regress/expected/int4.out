@@ -328,7 +328,7 @@ SELECT 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 AS ten;
 SELECT 2 + 2 / 2 AS three;
  three 
 -------
-     3
+ 3
 (1 row)
 
 SELECT (2 + 2) / 2 AS two;
@@ -337,6 +337,56 @@ SELECT (2 + 2) / 2 AS two;
    2
 (1 row)
 
+-- Oracle division of untyped integer literals uses NUMBER.  Expressions
+-- with explicit integer operands still use the integer operator.
+SELECT 10/4 AS pos, -10/4 AS neg, 2147483649/2 AS wide,
+       1/3 = CAST(1 AS NUMBER)/3 AS same_number;
+ pos | neg  |     wide     | same_number 
+-----+------+--------------+-------------
+ 2.5 | -2.5 | 1073741824.5 | t
+(1 row)
+
+SELECT 1/0;
+ERROR:  division by zero
+BEGIN;
+CREATE TEMP VIEW div_literals AS
+    SELECT 5/2 AS fraction, 5::int4/2 AS typed, 5 OPERATOR(pg_catalog./) 2 AS pg;
+SELECT * FROM div_literals;
+ fraction | typed | pg 
+----------+-------+----
+ 2.5      |     2 |  2
+(1 row)
+
+SELECT 'CREATE TEMP VIEW div_replay AS ' || pg_get_viewdef('div_literals'::regclass) \gexec
+CREATE TEMP VIEW div_replay AS  SELECT ((5)::number / (2)::number) AS fraction,
+    (5 OPERATOR(pg_catalog./) 2) AS typed,
+    (5 OPERATOR(pg_catalog./) 2) AS pg;
+SELECT * FROM div_replay;
+ fraction | typed | pg 
+----------+-------+----
+ 2.5      |     2 |  2
+(1 row)
+
+-- An exact user-defined operator must still win.
+CREATE SCHEMA div_test;
+CREATE OPERATOR div_test./ (LEFTARG = int4, RIGHTARG = int4, FUNCTION = pg_catalog.int4pl);
+SET LOCAL search_path = div_test, sys, pg_catalog;
+SELECT 5/2 AS custom;
+ custom 
+--------
+      7
+(1 row)
+
+ROLLBACK;
+BEGIN;
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT 5/2 AS pg;
+ pg 
+----
+  2
+(1 row)
+
+ROLLBACK;
 -- corner case
 SELECT (-1::int4<<31)::text;
     text     

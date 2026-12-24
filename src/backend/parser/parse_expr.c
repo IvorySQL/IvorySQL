@@ -1407,6 +1407,31 @@ transformAExprOp(ParseState *pstate, A_Expr *a)
 			rexpr = relabelOracleLikeChar(rexpr);
 		}
 
+		/*
+		 * Oracle numeric literals should not acquire truncating division
+		 * merely because make_const could represent both as integers.
+		 * Preserve typed operands and explicitly qualified operators.
+		 */
+		if (compatible_db == ORA_PARSER && a->kind == AEXPR_OP &&
+			list_length(a->name) == 1 && strcmp(strVal(linitial(a->name)), "/") == 0 &&
+			(ltypeId == INT4OID || ltypeId == INT8OID) &&
+			IsA(a->lexpr, A_Const) && IsA(a->rexpr, A_Const))
+		{
+			Oid			rtypeId = exprType(rexpr);
+
+			if (rtypeId == INT4OID || rtypeId == INT8OID)
+			{
+				Oid			opno = OpernameGetOprid(a->name, ltypeId, rtypeId);
+
+				/* Respect a user-defined integer operator on the search path. */
+				if (OidIsValid(opno) && opno < FirstNormalObjectId)
+				{
+					lexpr = coerce_to_common_type(pstate, lexpr, NUMBEROID, "/");
+					rexpr = coerce_to_common_type(pstate, rexpr, NUMBEROID, "/");
+				}
+			}
+		}
+
 		result = (Node *) make_op(pstate,
 								  a->name,
 								  lexpr,
