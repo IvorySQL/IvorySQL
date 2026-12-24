@@ -5526,12 +5526,12 @@ final_datetime_check_for_conv_func(struct pg_tm *out, bool from_julian)
 				(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
 			  errmsg("The value of datetime is invalid.")));
 
-	/* DCH_from_char already checked the range of a julian day */
-	if (ORA_PARSER == compatible_db && !from_julian)
+	if (ORA_PARSER == compatible_db)
 	{
 		int year = out->tm_year;
 
-		if (year == 0 || year > 9999 || year <= -4713)
+		/* Julian day 1 is in 4714 BC, below the bound for an entered year */
+		if (year == 0 || year > 9999 || (year <= -4713 && !from_julian))
 		{
 			ereport(ERROR,
 					(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),

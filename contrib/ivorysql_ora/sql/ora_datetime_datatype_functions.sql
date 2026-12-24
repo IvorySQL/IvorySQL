@@ -35,6 +35,8 @@ SELECT to_char(to_date('5373484', 'J'), 'YYYY-MM-DD') FROM DUAL;
 SELECT to_char(to_date('1', 'J'), 'J') FROM DUAL;
 SELECT to_char(to_timestamp('1', 'J'), 'J') FROM DUAL;
 SELECT to_date('4714-12-01 BC', 'YYYY-MM-DD BC') FROM DUAL;	--ERROR
+SELECT to_date('1721060', 'J') FROM DUAL;	--ERROR, 1 BC
+SELECT to_date('5373484 53', 'J IW') FROM DUAL;	--ERROR, year 10000
 
 /*
  * to_timestamp

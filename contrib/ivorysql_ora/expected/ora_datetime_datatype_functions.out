@@ -89,6 +89,10 @@ SELECT to_char(to_timestamp('1', 'J'), 'J') FROM DUAL;
 
 SELECT to_date('4714-12-01 BC', 'YYYY-MM-DD BC') FROM DUAL;	--ERROR
 ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('1721060', 'J') FROM DUAL;	--ERROR, 1 BC
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
+SELECT to_date('5373484 53', 'J IW') FROM DUAL;	--ERROR, year 10000
+ERROR:  The year value must be between -4713 and +9999, and can not be 0
 /*
  * to_timestamp
  */
