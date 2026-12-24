@@ -6127,16 +6127,24 @@ unistr(PG_FUNCTION_ARGS)
 		}
 		else
 		{
-			int			charlen;
-
 			if (pair_first)
 				goto invalid_pair;
 
-			/* GB18030 can contain a backslash inside a multibyte character. */
-			charlen = pg_mblen_with_len(instr, len);
-			appendBinaryStringInfo(&str, instr, charlen);
-			instr += charlen;
-			len -= charlen;
+			if (!IS_HIGHBIT_SET(*instr))
+			{
+				appendStringInfoCharMacro(&str, *instr);
+				instr++;
+				len--;
+			}
+			else
+			{
+				/* GB18030 can embed a backslash in a multibyte character. */
+				int			charlen = pg_mblen_with_len(instr, len);
+
+				appendBinaryStringInfo(&str, instr, charlen);
+				instr += charlen;
+				len -= charlen;
+			}
 		}
 	}
 
