@@ -12,14 +12,24 @@
 SELECT utl_encode.base64_encode(NULL) IS NULL;
 
 -- Basic encoding: hextoraw('48656C6C6F') = 'Hello' bytes
--- Expected: 'SGVsbG8=\n' = hextoraw('534756736247383D0A')
-SELECT rawtohex(utl_encode.base64_encode(hextoraw('48656C6C6F'))) = '534756736247383D0A';
+-- Oracle emits 'SGVsbG8=' with no trailing line terminator
+SELECT rawtohex(utl_encode.base64_encode(hextoraw('48656C6C6F'))) = '534756736247383D';
+
+-- 48 bytes encode to exactly one 64-character line with no line terminator
+-- Oracle emits 64 'A' characters: 4141 repeated 32 times
+SELECT rawtohex(utl_encode.base64_encode(hextoraw(rpad('0', 96, '0')))) =
+    '41414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141';
 
 -- Round-trip at line-break boundary: 48 bytes (exactly 1 line of 64 base64 chars)
 -- hextoraw(rpad('0',96,'0')) produces 48 zero bytes
 SELECT utl_encode.base64_decode(utl_encode.base64_encode(
     hextoraw(rpad('0', 96, '0'))
 )) = hextoraw(rpad('0', 96, '0'));
+
+-- 49 bytes span two lines: 64 'A' characters, CRLF, then 'AA=='
+-- Oracle emits 4141 (32 times), 0D0A, 41413D3D with no final terminator
+SELECT rawtohex(utl_encode.base64_encode(hextoraw(rpad('0', 98, '0')))) =
+    '414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141414141410D0A41413D3D';
 
 -- Round-trip at line-break boundary: 49 bytes (spans 2 lines)
 SELECT utl_encode.base64_decode(utl_encode.base64_encode(
