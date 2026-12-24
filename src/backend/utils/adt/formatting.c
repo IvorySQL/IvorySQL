@@ -8787,6 +8787,15 @@ float4_to_char(PG_FUNCTION_ARGS)
 			Num.post = 0;
 		else if (numstr_pre_len + Num.post > FLT_DIG)
 			Num.post = FLT_DIG - numstr_pre_len;
+
+		/*
+		 * In Oracle mode, do not clamp away a mandatory fractional
+		 * position.  zero_end includes the integer positions.  Retain
+		 * the usual precision limit for optional trailing digits.
+		 */
+		if (ORA_PARSER == compatible_db && Num.zero_end > Num.pre)
+			Num.post = Max(Num.post, Num.zero_end - Num.pre);
+
 		orgnum = psprintf("%.*f", Num.post, val);
 
 		if (*orgnum == '-')
@@ -8901,6 +8910,15 @@ float8_to_char(PG_FUNCTION_ARGS)
 			Num.post = 0;
 		else if (numstr_pre_len + Num.post > DBL_DIG)
 			Num.post = DBL_DIG - numstr_pre_len;
+
+		/*
+		 * In Oracle mode, do not clamp away a mandatory fractional
+		 * position.  zero_end includes the integer positions.  Retain
+		 * the usual precision limit for optional trailing digits.
+		 */
+		if (ORA_PARSER == compatible_db && Num.zero_end > Num.pre)
+			Num.post = Max(Num.post, Num.zero_end - Num.pre);
+
 		orgnum = psprintf("%.*f", Num.post, val);
 
 		if (*orgnum == '-')
