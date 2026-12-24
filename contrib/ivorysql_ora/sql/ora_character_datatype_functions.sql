@@ -1086,6 +1086,32 @@ select replace(regexp_replace('x' || chr(10) || 'b' || chr(10) || 'y',
                chr(10), '|') as m_mode
 from dual;
 
+-- A computed empty source or pattern follows the same path as a SQL NULL.
+BEGIN;
+SET LOCAL ivorysql.enable_emptystring_to_null = on;
+SELECT id, sys.regexp_like(s, p) AS matched, sys.regexp_count(s, p, 1) AS n,
+       sys.regexp_instr(s, p, 1) AS pos, sys.regexp_replace(s, p, '!') AS repl,
+       sys.regexp_substr(s, p, 1) IS NULL AS missing
+FROM (VALUES (1, 'alice', repeat('x', 0)),
+             (2, 'alice', NULL::text),
+             (3, repeat('x', 0), '^$'),
+             (4, NULL::text, '^$'),
+             (5, 'alice', 'l')) AS v(id, s, p)
+ORDER BY id;
+-- A nonempty pattern may still match at a zero-width boundary.
+SELECT sys.regexp_count('alice', '^', 1) AS n,
+       sys.regexp_replace('alice', '^', '!') AS repl FROM dual;
+SET LOCAL ivorysql.enable_emptystring_to_null = off;
+SELECT sys.regexp_like(repeat('x', 0), '^$') AS matched,
+       sys.regexp_count('alice', repeat('x', 0), 1) AS n,
+       sys.regexp_replace('alice', repeat('x', 0), '!') AS repl FROM dual;
+-- PostgreSQL mode keeps empty inputs even when the setting is on.
+SET LOCAL ivorysql.enable_emptystring_to_null = on;
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT sys.regexp_like('alice', repeat('x', 0)) AS matched,
+       pg_catalog.regexp_count('alice', repeat('x', 0)) AS n;
+ROLLBACK;
+
 /*
  * length
  */

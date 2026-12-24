@@ -50,6 +50,7 @@
 #include "utils/timestamp.h"
 
 #include "utils/guc.h"
+#include "utils/ora_compatible.h"
 
 PG_FUNCTION_INFO_V1(oracharlen);
 PG_FUNCTION_INFO_V1(oracharoctetlen);
@@ -467,6 +468,19 @@ trim1(PG_FUNCTION_ARGS)
 #define MATCHPARAM(ch) (ch == 'i' || ch == 'c' || ch == 'n' || ch == 'm' || ch == 'x')
 
 /*
+ * Computed empty strings can reach the Oracle regexp functions even when
+ * the parser converts empty literals to NULL.  Check the raw size so we
+ * need not detoast a source or pattern just to test for emptiness.
+ */
+static inline bool
+ora_regexp_arg_is_null(FunctionCallInfo fcinfo, int argno)
+{
+	return PG_ARGISNULL(argno) ||
+		(compatible_db == ORA_PARSER && enable_emptystring_to_NULL &&
+		 toast_raw_datum_size(PG_GETARG_DATUM(argno)) == VARHDRSZ);
+}
+
+/*
  * regexp_replace
  * letting you search a string for a regular expression pattern
  * By default, the function returns source_char with every occurrence of the regular
@@ -494,26 +508,15 @@ ora_regexp_replace(PG_FUNCTION_ARGS)
 		ereport(ERROR,
 			(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 			 errmsg("not enough arguments for function")));
-	else if (PG_NARGS() > 1 && !PG_ARGISNULL(0))
-		src_text = PG_GETARG_TEXT_PP(0);
 
-	/*
-	 * Returns null if the argument is greater than or
-	 * equal to 2 and the first argument(Source string) is empty
-	 */
-	if (PG_NARGS() >= 2)
-	{
-		if(PG_ARGISNULL(0))
-			PG_RETURN_NULL();
+	if (ora_regexp_arg_is_null(fcinfo, 0))
+		PG_RETURN_NULL();
+	src_text = PG_GETARG_TEXT_PP(0);
 
-		/*
-		 * Return source string when the pattern_arg is empty
-		 */
-		if(PG_ARGISNULL(1))
-			PG_RETURN_TEXT_P(PG_GETARG_TEXT_PP(0));
-		else
-			pattern_arg = PG_GETARG_TEXT_PP(1);	
-	}
+	/* A NULL pattern leaves the source unchanged. */
+	if (ora_regexp_arg_is_null(fcinfo, 1))
+		PG_RETURN_TEXT_P(src_text);
+	pattern_arg = PG_GETARG_TEXT_PP(1);
 
 	if (PG_NARGS() >= 3 && !PG_ARGISNULL(2))
 		replace_str = PG_GETARG_TEXT_PP(2);
@@ -612,20 +615,12 @@ ora_regexp_substr(PG_FUNCTION_ARGS)
 		ereport(ERROR,
 			(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 			 errmsg("not enough arguments for function")));
-	else if (PG_NARGS() > 1 && !PG_ARGISNULL(0))
-		src_text = PG_GETARG_TEXT_PP(0);
 
-	/*
-	 * Returns null if the argument is greater than or
-	 * equal to 2 and the first argument(Source string) is empty
-	 */
-	if (PG_NARGS() >= 2)
-	{
-		if(PG_ARGISNULL(0) || PG_ARGISNULL(1))
-			PG_RETURN_NULL();
-		else
-			pattern_arg = PG_GETARG_TEXT_PP(1);
-	}
+	if (ora_regexp_arg_is_null(fcinfo, 0) ||
+		ora_regexp_arg_is_null(fcinfo, 1))
+		PG_RETURN_NULL();
+	src_text = PG_GETARG_TEXT_PP(0);
+	pattern_arg = PG_GETARG_TEXT_PP(1);
 
 	if (PG_NARGS() >= 3 )
 	{
@@ -723,20 +718,12 @@ ora_regexp_instr_common(FunctionCallInfo fcinfo, bool numeric_result)
 		ereport(ERROR,
 			(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 			 errmsg("not enough arguments for function")));
-	else if (PG_NARGS() > 1 && !PG_ARGISNULL(0))
-		src_text = PG_GETARG_TEXT_PP(0);
 
-	/*
-	 * Returns null if the argument is greater than or
-	 * equal to 2 and the first argument(Source string) is empty
-	 */
-	if (PG_NARGS() >= 2)
-	{
-		if(PG_ARGISNULL(0) || PG_ARGISNULL(1))
-			PG_RETURN_NULL();
-		else
-			pattern_arg = PG_GETARG_TEXT_PP(1);
-	}
+	if (ora_regexp_arg_is_null(fcinfo, 0) ||
+		ora_regexp_arg_is_null(fcinfo, 1))
+		PG_RETURN_NULL();
+	src_text = PG_GETARG_TEXT_PP(0);
+	pattern_arg = PG_GETARG_TEXT_PP(1);
 
 	if (PG_NARGS() >= 3)
 	{
@@ -864,7 +851,8 @@ ora_regexp_like(PG_FUNCTION_ARGS)
 		}
 	}
 
-	if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+	if (ora_regexp_arg_is_null(fcinfo, 0) ||
+		ora_regexp_arg_is_null(fcinfo, 1))
 		PG_RETURN_NULL();
 
 	s = PG_GETARG_TEXT_PP(0);
@@ -952,8 +940,8 @@ ora_regexp_count(PG_FUNCTION_ARGS)
 
 	ora_parse_re_flags(&flags, match_param);
 
-	if (PG_ARGISNULL(0) || 
-		PG_ARGISNULL(1))
+	if (ora_regexp_arg_is_null(fcinfo, 0) ||
+		ora_regexp_arg_is_null(fcinfo, 1))
 		PG_RETURN_NULL();
 
 	s = PG_GETARG_TEXT_PP(0);
