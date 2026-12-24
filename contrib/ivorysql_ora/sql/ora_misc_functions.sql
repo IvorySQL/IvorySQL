@@ -6,6 +6,19 @@ SET nls_timestamp_format = 'DD-MON-YY HH24:MI:SS.US';
 SET nls_timestamp_tz_format = 'DD-MON-YY HH24:MI:SS.US TZ';
 set default_text_search_config = 'pg_catalog.simple';
 
+-- A character first search uses nonpadded comparison, not CHAR or NUMBER '='.
+SELECT DECODE('A', 'A ', 1, 'A', 2, 0) AS literal_cmp,
+       DECODE(CAST(1 AS NUMBER), CAST('01' AS VARCHAR2(4)), 1,
+              CAST('1' AS VARCHAR2(4)), 2, 0) AS text_cmp,
+       DECODE(CAST('01' AS VARCHAR2(4)), CAST(1 AS NUMBER), 1, 0) AS number_cmp
+FROM dual;
+-- Exercise runtime column values as well as constant-folded expressions.
+CREATE TEMP TABLE decode_search_keys (k NUMBER, s VARCHAR2(4));
+INSERT INTO decode_search_keys VALUES (1,'01'), (2,'1'), (3,NULL);
+SELECT k, DECODE(1, s, 1, '1', 2, 0) AS matched
+FROM decode_search_keys ORDER BY k;
+DROP TABLE decode_search_keys;
+
 -- error
 select decode(NULL, 1, 2018, 2, timestamp'2018-2-1 00:00:00', timestamp'2018-5-1 00:00:00');
 select decode('abc', 123, 123,4, date'2018-8-1', 5) from dual;
