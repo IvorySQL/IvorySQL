@@ -9663,6 +9663,13 @@ exec_check_assignable(PLiSQL_execstate * estate, int dno)
 
 	Assert(dno >= 0 && dno < estate->ndatums);
 	datum = estate->datums[dno];
+
+	if (plisql_datum_is_numeric_for_index(datum))
+		ereport(ERROR,
+				(errcode(ERRCODE_ERROR_IN_ASSIGNMENT),
+				 errmsg("loop index variable \"%s\" is read-only",
+						((PLiSQL_var *) datum)->refname)));
+
 	switch (datum->dtype)
 	{
 		case PLISQL_DTYPE_VAR:
