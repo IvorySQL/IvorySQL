@@ -35,6 +35,19 @@ for my $settings (
 		$encoding eq 'UTF8' ? 'UTF8' : 'GB18030',
 		"$mode/$encoding preserves the server encoding");
 
+	# U+4E57 is 0x81 0x5c in GB18030; its second byte is not an escape.
+	is(
+		$node->safe_psql('postgres', q{
+			SELECT encode(convert_to(
+				unistr(U&'\4E57' || 'x'), 'UTF8'), 'hex');
+			SELECT encode(convert_to(
+				unistr(U&'\4E57' || chr(92) || '0041'), 'UTF8'), 'hex');
+			SELECT encode(convert_to(
+				unistr(U&'\4E57' || chr(92) || chr(92)), 'UTF8'), 'hex');
+		}),
+		"e4b99778\ne4b99741\ne4b9975c",
+		"$mode/$encoding UNISTR distinguishes character bytes and escapes");
+
 	# Reproduce a UTF8 database created in a GB18030-initialized cluster.
 	$node->safe_psql('postgres',
 		"CREATE DATABASE utf8_mapping ENCODING 'UTF8' "
