@@ -827,26 +827,6 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 											  &levels_up);
 				if (nsitem == NULL)
 				{
-					if(IsA(field2, String) && (!pg_strcasecmp(strVal(field2), "nextval") ||
-							!pg_strcasecmp(strVal(field2), "currval")))
-					{
-						TypeCast *castnode = NULL;
-						FuncCall *seq_func = NULL;
-						A_Const *n = makeNode(A_Const);
-
-						n->val.node.type = T_String;
-						n->val.sval.sval = strVal(field1);
-						n->location = cref->location;
-						castnode = makeNode(TypeCast);
-						castnode->typeName = SystemTypeName("regclass");
-						castnode->arg = (Node *) n;
-						castnode->location = cref->location;
-
-						seq_func = makeFuncCall(list_make2(makeString("pg_catalog"),
-							makeString(strVal(field2))), list_make1(castnode), COERCE_EXPLICIT_CALL, cref->location);
-						return transformFuncCall(pstate, seq_func);
-					}
-
 					crerr = CRERR_NO_RTE;
 					break;
 				}
@@ -898,26 +878,6 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 											  &levels_up);
 				if (nsitem == NULL)
 				{
-					if(IsA(field3, String) && (!pg_strcasecmp(strVal(field3), "nextval") ||
-							!pg_strcasecmp(strVal(field3), "currval")))
-					{
-						TypeCast *castnode = NULL;
-						FuncCall *seq_func = NULL;
-						A_Const *n = makeNode(A_Const);
-
-						n->val.node.type = T_String;
-						n->val.sval.sval = strVal(field1);
-						n->location = cref->location;
-						castnode = makeNode(TypeCast);
-						castnode->typeName = SystemTypeName("regclass");
-						castnode->arg = (Node *) n;
-						castnode->location = cref->location;
-
-						seq_func = makeFuncCall(list_make2(makeString("pg_catalog"),
-							makeString(strVal(field3))), list_make1(castnode), COERCE_EXPLICIT_CALL, cref->location);
-						return transformFuncCall(pstate, seq_func);
-					}
-
 					crerr = CRERR_NO_RTE;
 					break;
 				}
@@ -981,26 +941,6 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 											  &levels_up);
 				if (nsitem == NULL)
 				{
-					if(IsA(field4, String) && (!pg_strcasecmp(strVal(field4), "nextval") ||
-							!pg_strcasecmp(strVal(field4), "currval")))
-					{
-						TypeCast *castnode = NULL;
-						FuncCall *seq_func = NULL;
-						A_Const *n = makeNode(A_Const);
-
-						n->val.node.type = T_String;
-						n->val.sval.sval = strVal(field1);
-						n->location = cref->location;
-						castnode = makeNode(TypeCast);
-						castnode->typeName = SystemTypeName("regclass");
-						castnode->arg = (Node *) n;
-						castnode->location = cref->location;
-
-						seq_func = makeFuncCall(list_make2(makeString("pg_catalog"),
-							makeString(strVal(field4))), list_make1(castnode), COERCE_EXPLICIT_CALL, cref->location);
-						return transformFuncCall(pstate, seq_func);
-					}
-
 					crerr = CRERR_NO_RTE;
 					break;
 				}
@@ -1064,6 +1004,36 @@ transformColumnRefInternal(ParseState *pstate, ColumnRef *cref, bool missing_ok)
 					 errmsg("column reference \"%s\" is ambiguous",
 							NameListToString(cref->fields)),
 					 parser_errposition(pstate, cref->location)));
+	}
+
+	/*
+	 * Give procedural languages a chance to resolve record fields before
+	 * interpreting an unmatched relation name as an Oracle sequence.
+	 */
+	if (node == NULL && crerr == CRERR_NO_RTE)
+	{
+		Node	   *field = llast(cref->fields);
+
+		if (IsA(field, String) &&
+			(pg_strcasecmp(strVal(field), "nextval") == 0 ||
+			 pg_strcasecmp(strVal(field), "currval") == 0))
+		{
+			A_Const    *name = makeNode(A_Const);
+			TypeCast   *cast = makeNode(TypeCast);
+			FuncCall   *call;
+
+			name->val.node.type = T_String;
+			name->val.sval.sval = quote_qualified_identifier(nspname, relname);
+			name->location = cref->location;
+			cast->typeName = SystemTypeName("regclass");
+			cast->arg = (Node *) name;
+			cast->location = cref->location;
+
+			call = makeFuncCall(SystemFuncName(strVal(field)),
+								list_make1(cast), COERCE_EXPLICIT_CALL,
+								cref->location);
+			node = transformFuncCall(pstate, call);
+		}
 	}
 
 	/*
