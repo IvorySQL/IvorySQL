@@ -578,7 +578,7 @@ BEGIN
 END;
 /
 
--- Numeric FOR indexes are also read-only OUT / IN OUT targets.
+-- Passing a numeric FOR index as an OUT or IN OUT actual argument is unchanged.
 CREATE OR REPLACE PROCEDURE for_index_out_proc(p OUT INTEGER) AS
 BEGIN
   p := 7;
@@ -595,6 +595,7 @@ END;
 BEGIN
   FOR i IN 1..2 LOOP
     for_index_out_proc(i);
+    RAISE NOTICE 'loop index after OUT: %', i;
   END LOOP;
 END;
 /
@@ -604,6 +605,25 @@ DECLARE
 BEGIN
   FOR i IN 1..2 LOOP
     r := for_index_inout_func(i);
+    RAISE NOTICE 'loop index after IN OUT: %, result: %', i, r;
+  END LOOP;
+END;
+/
+
+DECLARE
+  r INTEGER;
+BEGIN
+  FOR i IN 1..2 LOOP
+    DECLARE
+      PROCEDURE update_loop_index IS
+      BEGIN
+        r := for_index_inout_func(i);
+        RAISE NOTICE 'nested loop index after IN OUT: %, result: %', i, r;
+      END;
+    BEGIN
+      update_loop_index;
+      RAISE NOTICE 'outer loop index after nested IN OUT: %', i;
+    END;
   END LOOP;
 END;
 /
@@ -623,11 +643,13 @@ END;
 -- OUT and IN OUT arguments still update ordinary variables.
 DECLARE
   x INTEGER := 1;
+  r INTEGER;
 BEGIN
   for_index_out_proc(x);
   RAISE NOTICE 'after OUT: %', x;
-  x := for_index_inout_func(x);
-  RAISE NOTICE 'after IN OUT: %', x;
+  x := 1;
+  r := for_index_inout_func(x);
+  RAISE NOTICE 'after IN OUT: %, result: %', x, r;
 END;
 /
 

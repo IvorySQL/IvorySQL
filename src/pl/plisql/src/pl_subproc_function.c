@@ -1446,12 +1446,7 @@ plisql_assign_out_subprocfunc_globalvar(PLiSQL_execstate * estate,
 			OidIsValid(estate->datums[i]->pkgoid))
 			continue;
 
-		/*
-		 * Read-only loop indexes are copied in so a nested routine can
-		 * see the current iteration, but cannot be written back.
-		 */
-		if (plisql_datum_is_numeric_for_index(estate->datums[i]) ||
-			is_const_datum(estate, estate->datums[i]))
+		if (is_const_datum(estate, estate->datums[i]))
 			continue;
 
 		/* Skip internal row-typed datums */
