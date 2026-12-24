@@ -37,6 +37,18 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=WEEKLY;BYDAY=MON,WED,FRI;BYHOUR=6;BYMINUTE=0;BYSECOND=0',
   '2026-01-05 00:00:00+00', '2026-07-01 12:00:00+00') AS weekly_mwf;
+-- Oracle weeks start on Monday.  A biweekly schedule is anchored at the Monday
+-- of start_date's week, not at start_date's weekday.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=WEEKLY;INTERVAL=2;BYDAY=MON;BYHOUR=0;BYMINUTE=0;BYSECOND=0',
+  '2025-01-01 00:00:00+00', '2025-01-01 00:00:00+00') AS weekly_biweekly_monday;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=WEEKLY;INTERVAL=2;BYDAY=MON;BYHOUR=0;BYMINUTE=0;BYSECOND=0',
+  '2025-01-08 00:00:00+00', '2025-01-08 00:00:00+00') AS weekly_biweekly_monday_next;
+-- Without BYDAY the start_date weekday still repeats every INTERVAL weeks.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=WEEKLY;INTERVAL=2;BYHOUR=0;BYMINUTE=0;BYSECOND=0',
+  '2025-01-01 00:00:00+00', '2025-01-01 00:00:00+00') AS weekly_biweekly_default_weekday;
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=MONTHLY;BYMONTHDAY=31;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
   '2026-01-01 00:00:00+00', '2026-01-31 13:00:00+00') AS monthly_31st_skips_feb;
