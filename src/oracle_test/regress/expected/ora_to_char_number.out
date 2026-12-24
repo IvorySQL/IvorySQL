@@ -123,3 +123,42 @@ SELECT TO_CHAR(12345, '999') AS pg_session,
 (1 row)
 
 RESET ivorysql.compatible_mode;
+-- A trailing S stays after the scaled digits, including in cached models.
+SELECT TO_CHAR(-12.34, 'FM999V99S') AS debit,
+       TO_CHAR(12.34, 'FM999V99S') AS credit,
+       TO_CHAR(-12.34, 'FMS999V99') AS leading;
+ debit | credit | leading 
+-------+--------+---------
+ 1234- | 1234+  | -1234
+(1 row)
+
+SELECT TO_CHAR((-12)::int4, 'FM999V99S') AS int_amount,
+       TO_CHAR(12::int8, 'fm999v99s') AS long_amount,
+       TO_CHAR((-1.25)::float8, 'FM999V99S') AS float_amount;
+ int_amount | long_amount | float_amount 
+------------+-------------+--------------
+ 1200-      | 1200+       | 125-
+(1 row)
+
+SELECT TO_CHAR(0.25, 'FMV99S') AS scaled_only,
+       TO_CHAR(0.25, 'FMSV99') AS leading_scaled,
+       TO_CHAR(-12.34, 'FM999V99MI') AS minus;
+ scaled_only | leading_scaled | minus 
+-------------+----------------+-------
+ 25+         | +25            | 1234-
+(1 row)
+
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR(-12.34, 'FM999V99S') AS pg_sign;
+ pg_sign 
+---------
+ -1234
+(1 row)
+
+RESET ivorysql.compatible_mode;
+SELECT TO_CHAR(-12.34, 'FM999V99S') AS reused_sign;
+ reused_sign 
+-------------
+ 1234-
+(1 row)
+
