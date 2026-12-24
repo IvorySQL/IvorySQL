@@ -1,8 +1,9 @@
 --
 -- ORA_TO_CHAR_TM
--- Oracle's TM (text minimum) number format element: the shortest possible form,
--- with no padding, no trailing fractional zeroes and no leading zero before the
--- decimal point.
+-- Oracle's TM/TM9/TME number format elements: the shortest possible form, with
+-- no padding, no trailing fractional zeroes and no leading zero before the
+-- decimal point.  TM prints fixed-point notation unless that would take more
+-- than 64 characters; TME always prints scientific notation.
 --
 
 SELECT '[' || TO_CHAR(0, 'TM') || ']' AS zero,
@@ -16,10 +17,31 @@ SELECT '[' || TO_CHAR(1000, 'TM') || ']' AS integer,
 -- trailing fractional zeroes are dropped
 SELECT '[' || TO_CHAR(1.500, 'TM') || ']' AS trimmed;
 
--- the element wins over the other elements in the model
+-- TM9 is another name for TM; FM only suppresses padding
 SELECT '[' || TO_CHAR(1.5, 'TM9') || ']' AS with_digit,
        '[' || TO_CHAR(1.5, 'FMTM') || ']' AS with_fm,
+       '[' || TO_CHAR(1.5, 'FMTM9') || ']' AS with_fm9,
        '[' || TO_CHAR(1.5, 'tm') || ']' AS lower;
+
+-- TME always uses scientific notation
+SELECT '[' || TO_CHAR(123.45, 'TME') || ']' AS tme,
+       '[' || TO_CHAR(0, 'TME') || ']' AS tme_zero,
+       '[' || TO_CHAR(0.5, 'TME') || ']' AS tme_fraction,
+       '[' || TO_CHAR(0.0012, 'TME') || ']' AS tme_small,
+       '[' || TO_CHAR(-1.5, 'TME') || ']' AS tme_neg;
+
+-- S prints the sign; TM/TME take no other element
+SELECT '[' || TO_CHAR(1.5, 'STM') || ']' AS s_tm,
+       '[' || TO_CHAR(1.5, 'STME') || ']' AS s_tme,
+       '[' || TO_CHAR(-1.5, 'STME') || ']' AS s_tme_neg,
+       '[' || TO_CHAR(0, 'STM') || ']' AS s_tm_zero;
+
+-- TM switches to scientific notation past 64 characters, TME is already there
+SELECT length(TO_CHAR(1e63, 'TM')) AS tm_1e63,
+       TO_CHAR(1e64, 'TM') AS tm_1e64,
+       length(TO_CHAR(1e-63, 'TM')) AS tm_1e_63,
+       TO_CHAR(1e-64, 'TM') AS tm_1e_64,
+       TO_CHAR(1e63, 'TME') AS tme_1e63;
 
 -- every numeric input type goes through the same path
 SELECT '[' || TO_CHAR(0.5::int4, 'TM') || ']' AS int4_trunc,
@@ -28,13 +50,34 @@ SELECT '[' || TO_CHAR(0.5::int4, 'TM') || ']' AS int4_trunc,
        '[' || TO_CHAR(0.5::float4, 'TM') || ']' AS float4_in,
        '[' || TO_CHAR(0.5::float8, 'TM') || ']' AS float8_in;
 
--- PostgreSQL mode keeps treating it as literal text
+SELECT '[' || TO_CHAR(0.1::float4, 'TM') || ']' AS float4_exact,
+       '[' || TO_CHAR(123.45::float4, 'TME') || ']' AS float4_sci,
+       '[' || TO_CHAR(0.1::float8, 'TM') || ']' AS float8_exact,
+       '[' || TO_CHAR(123.45::float8, 'TME') || ']' AS float8_sci;
+
+-- other elements cannot be combined with TM/TM9/TME
+SELECT '[' || TO_CHAR(1.5, '9TM') || ']' AS nine_tm;
+SELECT '[' || TO_CHAR(1.5, 'TM9E') || ']' AS tm9_e;
+SELECT '[' || TO_CHAR(1.5, 'TMTM') || ']' AS tm_tm;
+SELECT '[' || TO_CHAR(1.5, 'TMFM') || ']' AS tm_fm;
+SELECT '[' || TO_CHAR(1.5, 'TMS') || ']' AS tm_s;
+SELECT '[' || TO_CHAR(0, 'BTM') || ']' AS b_tm;
+SELECT '[' || TO_CHAR(1.5, 'MITM') || ']' AS mi_tm;
+
+-- TM/TM9/TME are not valid for numeric input
+SELECT TO_NUMBER('123', 'TM') AS to_number_tm;
+SELECT TO_NUMBER('123', 'TME') AS to_number_tme;
+SELECT TO_NUMBER('123', 'TM9') AS to_number_tm9;
+
+-- PostgreSQL mode keeps treating the letters as literal text
 SET ivorysql.compatible_mode = pg;
-SELECT '[' || TO_CHAR(1.5, 'TM') || ']' AS pg_mode;
+SELECT '[' || TO_CHAR(1.5, 'TM') || ']' AS pg_tm,
+       '[' || TO_CHAR(1.5, 'TM9') || ']' AS pg_tm9,
+       '[' || TO_CHAR(1.5, 'TME') || ']' AS pg_tme,
+       '[' || TO_CHAR(1.5, 'STM') || ']' AS pg_stm;
 RESET ivorysql.compatible_mode;
 
--- A TM inside a double-quoted literal is literal text, not the element; the
--- scan has to follow the same lexing rules as parse_format()
-SELECT '[' || TO_CHAR(1234, '9999" TM"') || ']' AS quoted_literal,
-       '[' || TO_CHAR(1.5, '"x"TM') || ']' AS after_literal,
-       '[' || TO_CHAR(1.5, 'TM" x"') || ']' AS before_literal;
+-- A TM inside a double-quoted literal is literal text, not the element;
+-- a quoted literal cannot be combined with the TM element itself
+SELECT '[' || TO_CHAR(1234, '9999" TM"') || ']' AS quoted_literal;
+SELECT '[' || TO_CHAR(1.5, '"x"TM') || ']' AS quoted_then_tm;
