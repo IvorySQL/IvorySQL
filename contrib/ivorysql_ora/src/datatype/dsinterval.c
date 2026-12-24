@@ -1144,6 +1144,28 @@ ora_ParseISO8601Number(const char *str, char **endptr, int *ipart, double *fpart
 	else
 		*ipart = (int) -floor(-val);
 	*fpart = val - *ipart;
+
+	/*
+	 * An ISO seconds field may have nine digits on either side of the
+	 * decimal point.  Subtracting the integer from the combined double
+	 * can move the fraction across a microsecond rounding boundary.
+	 * Read ordinary decimal seconds in two parts, even when strtod()
+	 * rounded the combined value up to the next whole second.
+	 */
+	if (**endptr == 'S')
+	{
+		char	   *dot;
+		int			seconds = strtoi(str, &dot, 10);
+
+		if (*dot == '.' && dot + 1 < *endptr &&
+			dot + 1 + strspn(dot + 1, "0123456789") == *endptr)
+		{
+			*ipart = seconds;
+			*fpart = strtod(dot, NULL);
+			if (*str == '-')
+				*fpart = -*fpart;
+		}
+	}
 	return 0;
 }
 

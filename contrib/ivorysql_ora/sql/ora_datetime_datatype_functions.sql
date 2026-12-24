@@ -283,6 +283,18 @@ insert into datetest values (NUMTOYMINTERVAL(234,'month'));
 select * from datetest;
 drop table datetest;
 
+-- Large ISO seconds must retain the fraction used for microsecond rounding.
+\pset format unaligned
+SELECT TO_DSINTERVAL('PT900000000.000000501S')
+           = TO_DSINTERVAL('P10416DT16H0.000000501S') AS above_half,
+       TO_DSINTERVAL('PT900000000.000000499S')
+           = TO_DSINTERVAL('10416 16:00:00') AS below_half,
+       TO_DSINTERVAL('PT900000000.000001499S')
+           = TO_DSINTERVAL('10416 16:00:00.000001') AS odd_microsecond,
+       TO_DSINTERVAL('PT900000000.999999999S')
+           = TO_DSINTERVAL('10416 16:00:01') AS carry_second;
+\pset format aligned
+
 --TO_DSINTERVAL
 create table datetest (aa interval day(3) to second);
 
