@@ -3404,6 +3404,38 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 
 	sep = ivy_getsep(in);
 
+	/*
+	 * Both Oracle conversions and JSONPath use this parser.  Check the whole
+	 * model before reading input, since input may end early and
+	 * from_char_set_int cannot distinguish zero from an omitted value.
+	 */
+	if (compatible_db == ORA_PARSER && *in != '\0')
+	{
+		bool		seen_dd = false;
+		bool		seen_ddd = false;
+
+		for (n = node; n->type != NODE_TYPE_END; n++)
+		{
+			bool	   *seen;
+
+			if (n->type != NODE_TYPE_ACTION)
+				continue;
+			if (n->key->id == DCH_DD)
+				seen = &seen_dd;
+			else if (n->key->id == DCH_DDD)
+				seen = &seen_ddd;
+			else
+				continue;
+
+			if (*seen)
+				ereturn(escontext,,
+						(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
+						 errmsg("date format code \"%s\" appears twice",
+								n->key->id == DCH_DD ? "DD" : "DDD")));
+			*seen = true;
+		}
+	}
+
 	/* cache localized days and months */
 	cache_locale_time();
 
@@ -5672,43 +5704,6 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 			format = ent->format;
 		}
 
-		/*
-		 * Check the entire input model, not just the fields reached by
-		 * DCH_from_char.  Input can end early, and from_char_set_int accepts
-		 * equal values and treats a previous zero as unset.  DD and DDD
-		 * represent different fields and may each appear once.
-		 */
-		if (compatible_db == ORA_PARSER && *date_str != '\0')
-		{
-			bool		seen_dd = false;
-			bool		seen_ddd = false;
-
-			for (const FormatNode *n = format; n->type != NODE_TYPE_END; n++)
-			{
-				bool	   *seen;
-
-				if (n->type != NODE_TYPE_ACTION)
-					continue;
-				if (n->key->id == DCH_DD)
-					seen = &seen_dd;
-				else if (n->key->id == DCH_DDD)
-					seen = &seen_ddd;
-				else
-					continue;
-
-				if (*seen)
-				{
-					pfree(fmt_str);
-					errsave(escontext,
-							(errcode(ERRCODE_INVALID_DATETIME_FORMAT),
-							 errmsg("date format code \"%s\" appears twice",
-									n->key->id == DCH_DD ? "DD" : "DDD")));
-					goto fail;
-				}
-				*seen = true;
-			}
-		}
-
 #ifdef DEBUG_TO_FROM_CHAR
 		/* dump_node(format, fmt_len); */
 		/* dump_index(DCH_keywords, DCH_index); */
@@ -5716,10 +5711,12 @@ ora_do_to_timestamp(text *date_txt, text *fmt, Oid collid, bool std,
 
 		DCH_from_char(format, date_str, &tmfc, collid, std, escontext);
 
+		pfree(fmt_str);
+		if (SOFT_ERROR_OCCURRED(escontext))
+			goto fail;
+
 		if (!is_conv_func)
 			final_datetime_check(&tmfc);
-
-		pfree(fmt_str);
 
 		if (flags)
 			*flags = DCH_datetime_type(format);
