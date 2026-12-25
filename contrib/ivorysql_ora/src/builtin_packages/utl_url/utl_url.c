@@ -188,35 +188,15 @@ ivorysql_utl_url_escape(PG_FUNCTION_ARGS)
 	len = strlen(converted);
 
 	initStringInfo(&buf);
-	for (i = 0; i < len; )
+	for (i = 0; i < len; i++)
 	{
-		int			char_len = pg_encoding_mblen(target_encoding, converted + i);
+		unsigned char c = (unsigned char) converted[i];
 
-		/*
-		 * Multibyte characters are escaped byte-by-byte regardless of
-		 * whether a trail byte happens to be an ASCII unreserved or
-		 * reserved character.
-		 */
-		if (char_len > 1)
-		{
-			int			j;
-
-			for (j = 0; j < char_len; j++)
-				appendStringInfo(&buf, "%%%02X",
-								 (unsigned char) converted[i + j]);
-			i += char_len;
-		}
+		if (utl_url_is_unreserved(c) ||
+			(!escape_reserved && utl_url_is_reserved(c)))
+			appendStringInfoChar(&buf, (char) c);
 		else
-		{
-			unsigned char c = (unsigned char) converted[i];
-
-			if (utl_url_is_unreserved(c) ||
-				(!escape_reserved && utl_url_is_reserved(c)))
-				appendStringInfoChar(&buf, (char) c);
-			else
-				appendStringInfo(&buf, "%%%02X", c);
-			i++;
-		}
+			appendStringInfo(&buf, "%%%02X", c);
 	}
 
 	/* The result is pure ASCII, hence valid in every server encoding */
@@ -332,7 +312,25 @@ ivorysql_utl_url_unescape(PG_FUNCTION_ARGS)
 			 * are in url_charset) through the charset conversion before
 			 * appending this byte, which is already in the database
 			 * encoding.
+			 *
+			 * An ASCII literal immediately following a %XX lead byte can
+			 * be that character's trail byte in a multibyte url_charset
+			 * (for example, GBK 0x81 0x5B is '[').  ASCII bytes have the
+			 * same value in every supported encoding, so fold such a
+			 * literal into the pending buffer and convert the complete
+			 * character instead of rejecting an incomplete lead byte.
 			 */
+			if (pending_len > 0 && (unsigned char) src[i] < 0x80)
+			{
+				if (pending_len >= pending_alloc)
+				{
+					pending_alloc *= 2;
+					pending = repalloc(pending, pending_alloc + 1);
+				}
+				pending[pending_len++] = src[i++];
+				continue;
+			}
+
 			if (pending_len > 0)
 			{
 				char	   *converted;

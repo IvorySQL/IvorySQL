@@ -188,13 +188,39 @@ SELECT utl_url.escape('中文测试', FALSE, 'UTF8') AS cjk_utf8;
  %E4%B8%AD%E6%96%87%E6%B5%8B%E8%AF%95
 (1 row)
 
--- A multibyte character whose trail byte looks like an ASCII reserved
--- character must still have every byte escaped.  U+4E55 encodes as 81 5B
--- in GBK (the trail byte is '[').
+-- ESCAPE classifies each byte of the converted value. In GBK, U+4E55 is
+-- 0x81 0x5B: the lead byte is escaped as %81 and the trailing '[' follows
+-- its own class (literal by default, %5B only when reserved chars are
+-- escaped). U+20AC is the single byte 0x80 (always escaped), and U+4E04 is
+-- 0x81 0x41 (the unreserved trailing 'A' remains literal).
 SELECT utl_url.escape('乕', FALSE, 'GBK') AS gbk_reserved_trail;
  gbk_reserved_trail 
 --------------------
+ %81[
+(1 row)
+
+SELECT utl_url.escape('乕', TRUE, 'GBK') AS gbk_reserved_trail_escaped;
+ gbk_reserved_trail_escaped 
+----------------------------
  %81%5B
+(1 row)
+
+SELECT utl_url.escape('€', FALSE, 'GBK') AS gbk_euro;
+ gbk_euro 
+----------
+ %80
+(1 row)
+
+SELECT utl_url.escape('€A', FALSE, 'GBK') AS gbk_euro_a;
+ gbk_euro_a 
+------------
+ %80A
+(1 row)
+
+SELECT utl_url.escape('丄', FALSE, 'GBK') AS gbk_unreserved_trail;
+ gbk_unreserved_trail 
+----------------------
+ %81A
 (1 row)
 
 SELECT utl_url.unescape(utl_url.escape('乕', FALSE, 'GBK'), 'GBK') = '乕'
@@ -202,6 +228,18 @@ SELECT utl_url.unescape(utl_url.escape('乕', FALSE, 'GBK'), 'GBK') = '乕'
  roundtrip_gbk_reserved_trail 
 ------------------------------
  t
+(1 row)
+
+SELECT utl_url.unescape('%81[', 'GBK') AS gbk_literal_trail;
+ gbk_literal_trail 
+-------------------
+ 乕
+(1 row)
+
+SELECT utl_url.unescape('%81A', 'GBK') AS gbk_unreserved_literal_trail;
+ gbk_unreserved_literal_trail 
+------------------------------
+ 丄
 (1 row)
 
 -- Explicit character set conversion: the same characters in GB18030
