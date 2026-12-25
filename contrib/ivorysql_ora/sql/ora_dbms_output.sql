@@ -931,6 +931,44 @@ BEGIN
 END;
 $$;
 
+-- Test 14.7: largest INTEGER numlines must not overflow the upper bound arithmetic
+DO $$
+DECLARE
+    v_in TEXT[] := ARRAY['max int text line'];
+    v_out TEXT[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 2147483647);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 1 THEN
+        RAISE NOTICE 'Test 14.7 - PUT_LINES max INTEGER numlines: % line: [%]',
+            v_numlines, v_out[1];
+    ELSE
+        RAISE NOTICE 'Test 14.7 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
+-- Test 14.8: same overflow guard for the VARCHAR2[] overload
+DO $$
+DECLARE
+    v_in VARCHAR2[] := ARRAY['max int varchar line'];
+    v_out VARCHAR2[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 2147483647);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 1 THEN
+        RAISE NOTICE 'Test 14.8 - PUT_LINES VARCHAR2[] max INTEGER numlines: % line: [%]',
+            v_numlines, v_out[1];
+    ELSE
+        RAISE NOTICE 'Test 14.8 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
 -- =============================================================================
 -- Cleanup
 -- =============================================================================
