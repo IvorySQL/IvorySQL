@@ -19,6 +19,7 @@
 extern PGDLLIMPORT bool Transform_null_equals;
 
 extern Node *transformExpr(ParseState *pstate, Node *expr, ParseExprKind exprKind);
+extern Param *makeMultiAssignParam(SubLink *sublink, TargetEntry *tle);
 extern Node *transformColumnRefForObjectMethod(ParseState *pstate,
 											ColumnRef *cref);
 

@@ -2619,3 +2619,174 @@ RESET IVORYSQL.IDENTIFIER_CASE_SWITCH;
 --
 --clean up
 DROP TABLE employees;
+
+-- SET ROW follows the live fields of a table after DROP COLUMN.
+CREATE TABLE setrow_drop(a integer, gone integer, note text, c integer NOT NULL);
+INSERT INTO setrow_drop VALUES (1, 0, 'old', 3), (2, 0, 'untouched', 4);
+CREATE FUNCTION setrow_update() RETURN integer AS
+  r setrow_drop%ROWTYPE;
+BEGIN
+  SELECT * INTO r FROM setrow_drop WHERE a = 1;
+  r.note := 'changed';
+  r.c := r.c + 10;
+  UPDATE setrow_drop SET ROW = r WHERE a = 1;
+  RETURN r.c;
+END;
+/
+SELECT setrow_update();
+ALTER TABLE setrow_drop DROP COLUMN gone;
+SELECT setrow_update();
+SELECT a, note, c FROM setrow_drop ORDER BY a;
+
+-- Leading, consecutive, middle and trailing holes keep physical column order.
+CREATE TABLE setrow_source(a integer, note text, c integer);
+INSERT INTO setrow_source VALUES (10, 'source', 30);
+CREATE TABLE setrow_holes(gone_first integer, gone_next integer, a integer,
+    note text, gone_middle integer, c integer, gone_last integer);
+ALTER TABLE setrow_holes DROP COLUMN gone_first;
+ALTER TABLE setrow_holes DROP COLUMN gone_next;
+ALTER TABLE setrow_holes DROP COLUMN gone_middle;
+ALTER TABLE setrow_holes DROP COLUMN gone_last;
+INSERT INTO setrow_holes(a, note, c) VALUES (1, 'old', 3);
+UPDATE setrow_holes SET ROW = s FROM setrow_source s;
+SELECT a, note, c FROM setrow_holes;
+UPDATE setrow_source SET note = 'subquery', c = 31;
+UPDATE setrow_holes SET ROW = (SELECT s FROM setrow_source s);
+SELECT a, note, c FROM setrow_holes;
+
+-- Invisible fields retain their existing SET ROW assignment behavior.
+CREATE TABLE setrow_hidden(a integer, gone integer, note text INVISIBLE, c integer);
+ALTER TABLE setrow_hidden DROP COLUMN gone;
+INSERT INTO setrow_hidden(a, note, c) VALUES (1, 'old', 3);
+UPDATE setrow_hidden SET ROW = s FROM setrow_source s;
+SELECT a, note, c FROM setrow_hidden;
+
+-- A table reference expands like s.*, skipping dropped and invisible fields.
+UPDATE setrow_hidden SET note = 'hidden', c = 32;
+CREATE TABLE setrow_pair(a integer, c integer);
+INSERT INTO setrow_pair VALUES (1, 2);
+UPDATE setrow_pair SET ROW = s FROM setrow_hidden s;
+SELECT a, c FROM setrow_pair;
+UPDATE setrow_holes SET ROW = s FROM setrow_hidden s; -- error: too few fields
+SELECT a, note, c FROM setrow_holes;
+
+-- A scalar subquery returns the composite value, including invisible fields.
+UPDATE setrow_holes SET ROW = (SELECT s FROM setrow_hidden s);
+SELECT a, note, c FROM setrow_holes;
+
+-- Permission checks use the same live physical columns as assignment.
+CREATE ROLE regress_setrow_user;
+GRANT SELECT ON setrow_source TO regress_setrow_user;
+GRANT SELECT(a), UPDATE(a, note, c) ON setrow_holes TO regress_setrow_user;
+-- A whole-row reference still requires SELECT on the invisible field.
+GRANT UPDATE ON setrow_pair TO regress_setrow_user;
+GRANT SELECT(a, c) ON setrow_hidden TO regress_setrow_user;
+UPDATE setrow_hidden SET note = 'authorized', c = 34;
+SET ROLE regress_setrow_user;
+UPDATE setrow_pair SET ROW = s FROM setrow_hidden s; -- error: missing SELECT(note)
+UPDATE setrow_holes SET ROW = (SELECT s FROM setrow_hidden s); -- error: missing SELECT(note)
+RESET ROLE;
+SELECT a, c FROM setrow_pair;
+SELECT a, note, c FROM setrow_holes;
+GRANT SELECT(note) ON setrow_hidden TO regress_setrow_user;
+SET ROLE regress_setrow_user;
+UPDATE setrow_pair SET ROW = s FROM setrow_hidden s;
+UPDATE setrow_holes SET ROW = (SELECT s FROM setrow_hidden s);
+RESET ROLE;
+SELECT a, c FROM setrow_pair;
+SELECT a, note, c FROM setrow_holes;
+DROP TABLE setrow_pair;
+UPDATE setrow_source SET note = 'granted', c = 40;
+SET ROLE regress_setrow_user;
+UPDATE setrow_holes SET ROW = s FROM setrow_source s WHERE setrow_holes.a = 10;
+RESET ROLE;
+SELECT a, note, c FROM setrow_holes;
+REVOKE UPDATE(c) ON setrow_holes FROM regress_setrow_user;
+UPDATE setrow_source SET note = 'denied', c = 50;
+SET ROLE regress_setrow_user;
+UPDATE setrow_holes SET ROW = s FROM setrow_source s WHERE setrow_holes.a = 10; -- error
+RESET ROLE;
+SELECT a, note, c FROM setrow_holes;
+
+-- Invalid row shapes and values still fail without changing the target.
+CREATE TABLE setrow_short(a integer, note text);
+INSERT INTO setrow_short VALUES (99, 'short');
+UPDATE setrow_holes SET ROW = s FROM setrow_short s; -- error: too few fields
+CREATE TABLE setrow_long(a integer, note text, c integer, extra integer);
+INSERT INTO setrow_long VALUES (99, 'long', 99, 99);
+UPDATE setrow_holes SET ROW = s FROM setrow_long s; -- error: too many fields
+CREATE TABLE setrow_bad(a text, note text, c integer);
+INSERT INTO setrow_bad VALUES ('not-an-integer', 'bad', 99);
+UPDATE setrow_holes SET ROW = s FROM setrow_bad s; -- error: incompatible value
+SELECT a, note, c FROM setrow_holes;
+UPDATE setrow_source SET c = NULL;
+UPDATE setrow_drop SET ROW = s FROM setrow_source s WHERE setrow_drop.a = 1; -- error: NOT NULL
+SELECT a, note, c FROM setrow_drop ORDER BY a;
+
+-- One composite subquery result supplies all live fields, even with holes.
+CREATE TABLE setrow_choice(a integer, gone integer, note text);
+ALTER TABLE setrow_choice DROP COLUMN gone;
+INSERT INTO setrow_choice VALUES (1, 'first'), (2, 'second');
+CREATE TABLE setrow_dest(gone integer, a integer, note text);
+ALTER TABLE setrow_dest DROP COLUMN gone;
+INSERT INTO setrow_dest VALUES (0, 'original');
+CREATE SEQUENCE setrow_counter NOCACHE;
+UPDATE setrow_dest SET ROW = (
+    SELECT s FROM setrow_choice s WHERE s.a = (SELECT nextval('setrow_counter'))
+);
+SELECT a, note, last_value FROM setrow_dest CROSS JOIN setrow_counter;
+
+-- Explicit casts must preserve both the chosen row and single evaluation.
+UPDATE setrow_dest SET ROW = CAST((
+    SELECT s FROM setrow_choice s WHERE s.a = (SELECT nextval('setrow_counter'))
+)::setrow_choice AS setrow_choice);
+SELECT a, note, last_value FROM setrow_dest CROSS JOIN setrow_counter;
+
+-- A correlated subquery runs once per target, including a volatile projection.
+INSERT INTO setrow_dest VALUES (1, 'other');
+UPDATE setrow_dest d SET ROW = (
+    SELECT (s.a, nextval('setrow_counter')::text)::setrow_choice
+    FROM setrow_choice s WHERE s.a = d.a
+);
+SELECT a FROM setrow_dest ORDER BY a;
+SELECT note FROM setrow_dest ORDER BY note;
+SELECT last_value FROM setrow_counter;
+UPDATE setrow_dest SET ROW = (SELECT s FROM setrow_choice s); -- error: multiple rows
+SELECT note FROM setrow_dest ORDER BY note;
+UPDATE setrow_dest SET ROW = (SELECT s FROM setrow_choice s WHERE false);
+SELECT count(*) AS null_rows FROM setrow_dest WHERE a IS NULL AND note IS NULL;
+
+-- Reparse a stored assignment with an outer reference to the rule's NEW row.
+CREATE TABLE setrow_action(n integer);
+CREATE RULE setrow_rule AS ON INSERT TO setrow_action DO ALSO
+    UPDATE setrow_dest SET ROW = (SELECT s FROM setrow_choice s WHERE s.a = NEW.n);
+CREATE TEMP TABLE setrow_other(n integer);
+CREATE RULE setrow_rule AS ON INSERT TO setrow_other DO INSTEAD NOTHING;
+CREATE TEMP TABLE setrow_def AS
+    SELECT pg_get_ruledef(oid) AS stmt FROM pg_rewrite
+    WHERE rulename = 'setrow_rule' AND ev_class = 'setrow_action'::regclass;
+DROP RULE setrow_rule ON setrow_action;
+SELECT stmt FROM setrow_def \gexec
+INSERT INTO setrow_action VALUES (2);
+SELECT a, note FROM setrow_dest;
+DROP TABLE setrow_def, setrow_other, setrow_action, setrow_dest, setrow_choice;
+DROP SEQUENCE setrow_counter;
+
+-- A real column named row still follows ordinary column assignment.
+CREATE TABLE setrow_scalar(row integer, marker text);
+INSERT INTO setrow_scalar VALUES (1, 'scalar');
+UPDATE setrow_scalar SET row = 7;
+SELECT row, marker FROM setrow_scalar;
+UPDATE setrow_scalar SET row = (SELECT 8);
+SELECT row, marker FROM setrow_scalar;
+CREATE TABLE setrow_composite(row setrow_source, marker integer);
+INSERT INTO setrow_composite VALUES (NULL, 1);
+UPDATE setrow_source SET c = 60;
+UPDATE setrow_composite SET row = s FROM setrow_source s;
+SELECT (row).a, (row).note, (row).c, marker FROM setrow_composite;
+
+DROP TABLE setrow_composite, setrow_scalar, setrow_hidden, setrow_holes;
+DROP TABLE setrow_short, setrow_long, setrow_bad, setrow_source;
+DROP ROLE regress_setrow_user;
+DROP FUNCTION setrow_update;
+DROP TABLE setrow_drop;
