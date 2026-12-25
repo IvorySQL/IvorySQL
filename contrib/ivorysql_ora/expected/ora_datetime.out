@@ -1252,6 +1252,40 @@ SELECT 123.456 * interval'365 11:11:11' day(3) to second;
  +000045118 23:35:12.576000000
 (1 row)
 
+-- Numeric day offsets must stay in range in either operand order.
+SET TIME ZONE 'UTC';
+SELECT '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp - 107000000
+       < '2000-01-01'::sys.oradate AS large_valid_offset;
+ large_valid_offset 
+--------------------
+ t
+(1 row)
+
+SELECT '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp + 1;
+ERROR:  timestamp out of range
+SELECT 1 + '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp;
+ERROR:  timestamp out of range
+SELECT '2000-01-01'::sys.oradate - 2451546;
+ERROR:  timestamp out of range
+SELECT 110000000 + '2000-01-01'::sys.oradate;
+ERROR:  timestamp out of range
+SELECT '2000-01-01'::sys.oradate + 110000000;
+ERROR:  timestamp out of range
+SELECT '2000-01-01'::pg_catalog.timestamp::sys.oratimestamp - 2451546;
+ERROR:  timestamp out of range
+SELECT '2000-01-01'::pg_catalog.timestamptz::sys.oratimestamptz + 110000000;
+ERROR:  timestamp out of range
+SELECT 110000000 + '2000-01-01'::pg_catalog.timestamptz::sys.oratimestamptz;
+ERROR:  timestamp out of range
+SELECT '2000-01-01'::pg_catalog.timestamptz::sys.oratimestamptz - 2451546;
+ERROR:  timestamp out of range
+SELECT '2000-01-01'::sys.oradate + 0.5 = '2000-01-02'::sys.oradate - 0.5 AS fractional_days;
+ fractional_days 
+-----------------
+ t
+(1 row)
+
+RESET TIME ZONE;
 -- The operator "<=" supports a comparison between the "number" type and the "varchar2" type.
 SET NLS_DATE_FORMAT = 'YYYY-MM-DD';
 select 25::number <= to_char('1990-01-01'::oradate, 'yyyy');

@@ -618,6 +618,22 @@ SELECT 123.456 * interval'10-11' year to month;
 -- number * interval day to second
 SELECT 123.456 * interval'365 11:11:11' day(3) to second;
 
+-- Numeric day offsets must stay in range in either operand order.
+SET TIME ZONE 'UTC';
+SELECT '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp - 107000000
+       < '2000-01-01'::sys.oradate AS large_valid_offset;
+SELECT '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp + 1;
+SELECT 1 + '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp;
+SELECT '2000-01-01'::sys.oradate - 2451546;
+SELECT 110000000 + '2000-01-01'::sys.oradate;
+SELECT '2000-01-01'::sys.oradate + 110000000;
+SELECT '2000-01-01'::pg_catalog.timestamp::sys.oratimestamp - 2451546;
+SELECT '2000-01-01'::pg_catalog.timestamptz::sys.oratimestamptz + 110000000;
+SELECT 110000000 + '2000-01-01'::pg_catalog.timestamptz::sys.oratimestamptz;
+SELECT '2000-01-01'::pg_catalog.timestamptz::sys.oratimestamptz - 2451546;
+SELECT '2000-01-01'::sys.oradate + 0.5 = '2000-01-02'::sys.oradate - 0.5 AS fractional_days;
+RESET TIME ZONE;
+
 -- The operator "<=" supports a comparison between the "number" type and the "varchar2" type.
 SET NLS_DATE_FORMAT = 'YYYY-MM-DD';
 select 25::number <= to_char('1990-01-01'::oradate, 'yyyy');
