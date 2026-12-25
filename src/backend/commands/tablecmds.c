@@ -16018,10 +16018,7 @@ ATExecAlterColumnType(AlteredTableInfo *tab, Relation rel,
 
 					/* get package cache */
 					pkey = objectId;
-					if (PackageCacheIsValid(&pkey, false))
-						item = PackageCacheLookup(&pkey);
-					else
-						item = PackageHandle(pkey, false);
+					item = PackageCacheLookup(&pkey);
 
 					if (item != NULL)
 						item->cachestatus = PACKAGE_SET_SPECIFICATION_UPDATE_FLAG(item->cachestatus);
@@ -16043,11 +16040,7 @@ ATExecAlterColumnType(AlteredTableInfo *tab, Relation rel,
 
 					pkgbodyStruct = (Form_pg_package_body) GETSTRUCT(pkgbodyTup);
 					pkey = pkgbodyStruct->pkgoid;
-
-					if (PackageCacheIsValid(&pkey, false))
-						item = PackageCacheLookup(&pkey);
-					else
-						item = PackageHandle(pkey, false);
+					item = PackageCacheLookup(&pkey);
 
 					if (item != NULL)
 						item->cachestatus = PACKAGE_SET_BODY_UPDATE_FLAG(item->cachestatus);
@@ -25222,10 +25215,7 @@ check_function_dependency_internal(Relation depRel, SysScanDesc scan)
 
 					/* get package cache */
 					pkey = objectId;
-					if (PackageCacheIsValid(&pkey, false))
-						item = PackageCacheLookup(&pkey);
-					else
-						item = PackageHandle(pkey, false);
+					item = PackageCacheLookup(&pkey);
 
 					if (item != NULL)
 						item->cachestatus = PACKAGE_SET_SPECIFICATION_UPDATE_FLAG(item->cachestatus);
@@ -25248,11 +25238,7 @@ check_function_dependency_internal(Relation depRel, SysScanDesc scan)
 
 					pkgbodyStruct = (Form_pg_package_body) GETSTRUCT(pkgbodyTup);
 					pkey = pkgbodyStruct->pkgoid;
-
-					if (PackageCacheIsValid(&pkey, false))
-						item = PackageCacheLookup(&pkey);
-					else
-						item = PackageHandle(pkey, false);
+					item = PackageCacheLookup(&pkey);
 
 					if (item != NULL)
 						item->cachestatus = PACKAGE_SET_BODY_UPDATE_FLAG(item->cachestatus);

@@ -1205,11 +1205,7 @@ findDependentObjects(const ObjectAddress *object,
 					PackageCacheItem *item;
 
 					pkey = objectId;
-
-					if (PackageCacheIsValid(&pkey, false))
-						item = PackageCacheLookup(&pkey);
-					else
-						item = PackageHandle(pkey, false);
+					item = PackageCacheLookup(&pkey);
 
 					if (item != NULL)
 						item->cachestatus = PACKAGE_SET_SPECIFICATION_UPDATE_FLAG(item->cachestatus);
@@ -1231,11 +1227,7 @@ findDependentObjects(const ObjectAddress *object,
 
 					pkgbodyStruct = (Form_pg_package_body) GETSTRUCT(pkgbodyTup);
 					pkey = pkgbodyStruct->pkgoid;
-
-					if (PackageCacheIsValid(&pkey, false))
-						item = PackageCacheLookup(&pkey);
-					else
-						item = PackageHandle(pkey, false);
+					item = PackageCacheLookup(&pkey);
 
 					if (item != NULL)
 						item->cachestatus = PACKAGE_SET_BODY_UPDATE_FLAG(item->cachestatus);

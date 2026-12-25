@@ -3477,6 +3477,30 @@ SELECT object_name,procedure_name,subprogram_id,object_type,authid FROM ALL_PROC
 (1 row)
 
 DROP FUNCTION fun2;
+-- Invalidating uncached or already-invalid packages during DDL must not
+-- trigger PackageHandle() recompilation and abort subsequent DDL.
+CREATE TABLE t_pkg_inval (a integer, b integer, c integer, d integer);
+CREATE PACKAGE pkg_inval_test AS
+  v1 t_pkg_inval.a%TYPE;
+  v2 t_pkg_inval.b%TYPE;
+  v3 t_pkg_inval.c%TYPE;
+  FUNCTION f RETURN integer;
+END;
+/
+CREATE PACKAGE BODY pkg_inval_test AS
+  v4 t_pkg_inval.d%TYPE;
+  FUNCTION f RETURN integer IS
+  BEGIN
+    RETURN 1;
+  END;
+END;
+/
+ALTER TABLE t_pkg_inval DROP COLUMN a;
+ALTER TABLE t_pkg_inval DROP COLUMN b;
+ALTER TABLE t_pkg_inval RENAME COLUMN c TO c2;
+ALTER TABLE t_pkg_inval ALTER COLUMN d TYPE bigint;
+DROP TABLE t_pkg_inval CASCADE;
+DROP PACKAGE pkg_inval_test;
 RESET IVORYSQL.COMPATIBLE_MODE;
 RESET IVORYSQL.IDENTIFIER_CASE_SWITCH;
 --
