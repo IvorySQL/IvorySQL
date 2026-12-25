@@ -381,8 +381,47 @@ SELECT shows_body(5) FROM dual;
                         QUERY PLAN                         
 -----------------------------------------------------------
  Seq Scan on sys.dual
-   Output: (null)((5)::number)
+   Output: (null)('5'::number)
  WITH Function: shows_body(n sys.number) RETURN sys.number
    Body: BEGIN RETURN n + 100; END
 (4 rows)
 
+-- Preprocess arguments of non-pg_proc FuncExprs (WITH FUNCTION / package)
+-- so nested pg_proc calls expand DEFAULT and named arguments.
+CREATE OR REPLACE FUNCTION wf_inner_def(a INT, b VARCHAR2 DEFAULT 'ok')
+RETURN VARCHAR2 IS
+BEGIN
+  RETURN b || ':' || a;
+END;
+/
+WITH FUNCTION wf_echo(s VARCHAR2) RETURN VARCHAR2 IS
+BEGIN
+  RETURN s;
+END;
+SELECT wf_echo(wf_inner_def(1)), wf_echo(wf_inner_def(b => 'hi', a => 2)) FROM dual;
+ wf_echo | wf_echo 
+---------+---------
+ ok:1    | hi:2
+(1 row)
+
+CREATE OR REPLACE PACKAGE pkg_arg_eval AS
+  FUNCTION echo_str(s VARCHAR2) RETURN VARCHAR2;
+END;
+/
+CREATE OR REPLACE PACKAGE BODY pkg_arg_eval AS
+  FUNCTION echo_str(s VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN s;
+  END;
+END;
+/
+SELECT pkg_arg_eval.echo_str(wf_inner_def(3)),
+       pkg_arg_eval.echo_str(wf_inner_def(b => 'pkg', a => 4))
+FROM dual;
+ echo_str | echo_str 
+----------+----------
+ ok:3     | pkg:4
+(1 row)
+
+DROP PACKAGE pkg_arg_eval;
+DROP FUNCTION wf_inner_def;
