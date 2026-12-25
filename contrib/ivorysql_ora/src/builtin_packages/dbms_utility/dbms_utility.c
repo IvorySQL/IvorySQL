@@ -334,6 +334,12 @@ sqlstate_to_ora_errnum(int sqlerrcode)
 	 */
 	switch (sqlerrcode)
 	{
+		case ERRCODE_LOCK_NOT_AVAILABLE:
+			return "ORA-00054";		/* resource busy */
+		case ERRCODE_T_R_DEADLOCK_DETECTED:
+			return "ORA-00060";		/* deadlock detected */
+		case ERRCODE_T_R_SERIALIZATION_FAILURE:
+			return "ORA-08177";		/* cannot serialize access */
 		case ERRCODE_DIVISION_BY_ZERO:
 			return "ORA-01476";		/* divisor is equal to zero */
 		case ERRCODE_NO_DATA_FOUND:
