@@ -1580,3 +1580,152 @@ select to_single_byte('１．２');
 select to_single_byte(１．２);
 select to_single_byte(3.4);
 select to_single_byte(NULL);
+
+/*
+ * LOWER/UPPER/INITCAP/TRANSLATE implicit conversion from NUMBER
+ */
+SELECT LOWER(12345), UPPER(12345), INITCAP(12345), TRANSLATE(12345, '2', 'x') FROM dual;
+SELECT LOWER(100+100) FROM dual;
+SELECT LOWER(123.45), UPPER(-123.45), TRANSLATE(12345, '23', 'xy') FROM dual;
+SELECT LOWER(CAST(NULL AS NUMBER)) IS NULL FROM dual;
+SELECT LOWER(DATE '2026-12-24') = LOWER(CAST(DATE '2026-12-24' AS VARCHAR2)) FROM dual;
+SELECT UPPER(DATE '2026-12-24'), INITCAP(DATE '2026-12-24'), TRANSLATE(DATE '2026-12-24', '2', 'x') FROM dual;
+SELECT TRANSLATE(111, 'x1', 'x') IS NULL AS number_is_null FROM dual;
+
+-- Mapping arguments also follow Oracle's implicit NUMBER -> VARCHAR2 conversion.
+SELECT TRANSLATE(12345::number, 2::number, 9::number) FROM dual;
+SELECT TRANSLATE(12345::number, 2::number, '9') FROM dual;
+SELECT TRANSLATE(12345::number, '2', 9::number) FROM dual;
+SELECT TRANSLATE(12345, 2, 'x'), TRANSLATE(12345, '2', 9) FROM dual;
+SELECT TRANSLATE(DATE '2026-12-24', 2::number, 9::number) FROM dual;
+SELECT TRANSLATE(DATE '2026-12-24', 2::number, '9') FROM dual;
+SELECT TRANSLATE(DATE '2026-12-24', '2', 9::number) FROM dual;
+
+CREATE TABLE test_char_number_funcs (n NUMBER, v VARCHAR2(20), t TEXT);
+INSERT INTO test_char_number_funcs VALUES (12345, 'AbC', 'AbC');
+SELECT LOWER(n), UPPER(n), INITCAP(n), TRANSLATE(n, '2', 'x') FROM test_char_number_funcs;
+SELECT TRANSLATE(n, CAST('23' AS VARCHAR2(2)), CAST('xy' AS VARCHAR2(2))) FROM test_char_number_funcs;
+SELECT LOWER(v), UPPER(v), INITCAP(v), TRANSLATE(v, 'A', 'x') FROM test_char_number_funcs;
+SELECT LOWER(t), UPPER(t), INITCAP(t), TRANSLATE(t, 'A', 'x') FROM test_char_number_funcs;
+DROP TABLE test_char_number_funcs;
+
+-- VARCHAR2 arguments must keep resolving to pg_catalog.lower(text) so existing
+-- expression indexes remain valid.
+CREATE TABLE test_char_number_varchar2_idx (v VARCHAR2(20));
+CREATE UNIQUE INDEX test_char_number_varchar2_idx_lower ON test_char_number_varchar2_idx (lower(v::text));
+INSERT INTO test_char_number_varchar2_idx VALUES ('User77');
+SELECT LOWER(v), pg_typeof(LOWER(v)), pg_typeof(TRANSLATE(v, 'A', 'x')) FROM test_char_number_varchar2_idx;
+INSERT INTO test_char_number_varchar2_idx VALUES ('user77') ON CONFLICT (lower(v)) DO NOTHING;
+SELECT count(*) FROM test_char_number_varchar2_idx;
+DROP TABLE test_char_number_varchar2_idx;
+
+-- Typed VARCHAR2 arguments must still dispatch to pg_catalog.translate(text).
+SELECT TRANSLATE('AbC'::varchar2, 'A'::varchar2, 'x'::varchar2),
+       pg_typeof(TRANSLATE('AbC'::varchar2, 'A'::varchar2, 'x'::varchar2));
+
+-- DATE overloads are STABLE because DATE->text conversion depends on nls_date_format.
+CREATE TABLE test_char_number_date_idx (n NUMBER, d DATE);
+CREATE INDEX test_char_number_date_idx_n ON test_char_number_date_idx (lower(n));
+CREATE INDEX test_char_number_date_idx_lower ON test_char_number_date_idx (lower(d));
+CREATE INDEX test_char_number_date_idx_upper ON test_char_number_date_idx (upper(d));
+CREATE INDEX test_char_number_date_idx_initcap ON test_char_number_date_idx (initcap(d));
+CREATE INDEX test_char_number_date_idx_translate ON test_char_number_date_idx (translate(d, '2', 'x'));
+DROP TABLE test_char_number_date_idx;
+
+SET nls_date_format = 'YYYY-MM-DD';
+SELECT LOWER(TO_DATE('2026-12-24', 'YYYY-MM-DD')),
+       UPPER(TO_DATE('2026-12-24', 'YYYY-MM-DD')),
+       INITCAP(TO_DATE('2026-12-24', 'YYYY-MM-DD')),
+       TRANSLATE(TO_DATE('2026-12-24', 'YYYY-MM-DD'), '2', 'x') FROM dual;
+SET nls_date_format = 'DD-MON-YY';
+SELECT LOWER(TO_DATE('2026-12-24', 'YYYY-MM-DD')),
+       UPPER(TO_DATE('2026-12-24', 'YYYY-MM-DD')),
+       INITCAP(TO_DATE('2026-12-24', 'YYYY-MM-DD')),
+       TRANSLATE(TO_DATE('2026-12-24', 'YYYY-MM-DD'), '2', 'x') FROM dual;
+RESET nls_date_format;
+
+-- TIMESTAMP overloads must preserve the time portion instead of converting
+-- through the DATE overload.
+SELECT LOWER(TIMESTAMP '2026-12-24 13:14:15.123'),
+       UPPER(TIMESTAMP '2026-12-24 13:14:15.123'),
+       INITCAP(TIMESTAMP '2026-12-24 13:14:15.123') FROM dual;
+SELECT pg_typeof(LOWER(TIMESTAMP '2026-12-24 13:14:15.123')),
+       pg_typeof(TRANSLATE(TIMESTAMP '2026-12-24 13:14:15.123', '2', '9')) FROM dual;
+SELECT TRANSLATE(TIMESTAMP '2026-12-24 13:14:15.123', '2', '9'),
+       TRANSLATE(TIMESTAMP '2026-12-24 13:14:15.123', 2::number, 9::number),
+       TRANSLATE(TIMESTAMP '2026-12-24 13:14:15.123', 2::number, '9'),
+       TRANSLATE(TIMESTAMP '2026-12-24 13:14:15.123', '2', 9::number) FROM dual;
+SELECT TRANSLATE(TIMESTAMP '2026-12-24 13:14:15.123', 2, 9) FROM dual;
+
+-- TIMESTAMP WITH TIME ZONE must not become ambiguous and must retain its
+-- time zone offset and Oracle NLS timestamp formatting.
+SET TIME ZONE 'UTC';
+SELECT LOWER(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE)),
+       UPPER(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE)),
+       INITCAP(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE)) FROM dual;
+SELECT TRANSLATE(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE), '2', '9'),
+       TRANSLATE(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE), 2::number, 9::number),
+       TRANSLATE(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE), 2::number, '9'),
+       TRANSLATE(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE), '2', 9::number) FROM dual;
+SELECT TRANSLATE(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE), 2, 9) FROM dual;
+SELECT pg_typeof(LOWER(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE))),
+       pg_typeof(TRANSLATE(CAST('2026-12-24 13:14:15.123 +08:00' AS TIMESTAMP WITH TIME ZONE), '2', '9')) FROM dual;
+SELECT LOWER(SYSTIMESTAMP) = LOWER(CAST(SYSTIMESTAMP AS VARCHAR2)),
+       UPPER(SYSTIMESTAMP) = UPPER(CAST(SYSTIMESTAMP AS VARCHAR2)),
+       INITCAP(SYSTIMESTAMP) = INITCAP(CAST(SYSTIMESTAMP AS VARCHAR2)),
+       TRANSLATE(SYSTIMESTAMP, 'A', 'B') = CAST(SYSTIMESTAMP AS VARCHAR2) FROM dual;
+
+-- TIMESTAMP WITH LOCAL TIME ZONE formats with NLS_TIMESTAMP_FORMAT and no
+-- time zone offset, matching CAST(... AS VARCHAR2) in Oracle.
+SET TIME ZONE 'UTC';
+SELECT LOWER(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE)),
+       UPPER(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE)),
+       INITCAP(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE)) FROM dual;
+SELECT TRANSLATE(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE), '2', '9'),
+       TRANSLATE(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE), 2::number, 9::number),
+       TRANSLATE(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE), 2::number, '9'),
+       TRANSLATE(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE), '2', 9::number) FROM dual;
+SELECT TRANSLATE(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE), 2, 9) FROM dual;
+SELECT pg_typeof(LOWER(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE))),
+       pg_typeof(TRANSLATE(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE), '2', '9')) FROM dual;
+SELECT LOWER(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE)) =
+       LOWER(CAST(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE) AS VARCHAR2)) AS ltz_lower_eq,
+       UPPER(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE)) =
+       UPPER(CAST(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE) AS VARCHAR2)) AS ltz_upper_eq,
+       INITCAP(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE)) =
+       INITCAP(CAST(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE) AS VARCHAR2)) AS ltz_initcap_eq,
+       TRANSLATE(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE), 'A', 'B') =
+       CAST(CAST('2026-12-24 13:14:15.123' AS TIMESTAMP WITH LOCAL TIME ZONE) AS VARCHAR2) AS ltz_translate_eq
+FROM dual;
+SET TIME ZONE 'Asia/Shanghai';
+SELECT LOWER(CAST(CAST('2026-12-24 05:14:15.123 +00:00' AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP WITH LOCAL TIME ZONE)),
+       TRANSLATE(CAST(CAST('2026-12-24 05:14:15.123 +00:00' AS TIMESTAMP WITH TIME ZONE) AS TIMESTAMP WITH LOCAL TIME ZONE), '2', '9') FROM dual;
+RESET TIME ZONE;
+
+-- NULL inputs stay NULL for every new timestamp overload.
+SELECT LOWER(CAST(NULL AS TIMESTAMP)) IS NULL AS ts_lower,
+       UPPER(CAST(NULL AS TIMESTAMP)) IS NULL AS ts_upper,
+       INITCAP(CAST(NULL AS TIMESTAMP)) IS NULL AS ts_initcap,
+       TRANSLATE(CAST(NULL AS TIMESTAMP), '1', '2') IS NULL AS ts_translate FROM dual;
+SELECT LOWER(CAST(NULL AS TIMESTAMP WITH TIME ZONE)) IS NULL AS tstz_lower,
+       UPPER(CAST(NULL AS TIMESTAMP WITH TIME ZONE)) IS NULL AS tstz_upper,
+       INITCAP(CAST(NULL AS TIMESTAMP WITH TIME ZONE)) IS NULL AS tstz_initcap,
+       TRANSLATE(CAST(NULL AS TIMESTAMP WITH TIME ZONE), '1', '2') IS NULL AS tstz_translate FROM dual;
+SELECT LOWER(CAST(NULL AS TIMESTAMP WITH LOCAL TIME ZONE)) IS NULL AS tsltz_lower,
+       UPPER(CAST(NULL AS TIMESTAMP WITH LOCAL TIME ZONE)) IS NULL AS tsltz_upper,
+       INITCAP(CAST(NULL AS TIMESTAMP WITH LOCAL TIME ZONE)) IS NULL AS tsltz_initcap,
+       TRANSLATE(CAST(NULL AS TIMESTAMP WITH LOCAL TIME ZONE), '1', '2') IS NULL AS tsltz_translate FROM dual;
+
+-- TIMESTAMP overloads are STABLE because their formatting follows NLS settings.
+SET TIME ZONE 'UTC';
+SET nls_timestamp_format = 'YYYY-MM-DD HH24:MI:SS';
+SET nls_timestamp_tz_format = 'YYYY-MM-DD HH24:MI:SS TZH:TZM';
+SELECT LOWER(TIMESTAMP '2026-12-24 13:14:15'),
+       TRANSLATE(TIMESTAMP '2026-12-24 13:14:15', '2', '9'),
+       LOWER(CAST('2026-12-24 13:14:15 +08:00' AS TIMESTAMP WITH TIME ZONE)),
+       TRANSLATE(CAST('2026-12-24 13:14:15 +08:00' AS TIMESTAMP WITH TIME ZONE), '2', '9'),
+       LOWER(CAST('2026-12-24 13:14:15' AS TIMESTAMP WITH LOCAL TIME ZONE)),
+       TRANSLATE(CAST('2026-12-24 13:14:15' AS TIMESTAMP WITH LOCAL TIME ZONE), '2', '9') FROM dual;
+RESET nls_timestamp_tz_format;
+RESET nls_timestamp_format;
+RESET TIME ZONE;

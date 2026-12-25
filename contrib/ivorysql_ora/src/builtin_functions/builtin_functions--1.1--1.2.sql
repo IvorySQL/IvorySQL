@@ -261,3 +261,303 @@ $$ LANGUAGE plisql SECURITY INVOKER
 	$fn$, arg_a, arg_b, result_type);
 END
 $do$ LANGUAGE plpgsql;
+
+/* LOWER / UPPER / INITCAP / TRANSLATE */
+/*
+ * Oracle implicitly converts NUMBER and Oracle datetime arguments to VARCHAR2
+ * when they are passed to character functions.  Add overloads only for those
+ * input types so VARCHAR2/TEXT arguments continue resolving to the pg_catalog
+ * text functions and existing expression indexes remain usable.
+ *
+ * Exact sys Oracle temporal types are used so TIMESTAMP values do not fall
+ * through to the DATE overloads and silently lose the time portion or time
+ * zone.  TIMESTAMP WITH LOCAL TIME ZONE formats with NLS_TIMESTAMP_FORMAT
+ * and no time zone offset in Oracle, matching CAST(ltz AS VARCHAR2), and has
+ * its own overloads so it does not resolve to the TIMESTAMPTZ overload.
+ */
+
+CREATE FUNCTION sys.lower(sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.lower($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.lower(sys.oradate) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.lower($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.upper(sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.upper($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.upper(sys.oradate) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.upper($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.initcap(sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.initcap($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.initcap(sys.oradate) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.initcap($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+/*
+ * Oracle treats a zero-length character value as NULL.  TRANSLATE deletes
+ * characters when the replacement string is shorter than the search string,
+ * so normalize an empty result for the implicit NUMBER and Oracle temporal
+ * paths.
+ *
+ * Character mapping arguments use text so typed VARCHAR2 sources keep
+ * dispatching to pg_catalog.translate(text).  Numeric mapping arguments need
+ * number overloads because NUMBER has no implicit cast to text.  Exact sys
+ * Oracle temporal types keep DATE/TIMESTAMP formatting and overload
+ * resolution aligned with Oracle semantics.
+ */
+CREATE FUNCTION sys.translate(sys.number, pg_catalog.text, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.translate(sys.number, sys.number, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.translate(sys.number, sys.number, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.translate(sys.number, pg_catalog.text, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.translate(sys.oradate, pg_catalog.text, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oradate, sys.number, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oradate, sys.number, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oradate, pg_catalog.text, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.lower(sys.oratimestamp) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.lower($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.lower(sys.oratimestamptz) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.lower($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.upper(sys.oratimestamp) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.upper($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.upper(sys.oratimestamptz) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.upper($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.initcap(sys.oratimestamp) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.initcap($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.initcap(sys.oratimestamptz) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.initcap($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.lower(sys.oratimestampltz) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.lower($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.upper(sys.oratimestampltz) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.upper($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.initcap(sys.oratimestampltz) RETURNS sys.oravarcharbyte AS
+$$ SELECT pg_catalog.initcap($1::pg_catalog.text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+/*
+ * TIMESTAMP TRANSLATE overloads use the exact sys Oracle temporal types so
+ * TIMESTAMP, TIMESTAMPTZ, and TIMESTAMP WITH LOCAL TIME ZONE values select
+ * their own overload instead of crossing implicit datetime casts, and cast
+ * to text through the Oracle type so NLS formatting is preserved.
+ */
+CREATE FUNCTION sys.translate(sys.oratimestamp, pg_catalog.text, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestamp, sys.number, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestamp, sys.number, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestamp, pg_catalog.text, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestamptz, pg_catalog.text, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestamptz, sys.number, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestamptz, sys.number, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestamptz, pg_catalog.text, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+/* TIMESTAMP WITH LOCAL TIME ZONE keeps NLS_TIMESTAMP_FORMAT without offset. */
+CREATE FUNCTION sys.translate(sys.oratimestampltz, pg_catalog.text, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestampltz, sys.number, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestampltz, sys.number, pg_catalog.text) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(sys.oratimestampltz, pg_catalog.text, sys.number) RETURNS sys.oravarcharbyte AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::pg_catalog.text, $2::pg_catalog.text, $3::pg_catalog.text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+/* End - LOWER / UPPER / INITCAP / TRANSLATE */
