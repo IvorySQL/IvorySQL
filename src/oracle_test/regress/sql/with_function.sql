@@ -257,3 +257,34 @@ EXPLAIN (COSTS OFF, VERBOSE)
 WITH FUNCTION shows_body(n NUMBER) RETURN NUMBER IS
 BEGIN RETURN n + 100; END;
 SELECT shows_body(5) FROM dual;
+
+-- Preprocess arguments of non-pg_proc FuncExprs (WITH FUNCTION / package)
+-- so nested pg_proc calls expand DEFAULT and named arguments.
+CREATE OR REPLACE FUNCTION wf_inner_def(a INT, b VARCHAR2 DEFAULT 'ok')
+RETURN VARCHAR2 IS
+BEGIN
+  RETURN b || ':' || a;
+END;
+/
+WITH FUNCTION wf_echo(s VARCHAR2) RETURN VARCHAR2 IS
+BEGIN
+  RETURN s;
+END;
+SELECT wf_echo(wf_inner_def(1)), wf_echo(wf_inner_def(b => 'hi', a => 2)) FROM dual;
+
+CREATE OR REPLACE PACKAGE pkg_arg_eval AS
+  FUNCTION echo_str(s VARCHAR2) RETURN VARCHAR2;
+END;
+/
+CREATE OR REPLACE PACKAGE BODY pkg_arg_eval AS
+  FUNCTION echo_str(s VARCHAR2) RETURN VARCHAR2 IS
+  BEGIN
+    RETURN s;
+  END;
+END;
+/
+SELECT pkg_arg_eval.echo_str(wf_inner_def(3)),
+       pkg_arg_eval.echo_str(wf_inner_def(b => 'pkg', a => 4))
+FROM dual;
+DROP PACKAGE pkg_arg_eval;
+DROP FUNCTION wf_inner_def;

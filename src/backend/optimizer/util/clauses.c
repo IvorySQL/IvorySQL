@@ -2900,6 +2900,17 @@ eval_const_expressions_mutator(Node *node,
 											   true,
 											   context);
 				}
+				else
+				{
+					/*
+					 * Still preprocess arguments of non-pg_proc functions
+					 * (WITH FUNCTION, package, subproc) so nested pg_proc
+					 * calls expand DEFAULT/named arguments and fold constants.
+					 */
+					args = (List *) expression_tree_mutator((Node *) args,
+															eval_const_expressions_mutator,
+															context);
+				}
 				if (simple)		/* successfully simplified it */
 					return (Node *) simple;
 
