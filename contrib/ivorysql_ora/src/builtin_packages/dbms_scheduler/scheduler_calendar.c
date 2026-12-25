@@ -20,6 +20,7 @@
  *   FREQ=YEARLY|MONTHLY|WEEKLY|DAILY|HOURLY|MINUTELY|SECONDLY   (mandatory)
  *   INTERVAL=1..99
  *   BYMONTH=JAN..DEC | 1..12          (comma separated)
+ *   BYYEARDAY=-366..-1 | 1..366      (negative counts from year end)
  *   BYMONTHDAY=-31..-1 | 1..31        (negative counts from month end)
  *   BYDAY=[[-]n]MON..SUN | 1..7       (1 = Monday; ordinal prefix, which is
  *                                      only valid for YEARLY/MONTHLY, may be
@@ -81,6 +82,9 @@ typedef struct CalendarRule
 
 	bool		bymonth[13];	/* index 1..12 */
 	bool		has_bymonth;
+
+	bool		has_byyearday;
+	bool		byyearday[2 * 366 + 1]; /* signed ordinal indexed from 366 */
 
 	int			bymonthday[62];
 	int			n_bymonthday;
@@ -262,6 +266,16 @@ bymonth_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 	if (val < 1 || val > 12)
 		calendar_error(calendar, "BYMONTH values must be month names or 1 through 12.");
 	rule->bymonth[val] = true;
+}
+
+static void
+byyearday_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+{
+	int			val;
+
+	if (!parse_int(item, len, &val) || val == 0 || val < -366 || val > 366)
+		calendar_error(calendar, "BYYEARDAY values must be -366 through -1 or 1 through 366.");
+	rule->byyearday[366 + val] = true;
 }
 
 static void
@@ -473,6 +487,15 @@ parse_calendar(const char *calendar, CalendarRule *rule)
 			rule->has_bymonth = true;
 			parse_list(calendar, value, rule, bymonth_cb);
 		}
+		else if (strcmp(clause, "BYYEARDAY") == 0)
+		{
+			if (rule->has_byyearday)
+				calendar_error(calendar, "duplicate BYYEARDAY clause.");
+			if (*value && value[strlen(value) - 1] == ',')
+				calendar_error(calendar, "empty element in value list.");
+			rule->has_byyearday = true;
+			parse_list(calendar, value, rule, byyearday_cb);
+		}
 		else if (strcmp(clause, "BYMONTHDAY") == 0)
 		{
 			if (seen[3])
@@ -553,6 +576,38 @@ days_in_month(int year, int month)
 	return md[month - 1];
 }
 
+/* The same date has both a positive and a negative ordinal. */
+static inline bool
+yearday_selected(const CalendarRule *rule, int day, int year_days)
+{
+	return rule->byyearday[366 + day] ||
+		rule->byyearday[366 + day - year_days - 1];
+}
+
+static bool
+byyearday_matches(const CalendarRule *rule, int year, int mon, int mday)
+{
+	int			day = date2j(year, mon, mday) - date2j(year, 1, 1) + 1;
+
+	return yearday_selected(rule, day, isleap(year) ? 366 : 365);
+}
+
+/* Skip to the next selected day, rechecking the year length on January 1. */
+static int
+next_yearday_distance(const CalendarRule *rule, int year, int mon, int mday)
+{
+	int			day = date2j(year, mon, mday) - date2j(year, 1, 1) + 1;
+	int			year_days = isleap(year) ? 366 : 365;
+	int			d;
+
+	for (d = day + 1; d <= year_days; d++)
+	{
+		if (yearday_selected(rule, d, year_days))
+			break;
+	}
+	return d - day;
+}
+
 /* Does (year, mon, mday) appear in the BYDATE list? */
 static bool
 bydate_matches(const CalendarRule *rule, int year, int mon, int mday)
@@ -597,7 +652,7 @@ local_time_to_timestamptz(int year, int mon, int mday,
 
 /*
  * Build the ascending list of matching days for (year, mon).
- * "fallback_mday" is used when neither BYMONTHDAY nor BYDAY is given.
+ * Inherit fallback_mday only when no clause supplies a day.
  * Returns the number of days stored in days[] (capacity 31).
  */
 static int
@@ -706,6 +761,12 @@ month_day_list(const CalendarRule *rule, int year, int mon, int fallback_mday,
 				mark[bd->mday] = true;
 		}
 	}
+	else if (rule->has_byyearday)
+	{
+		/* The common filter below also intersects other day clauses. */
+		for (d = 1; d <= dim; d++)
+			mark[d] = true;
+	}
 	else
 	{
 		if (fallback_mday <= dim)
@@ -725,7 +786,8 @@ month_day_list(const CalendarRule *rule, int year, int mon, int fallback_mday,
 
 	for (d = 1; d <= dim; d++)
 	{
-		if (mark[d])
+		if (mark[d] && (!rule->has_byyearday ||
+						byyearday_matches(rule, year, mon, d)))
 			days[n++] = d;
 	}
 	return n;
@@ -761,6 +823,9 @@ static bool
 date_matches(const CalendarRule *rule, int year, int mon, int mday)
 {
 	int			i;
+
+	if (rule->has_byyearday && !byyearday_matches(rule, year, mon, mday))
+		return false;
 
 	if (rule->has_bymonth && !rule->bymonth[mon])
 		return false;
@@ -799,6 +864,36 @@ date_matches(const CalendarRule *rule, int year, int mon, int mday)
 		return false;
 
 	return true;
+}
+
+/*
+ * Sparse year-day rules can put the next matching date months away.
+ * Skip complete steps before the next local day, hour or minute, keeping
+ * the original interval phase. Recheck at a UTC offset change, since the
+ * local clock may cross a boundary earlier than expected.
+ */
+static int64
+skip_excluded_steps(TimestampTz base, fsec_t fsec, int seconds, int64 step)
+{
+	int64		gap = seconds * USECS_PER_SEC - fsec;
+	pg_time_t	now;
+	pg_time_t	boundary;
+	long		before_offset,
+				after_offset;
+	int			before_dst,
+				after_dst;
+
+	if (gap <= step)
+		return 0;
+
+	now = timestamptz_to_time_t(base);
+	if (pg_next_dst_boundary(&now, &before_offset, &before_dst, &boundary,
+							 &after_offset, &after_dst, session_timezone) > 0 &&
+		boundary - now < seconds)
+		gap = (boundary - now) * USECS_PER_SEC - fsec;
+
+	/* The outer loop takes the final step. */
+	return (gap - 1) / step;
 }
 
 /*
@@ -893,6 +988,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 	fsec_t		fsec;
 	int			tzoff;
 	const char *tzn;
+	int			probes;
 	int64		k,
 				k0 = 0;
 	TimestampTz best = 0;
@@ -941,7 +1037,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 		k0 = periods > 2 ? periods - 2 : 0;
 	}
 
-	for (k = k0; k < k0 + SCHED_MAX_PERIODS; k++)
+	for (k = k0, probes = 0; probes < SCHED_MAX_PERIODS; k++, probes++)
 	{
 		CHECK_FOR_INTERRUPTS();
 
@@ -960,10 +1056,10 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 										   tm_start.tm_mon, months);
 						/* set_to_list over index 1..12 never yields index 0 */
 					}
-					else if (rule->n_bydate > 0)
+					else if (rule->n_bydate > 0 || rule->has_byyearday)
 					{
 						/*
-						 * BYDATE carries its own month, so the whole year has
+						 * BYDATE and BYYEARDAY supply a month, so the year has
 						 * to be scanned instead of inheriting start_date's
 						 * month the way the other BY clauses do.
 						 */
@@ -1024,7 +1120,7 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 
 					/*
 					 * The week window is anchored at start_date's weekday:
-					 * days j0 .. j0+6.  Without BYDAY only the anchor day
+					 * days j0 .. j0+6.  Without BYDAY or BYYEARDAY only the anchor day
 					 * itself repeats.
 					 */
 					for (d = 0; d < 7 && !found; d++)
@@ -1046,10 +1142,12 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 							if (i >= rule->n_byday)
 								continue;
 						}
-						else if (d != 0)
+						else if (d != 0 && !rule->has_byyearday)
 							continue;
 
 						j2date(jd, &year, &mon, &mday);
+						if (rule->has_byyearday && !date_matches(rule, year, mon, mday))
+							continue;
 						if (rule->has_bymonth && !rule->bymonth[mon])
 							continue;
 						scan_times_on_date(rule, year, mon, mday,
@@ -1070,7 +1168,12 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 
 					j2date(jd, &year, &mon, &mday);
 					if (!date_matches(rule, year, mon, mday))
+					{
+						if (rule->has_byyearday)
+							k += (next_yearday_distance(rule, year, mon, mday) - 1) /
+								rule->interval;
 						break;
+					}
 					scan_times_on_date(rule, year, mon, mday,
 									   -1, -1, -1, &tm_start,
 									   start, after, &best, &found);
@@ -1105,32 +1208,49 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 						break;
 
 					if (!date_matches(rule, tm.tm_year, tm.tm_mon, tm.tm_mday))
+					{
+						if (rule->has_byyearday)
+						{
+							int			days = next_yearday_distance(rule, tm.tm_year,
+															tm.tm_mon, tm.tm_mday);
+
+							k += skip_excluded_steps(base, f2,
+								days * SECS_PER_DAY - tm.tm_hour * SECS_PER_HOUR -
+								tm.tm_min * SECS_PER_MINUTE - tm.tm_sec, step_usec);
+						}
 						break;
+					}
+					if (rule->has_byhour && !rule->byhour[tm.tm_hour])
+					{
+						if (rule->has_byyearday)
+							k += skip_excluded_steps(base, f2,
+								SECS_PER_HOUR - tm.tm_min * SECS_PER_MINUTE - tm.tm_sec,
+								step_usec);
+						break;
+					}
+					if (rule->freq != FREQ_HOURLY &&
+						rule->has_byminute && !rule->byminute[tm.tm_min])
+					{
+						if (rule->has_byyearday)
+							k += skip_excluded_steps(base, f2,
+								SECS_PER_MINUTE - tm.tm_sec, step_usec);
+						break;
+					}
 
 					if (rule->freq == FREQ_HOURLY)
 					{
-						if (rule->has_byhour && !rule->byhour[tm.tm_hour])
-							break;
 						scan_times_on_date(rule, tm.tm_year, tm.tm_mon, tm.tm_mday,
 										   tm.tm_hour, -1, -1, &tm_start,
 										   start, after, &best, &found);
 					}
 					else if (rule->freq == FREQ_MINUTELY)
 					{
-						if (rule->has_byhour && !rule->byhour[tm.tm_hour])
-							break;
-						if (rule->has_byminute && !rule->byminute[tm.tm_min])
-							break;
 						scan_times_on_date(rule, tm.tm_year, tm.tm_mon, tm.tm_mday,
 										   tm.tm_hour, tm.tm_min, -1, &tm_start,
 										   start, after, &best, &found);
 					}
 					else
 					{
-						if (rule->has_byhour && !rule->byhour[tm.tm_hour])
-							break;
-						if (rule->has_byminute && !rule->byminute[tm.tm_min])
-							break;
 						if (rule->has_bysecond && !rule->bysecond[tm.tm_sec])
 							break;
 						consider_candidate(base - f2, start, after, &best, &found);
