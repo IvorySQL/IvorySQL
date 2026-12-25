@@ -1475,6 +1475,14 @@ SELECT pg_catalog.lastval() = :converted_value AS lastval_after_unused_conversio
  t
 (1 row)
 
+SELECT nextval('scaled_conversion') AS session_value \gset
+SELECT :session_value = 10 AND currval('scaled_conversion') = 10
+       AND pg_catalog.lastval() = 10 AS session_resumes_at_ten;
+ session_resumes_at_ten 
+------------------------
+ t
+(1 row)
+
 DROP SEQUENCE scaled_conversion, unused_conversion;
 \unset converted_value
 -- Taking a scaled parent key and then LASTVAL must link the child to that parent.
@@ -1676,11 +1684,15 @@ select test_conversion.currval from dual;
 (1 row)
 
 select test_conversion.nextval from dual;
-ERROR:  sequence test_conversion.nextval exceeds MAXVALUE and cannot be instantiated
+ nextval 
+---------
+     102
+(1 row)
+
 select test_conversion.currval from dual;
-  currval   
-------------
- 1999990101
+ currval 
+---------
+     102
 (1 row)
 
 DROP SEQUENCE test_conversion;

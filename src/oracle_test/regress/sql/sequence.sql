@@ -684,6 +684,9 @@ CREATE SEQUENCE unused_conversion MAXVALUE 99999999 SCALE EXTEND;
 ALTER SEQUENCE unused_conversion SESSION;
 SELECT currval('unused_conversion'); -- error: no value was returned
 SELECT pg_catalog.lastval() = :converted_value AS lastval_after_unused_conversion;
+SELECT nextval('scaled_conversion') AS session_value \gset
+SELECT :session_value = 10 AND currval('scaled_conversion') = 10
+       AND pg_catalog.lastval() = 10 AS session_resumes_at_ten;
 DROP SEQUENCE scaled_conversion, unused_conversion;
 \unset converted_value
 

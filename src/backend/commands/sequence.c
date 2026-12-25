@@ -76,6 +76,7 @@ typedef struct SeqTableData
 	LocalTransactionId lxid;	/* xact in which we last did a seq op */
 	bool		last_valid;		/* is last_returned valid? */
 	int64		last;			/* last value of the underlying counter */
+	int64		last_raw;		/* counter at last successful return, before SCALE */
 	int64		last_returned;	/* session value for currval() and lastval() */
 	int64		cached;			/* last value already cached for nextval */
 	/* if last != cached, we have not used up all the cached values */
@@ -642,6 +643,7 @@ nextval_oid(PG_FUNCTION_ARGS)
 static inline int64
 remember_nextval(SeqTable elm, int64 result)
 {
+	elm->last_raw = elm->last;
 	elm->last_returned = result;
 	elm->last_valid = true;
 	last_used_seq = elm;
@@ -707,8 +709,11 @@ nextval_internal(Oid relid, bool check_permissions)
 		}
 
 		elm->increment = pgsform->seqincrement;
-		/* After ALTER ... SESSION, continue from the value actually issued. */
-		result = elm->last_returned + elm->increment;
+		/*
+		 * SESSION uses the unscaled counter.  A failed SCALE width check
+		 * may already have advanced last beyond the last successful call.
+		 */
+		result = elm->last_raw + elm->increment;
 		if(result > pgsform->seqmax && !pgsform->seqcycle)
 			elog(ERROR, "sequence %s.nextval exceeds MAXVALUE and cannot be instantiated",get_rel_name(relid));
 		else if(result < pgsform->seqmin && !pgsform->seqcycle)
@@ -1228,6 +1233,7 @@ SetSequence(Oid relid, int64 next, bool iscalled)
 	if (iscalled)
 	{
 		elm->last = next;		/* last returned number */
+		elm->last_raw = next;
 		elm->last_returned = next;
 		elm->last_valid = true;
 	}
@@ -1386,7 +1392,7 @@ init_sequence(Oid relid, SeqTable *p_elm, Relation *p_rel)
 		elm->lxid = InvalidLocalTransactionId;
 		elm->last_valid = false;
 		elm->last = elm->cached = 0;
-		elm->last_returned = 0;
+		elm->last_raw = elm->last_returned = 0;
 		elm->scale_value = 0;
 	}
 
