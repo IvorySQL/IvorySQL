@@ -1,0 +1,195 @@
+--
+-- ORA_TO_CHAR_TM
+-- Oracle's TM/TM9/TME number format elements: the shortest possible form, with
+-- no padding, no trailing fractional zeroes and no leading zero before the
+-- decimal point.  TM prints fixed-point notation unless that would take more
+-- than 64 characters; TME always prints scientific notation.
+--
+SELECT '[' || TO_CHAR(0, 'TM') || ']' AS zero,
+       '[' || TO_CHAR(0.5, 'TM') || ']' AS fraction,
+       '[' || TO_CHAR(-0.5, 'TM') || ']' AS fraction_neg;
+ zero | fraction | fraction_neg 
+------+----------+--------------
+ [0]  | [.5]     | [-.5]
+(1 row)
+
+SELECT '[' || TO_CHAR(1000, 'TM') || ']' AS integer,
+       '[' || TO_CHAR(123.456, 'TM') || ']' AS decimals,
+       '[' || TO_CHAR(1234567.89, 'TM') || ']' AS large;
+ integer | decimals  |    large     
+---------+-----------+--------------
+ [1000]  | [123.456] | [1234567.89]
+(1 row)
+
+-- trailing fractional zeroes are dropped
+SELECT '[' || TO_CHAR(1.500, 'TM') || ']' AS trimmed;
+ trimmed 
+---------
+ [1.5]
+(1 row)
+
+-- TM9 is another name for TM; FM only suppresses padding
+SELECT '[' || TO_CHAR(1.5, 'TM9') || ']' AS with_digit,
+       '[' || TO_CHAR(1.5, 'FMTM') || ']' AS with_fm,
+       '[' || TO_CHAR(1.5, 'FMTM9') || ']' AS with_fm9,
+       '[' || TO_CHAR(1.5, 'tm') || ']' AS lower;
+ with_digit | with_fm | with_fm9 | lower 
+------------+---------+----------+-------
+ [1.5]      | [1.5]   | [1.5]    | [1.5]
+(1 row)
+
+-- TME always uses scientific notation
+SELECT '[' || TO_CHAR(123.45, 'TME') || ']' AS tme,
+       '[' || TO_CHAR(0, 'TME') || ']' AS tme_zero,
+       '[' || TO_CHAR(0.5, 'TME') || ']' AS tme_fraction,
+       '[' || TO_CHAR(0.0012, 'TME') || ']' AS tme_small,
+       '[' || TO_CHAR(-1.5, 'TME') || ']' AS tme_neg;
+     tme      | tme_zero | tme_fraction | tme_small |  tme_neg   
+--------------+----------+--------------+-----------+------------
+ [1.2345E+02] | [0E+00]  | [5E-01]      | [1.2E-03] | [-1.5E+00]
+(1 row)
+
+-- mixed-case spellings are accepted like Oracle
+SELECT '[' || TO_CHAR(1.5, 'TmE') || ']' AS mixed_tme_upper,
+       '[' || TO_CHAR(1.5, 'Tme') || ']' AS mixed_tme_lower,
+       '[' || TO_CHAR(1.5, 'Tm9') || ']' AS mixed_tm9;
+ mixed_tme_upper | mixed_tme_lower | mixed_tm9 
+-----------------+-----------------+-----------
+ [1.5E+00]       | [1.5E+00]       | [1.5]
+(1 row)
+
+-- S prints the sign; TM/TME take no other element
+SELECT '[' || TO_CHAR(1.5, 'STM') || ']' AS s_tm,
+       '[' || TO_CHAR(1.5, 'STME') || ']' AS s_tme,
+       '[' || TO_CHAR(-1.5, 'STME') || ']' AS s_tme_neg,
+       '[' || TO_CHAR(0, 'STM') || ']' AS s_tm_zero;
+  s_tm  |   s_tme    | s_tme_neg  | s_tm_zero 
+--------+------------+------------+-----------
+ [+1.5] | [+1.5E+00] | [-1.5E+00] | [+0]
+(1 row)
+
+-- TM switches to scientific notation past 64 characters, TME is already there
+SELECT length(TO_CHAR(1e63, 'TM')) AS tm_1e63,
+       TO_CHAR(1e64, 'TM') AS tm_1e64,
+       length(TO_CHAR(1e-63, 'TM')) AS tm_1e_63,
+       TO_CHAR(1e-64, 'TM') AS tm_1e_64,
+       TO_CHAR(1e63, 'TME') AS tme_1e63;
+ tm_1e63 | tm_1e64 | tm_1e_63 | tm_1e_64 | tme_1e63 
+---------+---------+----------+----------+----------
+      64 | 1E+64   |       64 | 1E-64    | 1E+63
+(1 row)
+
+-- sources already in scientific notation must still fit the 64-character budget
+SELECT length(TO_CHAR('1e63'::float8, 'TM')) AS float8_tm_1e63,
+       TO_CHAR('1e100'::float8, 'TM') AS float8_tm_1e100,
+       TO_CHAR('1e-100'::float8, 'TM') AS float8_tm_1e_100;
+ float8_tm_1e63 | float8_tm_1e100 | float8_tm_1e_100 
+----------------+-----------------+------------------
+             64 | 1E+100          | 1E-100
+(1 row)
+
+-- S on a non-finite float
+SELECT '[' || TO_CHAR('Infinity'::float8, 'STM') || ']' AS s_infinity,
+       '[' || TO_CHAR('NaN'::float8, 'STM') || ']' AS s_nan;
+ s_infinity  | s_nan 
+-------------+-------
+ [+Infinity] | [NaN]
+(1 row)
+
+-- every numeric input type goes through the same path
+SELECT '[' || TO_CHAR(0.5::int4, 'TM') || ']' AS int4_trunc,
+       '[' || TO_CHAR(1000::int8, 'TM') || ']' AS int8,
+       '[' || TO_CHAR(0.5::numeric, 'TM') || ']' AS numeric_in,
+       '[' || TO_CHAR(0.5::float4, 'TM') || ']' AS float4_in,
+       '[' || TO_CHAR(0.5::float8, 'TM') || ']' AS float8_in;
+ int4_trunc |  int8  | numeric_in | float4_in | float8_in 
+------------+--------+------------+-----------+-----------
+ [1]        | [1000] | [.5]       | [.5]      | [.5]
+(1 row)
+
+SELECT '[' || TO_CHAR(0.1::float4, 'TM') || ']' AS float4_exact,
+       '[' || TO_CHAR(123.45::float4, 'TME') || ']' AS float4_sci,
+       '[' || TO_CHAR(0.1::float8, 'TM') || ']' AS float8_exact,
+       '[' || TO_CHAR(123.45::float8, 'TME') || ']' AS float8_sci;
+ float4_exact |    float4_sci    |     float8_exact     |  float8_sci  
+--------------+------------------+----------------------+--------------
+ [.100000001] | [1.23449997E+02] | [.10000000000000001] | [1.2345E+02]
+(1 row)
+
+SELECT '[' || TO_CHAR('1.5'::binary_float, 'TM') || ']' AS binary_float_tm,
+       '[' || TO_CHAR('0.1'::binary_float, 'TM') || ']' AS binary_float_exact,
+       '[' || TO_CHAR('123.45'::binary_float, 'TME') || ']' AS binary_float_sci,
+       '[' || TO_CHAR('0.1'::binary_double, 'TM') || ']' AS binary_double_exact;
+ binary_float_tm |  binary_float_exact  |     binary_float_sci     | binary_double_exact  
+-----------------+----------------------+--------------------------+----------------------
+ [1.5]           | [.10000000149011612] | [1.2344999694824219E+02] | [.10000000000000001]
+(1 row)
+
+-- repeated FM is rejected even when S separates the two
+SELECT '[' || TO_CHAR(1.5, 'FMFMTM') || ']' AS fm_fm_tm;
+ERROR:  "TM" is incompatible with other formats
+DETAIL:  "TM" may only be used together with "FM" and "S".
+SELECT '[' || TO_CHAR(1.5, 'FMSFMTME') || ']' AS fm_s_fm_tme;
+ERROR:  "TME" is incompatible with other formats
+DETAIL:  "TME" may only be used together with "FM" and "S".
+-- other elements cannot be combined with TM/TM9/TME
+SELECT '[' || TO_CHAR(1.5, '9TM') || ']' AS nine_tm;
+ERROR:  "TM" is incompatible with other formats
+DETAIL:  "TM" may only be used together with "FM" and "S".
+SELECT '[' || TO_CHAR(1.5, 'TM9E') || ']' AS tm9_e;
+ERROR:  date format not recognized
+SELECT '[' || TO_CHAR(1.5, 'TMTM') || ']' AS tm_tm;
+ERROR:  "TM" is incompatible with other formats
+DETAIL:  "TM" may only be used together with "FM" and "S".
+SELECT '[' || TO_CHAR(1.5, 'TMFM') || ']' AS tm_fm;
+ERROR:  "TM" is incompatible with other formats
+DETAIL:  "TM" may only be used together with "FM" and "S".
+SELECT '[' || TO_CHAR(1.5, 'TMS') || ']' AS tm_s;
+ERROR:  "TM" is incompatible with other formats
+DETAIL:  "TM" may only be used together with "FM" and "S".
+SELECT '[' || TO_CHAR(0, 'BTM') || ']' AS b_tm;
+ERROR:  "TM" is incompatible with other formats
+DETAIL:  "TM" may only be used together with "FM" and "S".
+SELECT '[' || TO_CHAR(1.5, 'MITM') || ']' AS mi_tm;
+ERROR:  "TM" is incompatible with other formats
+DETAIL:  "TM" may only be used together with "FM" and "S".
+-- TM/TM9/TME are not valid for numeric input
+SELECT TO_NUMBER('123', 'TM') AS to_number_tm;
+ERROR:  invalid number
+SELECT TO_NUMBER('123', 'TME') AS to_number_tme;
+ERROR:  invalid number
+SELECT TO_NUMBER('123', 'TM9') AS to_number_tm9;
+ERROR:  invalid number
+-- PostgreSQL mode keeps treating the letters as literal text
+SET ivorysql.compatible_mode = pg;
+SELECT '[' || TO_CHAR(1.5, 'TM') || ']' AS pg_tm,
+       '[' || TO_CHAR(1.5, 'TM9') || ']' AS pg_tm9,
+       '[' || TO_CHAR(1.5, 'TME') || ']' AS pg_tme,
+       '[' || TO_CHAR(1.5, 'STM') || ']' AS pg_stm;
+ pg_tm | pg_tm9 | pg_tme | pg_stm 
+-------+--------+--------+--------
+ [TM]  | [TM 2] | [TME]  | [TM]
+(1 row)
+
+SELECT '[' || TO_CHAR(0.5::int4, 'TM9') || ']' AS pg_int4_tm9,
+       '[' || TO_CHAR(1000::int8, 'TME') || ']' AS pg_int8_tme,
+       '[' || TO_CHAR(1.5::numeric, 'TM9') || ']' AS pg_numeric_tm9,
+       '[' || TO_CHAR(0.5::float4, 'TME') || ']' AS pg_float4_tme,
+       '[' || TO_CHAR(0.5::float8, 'TM9') || ']' AS pg_float8_tm9;
+ pg_int4_tm9 | pg_int8_tme | pg_numeric_tm9 | pg_float4_tme | pg_float8_tm9 
+-------------+-------------+----------------+---------------+---------------
+ [TM 1]      | [TME]       | [TM 2]         | [TME]         | [TM 0]
+(1 row)
+
+RESET ivorysql.compatible_mode;
+-- A TM inside a double-quoted literal is literal text, not the element;
+-- a quoted literal cannot be combined with the TM element itself
+SELECT '[' || TO_CHAR(1234, '9999" TM"') || ']' AS quoted_literal;
+ quoted_literal 
+----------------
+ [ 1234 TM]
+(1 row)
+
+SELECT '[' || TO_CHAR(1.5, '"x"TM') || ']' AS quoted_then_tm;
+ERROR:  "TM" is incompatible with other formats
+DETAIL:  "TM" may only be used together with "FM" and "S".

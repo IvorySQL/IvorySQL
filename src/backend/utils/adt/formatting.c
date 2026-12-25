@@ -337,6 +337,8 @@ typedef struct
 #define NUM_F_PLUS_POST		(1 << 12)
 #define NUM_F_MINUS_POST	(1 << 13)
 #define NUM_F_EEEE			(1 << 14)
+#define NUM_F_TM			(1 << 15)
+#define NUM_F_TME			(1 << 16)
 
 /*
  * Tests
@@ -353,6 +355,8 @@ typedef struct
 #define IS_ROMAN(_f)	((_f)->flag & NUM_F_ROMAN)
 #define IS_MULTI(_f)	((_f)->flag & NUM_F_MULTI)
 #define IS_EEEE(_f)		((_f)->flag & NUM_F_EEEE)
+#define IS_TM(_f)		((_f)->flag & (NUM_F_TM | NUM_F_TME))
+#define IS_TME(_f)		((_f)->flag & NUM_F_TME)
 
 /*
  * Format picture cache
@@ -772,6 +776,9 @@ typedef enum
 	NUM_SP,
 	NUM_S,
 	NUM_TH,
+	NUM_TME,
+	NUM_TM9,
+	NUM_TM,
 	NUM_V,
 	NUM_b,
 	NUM_c,
@@ -788,6 +795,9 @@ typedef enum
 	NUM_sp,
 	NUM_s,
 	NUM_th,
+	NUM_tme,
+	NUM_tm9,
+	NUM_tm,
 	NUM_v,
 
 	/* last */
@@ -960,6 +970,9 @@ static const KeyWord NUM_keywords[] = {
 	{"SP", 2, NUM_SP},
 	{"S", 1, NUM_S},
 	{"TH", 2, NUM_TH},			/* T */
+	{"TME", 3, NUM_TME},		/* T */
+	{"TM9", 3, NUM_TM9},		/* T */
+	{"TM", 2, NUM_TM},			/* T */
 	{"V", 1, NUM_V},			/* V */
 	{"b", 1, NUM_B},			/* b */
 	{"c", 1, NUM_C},			/* c */
@@ -976,6 +989,9 @@ static const KeyWord NUM_keywords[] = {
 	{"sp", 2, NUM_SP},
 	{"s", 1, NUM_S},
 	{"th", 2, NUM_th},			/* t */
+	{"tme", 3, NUM_TME},		/* t */
+	{"tm9", 3, NUM_TM9},		/* t */
+	{"tm", 2, NUM_TM},			/* t */
 	{"v", 1, NUM_V},			/* v */
 
 	/* last */
@@ -1086,6 +1102,7 @@ static bool is_separator_char(const char *str);
 static void NUMDesc_prepare(NUMDesc *num, FormatNode *n);
 static void parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 						 const KeySuffix *suf, const int *index, uint32 flags, NUMDesc *Num);
+static void ora_check_tm_model(FormatNode *node, NUMDesc *num);
 
 static void DCH_to_char(FormatNode *node, bool is_interval,
 						TmToChar *in, char *out, Oid collid);
@@ -1141,7 +1158,7 @@ static DCHCacheEntry *DCH_cache_search(const char *str, bool std);
 static DCHCacheEntry *DCH_cache_fetch(const char *str, bool std);
 static NUMCacheEntry *NUM_cache_getnew(const char *str);
 static NUMCacheEntry *NUM_cache_search(const char *str);
-static NUMCacheEntry *NUM_cache_fetch(const char *str);
+static NUMCacheEntry *NUM_cache_fetch(const char *key, const char *fmt);
 static int adjust_partial_year_to_2020RR(int year);
 static bool ivy_getsep(const char *in);
 static int ivy_getnumlength(const char *in);
@@ -1181,7 +1198,12 @@ index_seq_search(const char *str, const KeyWord *kw, const int *index)
 			 */
 			if (pg_strncasecmp(str, k->name, k->len) == 0)
 			{
-				if(temk == NULL || temk->len < k->len || *(str + 1) >= 'a')
+				/*
+				 * Keep the longest case-insensitive match; the case of the
+				 * second letter only breaks ties between equal lengths.
+				 */
+				if (temk == NULL || temk->len < k->len ||
+					(temk->len == k->len && *(str + 1) >= 'a'))
 					temk = (KeyWord *)k;
 			}
 
@@ -1393,6 +1415,14 @@ NUMDesc_prepare(NUMDesc *num, FormatNode *n)
 						 errdetail("\"EEEE\" may only be used together with digit and decimal point patterns.")));
 			num->flag |= NUM_F_EEEE;
 			break;
+		case NUM_TME:
+		case NUM_TM9:
+		case NUM_TM:
+			if (n->key->id == NUM_TME)
+				num->flag |= NUM_F_TME;
+			else
+				num->flag |= NUM_F_TM;
+			break;
 	}
 
 	if (IS_ROMAN(num) &&
@@ -1401,6 +1431,63 @@ NUMDesc_prepare(NUMDesc *num, FormatNode *n)
 				(errcode(ERRCODE_SYNTAX_ERROR),
 				 errmsg("\"RN\" is incompatible with other formats"),
 				 errdetail("\"RN\" may only be used together with \"FM\".")));
+}
+
+
+/*
+ * Oracle's TM/TM9/TME elements accept no other picture elements except a
+ * preceding FM and/or S: '9TM', 'TMFM', 'TMTM', 'TMS' are all rejected with
+ * ORA-01481.  All nodes have been built when this runs, so the whole picture
+ * can be checked at once.
+ */
+static void
+ora_check_tm_model(FormatNode *node, NUMDesc *num)
+{
+	FormatNode *n;
+	bool		seen_tm = false;
+	bool		seen_fm = false;
+
+	if (num == NULL || !IS_TM(num))
+		return;
+
+	for (n = node; n->type != NODE_TYPE_END; n++)
+	{
+		if (n->type != NODE_TYPE_ACTION || n->key == NULL)
+			break;
+
+		switch (n->key->id)
+		{
+			case NUM_S:
+				if (seen_tm)
+					break;
+				continue;
+			case NUM_FM:
+				if (seen_tm || seen_fm)
+					break;
+				seen_fm = true;
+				continue;
+			case NUM_TME:
+			case NUM_TM9:
+			case NUM_TM:
+				if (seen_tm)
+					break;
+				seen_tm = true;
+				continue;
+			default:
+				break;
+		}
+		break;
+	}
+
+	if (n->type == NODE_TYPE_END && seen_tm)
+		return;
+
+	ereport(ERROR,
+			(errcode(ERRCODE_SYNTAX_ERROR),
+			 errmsg("\"%s\" is incompatible with other formats",
+					IS_TME(num) ? "TME" : "TM"),
+			 errdetail("\"%s\" may only be used together with \"FM\" and \"S\".",
+					   IS_TME(num) ? "TME" : "TM")));
 }
 
 /*
@@ -1450,7 +1537,20 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 		/*
 		 * Keyword
 		 */
-		if (*str && (n->key = index_seq_search(str, kw, index)) != NULL)
+		if (*str)
+			n->key = index_seq_search(str, kw, index);
+
+		/*
+		 * TM/TM9/TME are Oracle-only elements: in PostgreSQL mode their
+		 * letters are literal text, so ignore the keyword match there.
+		 */
+		if (n->key != NULL && (flags & NUM_FLAG) &&
+			compatible_db != ORA_PARSER &&
+			(n->key->id == NUM_TM || n->key->id == NUM_TM9 ||
+			 n->key->id == NUM_TME))
+			n->key = NULL;
+
+		if (*str && n->key != NULL)
 		{
 			n->type = NODE_TYPE_ACTION;
 			n->suffix = suffix;
@@ -1569,6 +1669,9 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 
 	n->type = NODE_TYPE_END;
 	n->suffix = 0;
+
+	/* TM/TM9/TME only accept FM and S in front of them */
+	ora_check_tm_model(node, Num);
 }
 
 /*
@@ -5976,6 +6079,219 @@ fill_str(char *str, int c, int max)
 }
 
 /*
+ * Oracle's TM/TM9/TME format elements.
+ *
+ * They print the number in the shortest possible form: no padding, no trailing
+ * fractional zeroes and no leading zero before the decimal point.  TM prints a
+ * fixed-point number unless that would take more than 64 characters (1E+63 is
+ * still fixed, 1E+64 switches to scientific notation); TME always prints
+ * scientific notation.  Both share the conversion below.
+ */
+static text *
+ora_tm_format_text(const char *src, bool scientific, bool force_sign)
+{
+	const char *p = src;
+	char	   *digits;
+	char	   *out;
+	int			srclen = strlen(src);
+	int			out_size;
+	int			nd = 0;
+	int			point = 0;
+	int			exp = 0;
+	int			lz;
+	int			i;
+	int			len = 0;
+	bool		neg = false;
+	bool		seen_dot = false;
+
+	/* sign */
+	if (*p == '-')
+	{
+		neg = true;
+		p++;
+	}
+	else if (*p == '+')
+		p++;
+
+	digits = (char *) palloc(srclen + 1);
+
+	/*
+	 * A fixed-point TM result is at most 64 characters plus a sign and the
+	 * terminator, which can be longer than a source that is already in
+	 * scientific notation (e.g. "1.0000000000000001e+63" for a float8).
+	 */
+	out_size = Max(srclen + 32, 80);
+	out = (char *) palloc(out_size);
+
+	/* mantissa */
+	while (*p)
+	{
+		if (*p >= '0' && *p <= '9')
+		{
+			digits[nd++] = *p;
+			if (!seen_dot)
+				point++;
+			p++;
+		}
+		else if (*p == '.' && !seen_dot)
+		{
+			seen_dot = true;
+			p++;
+		}
+		else
+			break;
+	}
+
+	/* exponent, for sources already in scientific notation */
+	if (*p == 'e' || *p == 'E')
+	{
+		int			en = 0;
+		bool		eneg = false;
+
+		p++;
+		if (*p == '-')
+		{
+			eneg = true;
+			p++;
+		}
+		else if (*p == '+')
+			p++;
+		while (*p >= '0' && *p <= '9')
+		{
+			en = en * 10 + (*p - '0');
+			p++;
+		}
+		exp += eneg ? -en : en;
+	}
+
+	if (nd == 0)
+	{
+		/* not a decimal number: NaN, Infinity, ... */
+		if (force_sign && !neg && strncmp(src, "NaN", 3) != 0)
+			return cstring_to_text(psprintf("+%s", src));
+		return cstring_to_text(src);
+	}
+
+	/* drop leading zeroes, tracking the exponent */
+	lz = 0;
+	while (lz < nd && digits[lz] == '0')
+		lz++;
+
+	if (lz == nd)
+	{
+		/* zero: TM prints "0", TME prints "0E+00" */
+		digits[0] = '0';
+		nd = 1;
+		exp = 0;
+		point = 1;
+		neg = false;
+	}
+	else
+	{
+		memmove(digits, digits + lz, nd - lz);
+		nd -= lz;
+		point -= lz;
+		exp += point - 1;
+
+		/* drop trailing zeroes */
+		while (nd > 1 && digits[nd - 1] == '0')
+			nd--;
+	}
+
+	/* sign character, if any */
+	if (force_sign)
+		out[len++] = neg ? '-' : '+';
+	else if (neg)
+		out[len++] = '-';
+
+	if (!scientific)
+	{
+		int			flen;
+
+		/*
+		 * Work out the length of the fixed-point form before building it, so a
+		 * huge exponent in the source (e.g. a float8 printed as "1e+308") is
+		 * never expanded into a temporary buffer.
+		 */
+		if (exp >= 0)
+			flen = (nd - 1 <= exp) ? exp + 1 : nd + 1;
+		else
+			flen = nd - exp;
+
+		/* Oracle counts the sign of the value, but not an explicit S plus */
+		if (flen + (neg ? 1 : 0) <= 64)
+		{
+			char	   *fixed = (char *) palloc(flen + 1);
+
+			flen = 0;
+			if (exp >= 0)
+			{
+				if (nd - 1 <= exp)
+				{
+					memcpy(fixed, digits, nd);
+					flen = nd;
+					while (flen < exp + 1)
+						fixed[flen++] = '0';
+				}
+				else
+				{
+					memcpy(fixed, digits, exp + 1);
+					flen = exp + 1;
+					fixed[flen++] = '.';
+					memcpy(fixed + flen, digits + exp + 1, nd - exp - 1);
+					flen += nd - exp - 1;
+				}
+			}
+			else
+			{
+				fixed[flen++] = '.';
+				for (i = 0; i < -exp - 1; i++)
+					fixed[flen++] = '0';
+				memcpy(fixed + flen, digits, nd);
+				flen += nd;
+			}
+			fixed[flen] = '\0';
+
+			memcpy(out + len, fixed, flen);
+			len += flen;
+			out[len] = '\0';
+			pfree(fixed);
+			pfree(digits);
+			return cstring_to_text(out);
+		}
+	}
+
+	/* scientific notation, e.g. 1.2345E+02, 5E-01, 0E+00 */
+	out[len++] = digits[0];
+	if (nd > 1)
+	{
+		out[len++] = '.';
+		memcpy(out + len, digits + 1, nd - 1);
+		len += nd - 1;
+	}
+	out[len++] = 'E';
+	if (exp < 0)
+	{
+		out[len++] = '-';
+		exp = -exp;
+	}
+	else
+		out[len++] = '+';
+	if (exp < 10)
+	{
+		out[len++] = '0';
+		out[len++] = '0' + exp;
+	}
+	else
+		len += snprintf(out + len, out_size - len, "%d", exp);
+	out[len] = '\0';
+
+	pfree(digits);
+	return cstring_to_text(out);
+  }
+
+
+/*
  * Oracle's B format element prints blanks for the integer part of a fixed-point
  * number when that part is zero.  PostgreSQL has no such element, so the value
  * arrives here already rendered with a leading zero; replace the rendered field
@@ -6105,22 +6421,22 @@ NUM_cache_search(const char *str)
 
 /* Find or create a NUMCacheEntry for the given format picture */
 static NUMCacheEntry *
-NUM_cache_fetch(const char *str)
+NUM_cache_fetch(const char *key, const char *fmt)
 {
 	NUMCacheEntry *ent;
 
-	if ((ent = NUM_cache_search(str)) == NULL)
+	if ((ent = NUM_cache_search(key)) == NULL)
 	{
 		/*
 		 * Not in the cache, must run parser and save a new format-picture to
 		 * the cache.  Do not mark the cache entry valid until parsing
 		 * succeeds.
 		 */
-		ent = NUM_cache_getnew(str);
+		ent = NUM_cache_getnew(key);
 
 		memset(&ent->Num, 0, sizeof ent->Num);
 
-		parse_format(ent->format, str, NUM_keywords,
+		parse_format(ent->format, fmt, NUM_keywords,
 					 NULL, NUM_index, NUM_FLAG, &ent->Num);
 
 		ent->valid = true;
@@ -6139,7 +6455,7 @@ NUM_cache(int len, NUMDesc *Num, const text *pars_str, bool *shouldFree)
 
 	str = text_to_cstring(pars_str);
 
-	if (len > NUM_CACHE_SIZE)
+	if (len >= NUM_CACHE_SIZE)
 	{
 		/*
 		 * Allocate new memory if format picture is bigger than static cache
@@ -6159,7 +6475,19 @@ NUM_cache(int len, NUMDesc *Num, const text *pars_str, bool *shouldFree)
 		/*
 		 * Use cache buffers
 		 */
-		NUMCacheEntry *ent = NUM_cache_fetch(str);
+		NUMCacheEntry *ent;
+		char	   *cachekey;
+
+		/*
+		 * The parser output differs between PostgreSQL and Oracle mode (TM
+		 * and friends), so include the mode in the cache key.
+		 */
+		cachekey = (char *) palloc(len + 2);
+		cachekey[0] = (compatible_db == ORA_PARSER) ? 'O' : 'P';
+		memcpy(cachekey + 1, str, len + 1);
+
+		ent = NUM_cache_fetch(cachekey, str);
+		pfree(cachekey);
 
 		*shouldFree = false;
 
@@ -6982,6 +7310,11 @@ ora_NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 					 errmsg("\"EEEE\" not supported for input")));
 		return strcpy(inout, number);
 	}
+	if (IS_TM(Np->Num) && !Np->is_to_char)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+				 errmsg("invalid number")));
+
 
 	/*
 	 * Roman correction
@@ -7755,6 +8088,11 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 					 errmsg("\"EEEE\" not supported for input")));
 		return strcpy(inout, number);
 	}
+	if (IS_TM(Np->Num) && !Np->is_to_char)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_TEXT_REPRESENTATION),
+				 errmsg("invalid number")));
+
 
 	/*
 	 * Sign
@@ -8392,6 +8730,15 @@ numeric_to_char(PG_FUNCTION_ARGS)
 
 	NUM_TOCHAR_prepare;
 
+	if (IS_TM(&Num))
+	{
+		char	   *num = DatumGetCString(DirectFunctionCall1(numeric_out, NumericGetDatum(value)));
+
+		if (shouldFree)
+			pfree(format);
+		PG_RETURN_TEXT_P(ora_tm_format_text(num, IS_TME(&Num), IS_LSIGN(&Num)));
+	}
+
 	/*
 	 * On DateType depend part (numeric)
 	 */
@@ -8520,6 +8867,15 @@ int4_to_char(PG_FUNCTION_ARGS)
 
 	NUM_TOCHAR_prepare;
 
+	if (IS_TM(&Num))
+	{
+		char	   *num = DatumGetCString(DirectFunctionCall1(int4out, Int32GetDatum(value)));
+
+		if (shouldFree)
+			pfree(format);
+		PG_RETURN_TEXT_P(ora_tm_format_text(num, IS_TME(&Num), IS_LSIGN(&Num)));
+	}
+
 	/*
 	 * On DateType depend part (int32)
 	 */
@@ -8614,6 +8970,15 @@ int8_to_char(PG_FUNCTION_ARGS)
 			   *orgnum;
 
 	NUM_TOCHAR_prepare;
+
+	if (IS_TM(&Num))
+	{
+		char	   *num = DatumGetCString(DirectFunctionCall1(int8out, Int64GetDatum(value)));
+
+		if (shouldFree)
+			pfree(format);
+		PG_RETURN_TEXT_P(ora_tm_format_text(num, IS_TME(&Num), IS_LSIGN(&Num)));
+	}
 
 	/*
 	 * On DateType depend part (int64)
@@ -8728,6 +9093,17 @@ float4_to_char(PG_FUNCTION_ARGS)
 
 	NUM_TOCHAR_prepare;
 
+	if (IS_TM(&Num))
+	{
+		char		buf[64];
+
+		/* 9 significant digits, as Oracle does for BINARY_FLOAT */
+		pg_strfromd(buf, sizeof(buf), 9, (double) value);
+		if (shouldFree)
+			pfree(format);
+		PG_RETURN_TEXT_P(ora_tm_format_text(buf, IS_TME(&Num), IS_LSIGN(&Num)));
+	}
+
 	if (IS_ROMAN(&Num))
 	{
 		int32		intvalue;
@@ -8841,6 +9217,17 @@ float8_to_char(PG_FUNCTION_ARGS)
 			   *p;
 
 	NUM_TOCHAR_prepare;
+
+	if (IS_TM(&Num))
+	{
+		char		buf[64];
+
+		/* 17 significant digits, as Oracle does for BINARY_DOUBLE */
+		pg_strfromd(buf, sizeof(buf), 17, value);
+		if (shouldFree)
+			pfree(format);
+		PG_RETURN_TEXT_P(ora_tm_format_text(buf, IS_TME(&Num), IS_LSIGN(&Num)));
+	}
 
 	if (IS_ROMAN(&Num))
 	{

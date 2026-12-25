@@ -27,6 +27,9 @@ test: ora_to_char_datetime
 # ----------
 test: ora_to_char_number
 
+# Oracle TO_CHAR(number) TM element
+test: ora_to_char_tm
+
 # Oracle TO_CHAR(datetime) DS/TS elements
 test: ora_to_char_ds_ts
 # Oracle TO_CHAR(number) B element
