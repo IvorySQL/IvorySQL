@@ -188,15 +188,35 @@ ivorysql_utl_url_escape(PG_FUNCTION_ARGS)
 	len = strlen(converted);
 
 	initStringInfo(&buf);
-	for (i = 0; i < len; i++)
+	for (i = 0; i < len; )
 	{
-		unsigned char c = (unsigned char) converted[i];
+		int			char_len = pg_encoding_mblen(target_encoding, converted + i);
 
-		if (utl_url_is_unreserved(c) ||
-			(!escape_reserved && utl_url_is_reserved(c)))
-			appendStringInfoChar(&buf, (char) c);
+		/*
+		 * Multibyte characters are escaped byte-by-byte regardless of
+		 * whether a trail byte happens to be an ASCII unreserved or
+		 * reserved character.
+		 */
+		if (char_len > 1)
+		{
+			int			j;
+
+			for (j = 0; j < char_len; j++)
+				appendStringInfo(&buf, "%%%02X",
+								 (unsigned char) converted[i + j]);
+			i += char_len;
+		}
 		else
-			appendStringInfo(&buf, "%%%02X", c);
+		{
+			unsigned char c = (unsigned char) converted[i];
+
+			if (utl_url_is_unreserved(c) ||
+				(!escape_reserved && utl_url_is_reserved(c)))
+				appendStringInfoChar(&buf, (char) c);
+			else
+				appendStringInfo(&buf, "%%%02X", c);
+			i++;
+		}
 	}
 
 	/* The result is pure ASCII, hence valid in every server encoding */

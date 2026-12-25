@@ -188,6 +188,22 @@ SELECT utl_url.escape('中文测试', FALSE, 'UTF8') AS cjk_utf8;
  %E4%B8%AD%E6%96%87%E6%B5%8B%E8%AF%95
 (1 row)
 
+-- A multibyte character whose trail byte looks like an ASCII reserved
+-- character must still have every byte escaped.  U+4E55 encodes as 81 5B
+-- in GBK (the trail byte is '[').
+SELECT utl_url.escape('乕', FALSE, 'GBK') AS gbk_reserved_trail;
+ gbk_reserved_trail 
+--------------------
+ %81%5B
+(1 row)
+
+SELECT utl_url.unescape(utl_url.escape('乕', FALSE, 'GBK'), 'GBK') = '乕'
+       AS roundtrip_gbk_reserved_trail;
+ roundtrip_gbk_reserved_trail 
+------------------------------
+ t
+(1 row)
+
 -- Explicit character set conversion: the same characters in GB18030
 SELECT utl_url.escape('中文', FALSE, 'GB18030') AS cjk_gb18030;
  cjk_gb18030  

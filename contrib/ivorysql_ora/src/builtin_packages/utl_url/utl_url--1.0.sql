@@ -36,9 +36,9 @@ CREATE OR REPLACE PACKAGE utl_url AS
      * Unreserved characters, never escaped:
      *     A-Z  a-z  0-9  -  _  .  !  ~  *  '  (  )
      * Reserved characters, escaped only when escape_reserved_chars is TRUE:
-     *     ;  /  ?  :  @  &  =  +  $  ,
+     *     ;  /  ?  :  @  &  =  +  $  ,  [  ]
      * Everything else, always escaped:
-     *     #, space, control characters, " < > { } | \ ^ [ ] ` , every
+     *     #, space, control characters, " < > { } | \ ^ ` , every
      *     non-ASCII byte, and a literal "%" (already-escaped input is
      *     double-escaped, matching Oracle).
      *

@@ -76,6 +76,13 @@ SELECT utl_url.escape('Is the use of the "$" sign okay?', TRUE) AS doc_escape_va
 -- Multibyte characters: each byte of the converted character gets its own %XX
 SELECT utl_url.escape('中文测试', FALSE, 'UTF8') AS cjk_utf8;
 
+-- A multibyte character whose trail byte looks like an ASCII reserved
+-- character must still have every byte escaped.  U+4E55 encodes as 81 5B
+-- in GBK (the trail byte is '[').
+SELECT utl_url.escape('乕', FALSE, 'GBK') AS gbk_reserved_trail;
+SELECT utl_url.unescape(utl_url.escape('乕', FALSE, 'GBK'), 'GBK') = '乕'
+       AS roundtrip_gbk_reserved_trail;
+
 -- Explicit character set conversion: the same characters in GB18030
 SELECT utl_url.escape('中文', FALSE, 'GB18030') AS cjk_gb18030;
 
