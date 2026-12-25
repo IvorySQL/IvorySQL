@@ -310,6 +310,27 @@ CALL test_error_stack_divzero();
 
 DROP PROCEDURE test_error_stack_divzero;
 
+-- Raise the concurrency SQLSTATEs without timing-dependent lock waits.
+CREATE FUNCTION stack_raise_conflict(code text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION USING ERRCODE = code, MESSAGE = 'test conflict';
+END;
+$$;
+/
+CREATE PROCEDURE test_stack_conflict(code IN VARCHAR2) AS
+BEGIN
+  PERFORM stack_raise_conflict(code::text);
+EXCEPTION
+  WHEN OTHERS THEN
+    RAISE INFO '%: %', code, DBMS_UTILITY.FORMAT_ERROR_STACK;
+END;
+/
+CALL test_stack_conflict('55P03');
+CALL test_stack_conflict('40P01');
+CALL test_stack_conflict('40001');
+DROP PROCEDURE test_stack_conflict;
+DROP FUNCTION stack_raise_conflict;
+
 -- Test 13: FORMAT_ERROR_STACK - No exception (should return NULL)
 CREATE OR REPLACE PROCEDURE test_error_stack_no_error AS
   v_stack VARCHAR2(4000);
