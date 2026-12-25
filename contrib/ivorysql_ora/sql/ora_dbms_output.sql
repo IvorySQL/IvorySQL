@@ -874,6 +874,25 @@ BEGIN
 END;
 $$;
 
+-- Test 14.4: non-one-based arrays start from their actual lower bound
+DO $$
+DECLARE
+    v_in TEXT[] := '[0:2]={zero based one,zero based two,zero based three}'::text[];
+    v_out TEXT[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 2);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 2 THEN
+        RAISE NOTICE 'Test 14.4 - PUT_LINES non-one-based: % lines: [%] [%]',
+            v_numlines, v_out[1], v_out[2];
+    ELSE
+        RAISE NOTICE 'Test 14.4 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
 -- =============================================================================
 -- Cleanup
 -- =============================================================================

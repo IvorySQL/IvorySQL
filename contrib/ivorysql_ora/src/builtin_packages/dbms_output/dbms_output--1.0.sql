@@ -103,21 +103,31 @@ CREATE OR REPLACE PACKAGE BODY dbms_output IS
     END;
 
     PROCEDURE put_lines(lines TEXT[], numlines INTEGER) IS
+        v_lb INTEGER;
     BEGIN
-        IF numlines IS NULL THEN
+        IF numlines IS NULL OR numlines <= 0 THEN
             RETURN;
         END IF;
-        FOR i IN 1 .. numlines LOOP
+        v_lb := array_lower(lines, 1);
+        IF v_lb IS NULL THEN
+            RETURN;
+        END IF;
+        FOR i IN v_lb .. v_lb + numlines - 1 LOOP
             PERFORM sys.ora_dbms_output_put_line(lines[i]);
         END LOOP;
     END;
 
     PROCEDURE put_lines(lines VARCHAR2[], numlines INTEGER) IS
+        v_lb INTEGER;
     BEGIN
-        IF numlines IS NULL THEN
+        IF numlines IS NULL OR numlines <= 0 THEN
             RETURN;
         END IF;
-        FOR i IN 1 .. numlines LOOP
+        v_lb := array_lower(lines, 1);
+        IF v_lb IS NULL THEN
+            RETURN;
+        END IF;
+        FOR i IN v_lb .. v_lb + numlines - 1 LOOP
             PERFORM sys.ora_dbms_output_put_line(lines[i]);
         END LOOP;
     END;
