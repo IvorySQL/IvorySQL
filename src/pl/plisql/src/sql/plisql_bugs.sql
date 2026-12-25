@@ -129,3 +129,35 @@ END;
 
 SELECT test_bug1124_order() AS result FROM dual;
 DROP FUNCTION test_bug1124_order;
+
+-- Ensure subproc and package functions initialize fn_ret_vardno to -1 so
+-- returning an outer/package variable with dno == 0 does not SIGSEGV.
+CREATE OR REPLACE FUNCTION outer_ret_dno0(p_val integer) RETURN integer AS
+  FUNCTION inner_ret_dno0 RETURN integer IS
+  BEGIN
+    RETURN p_val;
+  END;
+  FUNCTION inner_poly_ret_dno0(p anyelement) RETURN integer IS
+  BEGIN
+    RETURN p_val;
+  END;
+BEGIN
+  RETURN inner_ret_dno0() + inner_poly_ret_dno0(1);
+END;
+/
+SELECT outer_ret_dno0(21) FROM dual;
+DROP FUNCTION outer_ret_dno0;
+
+CREATE OR REPLACE PACKAGE pkg_ret_dno0 AS
+  FUNCTION get_found RETURN boolean;
+END;
+/
+CREATE OR REPLACE PACKAGE BODY pkg_ret_dno0 AS
+  FUNCTION get_found RETURN boolean IS
+  BEGIN
+    RETURN found;
+  END;
+END;
+/
+SELECT pkg_ret_dno0.get_found() IS NULL FROM dual;
+DROP PACKAGE pkg_ret_dno0;
