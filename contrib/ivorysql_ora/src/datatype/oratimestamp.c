@@ -1381,32 +1381,49 @@ interval_pl_oratimestamptz(PG_FUNCTION_ARGS)
 }
 
 /*
- * Keep both operands in numeric until the final conversion.  Converting the
- * timestamp to float8 loses low bits, and a day offset between two valid
- * timestamps can itself exceed the signed 64-bit microsecond range.
+ * An offset between valid timestamps can exceed int64 microseconds.
+ * Check the exact sum in numeric, then round the offset independently
+ * so that a half-microsecond tie does not depend on the base's sign.
  */
 static Timestamp
 offset_by_days(Timestamp base, Numeric days, bool subtract)
 {
 	ErrorSaveContext escontext = {T_ErrorSaveContext};
 	Node	   *context = (Node *) &escontext;
+	Numeric		origin = int64_to_numeric(base);
 	Numeric		delta;
 	Numeric		value;
 	Timestamp	result;
 
 	delta = numeric_mul_safe(days, int64_to_numeric(USECS_PER_DAY), context);
-	if (!SOFT_ERROR_OCCURRED(context))
+	if (SOFT_ERROR_OCCURRED(context))
+		goto out_of_range;
+
+	value = subtract ? numeric_sub_safe(origin, delta, context) :
+		numeric_add_safe(origin, delta, context);
+	if (SOFT_ERROR_OCCURRED(context) ||
+		DatumGetBool(DirectFunctionCall2(numeric_lt, NumericGetDatum(value),
+										 NumericGetDatum(int64_to_numeric(MIN_TIMESTAMP)))) ||
+		DatumGetBool(DirectFunctionCall2(numeric_ge, NumericGetDatum(value),
+										 NumericGetDatum(int64_to_numeric(END_TIMESTAMP)))))
+		goto out_of_range;
+
+	if (DatumGetInt32(DirectFunctionCall1(numeric_scale, NumericGetDatum(delta))) > 0)
 	{
-		value = subtract ? numeric_sub_safe(int64_to_numeric(base), delta, context) :
-			numeric_add_safe(int64_to_numeric(base), delta, context);
-		if (!SOFT_ERROR_OCCURRED(context))
-		{
-			result = numeric_int8_safe(value, context);
-			if (!SOFT_ERROR_OCCURRED(context) && IS_VALID_TIMESTAMP(result))
-				return result;
-		}
+		delta = DatumGetNumeric(DirectFunctionCall2(numeric_round,
+													NumericGetDatum(delta),
+													Int32GetDatum(0)));
+		value = subtract ? numeric_sub_safe(origin, delta, context) :
+			numeric_add_safe(origin, delta, context);
+		if (SOFT_ERROR_OCCURRED(context))
+			goto out_of_range;
 	}
 
+	result = numeric_int8_safe(value, context);
+	if (!SOFT_ERROR_OCCURRED(context) && IS_VALID_TIMESTAMP(result))
+		return result;
+
+out_of_range:
 	ereport(ERROR,
 			(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 			 errmsg("timestamp out of range")));

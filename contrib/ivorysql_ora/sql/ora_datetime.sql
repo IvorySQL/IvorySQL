@@ -621,7 +621,16 @@ SELECT 123.456 * interval'365 11:11:11' day(3) to second;
 -- Numeric day offsets must stay in range in either operand order.
 SET TIME ZONE 'UTC';
 SELECT '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp - 107000000
-       < '2000-01-01'::sys.oradate AS large_valid_offset;
+       = '1320-12-13'::sys.oradate AS large_valid_offset;
+-- A 40.5 microsecond offset must round the same way across the epoch.
+SELECT '1999-12-31'::sys.oradate + 0.00000000046875 + 1
+       = '2000-01-01'::sys.oradate + 0.00000000046875 AS same_delta;
+SELECT '2000-01-02'::sys.oradate - 0.00000000046875
+       = '2000-01-01 23:59:59.999959'::pg_catalog.timestamp::sys.oratimestamp AS rounded_sub;
+-- An exact result below the lower bound cannot round back into range.
+SELECT '4714-11-24 BC'::pg_catalog.timestamp::sys.oratimestamp - 0.000000000005;
+-- Rounding an in-range offset can still reach the exclusive upper bound.
+SELECT '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp + 0.999999999995;
 SELECT '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp + 1;
 SELECT 1 + '294276-12-31'::pg_catalog.timestamp::sys.oratimestamp;
 SELECT '2000-01-01'::sys.oradate - 2451546;
