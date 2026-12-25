@@ -814,6 +814,162 @@ END;
 $$;
 
 -- =============================================================================
+-- Section 14: PUT_LINES(lines, numlines)
+-- =============================================================================
+
+-- Test 14.1: PUT_LINES writes only the first numlines entries of a TEXT[] array
+DO $$
+DECLARE
+    v_in TEXT[] := ARRAY['PutLines one', 'PutLines two', 'PutLines three'];
+    v_out TEXT[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 2);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 2 THEN
+        RAISE NOTICE 'Test 14.1 - PUT_LINES TEXT[]: % lines: [%] [%]',
+            v_numlines, v_out[1], v_out[2];
+    ELSE
+        RAISE NOTICE 'Test 14.1 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
+-- Test 14.2: VARCHAR2[] overload writes every requested line
+DO $$
+DECLARE
+    v_in VARCHAR2(32767)[] := ARRAY['VL one', 'VL two', 'VL three'];
+    v_out VARCHAR2(32767)[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 3);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 3 THEN
+        RAISE NOTICE 'Test 14.2 - PUT_LINES VARCHAR2[]: % lines: [%] [%] [%]',
+            v_numlines, v_out[1], v_out[2], v_out[3];
+    ELSE
+        RAISE NOTICE 'Test 14.2 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
+-- Test 14.3: zero or NULL numlines writes nothing
+DO $$
+DECLARE
+    v_in TEXT[] := ARRAY['should not appear'];
+    v_line TEXT;
+    v_status INTEGER;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 0);
+    dbms_output.put_lines(v_in, NULL);
+    dbms_output.get_line(v_line, v_status);
+    IF v_status = 1 THEN
+        RAISE NOTICE 'Test 14.3 - PUT_LINES with 0/NULL numlines wrote nothing: PASSED';
+    ELSE
+        RAISE NOTICE 'Test 14.3 FAILED - got [%]', v_line;
+    END IF;
+END;
+$$;
+
+-- Test 14.4: non-one-based arrays start from their actual lower bound
+DO $$
+DECLARE
+    v_in TEXT[] := '[0:2]={zero based one,zero based two,zero based three}'::text[];
+    v_out TEXT[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 2);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 2 THEN
+        RAISE NOTICE 'Test 14.4 - PUT_LINES non-one-based: % lines: [%] [%]',
+            v_numlines, v_out[1], v_out[2];
+    ELSE
+        RAISE NOTICE 'Test 14.4 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
+-- Test 14.5: numlines greater than the array length writes only existing entries
+DO $$
+DECLARE
+    v_in TEXT[] := ARRAY['clamped one', 'clamped two'];
+    v_out TEXT[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 5);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 2 THEN
+        RAISE NOTICE 'Test 14.5 - PUT_LINES numlines > array length: % lines: [%] [%]',
+            v_numlines, v_out[1], v_out[2];
+    ELSE
+        RAISE NOTICE 'Test 14.5 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
+-- Test 14.6: same clamping for the VARCHAR2[] overload
+DO $$
+DECLARE
+    v_in VARCHAR2[] := ARRAY['varchar clamped one', 'varchar clamped two', 'varchar clamped three'];
+    v_out VARCHAR2[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 9);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 3 THEN
+        RAISE NOTICE 'Test 14.6 - PUT_LINES VARCHAR2[] numlines > array length: % lines: [%] [%] [%]',
+            v_numlines, v_out[1], v_out[2], v_out[3];
+    ELSE
+        RAISE NOTICE 'Test 14.6 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
+-- Test 14.7: largest INTEGER numlines must not overflow the upper bound arithmetic
+DO $$
+DECLARE
+    v_in TEXT[] := ARRAY['max int text line'];
+    v_out TEXT[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 2147483647);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 1 THEN
+        RAISE NOTICE 'Test 14.7 - PUT_LINES max INTEGER numlines: % line: [%]',
+            v_numlines, v_out[1];
+    ELSE
+        RAISE NOTICE 'Test 14.7 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
+-- Test 14.8: same overflow guard for the VARCHAR2[] overload
+DO $$
+DECLARE
+    v_in VARCHAR2[] := ARRAY['max int varchar line'];
+    v_out VARCHAR2[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 2147483647);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 1 THEN
+        RAISE NOTICE 'Test 14.8 - PUT_LINES VARCHAR2[] max INTEGER numlines: % line: [%]',
+            v_numlines, v_out[1];
+    ELSE
+        RAISE NOTICE 'Test 14.8 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+
+-- =============================================================================
 -- Cleanup
 -- =============================================================================
 DROP PROCEDURE test_output_proc;

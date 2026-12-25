@@ -75,6 +75,8 @@ CREATE OR REPLACE PACKAGE dbms_output IS
     PROCEDURE enable(buffer_size INTEGER DEFAULT 20000);
     PROCEDURE disable;
     PROCEDURE put_line(a TEXT);
+    PROCEDURE put_lines(lines TEXT[], numlines INTEGER);
+    PROCEDURE put_lines(lines VARCHAR2[], numlines INTEGER);
     PROCEDURE put(a TEXT);
     PROCEDURE new_line;
     PROCEDURE get_line(line OUT TEXT, status OUT INTEGER);
@@ -98,6 +100,40 @@ CREATE OR REPLACE PACKAGE BODY dbms_output IS
     PROCEDURE put_line(a TEXT) IS
     BEGIN
         PERFORM sys.ora_dbms_output_put_line(a);
+    END;
+
+    PROCEDURE put_lines(lines TEXT[], numlines INTEGER) IS
+        v_lb BIGINT;
+        v_ub BIGINT;
+    BEGIN
+        IF numlines IS NULL OR numlines <= 0 THEN
+            RETURN;
+        END IF;
+        v_lb := array_lower(lines, 1);
+        IF v_lb IS NULL THEN
+            RETURN;
+        END IF;
+        v_ub := LEAST(v_lb + numlines::BIGINT - 1, array_upper(lines, 1));
+        FOR i IN v_lb .. v_ub LOOP
+            PERFORM sys.ora_dbms_output_put_line(lines[i]);
+        END LOOP;
+    END;
+
+    PROCEDURE put_lines(lines VARCHAR2[], numlines INTEGER) IS
+        v_lb BIGINT;
+        v_ub BIGINT;
+    BEGIN
+        IF numlines IS NULL OR numlines <= 0 THEN
+            RETURN;
+        END IF;
+        v_lb := array_lower(lines, 1);
+        IF v_lb IS NULL THEN
+            RETURN;
+        END IF;
+        v_ub := LEAST(v_lb + numlines::BIGINT - 1, array_upper(lines, 1));
+        FOR i IN v_lb .. v_ub LOOP
+            PERFORM sys.ora_dbms_output_put_line(lines[i]);
+        END LOOP;
     END;
 
     PROCEDURE put(a TEXT) IS
