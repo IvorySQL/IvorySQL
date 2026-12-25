@@ -75,6 +75,8 @@ CREATE OR REPLACE PACKAGE dbms_output IS
     PROCEDURE enable(buffer_size INTEGER DEFAULT 20000);
     PROCEDURE disable;
     PROCEDURE put_line(a TEXT);
+    PROCEDURE put_lines(lines TEXT[], numlines INTEGER);
+    PROCEDURE put_lines(lines VARCHAR2[], numlines INTEGER);
     PROCEDURE put(a TEXT);
     PROCEDURE new_line;
     PROCEDURE get_line(line OUT TEXT, status OUT INTEGER);
@@ -98,6 +100,26 @@ CREATE OR REPLACE PACKAGE BODY dbms_output IS
     PROCEDURE put_line(a TEXT) IS
     BEGIN
         PERFORM sys.ora_dbms_output_put_line(a);
+    END;
+
+    PROCEDURE put_lines(lines TEXT[], numlines INTEGER) IS
+    BEGIN
+        IF numlines IS NULL THEN
+            RETURN;
+        END IF;
+        FOR i IN 1 .. numlines LOOP
+            PERFORM sys.ora_dbms_output_put_line(lines[i]);
+        END LOOP;
+    END;
+
+    PROCEDURE put_lines(lines VARCHAR2[], numlines INTEGER) IS
+    BEGIN
+        IF numlines IS NULL THEN
+            RETURN;
+        END IF;
+        FOR i IN 1 .. numlines LOOP
+            PERFORM sys.ora_dbms_output_put_line(lines[i]);
+        END LOOP;
     END;
 
     PROCEDURE put(a TEXT) IS
