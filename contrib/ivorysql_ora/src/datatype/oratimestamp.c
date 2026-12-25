@@ -41,6 +41,7 @@
 #include "miscadmin.h"
 #include "pgtime.h"
 #include "nodes/makefuncs.h"
+#include "nodes/miscnodes.h"
 #include "nodes/nodeFuncs.h"
 #include "parser/scansup.h"
 #include "utils/array.h"
@@ -1380,6 +1381,55 @@ interval_pl_oratimestamptz(PG_FUNCTION_ARGS)
 }
 
 /*
+ * An offset between valid timestamps can exceed int64 microseconds.
+ * Check the exact sum in numeric, then round the offset independently
+ * so that a half-microsecond tie does not depend on the base's sign.
+ */
+static Timestamp
+offset_by_days(Timestamp base, Numeric days, bool subtract)
+{
+	ErrorSaveContext escontext = {T_ErrorSaveContext};
+	Node	   *context = (Node *) &escontext;
+	Numeric		origin = int64_to_numeric(base);
+	Numeric		delta;
+	Numeric		value;
+	Timestamp	result;
+
+	delta = numeric_mul_safe(days, int64_to_numeric(USECS_PER_DAY), context);
+	if (SOFT_ERROR_OCCURRED(context))
+		goto out_of_range;
+
+	value = subtract ? numeric_sub_safe(origin, delta, context) :
+		numeric_add_safe(origin, delta, context);
+	if (SOFT_ERROR_OCCURRED(context) ||
+		DatumGetBool(DirectFunctionCall2(numeric_lt, NumericGetDatum(value),
+										 NumericGetDatum(int64_to_numeric(MIN_TIMESTAMP)))) ||
+		DatumGetBool(DirectFunctionCall2(numeric_ge, NumericGetDatum(value),
+										 NumericGetDatum(int64_to_numeric(END_TIMESTAMP)))))
+		goto out_of_range;
+
+	if (DatumGetInt32(DirectFunctionCall1(numeric_scale, NumericGetDatum(delta))) > 0)
+	{
+		delta = DatumGetNumeric(DirectFunctionCall2(numeric_round,
+													NumericGetDatum(delta),
+													Int32GetDatum(0)));
+		value = subtract ? numeric_sub_safe(origin, delta, context) :
+			numeric_add_safe(origin, delta, context);
+		if (SOFT_ERROR_OCCURRED(context))
+			goto out_of_range;
+	}
+
+	result = numeric_int8_safe(value, context);
+	if (!SOFT_ERROR_OCCURRED(context) && IS_VALID_TIMESTAMP(result))
+		return result;
+
+out_of_range:
+	ereport(ERROR,
+			(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
+			 errmsg("timestamp out of range")));
+}
+
+/*
  * Compatible oracle
  * The arithmetic operation of oradate plus number, Result
  * type is oradate.
@@ -1389,16 +1439,13 @@ oradate_pl_number(PG_FUNCTION_ARGS)
 {
 	Timestamp	timestamp = PG_GETARG_TIMESTAMP(0);
 	Numeric		num = PG_GETARG_NUMERIC(1);
-	float8		addend;
 	Timestamp	result;
 
 	if (TIMESTAMP_NOT_FINITE(timestamp))
 		result = timestamp;
 	else
 	{
-		addend = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-		addend = rint(addend * USECS_PER_DAY);
-		result = timestamp + addend;
+		result = offset_by_days(timestamp, num, false);
 	}
 
 	PG_RETURN_TIMESTAMP(result);
@@ -1415,16 +1462,13 @@ number_pl_oradate(PG_FUNCTION_ARGS)
 {
 	Numeric		num = PG_GETARG_NUMERIC(0);
 	Timestamp	timestamp = PG_GETARG_TIMESTAMP(1);
-	float8		addend;
 	Timestamp	result;
 
 	if (TIMESTAMP_NOT_FINITE(timestamp))
 		result = timestamp;
 	else
 	{
-		addend = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-		addend = rint(addend * USECS_PER_DAY);
-		result = timestamp + addend;
+		result = offset_by_days(timestamp, num, false);
 	}
 
 	PG_RETURN_TIMESTAMP(result);
@@ -1441,16 +1485,13 @@ oradate_mi_number(PG_FUNCTION_ARGS)
 {
 	Timestamp	timestamp = PG_GETARG_TIMESTAMP(0);
 	Numeric		num = PG_GETARG_NUMERIC(1);
-	float8		mi;
 	Timestamp	result;
 
 	if (TIMESTAMP_NOT_FINITE(timestamp))
 		result = timestamp;
 	else
 	{
-		mi = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-		mi = rint(mi * USECS_PER_DAY);
-		result = timestamp - mi;
+		result = offset_by_days(timestamp, num, true);
 	}
 
 	PG_RETURN_TIMESTAMP(result);
@@ -1466,7 +1507,6 @@ oratimestamp_pl_number(PG_FUNCTION_ARGS)
 {
 	Timestamp	timestamp = PG_GETARG_TIMESTAMP(0);
 	Numeric		num = PG_GETARG_NUMERIC(1);
-	float8		addend;
 	Timestamp	result;
 	struct pg_tm tt,
 			   *tm = &tt;
@@ -1488,10 +1528,7 @@ oratimestamp_pl_number(PG_FUNCTION_ARGS)
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 					 errmsg("timestamp out of range")));
 
-		addend = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-		addend = rint(addend * USECS_PER_DAY);
-
-		result = result + addend;
+		result = offset_by_days(result, num, false);
 	}
 
 	PG_RETURN_TIMESTAMP(result);
@@ -1507,7 +1544,6 @@ number_pl_oratimestamp(PG_FUNCTION_ARGS)
 {
 	Numeric		num = PG_GETARG_NUMERIC(0);
 	Timestamp	timestamp = PG_GETARG_TIMESTAMP(1);
-	float8		addend;
 	Timestamp	result;
 	struct pg_tm tt,
 			   *tm = &tt;
@@ -1529,10 +1565,7 @@ number_pl_oratimestamp(PG_FUNCTION_ARGS)
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 					 errmsg("timestamp out of range")));
 
-		addend = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-		addend = rint(addend * USECS_PER_DAY);
-
-		result = result + addend;
+		result = offset_by_days(result, num, false);
 	}
 
 	PG_RETURN_TIMESTAMP(result);
@@ -1550,7 +1583,6 @@ oratimestamp_mi_number(PG_FUNCTION_ARGS)
 {
 	Timestamp	timestamp = PG_GETARG_TIMESTAMP(0);
 	Numeric		num = PG_GETARG_NUMERIC(1);
-	float8		mi;
 	Timestamp	result;
 	struct pg_tm tt,
 			   *tm = &tt;
@@ -1572,9 +1604,7 @@ oratimestamp_mi_number(PG_FUNCTION_ARGS)
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 					 errmsg("timestamp out of range")));
 
-		mi = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-		mi = rint(mi * USECS_PER_DAY);
-		result = result - mi;
+		result = offset_by_days(result, num, true);
 	}
 
 	PG_RETURN_TIMESTAMP(result);
@@ -1590,7 +1620,6 @@ oratimestamptz_mi_number(PG_FUNCTION_ARGS)
 {
 	TimestampTz timestamp = PG_GETARG_TIMESTAMPTZ(0);
 	Numeric		num = PG_GETARG_NUMERIC(1);
-	float8		mi;
 	Timestamp	result;
 	struct pg_tm tt,
 			   *tm = &tt;
@@ -1612,9 +1641,7 @@ oratimestamptz_mi_number(PG_FUNCTION_ARGS)
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 					 errmsg("timestamp out of range")));
 
-		mi = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-		mi = rint(mi * USECS_PER_DAY);
-		result = result - mi;
+		result = offset_by_days(result, num, true);
 	}
 
 	PG_RETURN_TIMESTAMP(result);
@@ -1630,7 +1657,6 @@ oratimestamptz_pl_number(PG_FUNCTION_ARGS)
 {
 	TimestampTz timestamp = PG_GETARG_TIMESTAMPTZ(0);
 	Numeric		num = PG_GETARG_NUMERIC(1);
-	float8		addend;
 	Timestamp	result;
 	struct pg_tm tt,
 			   *tm = &tt;
@@ -1653,10 +1679,7 @@ oratimestamptz_pl_number(PG_FUNCTION_ARGS)
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 					 errmsg("timestamp out of range")));
 
-		addend = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-		addend = rint(addend * USECS_PER_DAY);
-
-		result = result + addend;
+		result = offset_by_days(result, num, false);
 	}
 
 	PG_RETURN_TIMESTAMP(result);
@@ -1672,7 +1695,6 @@ number_pl_oratimestamptz(PG_FUNCTION_ARGS)
 {
 	Numeric		num = PG_GETARG_NUMERIC(0);
 	TimestampTz timestamp = PG_GETARG_TIMESTAMPTZ(1);
-	float8		addend;
 	Timestamp	result;
 	struct pg_tm tt,
 			   *tm = &tt;
@@ -1695,10 +1717,7 @@ number_pl_oratimestamptz(PG_FUNCTION_ARGS)
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 					 errmsg("timestamp out of range")));
 
-		addend = DatumGetFloat8(DirectFunctionCall1(numeric_float8, NumericGetDatum(num)));
-		addend = rint(addend * USECS_PER_DAY);
-
-		result = result + addend;
+		result = offset_by_days(result, num, false);
 	}
 
 	PG_RETURN_TIMESTAMP(result);
