@@ -644,6 +644,34 @@ SELECT AVG(val) FROM num_data;
 SELECT STDDEV(val) FROM num_data;
 SELECT VARIANCE(val) FROM num_data;
 
+-- A NUMBER average can need fractional digits even for integer inputs.
+-- An extra display zero must not change the exact midpoint.
+SELECT avg(n) - min(n) AS gap, avg(n) = max(n) AS at_max,
+       avg(n) = avg(n * 1.0::number) AS same_value,
+       avg(-n) + min(n) AS negative_gap
+FROM (VALUES (100000000000000000000::number),
+             (100000000000000000001::number)) AS v(n);
+SELECT id, avg(n) OVER (ORDER BY id ROWS BETWEEN 1 PRECEDING AND CURRENT ROW) AS m
+FROM (VALUES (1, 100000000000000000000::number),
+             (2, 100000000000000000001::number),
+             (3, 100000000000000000002::number)) AS v(id, n)
+ORDER BY id;
+-- Preserve the low-order fractional digit of a 38-digit result.
+SELECT avg(n) = 1000000000000000000000000000000000000.5::number AS exact,
+       avg(n) FILTER (WHERE false) IS NULL AS no_rows
+FROM (VALUES (1000000000000000000000000000000000000::number),
+             (1000000000000000000000000000000000001::number),
+             (NULL::number)) AS v(n);
+-- A recurring fraction needs a guard digit, while an exact mean
+-- keeps its existing display scale when cast to numeric.
+SELECT avg(n) = ('0.' || repeat('6', 37) || '7')::number AS rounded,
+       scale(avg(n) FILTER (WHERE id <= 2)) AS exact_scale
+FROM (VALUES (1, 0::number), (2, 1::number), (3, 1::number)) AS v(id, n);
+-- The native numeric aggregate keeps its own scale policy.
+SELECT avg(n) = max(n) AS pg_numeric
+FROM (VALUES (100000000000000000000::pg_catalog.numeric),
+             (100000000000000000001::pg_catalog.numeric)) AS v(n);
+
 -- Check for appropriate rounding and overflow
 CREATE TABLE fract_only (id int, val number(4,4));
 INSERT INTO fract_only VALUES (1, '0.0');
