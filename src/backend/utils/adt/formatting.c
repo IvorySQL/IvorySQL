@@ -1132,7 +1132,6 @@ static bool do_to_timestamp(const text *date_txt, const text *fmt, Oid collid, b
 							struct pg_tm *tm, fsec_t *fsec, struct fmt_tz *tz,
 							int *fprec, uint32 *flags, Node *escontext);
 static char *fill_str(char *str, int c, int max);
-static int ora_count_dl_elements(const char *fmt, int len);
 static void ora_fix_blank_zero(char *result, NUMDesc *num, const char *numstr, bool overflow);
 static FormatNode *NUM_cache(int len, NUMDesc *Num, const text *pars_str, bool *shouldFree);
 static char *int_to_roman(int number);
@@ -4624,6 +4623,8 @@ text *
 datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid collid)
 {
 	FormatNode *format;
+	FormatNode *n;
+	int			dl_count;
 	char	   *fmt_str,
 			   *result;
 	bool		incache;
@@ -4635,14 +4636,6 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 	 */
 	fmt_str = text_to_cstring(fmt);
 	fmt_len = strlen(fmt_str);
-
-	/*
-	 * Allocate workspace for result as C string
-	 */
-	result = palloc(mul_size(fmt_len, DCH_MAX_ITEM_SIZ) +
-					mul_size(ora_count_dl_elements(fmt_str, fmt_len),
-							  DCH_MAX_LONG_DATE_SIZ) + 1);
-	*result = '\0';
 
 	if (fmt_len > DCH_CACHE_SIZE)
 	{
@@ -4667,6 +4660,24 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 		incache = true;
 		format = ent->format;
 	}
+
+	/*
+	 * Allocate workspace for result as C string.  Count the DL elements from
+	 * the parsed format: scanning the raw picture would have to reproduce
+	 * parse_format()'s multibyte and backslash rules exactly, and a mismatch
+	 * would undersize the buffer and overflow it.
+	 */
+	dl_count = 0;
+	for (n = format; n->type != NODE_TYPE_END; n++)
+	{
+		if (n->type == NODE_TYPE_ACTION && n->key != NULL &&
+			n->key->id == DCH_DL)
+			dl_count++;
+	}
+
+	result = palloc(mul_size(fmt_len, DCH_MAX_ITEM_SIZ) +
+					mul_size(dl_count, DCH_MAX_LONG_DATE_SIZ) + 1);
+	*result = '\0';
 
 	/* The real work is here */
 	DCH_to_char(format, is_interval, tmtc, result, collid);
@@ -6006,48 +6017,6 @@ fill_str(char *str, int c, int max)
 	return str;
 }
 
-/*
- * Count the DL elements in a format model so that the output buffer can be
- * sized for their expansion.  Double-quoted text is a literal, so a "DL" inside
- * it is not an element and is skipped here, matching the parser.
- */
-static int
-ora_count_dl_elements(const char *fmt, int len)
-{
-	int			count = 0;
-	int			i = 0;
-
-	while (i < len)
-	{
-		if (fmt[i] == '"')
-		{
-			i++;
-			while (i < len)
-			{
-				if (fmt[i] == '"')
-				{
-					i++;
-					break;
-				}
-				if (fmt[i] == '\\' && i + 1 < len)
-					i++;
-				i++;
-			}
-			continue;
-		}
-
-		if (i + 1 < len &&
-			(fmt[i] == 'D' || fmt[i] == 'd') &&
-			(fmt[i + 1] == 'L' || fmt[i + 1] == 'l'))
-		{
-			count++;
-			i += 2;
-			continue;
-		}
-		i++;
-	}
-	return count;
-}
 
 /*
  * Oracle's B format element prints blanks for the integer part of a fixed-point
