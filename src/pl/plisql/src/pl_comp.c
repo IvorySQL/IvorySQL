@@ -4081,6 +4081,14 @@ dynamic_build_func_vars(PLiSQL_function * *function)
 	int			argitemtype;
 	int			fn_nargs = (*function)->fn_nargs;
 
+	if (fn_nargs >= FUNC_MAX_ARGS)
+		ereport(ERROR,
+				(errcode(ERRCODE_TOO_MANY_ARGUMENTS),
+				 errmsg_plural("cannot pass more than %d argument to a function",
+							   "cannot pass more than %d arguments to a function",
+							   FUNC_MAX_ARGS,
+							   FUNC_MAX_ARGS)));
+
 	/* Create $n name for variable */
 	snprintf(buf, sizeof(buf), "$%d", fn_nargs + 1);
 

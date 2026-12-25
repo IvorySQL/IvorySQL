@@ -1207,6 +1207,21 @@ begin
 	execute immediate ''declare books integer; begin books := 1000; :x := books + 100;end;'' using out id;
 end;');
 
+-- Repeated bind parameters must not exhaust fn_argvarnos[FUNC_MAX_ARGS],
+-- and more than FUNC_MAX_ARGS distinct bind parameters must error cleanly.
+select * from get_parameter_description(
+	'DECLARE y int; BEGIN y := ' ||
+	(select string_agg(':x', ' + ') from generate_series(1, 150)) ||
+	'; END;');
+select count(*) from get_parameter_description(
+	'DECLARE y int; BEGIN y := ' ||
+	(select string_agg(':p' || g, ' + ') from generate_series(1, 100) g) ||
+	'; END;');
+select count(*) from get_parameter_description(
+	'DECLARE y int; BEGIN y := ' ||
+	(select string_agg(':p' || g, ' + ') from generate_series(1, 101) g) ||
+	'; END;');
+
 --clean data
 drop table books;
 

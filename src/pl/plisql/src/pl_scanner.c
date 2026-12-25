@@ -260,10 +260,13 @@ plisql_yylex(YYSTYPE *yylvalp, YYLTYPE *yyllocp, yyscan_t yyscanner)
 
 			/*
 			 * If the compiled function is PROKIND_ANONYMOUS_BLOCK_ONLY_PARSE,
-			 * then build variables dynamically.
+			 * then build variables dynamically up to the assigned parameter number.
 			 */
 			if (plisql_curr_compile->fn_prokind == PROKIND_ANONYMOUS_BLOCK_ONLY_PARSE)
-				dynamic_build_func_vars(&plisql_curr_compile);
+			{
+				while (plisql_curr_compile->fn_nargs < num)
+					dynamic_build_func_vars(&plisql_curr_compile);
+			}
 		}
 
 		tok2 = internal_yylex(&aux2, yyscanner);
