@@ -103,11 +103,80 @@ exec_prepare_func(Ivyconn *conn)
 		exit_nicely(conn);
 	}
 
+	if (param_values[0] != x || param_values[1] != y || param_values[2] != z ||
+		param_lengths[0] != strlen(x) || modes[0] != argmode_in)
+	{
+		fprintf(stderr, "CALL INTO modified caller arrays\n");
+		exit(EXIT_FAILURE);
+	}
 	printf("%s,%s\n",bindvar1,bindvar2);
 	printf("%d,%d\n",index[0],index[1]);
 	Ivyclear(res);
+
+	/* A second execution must accept new SQL-order arrays. */
+	{
+		const char *values[] = {"again ", y, z};
+		int		lengths[] = {6, 4, 4};
+		int		formats[] = {0, 0, 0};
+		Ivyargmode	args[] = {argmode_in, argmode_out, argmode_out};
+		int		pass;
+
+		for (pass = 0; pass < 2; pass++)
+		{
+			res = IvyexecPreparedStatement(conn, stmthandle, 3, values,
+										 lengths, formats, args, 0, errmsg, 256);
+			if (!res || strcmp(bindvar1, "beijing") ||
+				strcmp(bindvar2, "again beijing") ||
+				strcmp(values[0], "again ") || values[1] != y || values[2] != z ||
+				lengths[0] != 6 || lengths[2] != 4 || args[0] != argmode_in ||
+				args[1] != argmode_out || args[2] != argmode_out)
+			{
+				fprintf(stderr, "CALL INTO did not retain SQL argument order\n");
+				exit(EXIT_FAILURE);
+			}
+			Ivyclear(res);
+		}
+	}
 	IvyFreePreparedStatement(stmthandle);
 	return;
+}
+
+static void
+exec_literal_call(Ivyconn *conn)
+{
+	const char *query = "call call_f_test('$$ $ivy0$', :y) into :z";
+	Oid		types[] = {9503 | 0x40000000, 9503 | 0x40000000};
+	const char *values[] = {"out1", "out2"};
+	int		lengths[] = {4, 4};
+	int		formats[] = {0, 0};
+	Ivyargmode	modes[] = {argmode_out, argmode_out};
+	IvyBindOutInfo *binds[2] = {NULL, NULL};
+	char		buffers[2][256] = {{0}};
+	int		indices[2] = {0, 0};
+	char		errmsg[256];
+	IvyPreparedStatement *stmt;
+	Ivyresult *res;
+	int		i;
+
+	stmt = IvyCreatePreparedStatement("literal_call", query, 2, types);
+	if (!stmt)
+		exit(EXIT_FAILURE);
+	for (i = 0; i < 2; i++)
+	{
+		if (!IvybindOutParameterByPos(stmt, &binds[i], i + 1, buffers[i],
+									  sizeof(buffers[i]), &indices[i], 1, errmsg, 256))
+			exit(EXIT_FAILURE);
+	}
+	res = IvyexecPreparedStatement(conn, stmt, 2, values, lengths, formats,
+								   modes, 0, errmsg, 256);
+	if (!res || strcmp(buffers[0], "beijing") || strcmp(buffers[1], "$$ $ivy0$beijing"))
+	{
+		fprintf(stderr, "CALL with a dollar-quoted delimiter failed: %s\n",
+				res ? "unexpected result" : errmsg);
+		exit(EXIT_FAILURE);
+	}
+	Ivyclear(res);
+	IvyFreePreparedStatement(stmt);
 }
 
 static void
@@ -213,6 +282,7 @@ main(int argc, char **argv)
 
 	exec_prepare_func(conn);
 	exec_prepare_proc(conn);
+	exec_literal_call(conn);
 	/* end the transaction */
 	res = Ivyexec(conn, "END");
 	Ivyclear(res);

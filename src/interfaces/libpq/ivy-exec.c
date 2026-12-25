@@ -322,6 +322,89 @@ IvyCreatePreparedStatement(const char *stmtName,
 }
 
 /*
+ * Keep bind positions in SQL order across executions and rebinds.  A CALL
+ * with a return target becomes a block in which the last placeholder comes
+ * first.  Apply the permutation only when addressing the block's parameters.
+ */
+static int
+IvyBlockPosition(const IvyPreparedStatement *stmtHandle, int position)
+{
+	if ((stmtHandle->stmttype != IVY_STMT_DOFROMCALL_INTO &&
+		 stmtHandle->stmttype != IVY_STMT_DOHANDLED_INTO) ||
+		position < 1 || position > stmtHandle->nParams)
+		return position;
+	return position == stmtHandle->nParams ? 1 : position + 1;
+}
+
+/*
+ * The prepared block keeps its parameter types in block order.  Rotate
+ * them once, after conversion, while the caller keeps using SQL order.
+ */
+static void
+IvyAdjustCallTypes(IvyPreparedStatement *stmtHandle)
+{
+	int		last = stmtHandle->nParams - 1;
+	Oid		ret;
+
+	if (last < 1)
+		return;
+	ret = stmtHandle->paramTypes[last];
+	memmove(stmtHandle->paramTypes + 1, stmtHandle->paramTypes,
+			sizeof(Oid) * last);
+	stmtHandle->paramTypes[0] = ret;
+}
+
+/* Only the wire representation needs block order.  Do not write through
+ * the caller's const arrays or retain them beyond PQsendQueryPrepared.
+ */
+static int
+IvySendPreparedQuery(PGconn *conn, IvyPreparedStatement *stmtHandle,
+					 int nParams, const char *const *values,
+					 const int *lengths, const int *formats, int resultFormat)
+{
+	const char **blockValues;
+	int		*blockLengths;
+	int		*blockFormats;
+	int		i;
+	int		result;
+
+	if (stmtHandle->stmttype != IVY_STMT_DOHANDLED_INTO || nParams <= 1)
+		return PQsendQueryPrepared(conn, stmtHandle->stmtName, nParams,
+								   values, lengths, formats, resultFormat);
+
+	blockValues = values ? calloc(nParams, sizeof(*blockValues)) : NULL;
+	blockLengths = lengths ? calloc(nParams, sizeof(*blockLengths)) : NULL;
+	blockFormats = formats ? calloc(nParams, sizeof(*blockFormats)) : NULL;
+	if ((values && !blockValues) || (lengths && !blockLengths) ||
+		(formats && !blockFormats))
+	{
+		libpq_append_conn_error(conn, "out of memory");
+		result = 0;
+	}
+	else
+	{
+		for (i = 0; i < nParams; i++)
+		{
+			int		pos = IvyBlockPosition(stmtHandle, i + 1) - 1;
+
+			if (values)
+				blockValues[pos] = values[i];
+			if (lengths)
+				blockLengths[pos] = lengths[i];
+			if (formats)
+				blockFormats[pos] = formats[i];
+		}
+		result = PQsendQueryPrepared(conn, stmtHandle->stmtName, nParams,
+									 blockValues, blockLengths, blockFormats,
+									 resultFormat);
+	}
+	free(blockValues);
+	free(blockLengths);
+	free(blockFormats);
+	return result;
+}
+
+/*
  *
  * like PQexecPreparedStatement
  * but combind PQprepare and PQexecPrepared
@@ -347,10 +430,6 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 	PGresult *presult = NULL;
 	bool	sendPrepare = true;
 	bool	iscallinto = false;
-	char	**paramValues_p = (char **) paramValues;
-	int		*paramLengths_p = (int *) paramLengths;
-	int		*paramFormats_p = (int *) paramFormats;
-	Ivyargmode	*argmodes_p = (Ivyargmode *) argmodes;
 
 	if (tconn == NULL || tconn->conn == NULL ||
 		stmtHandle == NULL || stmtHandle->query == NULL)
@@ -402,39 +481,6 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 		return NULL;
 	}
 
-	/*
-	 * Adjust the position of array elements for CALL INTO stmt.
-	 */
-	if (IvyFromCall(stmtHandle) && iscallinto && stmtHandle->nParams > 1)
-	{
-		char	*paramValues_tmp = NULL;
-		int		paramLengths_tmp, paramFormats_tmp;
-		int		i;
-		Ivyargmode	argmodes_tmp;
-		Oid		paramTypes_tmp;
-
-		paramValues_tmp = paramValues_p[nParams - 1];
-		paramLengths_tmp = paramLengths_p[nParams - 1];
-		paramFormats_tmp = paramFormats_p[nParams - 1];
-		argmodes_tmp = argmodes_p[nParams - 1];
-		paramTypes_tmp = stmtHandle->paramTypes[nParams - 1];
-
-		for (i = nParams -1; i >= 1; i--)
-		{
-			paramValues_p[i] = paramValues_p[i - 1];
-			paramLengths_p[i] = paramLengths_p[i - 1];
-			paramFormats_p[i] = paramFormats_p[i - 1];
-			argmodes_p[i] = argmodes_p[i - 1];
-			stmtHandle->paramTypes[i] = stmtHandle->paramTypes[i - 1];
-		}
-
-		paramValues_p[0] = paramValues_tmp;
-		paramLengths_p[0] = paramLengths_tmp;
-		paramFormats_p[0] = paramFormats_tmp;
-		argmodes_p[0] = argmodes_tmp;
-		stmtHandle->paramTypes[0] = paramTypes_tmp;
-	}
-
 	if ((stmtHandle->stmttype == IVY_STMT_DO ||
 		 IvyFromCall(stmtHandle)) &&
 		!IvyHandleDostmt(tconn, stmtHandle, false, errmsg, size_error_buf))
@@ -443,6 +489,9 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 		free(tresult);
 		return NULL;
 	}
+
+	if (iscallinto)
+		IvyAdjustCallTypes(stmtHandle);
 
 	PGSemaphoreLock(&tconn->self_lock);
 	conn = tconn->conn;
@@ -517,8 +566,8 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 	tresult->off = stmtHandle->noutvars;
 
 	/* send query */
-	if (!PQsendQueryPrepared(conn, stmtHandle->stmtName, nParams, paramValues,
-							paramLengths, paramFormats, resultFormat))
+	if (!IvySendPreparedQuery(conn, stmtHandle, nParams, paramValues,
+							  paramLengths, paramFormats, resultFormat))
 	{
 		PGSemaphoreUnlock(&tconn->self_lock);
 		PGSemaphoreUnlock(&stmtHandle->lock);
@@ -578,21 +627,11 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 	PGresult *presult = NULL;
 	bool	sendPrepare = true;
 	bool	iscallinto = false;
-	char	**paramValues_p = (char **) paramValues;
-	int		*paramLengths_p = (int *) paramLengths;
-	int		*paramFormats_p = (int *) paramFormats;
-	Ivyargmode	*argmodes_p = (Ivyargmode *) argmodes;
 
 	if (tconn == NULL || tconn->conn == NULL ||
 		stmtHandle == NULL || stmtHandle->query == NULL)
 	{
 		snprintf(errmsg, size_error_buf, "%s", "connection or stmt is null");
-		return NULL;
-	}
-
-	if (stmtHandle->outbind != NULL)
-	{
-		snprintf(errmsg, size_error_buf, "%s", "stmt has already binded out parameters");
 		return NULL;
 	}
 
@@ -623,11 +662,34 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 	}
 
 	/*
-	 * This routine does not support anonymous blocks, which may be a flaw.
-	 * Unfortunately I want this routine to support CALL INTO statement.
-	 * CALL INTO is converted into an anonymous block at the interface layer
-	 * for execution.
+	 * A converted CALL INTO owns copies of its output descriptors.  Reuse
+	 * the prepared layout but take the destinations from this execution.
 	 */
+	if (stmtHandle->outbind != NULL)
+	{
+		IvyBindOutInfo *saved = stmtHandle->outbind;
+		IvyBindOutInfo *input = bindinfos;
+
+		while (saved && input && saved->position == input->position &&
+			   saved->val_size == input->val_size)
+		{
+			saved = saved->next;
+			input = input->next;
+		}
+		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED_INTO || saved || input)
+		{
+			PGSemaphoreUnlock(&stmtHandle->lock);
+			snprintf(errmsg, size_error_buf, "%s", "incompatible output bindings");
+			free(tresult);
+			return NULL;
+		}
+		for (saved = stmtHandle->outbind, input = bindinfos; saved;
+			 saved = saved->next, input = input->next)
+		{
+			saved->var = input->var;
+			saved->indp = input->indp;
+		}
+	}
 	if (stmtHandle->outbind == NULL && bindinfos != NULL)
 	{
 		IvyBindOutInfo *ptr = bindinfos;
@@ -640,6 +702,13 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 			tmp = (IvyBindOutInfo *) malloc(sizeof(IvyBindOutInfo));
 			if (tmp == NULL)
 			{
+				while (dumpbindinfo)
+				{
+					IvyBindOutInfo *next = dumpbindinfo->next;
+
+					free(dumpbindinfo);
+					dumpbindinfo = next;
+				}
 				PGSemaphoreUnlock(&stmtHandle->lock);
 				snprintf(errmsg, size_error_buf, "%s", "malloc failed");
 				free(tresult);
@@ -678,39 +747,6 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 		return NULL;
 	}
 
-	/*
-	 * Adjust the position of array elements for CALL INTO stmt.
-	 */
-	if (IvyFromCall(stmtHandle) && iscallinto && stmtHandle->nParams > 1)
-	{
-		char	*paramValues_tmp = NULL;
-		int		paramLengths_tmp, paramFormats_tmp;
-		int		i;
-		Ivyargmode	argmodes_tmp;
-		Oid		paramTypes_tmp;
-
-		paramValues_tmp = paramValues_p[nParams - 1];
-		paramLengths_tmp = paramLengths_p[nParams - 1];
-		paramFormats_tmp = paramFormats_p[nParams - 1];
-		argmodes_tmp = argmodes_p[nParams - 1];
-		paramTypes_tmp = stmtHandle->paramTypes[nParams - 1];
-
-		for (i = nParams -1; i >= 1; i--)
-		{
-			paramValues_p[i] = paramValues_p[i - 1];
-			paramLengths_p[i] = paramLengths_p[i - 1];
-			paramFormats_p[i] = paramFormats_p[i - 1];
-			argmodes_p[i] = argmodes_p[i - 1];
-			stmtHandle->paramTypes[i] = stmtHandle->paramTypes[i - 1];
-		}
-
-		paramValues_p[0] = paramValues_tmp;
-		paramLengths_p[0] = paramLengths_tmp;
-		paramFormats_p[0] = paramFormats_tmp;
-		argmodes_p[0] = argmodes_tmp;
-		stmtHandle->paramTypes[0] = paramTypes_tmp;
-	}
-
 	if ((stmtHandle->stmttype == IVY_STMT_DO ||
 		 IvyFromCall(stmtHandle)) &&
 		!IvyHandleDostmt(tconn, stmtHandle, false, errmsg, size_error_buf))
@@ -720,6 +756,8 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 		return NULL;
 	}
 
+	if (iscallinto)
+		IvyAdjustCallTypes(stmtHandle);
 
 	PGSemaphoreLock(&tconn->self_lock);
 	conn = tconn->conn;
@@ -805,8 +843,8 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 		tresult->off = 0;
 
 	/* send query */
-	if (!PQsendQueryPrepared(conn, stmtHandle->stmtName, nParams, paramValues,
-							paramLengths, paramFormats, resultFormat))
+	if (!IvySendPreparedQuery(conn, stmtHandle, nParams, paramValues,
+							  paramLengths, paramFormats, resultFormat))
 	{
 		PGSemaphoreUnlock(&tconn->self_lock);
 		PGSemaphoreUnlock(&stmtHandle->lock);
@@ -1744,21 +1782,6 @@ IvyAssignParameterTypes(IvyError *errhp, IvyPreparedStatement *stmtHandle)
 }
 
 /*
- * Keep bind positions in SQL order across executions and rebinds.  A CALL
- * with a return target becomes a block in which the last placeholder comes
- * first.  Apply the permutation only when addressing the block's parameters.
- */
-static int
-IvyBlockPosition(const IvyPreparedStatement *stmtHandle, int position)
-{
-	if ((stmtHandle->stmttype != IVY_STMT_DOFROMCALL_INTO &&
-		 stmtHandle->stmttype != IVY_STMT_DOHANDLED_INTO) ||
-		position < 1 || position > stmtHandle->nParams)
-		return position;
-	return position == stmtHandle->nParams ? 1 : position + 1;
-}
-
-/*
  * plisql using parameter
  * we should change it to "do + using xxx grammar"
  */
@@ -1796,8 +1819,21 @@ IvyHandleDostmt(Ivyconn *tconn,
 
 	query_buf = createPQExpBuffer();
 
-	/* append do $$ */
-	appendPQExpBuffer(query_buf, "do $$ %s $$ using ", stmtHandle->query);
+	/* A literal in the body may contain the default dollar delimiter. */
+	if (strstr(stmtHandle->query, "$$") != NULL)
+	{
+		char		delimiter[32];
+		unsigned int tag = 0;
+
+		do
+		{
+			snprintf(delimiter, sizeof(delimiter), "$ivy%u$", tag++);
+		} while (strstr(stmtHandle->query, delimiter) != NULL);
+		appendPQExpBuffer(query_buf, "do %s %s %s using ", delimiter,
+						  stmtHandle->query, delimiter);
+	}
+	else
+		appendPQExpBuffer(query_buf, "do $$ %s $$ using ", stmtHandle->query);
 
 	maxcharlen = pg_encoding_max_length(tconn->conn->client_encoding);
 
@@ -3007,13 +3043,13 @@ IvyreplaceParamTypeByOutParameter(IvyPreparedStatement *stmtHandle,
 
 		if (position <= nParams)
 		{
-			/* just OUT mode parameter, we replace its oid with a virtual oid */
-			if (argmodes != NULL && argmodes[position - 1] == argmode_out)
+			/* Modes are in SQL order, but the stored types are in block order. */
+			if (argmodes != NULL && argmodes[serbind->position - 1] == argmode_out)
 			{
 				SetModeOut(paramTypes[position - 1]);
 				serbind->dtype = paramTypes[position - 1];
 			}
-			else if (argmodes != NULL && argmodes[position - 1] == argmode_inout)
+			else if (argmodes != NULL && argmodes[serbind->position - 1] == argmode_inout)
 			{
 				SetModeIn(paramTypes[position - 1]);
 				SetModeOut(paramTypes[position - 1]);

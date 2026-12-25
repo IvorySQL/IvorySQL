@@ -172,6 +172,7 @@ static void
 run_stmt(Ivyconn *tconn,IvyPreparedStatement *stmt, IvyBindOutInfo *bindinfos)
 {
 	Ivyresult *res;
+	char new_return[256] = {0};
 	Ivyargmode argmodes[5];
 	int param_lengths[5];
 	int param_formats[5];
@@ -212,7 +213,25 @@ run_stmt(Ivyconn *tconn,IvyPreparedStatement *stmt, IvyBindOutInfo *bindinfos)
 									param_formats, argmodes,
 									bindinfos, 1, errmsg, 256);
 
+	if (!res || param_values[0] != custid || param_values[4] != ret ||
+		param_lengths[0] != 1 || argmodes[0] != argmode_in)
+	{
+		fprintf(stderr, "CALL INTO modified caller arrays\n");
+		exit(EXIT_FAILURE);
+	}
+	Ivyclear(res);
+
+	/* Reuse the arrays and change the return destination. */
+	bindinfos[3].var = new_return;
+	res = IvyexecPreparedStatement2(tconn, stmt, 5, param_values, param_lengths,
+									param_formats, argmodes,
+									bindinfos, 1, errmsg, 256);
+	if (!res || strcmp(new_return, "xiexie") ||
+		param_values[0] != custid || argmodes[0] != argmode_in)
+	{
+		fprintf(stderr, "Repeated CALL INTO failed\n");
+		exit(EXIT_FAILURE);
+	}
 	Ivyclear(res);
 	return;
 }
-
