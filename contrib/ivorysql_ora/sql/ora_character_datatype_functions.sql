@@ -1589,9 +1589,8 @@ SELECT LOWER(100+100) FROM dual;
 SELECT LOWER(123.45), UPPER(-123.45), TRANSLATE(12345, '23', 'xy') FROM dual;
 SELECT LOWER(CAST(NULL AS NUMBER)) IS NULL FROM dual;
 SELECT LOWER(DATE '2026-12-24') = LOWER(CAST(DATE '2026-12-24' AS VARCHAR2)) FROM dual;
-SELECT TRANSLATE(111, 'x1', 'x') IS NULL AS number_is_null,
-       TRANSLATE(CAST('111' AS VARCHAR2(3)), 'x1', 'x') IS NULL AS varchar2_is_null
-FROM dual;
+SELECT UPPER(DATE '2026-12-24'), INITCAP(DATE '2026-12-24'), TRANSLATE(DATE '2026-12-24', '2', 'x') FROM dual;
+SELECT TRANSLATE(111, 'x1', 'x') IS NULL AS number_is_null FROM dual;
 
 CREATE TABLE test_char_number_funcs (n NUMBER, v VARCHAR2(20), t TEXT);
 INSERT INTO test_char_number_funcs VALUES (12345, 'AbC', 'AbC');
@@ -1599,3 +1598,13 @@ SELECT LOWER(n), UPPER(n), INITCAP(n), TRANSLATE(n, '2', 'x') FROM test_char_num
 SELECT LOWER(v), UPPER(v), INITCAP(v), TRANSLATE(v, 'A', 'x') FROM test_char_number_funcs;
 SELECT LOWER(t), UPPER(t), INITCAP(t), TRANSLATE(t, 'A', 'x') FROM test_char_number_funcs;
 DROP TABLE test_char_number_funcs;
+
+-- VARCHAR2 arguments must keep resolving to pg_catalog.lower(text) so existing
+-- expression indexes remain valid.
+CREATE TABLE test_char_number_varchar2_idx (v VARCHAR2(20));
+CREATE UNIQUE INDEX test_char_number_varchar2_idx_lower ON test_char_number_varchar2_idx (lower(v::text));
+INSERT INTO test_char_number_varchar2_idx VALUES ('User77');
+SELECT LOWER(v), pg_typeof(LOWER(v)) FROM test_char_number_varchar2_idx;
+INSERT INTO test_char_number_varchar2_idx VALUES ('user77') ON CONFLICT (lower(v)) DO NOTHING;
+SELECT count(*) FROM test_char_number_varchar2_idx;
+DROP TABLE test_char_number_varchar2_idx;

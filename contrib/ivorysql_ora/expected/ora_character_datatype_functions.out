@@ -4153,12 +4153,16 @@ SELECT LOWER(DATE '2026-12-24') = LOWER(CAST(DATE '2026-12-24' AS VARCHAR2)) FRO
  t
 (1 row)
 
-SELECT TRANSLATE(111, 'x1', 'x') IS NULL AS number_is_null,
-       TRANSLATE(CAST('111' AS VARCHAR2(3)), 'x1', 'x') IS NULL AS varchar2_is_null
-FROM dual;
- number_is_null | varchar2_is_null 
-----------------+------------------
- t              | t
+SELECT UPPER(DATE '2026-12-24'), INITCAP(DATE '2026-12-24'), TRANSLATE(DATE '2026-12-24', '2', 'x') FROM dual;
+   upper    |  initcap   | translate  
+------------+------------+------------
+ 2026-12-24 | 2026-12-24 | x0x6-1x-x4
+(1 row)
+
+SELECT TRANSLATE(111, 'x1', 'x') IS NULL AS number_is_null FROM dual;
+ number_is_null 
+----------------
+ t
 (1 row)
 
 CREATE TABLE test_char_number_funcs (n NUMBER, v VARCHAR2(20), t TEXT);
@@ -4182,3 +4186,22 @@ SELECT LOWER(t), UPPER(t), INITCAP(t), TRANSLATE(t, 'A', 'x') FROM test_char_num
 (1 row)
 
 DROP TABLE test_char_number_funcs;
+-- VARCHAR2 arguments must keep resolving to pg_catalog.lower(text) so existing
+-- expression indexes remain valid.
+CREATE TABLE test_char_number_varchar2_idx (v VARCHAR2(20));
+CREATE UNIQUE INDEX test_char_number_varchar2_idx_lower ON test_char_number_varchar2_idx (lower(v::text));
+INSERT INTO test_char_number_varchar2_idx VALUES ('User77');
+SELECT LOWER(v), pg_typeof(LOWER(v)) FROM test_char_number_varchar2_idx;
+ lower  | pg_typeof 
+--------+-----------
+ user77 | text
+(1 row)
+
+INSERT INTO test_char_number_varchar2_idx VALUES ('user77') ON CONFLICT (lower(v)) DO NOTHING;
+SELECT count(*) FROM test_char_number_varchar2_idx;
+ count 
+-------
+     1
+(1 row)
+
+DROP TABLE test_char_number_varchar2_idx;

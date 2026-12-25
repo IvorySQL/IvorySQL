@@ -1952,26 +1952,47 @@ IMMUTABLE;
 /* LOWER / UPPER / INITCAP / TRANSLATE */
 /*
  * Oracle implicitly converts NUMBER and DATE arguments to VARCHAR2 when they
- * are passed to character functions.  The PostgreSQL built-ins only accept
- * text, so expose VARCHAR2 wrappers in sys that reuse the existing implicit
- * casts to VARCHAR2.
+ * are passed to character functions.  Add overloads only for those input
+ * types so VARCHAR2/TEXT arguments continue resolving to the pg_catalog text
+ * functions and existing expression indexes remain usable.
  */
-CREATE FUNCTION sys.lower(varchar2) RETURNS varchar2 AS
-$$ SELECT pg_catalog.lower($1::text); $$
+CREATE FUNCTION sys.lower(number) RETURNS varchar2 AS
+$$ SELECT pg_catalog.lower($1::varchar2::text); $$
 LANGUAGE SQL
 STRICT
 PARALLEL SAFE
 IMMUTABLE;
 
-CREATE FUNCTION sys.upper(varchar2) RETURNS varchar2 AS
-$$ SELECT pg_catalog.upper($1::text); $$
+CREATE FUNCTION sys.lower(date) RETURNS varchar2 AS
+$$ SELECT pg_catalog.lower($1::varchar2::text); $$
 LANGUAGE SQL
 STRICT
 PARALLEL SAFE
 IMMUTABLE;
 
-CREATE FUNCTION sys.initcap(varchar2) RETURNS varchar2 AS
-$$ SELECT pg_catalog.initcap($1::text); $$
+CREATE FUNCTION sys.upper(number) RETURNS varchar2 AS
+$$ SELECT pg_catalog.upper($1::varchar2::text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.upper(date) RETURNS varchar2 AS
+$$ SELECT pg_catalog.upper($1::varchar2::text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.initcap(number) RETURNS varchar2 AS
+$$ SELECT pg_catalog.initcap($1::varchar2::text); $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.initcap(date) RETURNS varchar2 AS
+$$ SELECT pg_catalog.initcap($1::varchar2::text); $$
 LANGUAGE SQL
 STRICT
 PARALLEL SAFE
@@ -1980,11 +2001,19 @@ IMMUTABLE;
 /*
  * Oracle treats a zero-length character value as NULL.  TRANSLATE deletes
  * characters when the replacement string is shorter than the search string,
- * so normalize an empty result for the VARCHAR2/numeric/date paths.
+ * so normalize an empty result for the implicit NUMBER/DATE paths.
  */
-CREATE FUNCTION sys.translate(varchar2, varchar2, varchar2) RETURNS varchar2 AS
+CREATE FUNCTION sys.translate(number, varchar2, varchar2) RETURNS varchar2 AS
 $$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
-   FROM (SELECT pg_catalog.translate($1::text, $2::text, $3::text) AS r) s; $$
+   FROM (SELECT pg_catalog.translate($1::varchar2::text, $2::text, $3::text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.translate(date, varchar2, varchar2) RETURNS varchar2 AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::varchar2::text, $2::text, $3::text) AS r) s; $$
 LANGUAGE SQL
 STRICT
 PARALLEL SAFE
