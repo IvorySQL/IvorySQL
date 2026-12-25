@@ -39,6 +39,7 @@
 
 #include "common/string.h"
 #include "ora_gramparse.h"
+#include "oracle_parser/ora_keywords.h"
 #include "nodes/miscnodes.h"
 #include "parser/parser.h"		/* only needed for GUC variables */
 #include "parser/scansup.h"
@@ -99,6 +100,9 @@ const uint16 OraScanKeywordTokens[] = {
  * be in yyextra, *not* statically allocated.
  */
 #define YY_EXTRA_TYPE ora_core_yy_extra_type *
+#define YY_DECL \
+	static int ora_scan_token(YYSTYPE *yylval_param, YYLTYPE *yylloc_param, \
+							  yyscan_t yyscanner)
 
 /*
  * Each call to yylex must set yylloc to the location of the found token
@@ -449,8 +453,9 @@ real_junk              {real}{identifier}
 param_junk             \${decdigit}+{identifier}
 
 decdigits		{decdigit}+
-ora_ident_start		[A-Za-z]
-ora_ident_cont		[A-Za-z_0-9#]
+/* Keep multibyte bind names intact, or a suffix can become a column alias. */
+ora_ident_start		[A-Za-z\200-\377]
+ora_ident_cont		[A-Za-z\200-\377_0-9#]
 ora_identifier		{ora_ident_start}{ora_ident_cont}*
 ora_param       :({decdigits}|{ora_identifier})
 
@@ -1165,6 +1170,12 @@ other			.
 				}
 {ora_param}     {
 					SET_YYLLOC();
+					/* JSON_OBJECT('k':column) needs a separate colon token. */
+					if (yyextra->json_key_end && IS_HIGHBIT_SET(yytext[1]))
+					{
+						yyless(1);
+						return ':';
+					}
 					yylval->str = pstrdup(yytext);
 					return ORAPARAM;
 				}
@@ -1326,6 +1337,103 @@ other			.
 #define yyleng	(((struct yyguts_t *) yyscanner)->yyleng_r)
 
 
+/* Use the grammar's keyword categories: SELECT and THEN, for example,
+ * introduce expressions and do not end a key. */
+#define PG_KEYWORD(kwname, value, category, collabel) [value] = (category != RESERVED_KEYWORD),
+static const bool json_key_keywords[] = {
+#include "oracle_parser/ora_kwlist.h"
+};
+#undef PG_KEYWORD
+
+/* Reserved words can also end a literal, CASE, or SQL value function. */
+static bool
+json_key_keyword(int token)
+{
+	switch (token)
+	{
+		case TRUE_P:
+		case FALSE_P:
+		case NULL_P:
+		case END_P:
+		case CURRENT_CATALOG:
+		case CURRENT_DATE:
+		case CURRENT_ROLE:
+		case CURRENT_TIME:
+		case CURRENT_TIMESTAMP:
+		case CURRENT_USER:
+		case LOCALTIME:
+		case LOCALTIMESTAMP:
+		case SESSION_USER:
+		case SYSTEM_USER:
+		case USER:
+			return true;
+		default:
+			return (unsigned) token < lengthof(json_key_keywords) &&
+				json_key_keywords[token];
+	}
+}
+
+/*
+ * Track JSON constructors in the shared SQL and PL/iSQL scanner.  A key can
+ * be an expression, and comments and whitespace must not affect tokenization.
+ * PL/iSQL uses its own keyword list, where JSON_OBJECT and JSON_OBJECTAGG
+ * are ordinary identifiers.
+ */
+int
+ora_core_yylex(ora_core_YYSTYPE *lval, YYLTYPE *loc, ora_core_yyscan_t yyscanner)
+{
+	int			token = ora_scan_token(lval, loc, yyscanner);
+	bool		sql = yyextra->keyword_tokens == OraScanKeywordTokens;
+
+	if (yyextra->json_depth > 0 || (yyextra->json_constructor && token == '('))
+	{
+		int			key_token = token;
+
+		/*
+		 * PL/iSQL uses different tokens for END and NULL and treats many
+		 * SQL operators as identifiers. Classify the unquoted spelling
+		 * for JSON lookahead only, leaving the caller's token untouched.
+		 */
+		if (!sql && (token == IDENT || token > ORAPARAM))
+		{
+			int			kw = ScanKeywordLookup(yyextra->scanbuf + *loc,
+										  &OraScanKeywords);
+
+			if (kw >= 0)
+				key_token = OraScanKeywordTokens[kw];
+			else if (token != IDENT)
+				key_token = 0;
+		}
+
+		if (token == '(')
+			yyextra->json_depth++;
+		else if (token == ')')
+			yyextra->json_depth--;
+
+		/*
+		 * Nonreserved operators can also be column names at the start
+		 * of a key. After an expression or NOT they expect an operand.
+		 */
+		if ((yyextra->json_key_end || yyextra->json_after_not) &&
+			(key_token == BETWEEN || key_token == LIKE || key_token == ILIKE ||
+			 key_token == ESCAPE || key_token == ZONE || key_token == VALUE_P))
+			yyextra->json_key_end = false;
+		else
+			yyextra->json_key_end = yyextra->json_depth > 0 &&
+				((key_token >= IDENT && key_token <= ORAPARAM && key_token != Op) ||
+				 key_token == ')' || key_token == ']' ||
+				 json_key_keyword(key_token));
+		yyextra->json_after_not = key_token == NOT;
+	}
+	yyextra->json_constructor = sql ?
+		(token == JSON_OBJECT || token == JSON_OBJECTAGG) :
+		(token == IDENT && lval->str[0] == 'j' &&
+		 (strcmp(lval->str, "json_object") == 0 ||
+		  strcmp(lval->str, "json_objectagg") == 0));
+
+	return token;
+}
+
 /*
  * ora_scanner_errposition
  *		Report a lexer or grammar error cursor position, if possible.
@@ -1479,6 +1587,10 @@ ora_scanner_init(const char *str,
 	yyext->literalalloc = 1024;
 	yyext->literalbuf = (char *) palloc(yyext->literalalloc);
 	yyext->literallen = 0;
+	yyext->json_constructor = false;
+	yyext->json_depth = 0;
+	yyext->json_key_end = false;
+	yyext->json_after_not = false;
 
 	return scanner;
 }
