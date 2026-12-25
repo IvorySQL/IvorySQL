@@ -58,7 +58,12 @@ SELECT utl_url.escape('a#b?c=d', FALSE) AS hash_query_default;
 SELECT utl_url.escape('a#b?c=d', TRUE) AS hash_query_reserved;
 
 -- Illegal ASCII characters are always escaped
-SELECT utl_url.escape('<>"{}|\\^[]`') AS illegal_ascii;
+SELECT utl_url.escape('<>"{}|\\^`') AS illegal_ascii;
+
+-- '[' and ']' are reserved delimiters like the other RFC 2396 reserved
+-- characters: passed through by default, escaped on request.
+SELECT utl_url.escape('http://[::1]/a') AS ipv6_default;
+SELECT utl_url.escape('http://[::1]/a', TRUE) AS ipv6_reserved;
 
 -- Control characters are escaped
 SELECT utl_url.escape('a' || chr(9) || 'b' || chr(10) || 'c') AS control_chars;
@@ -70,6 +75,21 @@ SELECT utl_url.escape('Is the use of the "$" sign okay?', TRUE) AS doc_escape_va
 
 -- Multibyte characters: each byte of the converted character gets its own %XX
 SELECT utl_url.escape('中文测试', FALSE, 'UTF8') AS cjk_utf8;
+
+-- ESCAPE classifies each byte of the converted value. In GBK, U+4E55 is
+-- 0x81 0x5B: the lead byte is escaped as %81 and the trailing '[' follows
+-- its own class (literal by default, %5B only when reserved chars are
+-- escaped). U+20AC is the single byte 0x80 (always escaped), and U+4E04 is
+-- 0x81 0x41 (the unreserved trailing 'A' remains literal).
+SELECT utl_url.escape('乕', FALSE, 'GBK') AS gbk_reserved_trail;
+SELECT utl_url.escape('乕', TRUE, 'GBK') AS gbk_reserved_trail_escaped;
+SELECT utl_url.escape('€', FALSE, 'GBK') AS gbk_euro;
+SELECT utl_url.escape('€A', FALSE, 'GBK') AS gbk_euro_a;
+SELECT utl_url.escape('丄', FALSE, 'GBK') AS gbk_unreserved_trail;
+SELECT utl_url.unescape(utl_url.escape('乕', FALSE, 'GBK'), 'GBK') = '乕'
+       AS roundtrip_gbk_reserved_trail;
+SELECT utl_url.unescape('%81[', 'GBK') AS gbk_literal_trail;
+SELECT utl_url.unescape('%81A', 'GBK') AS gbk_unreserved_literal_trail;
 
 -- Explicit character set conversion: the same characters in GB18030
 SELECT utl_url.escape('中文', FALSE, 'GB18030') AS cjk_gb18030;
