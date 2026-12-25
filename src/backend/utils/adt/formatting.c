@@ -1198,7 +1198,12 @@ index_seq_search(const char *str, const KeyWord *kw, const int *index)
 			 */
 			if (pg_strncasecmp(str, k->name, k->len) == 0)
 			{
-				if(temk == NULL || temk->len < k->len || *(str + 1) >= 'a')
+				/*
+				 * Keep the longest case-insensitive match; the case of the
+				 * second letter only breaks ties between equal lengths.
+				 */
+				if (temk == NULL || temk->len < k->len ||
+					(temk->len == k->len && *(str + 1) >= 'a'))
 					temk = (KeyWord *)k;
 			}
 
@@ -1440,6 +1445,7 @@ ora_check_tm_model(FormatNode *node, NUMDesc *num)
 {
 	FormatNode *n;
 	bool		seen_tm = false;
+	bool		seen_fm = false;
 
 	if (num == NULL || !IS_TM(num))
 		return;
@@ -1451,10 +1457,14 @@ ora_check_tm_model(FormatNode *node, NUMDesc *num)
 
 		switch (n->key->id)
 		{
-			case NUM_FM:
 			case NUM_S:
 				if (seen_tm)
 					break;
+				continue;
+			case NUM_FM:
+				if (seen_tm || seen_fm)
+					break;
+				seen_fm = true;
 				continue;
 			case NUM_TME:
 			case NUM_TM9:

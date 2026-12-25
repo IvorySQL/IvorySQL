@@ -49,6 +49,15 @@ SELECT '[' || TO_CHAR(123.45, 'TME') || ']' AS tme,
  [1.2345E+02] | [0E+00]  | [5E-01]      | [1.2E-03] | [-1.5E+00]
 (1 row)
 
+-- mixed-case spellings are accepted like Oracle
+SELECT '[' || TO_CHAR(1.5, 'TmE') || ']' AS mixed_tme_upper,
+       '[' || TO_CHAR(1.5, 'Tme') || ']' AS mixed_tme_lower,
+       '[' || TO_CHAR(1.5, 'Tm9') || ']' AS mixed_tm9;
+ mixed_tme_upper | mixed_tme_lower | mixed_tm9 
+-----------------+-----------------+-----------
+ [1.5E+00]       | [1.5E+00]       | [1.5]
+(1 row)
+
 -- S prints the sign; TM/TME take no other element
 SELECT '[' || TO_CHAR(1.5, 'STM') || ']' AS s_tm,
        '[' || TO_CHAR(1.5, 'STME') || ']' AS s_tme,
@@ -116,6 +125,13 @@ SELECT '[' || TO_CHAR('1.5'::binary_float, 'TM') || ']' AS binary_float_tm,
  [1.5]           | [.10000000149011612] | [1.2344999694824219E+02] | [.10000000000000001]
 (1 row)
 
+-- repeated FM is rejected even when S separates the two
+SELECT '[' || TO_CHAR(1.5, 'FMFMTM') || ']' AS fm_fm_tm;
+ERROR:  "TM" is incompatible with other formats
+DETAIL:  "TM" may only be used together with "FM" and "S".
+SELECT '[' || TO_CHAR(1.5, 'FMSFMTME') || ']' AS fm_s_fm_tme;
+ERROR:  "TME" is incompatible with other formats
+DETAIL:  "TME" may only be used together with "FM" and "S".
 -- other elements cannot be combined with TM/TM9/TME
 SELECT '[' || TO_CHAR(1.5, '9TM') || ']' AS nine_tm;
 ERROR:  "TM" is incompatible with other formats

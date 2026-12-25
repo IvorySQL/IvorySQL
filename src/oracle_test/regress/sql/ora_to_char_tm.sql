@@ -30,6 +30,11 @@ SELECT '[' || TO_CHAR(123.45, 'TME') || ']' AS tme,
        '[' || TO_CHAR(0.0012, 'TME') || ']' AS tme_small,
        '[' || TO_CHAR(-1.5, 'TME') || ']' AS tme_neg;
 
+-- mixed-case spellings are accepted like Oracle
+SELECT '[' || TO_CHAR(1.5, 'TmE') || ']' AS mixed_tme_upper,
+       '[' || TO_CHAR(1.5, 'Tme') || ']' AS mixed_tme_lower,
+       '[' || TO_CHAR(1.5, 'Tm9') || ']' AS mixed_tm9;
+
 -- S prints the sign; TM/TME take no other element
 SELECT '[' || TO_CHAR(1.5, 'STM') || ']' AS s_tm,
        '[' || TO_CHAR(1.5, 'STME') || ']' AS s_tme,
@@ -67,6 +72,9 @@ SELECT '[' || TO_CHAR('1.5'::binary_float, 'TM') || ']' AS binary_float_tm,
        '[' || TO_CHAR('123.45'::binary_float, 'TME') || ']' AS binary_float_sci,
        '[' || TO_CHAR('0.1'::binary_double, 'TM') || ']' AS binary_double_exact;
 
+-- repeated FM is rejected even when S separates the two
+SELECT '[' || TO_CHAR(1.5, 'FMFMTM') || ']' AS fm_fm_tm;
+SELECT '[' || TO_CHAR(1.5, 'FMSFMTME') || ']' AS fm_s_fm_tme;
 -- other elements cannot be combined with TM/TM9/TME
 SELECT '[' || TO_CHAR(1.5, '9TM') || ']' AS nine_tm;
 SELECT '[' || TO_CHAR(1.5, 'TM9E') || ']' AS tm9_e;
