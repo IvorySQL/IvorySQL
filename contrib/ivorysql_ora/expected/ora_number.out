@@ -810,6 +810,35 @@ SELECT width_bucket('Infinity'::float8, 1, 10, 10),
 DROP TABLE width_bucket_test;
 -- TO_CHAR()
 --
+-- EEEE can round a one-digit significand up to ten. Check the field
+-- width and exponent independently of the exponent marker's case.
+SELECT upper(to_char(9999::int8, '9.99EEEE')) AS big,
+       to_char(9999::int8, '9.99EEEE') = to_char(9999::int4, '9.99EEEE') AS same,
+       upper(to_char(9.994, '9.99EEEE')) AS below,
+       upper(to_char(9.995, '9.99EEEE')) AS carry,
+       upper(to_char(-0.09995, '9.99EEEE')) AS negative;
+    big    | same |   below   |   carry   | negative  
+-----------+------+-----------+-----------+-----------
+  1.00E+04 | t    |  9.99E+00 |  1.00E+01 | -1.00E-01
+(1 row)
+
+SELECT upper(to_char(9.5, '9EEEE')) AS integral,
+       upper(to_char(9.995e99, '9.99EEEE')) AS wide_exp,
+       upper(to_char(0.9995, '9.99EEEE')) AS to_zero;
+ integral |  wide_exp  |  to_zero  
+----------+------------+-----------
+  1E+01   |  1.00E+100 |  1.00E+00
+(1 row)
+
+BEGIN;
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT to_char(9.995, '9.99EEEE') AS pg_sci;
+   pg_sci   
+------------
+  10.00e+00
+(1 row)
+
+ROLLBACK;
 SELECT '' AS to_char_1, to_char(val, '9G999G999G999G999G999')
 	FROM num_data;
  to_char_1 |        to_char         
