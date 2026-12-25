@@ -51,10 +51,13 @@ for my $unit (qw(byte char))
 		ALTER EXTENSION ivorysql_ora UPDATE;
 	});
 	is(ora_sql(q{SELECT extversion FROM pg_extension WHERE extname = 'ivorysql_ora'}),
-		'1.2', "$unit: upgrade from 1.1 to the default version");
+		'1.3', "$unit: upgrade from 1.1 to the default version");
 	is(ora_sql($signature), $before, "$unit: preserve OIDs and signatures");
 	is(ora_sql(q{SELECT sys.sys_context('ok'::text, 'test'::text)}),
 		'ok', "$unit: leave the text overload alone");
+	is(ora_sql(qq{
+		SELECT sys.sys_context('USERENV'::$type, 'DATABASE_ROLE'::$type);
+	}), 'PRIMARY', "$unit: upgraded dispatcher reports the primary role");
 	is(ora_sql(qq{
 		SET ROLE "1234567";
 		SELECT sys.sys_context('USERENV'::$type, 'CURRENT_USERID'::$type)::text

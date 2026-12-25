@@ -46,18 +46,15 @@ OBJS = \
 
 EXTENSION = ivorysql_ora
 
-# SQL(s) which need to be generated only if which is specified here.
-DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql ivorysql_ora--1.1--1.2.sql
+# Track the same SQL fragments that gensql.pl reads for each version.
+DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql \
+	ivorysql_ora--1.1--1.2.sql ivorysql_ora--1.2--1.3.sql
 
 install: install-data
 
 clean: cleansql
 
-# SQL(s) merge using perl
-ivorysql_ora--1.1--1.2.sql: src/builtin_functions/builtin_functions--1.1--1.2.sql \
-	src/sysview/sysview--1.1--1.2.sql
-
-$(DATA_built): gensql.pl
+$(DATA_built): gensql.pl ivorysql_ora_merge_sqls
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
@@ -139,4 +136,12 @@ endif
 ifeq ($(with_libxml),yes)
 SHLIB_LINK += -lxml2
 endif
+
+# srcdir is set by the build system includes above.
+sql_manifest = $(srcdir)/ivorysql_ora_merge_sqls
+sql_sources := $(addprefix $(srcdir)/,$(shell cat $(sql_manifest)))
+ivorysql_ora--1.0.sql: $(wildcard $(addsuffix --1.0.sql,$(sql_sources)))
+ivorysql_ora--1.0--1.1.sql: $(wildcard $(addsuffix --1.0--1.1.sql,$(sql_sources)))
+ivorysql_ora--1.1--1.2.sql: $(wildcard $(addsuffix --1.1--1.2.sql,$(sql_sources)))
+ivorysql_ora--1.2--1.3.sql: $(wildcard $(addsuffix --1.2--1.3.sql,$(sql_sources)))
 
