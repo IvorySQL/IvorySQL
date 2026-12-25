@@ -113,6 +113,21 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=WEEKLY;BYDAY=7;BYHOUR=6;BYMINUTE=0;BYSECOND=0',
   '2026-01-05 00:00:00+00', '2026-07-01 00:00:00+00') AS byday_numeric_sunday;
 
+-- Leading zeros are legal, but unsigned calendar fields cannot carry signs.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;INTERVAL=01;BYMONTH=07;BYHOUR=09,00;BYMINUTE=00;BYSECOND=00',
+  '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00') AS unsigned_values;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYHOUR=9,-0', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYMINUTE=+30', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYSECOND=-00', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;INTERVAL=+1', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYMONTH=+2', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+
 -- calendar errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');

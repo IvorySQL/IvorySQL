@@ -220,6 +220,35 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
  2026-07-05 06:00:00.000000 +00:00
 (1 row)
 
+-- Leading zeros are legal, but unsigned calendar fields cannot carry signs.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;INTERVAL=01;BYMONTH=07;BYHOUR=09,00;BYMINUTE=00;BYSECOND=00',
+  '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00') AS unsigned_values;
+          unsigned_values          
+-----------------------------------
+ 2026-07-02 00:00:00.000000 +00:00
+(1 row)
+
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYHOUR=9,-0', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+ERROR:  invalid calendar string "FREQ=DAILY;BYHOUR=9,-0"
+DETAIL:  BYHOUR values must be 0 through 23.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYMINUTE=+30', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+ERROR:  invalid calendar string "FREQ=DAILY;BYMINUTE=+30"
+DETAIL:  BYMINUTE values must be 0 through 59.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYSECOND=-00', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+ERROR:  invalid calendar string "FREQ=DAILY;BYSECOND=-00"
+DETAIL:  BYSECOND values must be 0 through 59.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;INTERVAL=+1', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+ERROR:  invalid calendar string "FREQ=DAILY;INTERVAL=+1"
+DETAIL:  INTERVAL must be 1 through 99.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYMONTH=+2', '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00');
+ERROR:  invalid calendar string "FREQ=DAILY;BYMONTH=+2"
+DETAIL:  BYMONTH values must be month names or 1 through 12.
 -- calendar errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
