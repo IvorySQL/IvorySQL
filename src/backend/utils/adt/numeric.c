@@ -27,6 +27,7 @@
 #include <limits.h>
 #include <math.h>
 
+#include "catalog/pg_type_d.h"
 #include "common/hashfn.h"
 #include "common/int.h"
 #include "common/int128.h"
@@ -6022,6 +6023,47 @@ numeric_avg(PG_FUNCTION_ARGS)
 
 	init_var(&sumX_var);
 	accum_sum_final(&state->sumX, &sumX_var);
+
+	/*
+	 * sys.avg(number) uses this final function for ordinary and moving
+	 * aggregates.  The default numeric division scale can lose even half a
+	 * unit when the integer part is large.  Check the result type so that
+	 * avg(numeric) keeps its usual behavior in either parser mode.
+	 */
+	if (get_fn_expr_rettype(fcinfo->flinfo) == NUMBEROID && sumX_var.ndigits > 0)
+	{
+		const int	precision = 38;
+		NumericVar	count;
+		int			dscale;
+		int			rscale;
+		Numeric		result;
+
+		/*
+		 * Extend the usual minimum precision for NUMBER.  Truncate with one
+		 * guard digit, then round only once using the actual decimal weight.
+		 * Keep the old scale when no extra digits are needed.
+		 */
+		init_var_from_num(DatumGetNumeric(N_datum), &count);
+		dscale = select_div_scale(&sumX_var, &count);
+		rscale = dscale + (precision - NUMERIC_MIN_SIG_DIGITS);
+		rscale = Min(rscale, NUMERIC_MAX_DISPLAY_SCALE);
+		div_var(&sumX_var, &count, &sumX_var, rscale + 1, false, true);
+
+		if (sumX_var.ndigits > 0)
+		{
+			int			dweight = sumX_var.weight * DEC_DIGITS +
+				(int) log10(sumX_var.digits[0]);
+
+			rscale = Min(rscale, Max(dscale, precision - 1 - dweight));
+			round_var(&sumX_var, rscale);
+			strip_var(&sumX_var);
+		}
+		sumX_var.dscale = Max(dscale, get_min_scale(&sumX_var));
+		result = make_result(&sumX_var);
+		free_var(&sumX_var);
+		PG_RETURN_NUMERIC(result);
+	}
+
 	sumX_datum = NumericGetDatum(make_result(&sumX_var));
 	free_var(&sumX_var);
 
