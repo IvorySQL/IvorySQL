@@ -54,6 +54,35 @@ ok(1, 'scheduler launcher and database worker started');
 
 ora_sql(q{CREATE TABLE sched_tap_t (id int, note varchar2(100))});
 
+# Use a fixed leap year so the expected date is independent of today's date.
+ora_sql(q{
+BEGIN
+  dbms_scheduler.create_job(job_name => 'tap_yearday', job_type => 'PLSQL_BLOCK',
+    job_action => 'BEGIN NULL; END;',
+    start_date => TIMESTAMP '2096-01-01 12:00:00',
+    repeat_interval => 'FREQ=YEARLY;BYYEARDAY=60',
+    enabled => TRUE);
+END;});
+
+my $yearday_check = q{
+SELECT next_run_date = TIMESTAMPTZ '2096-02-29 12:00:00'
+   AND next_run_date = sys.ora_dbms_scheduler_evaluate_calendar_string(
+       repeat_interval, start_date, start_date)
+  FROM sys.scheduler_jobs WHERE job_name = 'TAP_YEARDAY'};
+is($node->safe_psql($db, $yearday_check), 't',
+	'first BYYEARDAY run agrees with the leap day calendar preview');
+
+# Force a claim now, leaving the calendar anchor intact for the worker.
+$node->safe_psql($db, q{
+UPDATE sys.scheduler_jobs SET next_run_date = now() - interval '1 hour'
+ WHERE job_name = 'TAP_YEARDAY'});
+$node->poll_query_until($db,
+	"SELECT run_count = 1 AND state = 'SCHEDULED' FROM sys.scheduler_jobs WHERE job_name = 'TAP_YEARDAY'"
+) or die "BYYEARDAY job did not run and reschedule";
+is($node->safe_psql($db, $yearday_check), 't',
+	'worker reschedules BYYEARDAY to the same leap day as the preview');
+ora_sql(q{BEGIN dbms_scheduler.disable('tap_yearday'); END;});
+
 # ---------------------------------------------------------------------
 # a repeating job runs on its calendar and sees BG_JOB_ID/SCHEDULER_JOB
 # ---------------------------------------------------------------------

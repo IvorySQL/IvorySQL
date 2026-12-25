@@ -66,6 +66,45 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   ' freq = daily ; byhour = 7 ; byminute = 0 ; bysecond = 0 ',
   '2026-01-01 00:00:00+00', '2026-07-01 12:00:00+00') AS case_blank_insensitive;
 
+-- BYYEARDAY counts from either end of the year, skipping nonexistent days.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYYEARDAY=366',
+  '2026-01-01 08:30:00+00', '2026-01-01 00:00:00+00') AS leap_year_end;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYYEARDAY=-366',
+  '2026-06-01 08:30:00+00', '2026-12-31 00:00:00+00') AS leap_year_start;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYYEARDAY=-2,60,60',
+  '2026-01-01 00:00:00+00', '2026-03-01 00:00:00+00') AS penultimate_day;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=MONTHLY;BYYEARDAY=60;BYMONTH=FEB;BYMONTHDAY=-1',
+  '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00') AS leap_day_intersection;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=WEEKLY;BYYEARDAY=1',
+  '2026-12-28 09:00:00+00', '2026-12-29 00:00:00+00') AS weekly_new_year;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYYEARDAY=60,61;BYDATE=0302',
+  '2026-01-01 00:00:00+00', '2026-02-28 00:00:00+00') AS daily_intersection;
+-- Only leap years have a day 366, and its first Monday here is in 2040.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=DAILY;BYYEARDAY=366;BYDAY=MON',
+  '2025-01-01 00:00:00+00', '2025-01-01 00:00:00+00') AS sparse_monday;
+-- The first seven-second tick in February falls three seconds after midnight.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=SECONDLY;INTERVAL=7;BYYEARDAY=32',
+  '2026-01-01 00:00:00+00', '2026-01-01 00:00:00+00') AS sparse_seconds;
+
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=SECONDLY;BYYEARDAY=69;BYHOUR=18;BYMINUTE=59',
+  '2024-01-01 00:00:00+00', '2024-01-01 00:00:00+00') AS sparse_evening;
+
+-- A local midnight after a DST transition is not 24 hours away.
+SET timezone TO 'America/New_York';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=SECONDLY;BYYEARDAY=71',
+  '2024-03-01 00:00:00-05', '2024-03-01 00:00:00-05') AS after_spring_forward;
+SET timezone TO 'UTC';
+
 -- BYDATE: MMDD repeats every year, YYYYMMDD pins one absolute date
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;BYDATE=0101;BYHOUR=0;BYMINUTE=0;BYSECOND=0',
@@ -114,6 +153,16 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   '2026-01-05 00:00:00+00', '2026-07-01 00:00:00+00') AS byday_numeric_sunday;
 
 -- calendar errors
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYYEARDAY=0', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYYEARDAY=367', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYYEARDAY=-367', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYYEARDAY=1,', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYYEARDAY=1;BYYEARDAY=2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
