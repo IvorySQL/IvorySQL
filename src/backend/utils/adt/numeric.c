@@ -42,6 +42,7 @@
 #include "utils/float.h"
 #include "utils/guc.h"
 #include "utils/numeric.h"
+#include "utils/ora_compatible.h"
 #include "utils/pg_lsn.h"
 #include "utils/sortsupport.h"
 
@@ -7500,6 +7501,20 @@ get_str_from_var_sci(const NumericVar *var, int rscale)
 
 	power_ten_int(exponent, &tmp_var);
 	div_var(var, &tmp_var, &tmp_var, rscale, true, true);
+
+	/*
+	 * In Oracle mode, keep one digit before the decimal point even when
+	 * rounding carries the significand to +/-10.  div_var has stripped
+	 * trailing zeroes, so changing the single base-10000 digit to 1 preserves
+	 * both the sign and the requested display scale.
+	 */
+	if (compatible_db == ORA_PARSER && tmp_var.ndigits == 1 &&
+		tmp_var.digits[0] == 10)
+	{
+		tmp_var.digits[0] = 1;
+		exponent++;
+	}
+
 	sig_out = get_str_from_var(&tmp_var);
 
 	free_var(&tmp_var);
