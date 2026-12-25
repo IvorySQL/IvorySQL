@@ -210,6 +210,13 @@ parse_int(const char *s, int len, int *result)
 	return true;
 }
 
+/* Range checks alone cannot distinguish -0 from a valid zero. */
+static bool
+parse_unsigned_int(const char *s, int len, int *result)
+{
+	return len > 0 && s[0] != '+' && s[0] != '-' && parse_int(s, len, result);
+}
+
 /*
  * Parse one comma separated value list, invoking the item callback for each
  * item.  Items are [start, end) substrings of "value".
@@ -257,7 +264,7 @@ bymonth_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 			}
 		}
 	}
-	if (val < 0 && !parse_int(item, len, &val))
+	if (val < 0 && !parse_unsigned_int(item, len, &val))
 		val = -1;
 	if (val < 1 || val > 12)
 		calendar_error(calendar, "BYMONTH values must be month names or 1 through 12.");
@@ -368,7 +375,7 @@ byhour_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 {
 	int			val;
 
-	if (!parse_int(item, len, &val) || val < 0 || val > 23)
+	if (!parse_unsigned_int(item, len, &val) || val < 0 || val > 23)
 		calendar_error(calendar, "BYHOUR values must be 0 through 23.");
 	rule->byhour[val] = true;
 }
@@ -378,7 +385,7 @@ byminute_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 {
 	int			val;
 
-	if (!parse_int(item, len, &val) || val < 0 || val > 59)
+	if (!parse_unsigned_int(item, len, &val) || val < 0 || val > 59)
 		calendar_error(calendar, "BYMINUTE values must be 0 through 59.");
 	rule->byminute[val] = true;
 }
@@ -388,7 +395,7 @@ bysecond_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
 {
 	int			val;
 
-	if (!parse_int(item, len, &val) || val < 0 || val > 59)
+	if (!parse_unsigned_int(item, len, &val) || val < 0 || val > 59)
 		calendar_error(calendar, "BYSECOND values must be 0 through 59.");
 	rule->bysecond[val] = true;
 }
@@ -461,7 +468,7 @@ parse_calendar(const char *calendar, CalendarRule *rule)
 			if (seen[1])
 				calendar_error(calendar, "duplicate INTERVAL clause.");
 			seen[1] = true;
-			if (!parse_int(value, strlen(value), &rule->interval) ||
+			if (!parse_unsigned_int(value, strlen(value), &rule->interval) ||
 				rule->interval < 1 || rule->interval > 99)
 				calendar_error(calendar, "INTERVAL must be 1 through 99.");
 		}
