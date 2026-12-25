@@ -42,9 +42,24 @@
 #define SetModeIn(typeoid) ((typeoid) |= 0x20000000)
 #define UnSetModeOut(typeoid) ((typeoid) &= 0x1FFFFFFF)
 
+/* Preserve the SQL-to-block mapping without extending the public handle. */
+static bool
+IvyFromCall(const IvyPreparedStatement *stmtHandle)
+{
+	return stmtHandle->stmttype == IVY_STMT_DOFROMCALL ||
+		stmtHandle->stmttype == IVY_STMT_DOFROMCALL_INTO;
+}
+
+static bool
+IvyHandled(const IvyPreparedStatement *stmtHandle)
+{
+	return stmtHandle->stmttype == IVY_STMT_DOHANDLED ||
+		stmtHandle->stmttype == IVY_STMT_DOHANDLED_INTO;
+}
+
 static void IvyassignOutParameters(const Ivyresult *res, IvyBindOutInfo *outbind);
-static void IvyreplaceParamTypeByOutParameter(IvyBindOutInfo *bindinfo, int nParams, 
-						Oid *paramTypes, const Ivyargmode *argmodes);
+static void IvyreplaceParamTypeByOutParameter(IvyPreparedStatement *stmtHandle,
+											 const Ivyargmode *argmodes);
 static void IvyaddRelationStmtHandleandConn(Ivyconn *tconn, IvyPreparedStatement *stmtHandle);
 static Ivylist *IvyaddValueToList(Ivylist *list, void *value);
 static Ivylist *IvyremoveValueFromList(Ivylist *list, void *value);
@@ -390,7 +405,7 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 	/*
 	 * Adjust the position of array elements for CALL INTO stmt.
 	 */
-	if (stmtHandle->stmttype == IVY_STMT_DOFROMCALL && iscallinto && stmtHandle->nParams > 1)
+	if (IvyFromCall(stmtHandle) && iscallinto && stmtHandle->nParams > 1)
 	{
 		char	*paramValues_tmp = NULL;
 		int		paramLengths_tmp, paramFormats_tmp;
@@ -421,7 +436,7 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 	}
 
 	if ((stmtHandle->stmttype == IVY_STMT_DO ||
-		 stmtHandle->stmttype == IVY_STMT_DOFROMCALL) &&
+		 IvyFromCall(stmtHandle)) &&
 		!IvyHandleDostmt(tconn, stmtHandle, false, errmsg, size_error_buf))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
@@ -463,12 +478,9 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 
 		/* replace its parameter */
 		if (stmtHandle->outbind != NULL)
-			IvyreplaceParamTypeByOutParameter(stmtHandle->outbind,
-								stmtHandle->nParams,
-								stmtHandle->paramTypes,
-								argmodes);
+			IvyreplaceParamTypeByOutParameter(stmtHandle, argmodes);
 
-		if (stmtHandle->stmttype == IVY_STMT_DOHANDLED)
+		if (IvyHandled(stmtHandle))
 			send_query = stmtHandle->do_using_query;
 		else
 			send_query = stmtHandle->query;
@@ -532,7 +544,7 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 	tresult->result = presult;
 
 	/* assign out parameters */
-	if (stmtHandle->stmttype == IVY_STMT_DOHANDLED)
+	if (IvyHandled(stmtHandle))
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 	else
 		IvyassignOutParameters(tresult, stmtHandle->outbind);
@@ -669,7 +681,7 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 	/*
 	 * Adjust the position of array elements for CALL INTO stmt.
 	 */
-	if (stmtHandle->stmttype == IVY_STMT_DOFROMCALL && iscallinto && stmtHandle->nParams > 1)
+	if (IvyFromCall(stmtHandle) && iscallinto && stmtHandle->nParams > 1)
 	{
 		char	*paramValues_tmp = NULL;
 		int		paramLengths_tmp, paramFormats_tmp;
@@ -700,7 +712,7 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 	}
 
 	if ((stmtHandle->stmttype == IVY_STMT_DO ||
-		 stmtHandle->stmttype == IVY_STMT_DOFROMCALL) &&
+		 IvyFromCall(stmtHandle)) &&
 		!IvyHandleDostmt(tconn, stmtHandle, false, errmsg, size_error_buf))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
@@ -743,12 +755,9 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 
 		/* replace its parameter */
 		if (stmtHandle->outbind != NULL)
-			IvyreplaceParamTypeByOutParameter(stmtHandle->outbind,
-								stmtHandle->nParams,
-								stmtHandle->paramTypes,
-								argmodes);
+			IvyreplaceParamTypeByOutParameter(stmtHandle, argmodes);
 
-		if (stmtHandle->stmttype == IVY_STMT_DOHANDLED)
+		if (IvyHandled(stmtHandle))
 			send_query = stmtHandle->do_using_query;
 		else
 			send_query = stmtHandle->query;
@@ -821,7 +830,7 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 	tresult->result = presult;
 
 	/* assign out parameters */
-	if (stmtHandle->stmttype == IVY_STMT_DOHANDLED)
+	if (IvyHandled(stmtHandle))
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
 	else
 		IvyassignOutParameters(tresult, bindinfos);
@@ -1735,6 +1744,21 @@ IvyAssignParameterTypes(IvyError *errhp, IvyPreparedStatement *stmtHandle)
 }
 
 /*
+ * Keep bind positions in SQL order across executions and rebinds.  A CALL
+ * with a return target becomes a block in which the last placeholder comes
+ * first.  Apply the permutation only when addressing the block's parameters.
+ */
+static int
+IvyBlockPosition(const IvyPreparedStatement *stmtHandle, int position)
+{
+	if ((stmtHandle->stmttype != IVY_STMT_DOFROMCALL_INTO &&
+		 stmtHandle->stmttype != IVY_STMT_DOHANDLED_INTO) ||
+		position < 1 || position > stmtHandle->nParams)
+		return position;
+	return position == stmtHandle->nParams ? 1 : position + 1;
+}
+
+/*
  * plisql using parameter
  * we should change it to "do + using xxx grammar"
  */
@@ -1750,7 +1774,7 @@ IvyHandleDostmt(Ivyconn *tconn,
 	int i = 0;
 	int	maxcharlen;
 
-	Assert(stmtHandle->stmttype == IVY_STMT_DO || stmtHandle->stmttype == IVY_STMT_DOFROMCALL);
+	Assert(stmtHandle->stmttype == IVY_STMT_DO || IvyFromCall(stmtHandle));
 
 	if (stmtHandle->namebind == NULL &&
 		stmtHandle->outbind == NULL)
@@ -1891,7 +1915,7 @@ IvyHandleDostmt(Ivyconn *tconn,
 			{
 				for (info = stmtHandle->outbind; info != NULL; info = info->next)
 				{
-					if (info->position == i + 1)
+					if (IvyBlockPosition(stmtHandle, info->position) == i + 1)
 						break;
 				}
 
@@ -1976,7 +2000,7 @@ IvyHandleDostmt(Ivyconn *tconn,
 			{
 				for (info = stmtHandle->outbind; info != NULL; info = info->next)
 				{
-					if (info->position == i + 1)
+					if (IvyBlockPosition(stmtHandle, info->position) == i + 1)
 						break;
 				}
 
@@ -2012,7 +2036,7 @@ IvyHandleDostmt(Ivyconn *tconn,
 		destroyPQExpBuffer(clause_buf);
 	}
 
-	if (stmtHandle->stmttype == IVY_STMT_DOFROMCALL)
+	if (IvyFromCall(stmtHandle))
 	{
 		query_buf->data[query_buf->len - 1] = ' ';
 		appendPQExpBuffer(query_buf, "%s;", "GENERATED FROM CALL");
@@ -2022,7 +2046,8 @@ IvyHandleDostmt(Ivyconn *tconn,
 
 	/* record in stmthandle */
 	stmtHandle->do_using_query = query_buf->data;
-	stmtHandle->stmttype = IVY_STMT_DOHANDLED;
+	stmtHandle->stmttype = stmtHandle->stmttype == IVY_STMT_DOFROMCALL_INTO ?
+		IVY_STMT_DOHANDLED_INTO : IVY_STMT_DOHANDLED;
 
 	return 1;
 }
@@ -2247,7 +2272,7 @@ IvyStmtExecute(Ivyconn *tconn,
 
 	/* process dostmt */
 	if ((stmtHandle->stmttype == IVY_STMT_DO ||
-		 stmtHandle->stmttype == IVY_STMT_DOFROMCALL) &&
+		 IvyFromCall(stmtHandle)) &&
 		!IvyHandleDostmt(tconn, stmtHandle, true, errhp->error_msg, errhp->err_buf_size))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
@@ -2298,7 +2323,7 @@ IvyStmtExecute(Ivyconn *tconn,
 			stmtHandle->nParams = IvyGetParameterNum(stmtHandle);
 
 		/* assign parameter types */
-		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED &&
+		if (!IvyHandled(stmtHandle) &&
 			!IvyAssignParameterTypes(errhp, stmtHandle))
 		{
 			PGSemaphoreUnlock(&tconn->self_lock);
@@ -2326,7 +2351,7 @@ IvyStmtExecute(Ivyconn *tconn,
 			return NULL;
 		}
 
-		if (stmtHandle->stmttype == IVY_STMT_DOHANDLED)
+		if (IvyHandled(stmtHandle))
 			send_query = stmtHandle->do_using_query;
 		else
 			send_query = stmtHandle->query;
@@ -2446,7 +2471,7 @@ IvyStmtExecute(Ivyconn *tconn,
 	}
 
 	/* assign out parameters */
-	if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
+	if (!IvyHandled(stmtHandle))
 		IvyassignOutParameters2(tresult, stmtHandle->outbind);
 	else
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
@@ -2544,7 +2569,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 
 	/* handle dostmt */
 	if ((stmtHandle->stmttype == IVY_STMT_DO || 
-		 stmtHandle->stmttype == IVY_STMT_DOFROMCALL) &&
+		 IvyFromCall(stmtHandle)) &&
 		!IvyHandleDostmt(tconn, stmtHandle, true, errhp->error_msg, errhp->err_buf_size))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
@@ -2590,7 +2615,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 			stmtHandle->nParams = IvyGetParameterNum(stmtHandle);
 
 		/* assign parame types */
-		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED &&
+		if (!IvyHandled(stmtHandle) &&
 			!IvyAssignParameterTypes(errhp, stmtHandle))
 		{
 			PGSemaphoreUnlock(&tconn->self_lock);
@@ -2613,7 +2638,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 			return NULL;
 		}
 
-		if (stmtHandle->stmttype == IVY_STMT_DOHANDLED)
+		if (IvyHandled(stmtHandle))
 			send_query = stmtHandle->do_using_query;
 		else
 			send_query = stmtHandle->query;
@@ -2725,7 +2750,7 @@ IvyStmtExecute2(Ivyconn *tconn,
 	}
 
 	/* assign OUT parameters */
-	if (stmtHandle->stmttype != IVY_STMT_DOHANDLED)
+	if (!IvyHandled(stmtHandle))
 		IvyassignOutParameters2(tresult, stmtHandle->outbind);
 	else
 		IvyAssignPLISQLOutParameter(tresult, stmtHandle);
@@ -2964,30 +2989,35 @@ IvyassignOutParameters(const Ivyresult *tres, IvyBindOutInfo *outbind)
 }
 
 static void
-IvyreplaceParamTypeByOutParameter(IvyBindOutInfo *bindinfo, int nParams, Oid *paramTypes, const Ivyargmode *argmodes)
+IvyreplaceParamTypeByOutParameter(IvyPreparedStatement *stmtHandle,
+								 const Ivyargmode *argmodes)
 {
 	IvyBindOutInfo *serbind;
+	int			nParams = stmtHandle->nParams;
+	Oid		   *paramTypes = stmtHandle->paramTypes;
 
-	Assert(bindinfo != NULL);
+	Assert(stmtHandle->outbind != NULL);
 
 	if (nParams <= 0)
 		return;
 
-	for (serbind = bindinfo; serbind != NULL; serbind = serbind->next)
+	for (serbind = stmtHandle->outbind; serbind != NULL; serbind = serbind->next)
 	{
-		if (serbind->position <= nParams)
+		int			position = IvyBlockPosition(stmtHandle, serbind->position);
+
+		if (position <= nParams)
 		{
 			/* just OUT mode parameter, we replace its oid with a virtual oid */
-			if (argmodes != NULL && argmodes[serbind->position - 1] == argmode_out)
+			if (argmodes != NULL && argmodes[position - 1] == argmode_out)
 			{
-				SetModeOut(paramTypes[serbind->position - 1]);
-				serbind->dtype = paramTypes[serbind->position - 1];
+				SetModeOut(paramTypes[position - 1]);
+				serbind->dtype = paramTypes[position - 1];
 			}
-			else if (argmodes != NULL && argmodes[serbind->position - 1] == argmode_inout)
+			else if (argmodes != NULL && argmodes[position - 1] == argmode_inout)
 			{
-				SetModeIn(paramTypes[serbind->position - 1]);
-				SetModeOut(paramTypes[serbind->position - 1]);
-				serbind->dtype = paramTypes[serbind->position - 1];
+				SetModeIn(paramTypes[position - 1]);
+				SetModeOut(paramTypes[position - 1]);
+				serbind->dtype = paramTypes[position - 1];
 			}
 		}
 		else
@@ -3296,7 +3326,8 @@ IvyAssignPLISQLOutParameter(const Ivyresult *tres,
 		for (serbind = stmtHandle->outbind; serbind != NULL; serbind = serbind->next)
 		{
 			/* plisql return out by $number */
-			appendPQExpBuffer(column_buf, "$%d", serbind->position);
+			appendPQExpBuffer(column_buf, "$%d",
+							  IvyBlockPosition(stmtHandle, serbind->position));
 			assign_value_internel(res,
 						column_buf->data,
 						serbind->indp,
@@ -3600,7 +3631,7 @@ IvyhandleParamsValues(IvyPreparedStatement *stmtHandle,
 
 		for (tmp = stmtHandle->outbind; tmp != NULL; tmp = tmp->next)
 		{
-			if (tmp->position == i + 1)
+			if (IvyBlockPosition(stmtHandle, tmp->position) == i + 1)
 				break;
 		}
 
@@ -3765,30 +3796,6 @@ ERROR_HANDLE:
 }
 
 /*
- * CALL f(args) INTO result becomes a block with the result first.
- * Positional binds are linked in registration order, which need not match
- * placeholder order.  Use the full parameter count for statements whose
- * bind list contains only the OUT parameters.
- */
-static void
-IvyAdjustCallBindPositions(IvyPreparedStatement *stmtHandle)
-{
-	IvyBindInfo *info;
-	int			nParams = stmtHandle->nParams;
-
-	if (nParams == -1)
-		nParams = IvyGetParameterNum(stmtHandle);
-
-	for (info = stmtHandle->outbind; info != NULL; info = info->next)
-	{
-		if (info->position == nParams)
-			info->position = 1;
-		else if (info->position < nParams)
-			info->position++;
-	}
-}
-
-/*
  * replace bindbyname to position
  */
 static int
@@ -3943,12 +3950,10 @@ Ivyreplacenamebindtoposition(Ivyconn *tconn,
 			stmtHandle->query = strdup(dostmt_buf->data);
 			stmtHandle->query_len = strlen(dostmt_buf->data);
 
-			if (convertcall)
-				IvyAdjustCallBindPositions(stmtHandle);
-
 			destroyPQExpBuffer(dostmt_buf);
 
-			stmtHandle->stmttype = IVY_STMT_DOFROMCALL;
+			stmtHandle->stmttype = convertcall != NULL ?
+				IVY_STMT_DOFROMCALL_INTO : IVY_STMT_DOFROMCALL;
 			Ivyclear(res);
 			return 1;
 		}
@@ -4211,12 +4216,10 @@ Ivyreplacenamebindtoposition2(Ivyconn *tconn,
 			stmtHandle->query = strdup(dostmt_buf->data);
 			stmtHandle->query_len = strlen(dostmt_buf->data);
 
-			if (convertcall)
-				IvyAdjustCallBindPositions(stmtHandle);
-
 			destroyPQExpBuffer(dostmt_buf);
 
-			stmtHandle->stmttype = IVY_STMT_DOFROMCALL;
+			stmtHandle->stmttype = convertcall != NULL ?
+				IVY_STMT_DOFROMCALL_INTO : IVY_STMT_DOFROMCALL;
 			Ivyclear(res);
 			return 1;
 		}
@@ -4378,12 +4381,10 @@ Ivyreplacenamebindtoposition3(Ivyconn *tconn,
 			stmtHandle->query = strdup(dostmt_buf->data);
 			stmtHandle->query_len = strlen(dostmt_buf->data);
 
-			if (host->convertcall)
-				IvyAdjustCallBindPositions(stmtHandle);
-
 			destroyPQExpBuffer(dostmt_buf);
 
-			stmtHandle->stmttype = IVY_STMT_DOFROMCALL;
+			stmtHandle->stmttype = host->convertcall != NULL ?
+				IVY_STMT_DOFROMCALL_INTO : IVY_STMT_DOFROMCALL;
 			return 1;
 		}
 

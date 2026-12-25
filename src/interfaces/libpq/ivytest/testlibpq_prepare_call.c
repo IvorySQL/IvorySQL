@@ -42,6 +42,8 @@ exec_prepare_func(Ivyconn *conn, const int *order)
 	char	x[256] = "beijing";
 	char	y[256] = "welcome to beijing";
 	char	z[256] = "welcome to IvorySQL";
+	char	new_x[256] = "rome";
+	char	new_z[256] = "";
 	IvyBindInfo *bindinfo[3] = {NULL, NULL, NULL};
 	int index[3] = {0,0,0};
 
@@ -142,12 +144,40 @@ exec_prepare_func(Ivyconn *conn, const int *order)
 	}
 
 	Ivyclear(res);
-	IvyFreeHandle(stmthandle, IVY_HANDLE_STMT);
-	IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
-
 	printf("x:%s:%d\n", x, index[0]);
 	printf("y:%s:%d\n", y, index[1]);
 	printf("z:%s:%d\n", z, index[2]);
+
+	if (order != NULL)
+	{
+		IvyBindInfo *input = NULL;
+		IvyBindInfo *output = NULL;
+
+		/* Rebind by SQL position after the CALL was converted to a block. */
+		if (!IvyBindByPos(stmthandle, &input, errhp, 1, new_x,
+						  sizeof(new_x), 9503 | 0x20000000, &index[0],
+						  NULL, NULL, 256, NULL, 0) ||
+			!IvyBindByPos(stmthandle, &output, errhp, 3, new_z,
+						  sizeof(new_z), 9503 | 0x40000000, &index[2],
+						  NULL, NULL, 256, NULL, 0))
+		{
+			fprintf(stderr, "%s\n", errhp->error_msg);
+			exit(EXIT_FAILURE);
+		}
+
+		res = IvyStmtExecute(conn, stmthandle, errhp);
+		if (!res || (IvyresultStatus(res) != PGRES_TUPLES_OK &&
+					 IvyresultStatus(res) != PGRES_COMMAND_OK) ||
+			strcmp(new_x, "rome") || strcmp(y, "rome") ||
+			strcmp(new_z, "romerome") || strcmp(z, "beijingbeijing"))
+		{
+			fprintf(stderr, "rebinding CALL changed the wrong buffer\n");
+			exit(EXIT_FAILURE);
+		}
+		Ivyclear(res);
+	}
+	IvyFreeHandle(stmthandle, IVY_HANDLE_STMT);
+	IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
 
 	return;
 }
