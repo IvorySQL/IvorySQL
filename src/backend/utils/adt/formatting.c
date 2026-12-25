@@ -104,6 +104,13 @@
  * Maximal length of one node
  */
 #define DCH_MAX_ITEM_SIZ	   12	/* max localized day name		*/
+/*
+ * Oracle's DL element expands to a whole phrase rather than a single token: the
+ * long date reaches about thirty characters, while the per-character allowance
+ * below only gives it 2 * DCH_MAX_ITEM_SIZ.  Reserve this much extra for every
+ * DL in the format model.
+ */
+#define DCH_MAX_LONG_DATE_SIZ	   40
 #define NUM_MAX_ITEM_SIZ		8	/* roman number (RN has 15 chars)	*/
 
 
@@ -626,6 +633,7 @@ typedef enum
 	DCH_DAY,
 	DCH_DDD,
 	DCH_DD,
+	DCH_DL,
 	DCH_DS,
 	DCH_DY,
 	DCH_Day,
@@ -693,6 +701,7 @@ typedef enum
 	DCH_day,
 	DCH_ddd,
 	DCH_dd,
+	DCH_dl,
 	DCH_ds,
 	DCH_dy,
 	DCH_d,
@@ -809,6 +818,7 @@ static const KeyWord DCH_keywords[] = {
 	{"DAY", 3, DCH_DAY, false, FROM_CHAR_DATE_NONE},	/* D */
 	{"DDD", 3, DCH_DDD, true, FROM_CHAR_DATE_GREGORIAN},
 	{"DD", 2, DCH_DD, true, FROM_CHAR_DATE_GREGORIAN},
+	{"DL", 2, DCH_DL, false, FROM_CHAR_DATE_NONE},
 	{"DS", 2, DCH_DS, false, FROM_CHAR_DATE_NONE},
 	{"DY", 2, DCH_DY, false, FROM_CHAR_DATE_NONE},
 	{"Day", 3, DCH_Day, false, FROM_CHAR_DATE_NONE},
@@ -876,6 +886,7 @@ static const KeyWord DCH_keywords[] = {
 	{"day", 3, DCH_day, false, FROM_CHAR_DATE_NONE},	/* d */
 	{"ddd", 3, DCH_DDD, true, FROM_CHAR_DATE_GREGORIAN},
 	{"dd", 2, DCH_DD, true, FROM_CHAR_DATE_GREGORIAN},
+	{"dl", 2, DCH_DL, false, FROM_CHAR_DATE_NONE},
 	{"ds", 2, DCH_DS, false, FROM_CHAR_DATE_NONE},
 	{"dy", 2, DCH_dy, false, FROM_CHAR_DATE_NONE},
 	{"d", 1, DCH_D, true, FROM_CHAR_DATE_GREGORIAN},
@@ -3069,6 +3080,23 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
 				s += strlen(s);
 				break;
+			case DCH_DL:
+				/*
+				 * Oracle's long date: day name, month name, zero-padded day and the
+				 * year.  PostgreSQL mode echoes an unknown element literally, so it
+				 * keeps that output here as well.
+				 */
+				INVALID_FOR_INTERVAL;
+				if (ORA_PARSER != compatible_db)
+					strcpy(s, "DL");
+				else
+					sprintf(s, "%s, %s %02d, %d",
+							days[tm->tm_wday],
+							months_full[tm->tm_mon - 1],
+							tm->tm_mday,
+							ADJUST_YEAR(tm->tm_year, is_interval));
+				s += strlen(s);
+				break;
 			case DCH_DS:
 				/*
 				 * Oracle's short date: month and day without leading zeroes.
@@ -4595,6 +4623,8 @@ text *
 datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid collid)
 {
 	FormatNode *format;
+	FormatNode *n;
+	int			dl_count;
 	char	   *fmt_str,
 			   *result;
 	bool		incache;
@@ -4606,12 +4636,6 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 	 */
 	fmt_str = text_to_cstring(fmt);
 	fmt_len = strlen(fmt_str);
-
-	/*
-	 * Allocate workspace for result as C string
-	 */
-	result = palloc(mul_size(fmt_len, DCH_MAX_ITEM_SIZ) + 1);
-	*result = '\0';
 
 	if (fmt_len > DCH_CACHE_SIZE)
 	{
@@ -4636,6 +4660,24 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 		incache = true;
 		format = ent->format;
 	}
+
+	/*
+	 * Allocate workspace for result as C string.  Count the DL elements from
+	 * the parsed format: scanning the raw picture would have to reproduce
+	 * parse_format()'s multibyte and backslash rules exactly, and a mismatch
+	 * would undersize the buffer and overflow it.
+	 */
+	dl_count = 0;
+	for (n = format; n->type != NODE_TYPE_END; n++)
+	{
+		if (n->type == NODE_TYPE_ACTION && n->key != NULL &&
+			n->key->id == DCH_DL)
+			dl_count++;
+	}
+
+	result = palloc(mul_size(fmt_len, DCH_MAX_ITEM_SIZ) +
+					mul_size(dl_count, DCH_MAX_LONG_DATE_SIZ) + 1);
+	*result = '\0';
 
 	/* The real work is here */
 	DCH_to_char(format, is_interval, tmtc, result, collid);
@@ -5974,6 +6016,7 @@ fill_str(char *str, int c, int max)
 	str[max] = '\0';
 	return str;
 }
+
 
 /*
  * Oracle's B format element prints blanks for the integer part of a fixed-point
