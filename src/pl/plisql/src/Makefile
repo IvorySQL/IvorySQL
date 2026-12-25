@@ -49,6 +49,7 @@ OBJS = \
 	pl_subproc_function.o \
 	pl_package.o \
 	pl_exception_type.o \
+	$(top_builddir)/src/backend/oracle_parser/ora_keywords.o \
 	$(top_builddir)/src/backend/oracle_parser/ora_scan.o
 
 DATA = plisql.control plisql--1.0.sql

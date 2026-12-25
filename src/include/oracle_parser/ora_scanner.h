@@ -117,6 +117,7 @@ typedef struct ora_core_yy_extra_type
 
 	/* A colon after a JSON key can also look like a named bind. */
 	bool		json_key_end;
+	bool		json_after_not;
 	bool		json_constructor;
 	int			json_depth;
 } ora_core_yy_extra_type;

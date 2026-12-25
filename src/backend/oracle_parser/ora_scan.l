@@ -39,6 +39,7 @@
 
 #include "common/string.h"
 #include "ora_gramparse.h"
+#include "oracle_parser/ora_keywords.h"
 #include "nodes/miscnodes.h"
 #include "parser/parser.h"		/* only needed for GUC variables */
 #include "parser/scansup.h"
@@ -1386,25 +1387,43 @@ ora_core_yylex(ora_core_YYSTYPE *lval, YYLTYPE *loc, ora_core_yyscan_t yyscanner
 
 	if (yyextra->json_depth > 0 || (yyextra->json_constructor && token == '('))
 	{
+		int			key_token = token;
+
+		/*
+		 * PL/iSQL uses different tokens for END and NULL and treats many
+		 * SQL operators as identifiers. Classify the unquoted spelling
+		 * for JSON lookahead only, leaving the caller's token untouched.
+		 */
+		if (!sql && (token == IDENT || token > ORAPARAM))
+		{
+			int			kw = ScanKeywordLookup(yyextra->scanbuf + *loc,
+										  &OraScanKeywords);
+
+			if (kw >= 0)
+				key_token = OraScanKeywordTokens[kw];
+			else if (token != IDENT)
+				key_token = 0;
+		}
+
 		if (token == '(')
 			yyextra->json_depth++;
 		else if (token == ')')
 			yyextra->json_depth--;
 
 		/*
-		 * A key can end with a literal, identifier (including a keyword),
-		 * or closing bracket.  VALUE after a key introduces the value
-		 * expression instead, as in JSON_OBJECT('name' VALUE :bind).
+		 * Nonreserved operators can also be column names at the start
+		 * of a key. After an expression or NOT they expect an operand.
 		 */
-		if (yyextra->json_key_end &&
-			(sql ? token == VALUE_P :
-			 token == IDENT && strcmp(lval->str, "value") == 0))
+		if ((yyextra->json_key_end || yyextra->json_after_not) &&
+			(key_token == BETWEEN || key_token == LIKE || key_token == ILIKE ||
+			 key_token == ESCAPE || key_token == ZONE || key_token == VALUE_P))
 			yyextra->json_key_end = false;
 		else
 			yyextra->json_key_end = yyextra->json_depth > 0 &&
-				((token >= IDENT && token <= ORAPARAM && token != Op) ||
-				 token == ')' || token == ']' ||
-				 (sql && json_key_keyword(token)));
+				((key_token >= IDENT && key_token <= ORAPARAM && key_token != Op) ||
+				 key_token == ')' || key_token == ']' ||
+				 json_key_keyword(key_token));
+		yyextra->json_after_not = key_token == NOT;
 	}
 	yyextra->json_constructor = sql ?
 		(token == JSON_OBJECT || token == JSON_OBJECTAGG) :
@@ -1571,6 +1590,7 @@ ora_scanner_init(const char *str,
 	yyext->json_constructor = false;
 	yyext->json_depth = 0;
 	yyext->json_key_end = false;
+	yyext->json_after_not = false;
 
 	return scanner;
 }

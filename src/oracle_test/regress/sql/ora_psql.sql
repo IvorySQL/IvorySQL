@@ -813,5 +813,23 @@ WHERE position = 0;
 SELECT name, position FROM get_parameter_description(
     'SELECT JSON_OBJECT(''k'' VALUE (SELECT :名称 FROM dual)) FROM dual')
 WHERE position = 0;
+-- Operand keywords must leave the following bind intact.
+SELECT name, position FROM get_parameter_description(
+    'SELECT JSON_OBJECT(''k'' VALUE 1 BETWEEN :下限 AND :上限),
+            JSON_OBJECTAGG(''k'' VALUE ts AT TIME ZONE :时区),
+            JSON_OBJECT(''k'' VALUE s LIKE :模式 ESCAPE :转义),
+            JSON_OBJECT(''k'' VALUE s NOT ILIKE :匹配),
+            JSON_OBJECT(zone:列名)
+     FROM dual')
+WHERE position = 0;
+-- PL/iSQL must not register a separator after END or NULL as a bind.
+SELECT name, position FROM get_parameter_description(
+    'BEGIN
+       SELECT JSON_OBJECT(CASE WHEN true THEN ''k'' ELSE ''q'' END:名称),
+              JSON_OBJECT(NULL:列名),
+              JSON_OBJECT(''k'' VALUE 1 BETWEEN :下限 AND :上限)
+       INTO :result1, :result2, :result3 FROM dual;
+     END;')
+WHERE position > 0 ORDER BY position;
 SELECT DISTINCT CASE WHEN 1 = 1 THEN :名称 END AS bound FROM dual;
 \pset format aligned
