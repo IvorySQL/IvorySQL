@@ -1564,10 +1564,9 @@ WHERE a.aggfnoid = p.oid AND
      -- we could carry the check further, but 4 args is enough for now
      OR (p.pronargs > 4)
     );
- aggfnoid | proname | oid |   proname    
-----------+---------+-----+--------------
-    16281 | median  | 378 | array_append
-(1 row)
+ aggfnoid | proname | oid | proname 
+----------+---------+-----+---------
+(0 rows)
 
 -- Cross-check finalfn (if present) against its entry in pg_proc.
 SELECT a.aggfnoid::oid, p.proname, pfn.oid, pfn.proname

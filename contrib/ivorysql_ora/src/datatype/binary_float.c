@@ -57,7 +57,6 @@ PG_FUNCTION_INFO_V1(binary_float_recv);
 PG_FUNCTION_INFO_V1(binary_float_send);
 PG_FUNCTION_INFO_V1(number_binary_float);
 PG_FUNCTION_INFO_V1(number_binary_double);
-PG_FUNCTION_INFO_V1(ora_binary_float_number);
 
 extern Datum binary_double_in(PG_FUNCTION_ARGS);
 
@@ -655,40 +654,6 @@ number_binary_float(PG_FUNCTION_ARGS)
 	pfree(tmp);
 
 	PG_RETURN_DATUM(result);
-}
-
-/*
- * ora_binary_float_number	- Oracle-compatible cast from binary_float to
- *							  NUMBER
- *
- * Oracle formats a BINARY_FLOAT with nine significant decimal digits (the
- * FLT_DECIMAL_DIG count that round-trips a binary_float) when converting it
- * to NUMBER.  PG's float4_numeric(), which the cast used before, formats
- * with FLT_DIG (six) digits, so 1234567 became 1234570 and 0.1 became 0.1
- * instead of 0.100000001.
- */
-Datum
-ora_binary_float_number(PG_FUNCTION_ARGS)
-{
-	float4		num = PG_GETARG_FLOAT4(0);
-	char	   *ascii;
-
-	if (isnan(num))
-		PG_RETURN_DATUM(DirectFunctionCall3(numeric_in,
-											CStringGetDatum("NaN"),
-											ObjectIdGetDatum(InvalidOid),
-											Int32GetDatum(-1)));
-	if (isinf(num))
-		PG_RETURN_DATUM(DirectFunctionCall3(numeric_in,
-											CStringGetDatum(num < 0 ? "-Infinity" : "Infinity"),
-											ObjectIdGetDatum(InvalidOid),
-											Int32GetDatum(-1)));
-
-	ascii = ora_binary_float_to_cstring(num, ORACLE_BINARY_FLOAT_DIGITS);
-	PG_RETURN_DATUM(DirectFunctionCall3(numeric_in,
-										CStringGetDatum(ascii),
-										ObjectIdGetDatum(InvalidOid),
-										Int32GetDatum(-1)));
 }
 
 Datum

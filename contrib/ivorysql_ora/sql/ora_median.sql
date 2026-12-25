@@ -78,16 +78,19 @@ select dept_id, salary, median(salary) over (partition by dept_id) as median_sal
   from median_emp order by dept_id, salary;
 drop table median_emp;
 
--- Calls on literals: numeric literals are NUMBER
+-- Calls on literals: with the binary_float/binary_double overloads present,
+-- SQL preferred-type rules resolve a bare literal to BINARY_DOUBLE (same
+-- value; Oracle would report NUMBER here).  sys.number input stays NUMBER.
 select pg_typeof(median(42)) from dual;
 select pg_typeof(median(42.5)) from dual;
 select pg_typeof(median('42.5')) from dual;
 select median(42) from dual;
 select median(-3.5) from dual;
 
--- BINARY_FLOAT / BINARY_DOUBLE inputs resolve to the sys.number overload
--- (documented deviation: Oracle returns the argument type here; adding
--- those overloads would misroute plain numeric literals to BINARY_DOUBLE)
+-- MEDIAN keeps the element type: binary_float/binary_double input returns
+-- the same type and the values never pass through a NUMBER cast, matching
+-- Oracle (returns the argument type; 9007199254740991::binary_double comes
+-- back exact instead of 9007199254740990).
 create table median_f (a binary_float, b binary_double);
 insert into median_f values (1.5, 2.5);
 insert into median_f values (2.5, 3.5);
@@ -95,17 +98,19 @@ select pg_typeof(median(a)), pg_typeof(median(b)) from median_f;
 select median(a), median(b) from median_f;
 drop table median_f;
 
--- Oracle converts BINARY_FLOAT to NUMBER with nine significant decimal
--- digits (the FLT_DECIMAL_DIG count that round-trips a binary_float),
--- not with the six digits of float4_numeric.  A seven-digit integer must
--- survive the implicit cast that routes the input into the sys.number
--- median; before the cast was fixed it came out as 1234570.
+-- binary_float input keeps its value: the aggregate state holds the
+-- binary_float elements themselves, no per-element NUMBER cast happens.
 select median('1234567'::binary_float) from dual;
-select '1234567'::binary_float::sys.number from dual;
-select '0.1'::binary_float::sys.number from dual;
+select pg_typeof(median('1234567'::binary_float)) from dual;
 select median('1234567'::binary_double) from dual;
+select median(x) = '9007199254740991'::binary_double
+  from (values ('9007199254740991'::binary_double), ('9007199254740991'::binary_double)) t(x);
 
--- The even-count midpoint halves each value before adding, so the
--- intermediate sum does not overflow the numeric weight limit: a+b for
--- two 6e131071 inputs used to raise "value overflows numeric format".
+-- Precision at both numeric extremes.  (a + b) * 0.5 is the exact form but
+-- overflows the numeric weight limit for huge values, so the final function
+-- falls back to halved addends on the overflow; halved addends alone would
+-- shift tiny midpoints instead (two 1e-16383 inputs once summed to
+-- 2e-16383).
+select median(x) = '1e-16383'::sys.number
+  from (values ('1e-16383'::sys.number), ('1e-16383'::sys.number)) t(x);
 select median(x) = '6e131071'::numeric from (values ('6e131071'::numeric), ('6e131071'::numeric)) t(x);

@@ -52,11 +52,11 @@ is(ora_sql(q{SELECT count(*) FROM pg_proc WHERE proname = 'median' AND pronamesp
    '0', '1.2 install has no median aggregate');
 ora_sql(q{ALTER EXTENSION ivorysql_ora UPDATE TO '1.3'});
 is(ora_sql(q{SELECT count(*) FROM pg_proc WHERE proname = 'median' AND pronamespace = 'sys'::regnamespace}),
-   '1', '1.3 upgrade creates the median aggregate');
+   '3', '1.3 upgrade creates the three median aggregates');
 is(ora_sql(q{SELECT median(x) FROM (VALUES (100::sys.number), (200::sys.number), (400::sys.number)) AS t(x)}),
    '200', 'median works after a 1.2 -> 1.3 upgrade');
-is(ora_sql(q{SELECT '1234567'::binary_float::sys.number}),
-   '1234567', 'binary_float converts to NUMBER with nine significant digits');
+is(ora_sql(q{SELECT median('1234567'::binary_float)}),
+   '1.234567E+006', 'median over binary_float keeps the value and the type');
 
 # A user-defined aggregate with the same name and signature must survive the
 # upgrade: the 1.2 -> 1.3 script creates sys.median only when no object with

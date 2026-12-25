@@ -26,6 +26,7 @@ OBJS = \
 	src/builtin_functions/datetime_datatype_functions.o \
 	src/builtin_functions/numeric_datatype_functions.o \
 	src/builtin_functions/misc_functions.o \
+	src/builtin_functions/ora_median.o \
 	src/builtin_packages/dbms_output/dbms_output.o \
 	src/builtin_packages/utl_file/utl_file.o \
 	src/merge/ora_merge.o \
@@ -53,11 +54,18 @@ install: install-data
 
 clean: cleansql
 
-# SQL(s) merge using perl
+# SQL(s) merge using perl.  The generated scripts depend on the source SQL
+# files too, so editing a piece regenerates the merged script.
 ivorysql_ora--1.1--1.2.sql: src/builtin_functions/builtin_functions--1.1--1.2.sql \
 	src/sysview/sysview--1.1--1.2.sql
 
-$(DATA_built): gensql.pl
+SQL_SOURCES := $(wildcard src/builtin_functions/*.sql) \
+               $(wildcard src/datatype/*.sql) \
+               $(wildcard src/sysview/*.sql) \
+               $(wildcard src/xml_functions/*.sql) \
+               $(wildcard src/builtin_packages/*/*.sql)
+
+$(DATA_built): gensql.pl $(SQL_SOURCES)
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
 
 # Preload the compatible oracle misc sql script
