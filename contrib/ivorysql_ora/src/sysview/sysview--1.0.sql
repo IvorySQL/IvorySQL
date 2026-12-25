@@ -517,12 +517,13 @@ SELECT
 		WHEN A.TYPE_OBJECT_TYPE::VARCHAR2 = 'table' OR A.TYPE_OBJECT_TYPE::VARCHAR2 = 'TABLE'
 		  OR A.TYPE_OBJECT_TYPE::VARCHAR2 = 'view' OR A.TYPE_OBJECT_TYPE::VARCHAR2 = 'VIEW'
 		  THEN 'PL/SQL RECORD'
-		WHEN T.TYPNAME = ANY(ARRAY['int2', 'int4', 'int8',
-								   'numeric', 'number'])
+		WHEN T.OID IN ('pg_catalog.int2'::REGTYPE, 'pg_catalog.int4'::REGTYPE,
+					   'pg_catalog.int8'::REGTYPE, 'pg_catalog.numeric'::REGTYPE,
+					   'sys.number'::REGTYPE)
 			THEN 'NUMBER'
-		WHEN T.TYPNAME = ANY(ARRAY['float4', 'float8'])
+		WHEN T.OID IN ('pg_catalog.float4'::REGTYPE, 'pg_catalog.float8'::REGTYPE)
 			THEN 'FLOAT'
-		WHEN T.TYPNAME = 'bpchar'
+		WHEN T.OID = 'pg_catalog.bpchar'::REGTYPE
 			THEN 'CHAR'
 		ELSE ORA_CASE_TRANS(T.OID::REGTYPE::VARCHAR2)::VARCHAR2(58)
 	END::VARCHAR2(30) AS DATA_TYPE,
@@ -545,40 +546,44 @@ SELECT
 	CASE
 		WHEN A.DATA_LENGTH IS NOT NULL
 		    THEN A.DATA_LENGTH
-		WHEN T.TYPNAME = ANY(ARRAY['int2', 'int4', 'int8',
-								   'float4', 'float8',
-								   'numeric', 'number'])
+		WHEN T.OID IN ('pg_catalog.int2'::REGTYPE, 'pg_catalog.int4'::REGTYPE,
+					   'pg_catalog.int8'::REGTYPE, 'pg_catalog.float4'::REGTYPE,
+					   'pg_catalog.float8'::REGTYPE, 'pg_catalog.numeric'::REGTYPE,
+					   'sys.number'::REGTYPE)
 			THEN 22
-		WHEN T.TYPNAME = ANY(ARRAY['long', 'long_raw'])
+		WHEN T.OID IN ('sys.long'::REGTYPE, 'sys.long_raw'::REGTYPE)
 			THEN 32760
 		ELSE NULL
 	END::NUMBER AS DATA_LENGTH,
 	CASE
 		WHEN A.DATA_PRECISION IS NOT NULL
 		    THEN A.DATA_PRECISION
-		WHEN T.TYPNAME = ANY(ARRAY['int2', 'int4', 'int8'])
+		WHEN T.OID IN ('pg_catalog.int2'::REGTYPE, 'pg_catalog.int4'::REGTYPE,
+					   'pg_catalog.int8'::REGTYPE)
 			THEN 38
-		WHEN T.TYPNAME = 'float4'
+		WHEN T.OID = 'pg_catalog.float4'::REGTYPE
 			THEN 63
-		WHEN T.TYPNAME = 'float8'
+		WHEN T.OID = 'pg_catalog.float8'::REGTYPE
 			THEN 126
-		WHEN T.TYPNAME = ANY(ARRAY['timestamp', 'timestamptz',
-								   'oratimestamp', 'oratimestamptz',
-								   'oratimestampltz'])
+		WHEN T.OID IN ('pg_catalog.timestamp'::REGTYPE,
+					   'pg_catalog.timestamptz'::REGTYPE,
+					   'sys.oratimestamp'::REGTYPE, 'sys.oratimestamptz'::REGTYPE,
+					   'sys.oratimestampltz'::REGTYPE)
 			THEN 6
 		ELSE NULL
 	END::NUMBER AS DATA_PRECISION,
 	CASE
 		WHEN A.DATA_SCALE IS NOT NULL
 		    THEN A.DATA_SCALE
-		WHEN T.TYPNAME = ANY(ARRAY['float4', 'float8'])
+		WHEN T.OID IN ('pg_catalog.float4'::REGTYPE, 'pg_catalog.float8'::REGTYPE)
 			THEN -127
 		ELSE NULL
 	END::NUMBER AS DATA_SCALE,
 	CASE
-		WHEN T.TYPNAME = ANY(ARRAY['numeric', 'number',
-								   'int2', 'int4', 'int8',
-								   'float4', 'float8'])
+		WHEN T.OID IN ('pg_catalog.numeric'::REGTYPE, 'sys.number'::REGTYPE,
+					   'pg_catalog.int2'::REGTYPE, 'pg_catalog.int4'::REGTYPE,
+					   'pg_catalog.int8'::REGTYPE, 'pg_catalog.float4'::REGTYPE,
+					   'pg_catalog.float8'::REGTYPE)
 			THEN 10
 		ELSE NULL
 	END::NUMBER AS RADIX,
