@@ -3756,8 +3756,11 @@ SELECT count(*) AS null_rows FROM setrow_dest WHERE a IS NULL AND note IS NULL;
 CREATE TABLE setrow_action(n integer);
 CREATE RULE setrow_rule AS ON INSERT TO setrow_action DO ALSO
     UPDATE setrow_dest SET ROW = (SELECT s FROM setrow_choice s WHERE s.a = NEW.n);
+CREATE TEMP TABLE setrow_other(n integer);
+CREATE RULE setrow_rule AS ON INSERT TO setrow_other DO INSTEAD NOTHING;
 CREATE TEMP TABLE setrow_def AS
-    SELECT pg_get_ruledef(oid) AS stmt FROM pg_rewrite WHERE rulename = 'setrow_rule';
+    SELECT pg_get_ruledef(oid) AS stmt FROM pg_rewrite
+    WHERE rulename = 'setrow_rule' AND ev_class = 'setrow_action'::regclass;
 DROP RULE setrow_rule ON setrow_action;
 SELECT stmt FROM setrow_def \gexec
 CREATE RULE setrow_rule AS
@@ -3774,7 +3777,7 @@ SELECT a, note FROM setrow_dest;
  2 | second
 (2 rows)
 
-DROP TABLE setrow_def, setrow_action, setrow_dest, setrow_choice;
+DROP TABLE setrow_def, setrow_other, setrow_action, setrow_dest, setrow_choice;
 DROP SEQUENCE setrow_counter;
 -- A real column named row still follows ordinary column assignment.
 CREATE TABLE setrow_scalar(row integer, marker text);
