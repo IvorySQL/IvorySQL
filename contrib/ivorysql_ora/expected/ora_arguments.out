@@ -382,6 +382,29 @@ DROP SCHEMA ora_args;
 DROP OWNED BY regress_args_reader;
 DROP ROLE regress_args_reader;
 DROP ROLE regress_args_owner;
+-- A matching name alone must not confer built-in type metadata.
+CREATE SCHEMA arg_shadow;
+CREATE DOMAIN arg_shadow.int4 AS text;
+CREATE DOMAIN arg_shadow.float8 AS text;
+CREATE DOMAIN arg_shadow.long_raw AS text;
+CREATE FUNCTION arg_collision(
+    a arg_shadow.int4, b arg_shadow.float8, c arg_shadow.long_raw, d pg_catalog.int4)
+RETURNS pg_catalog.int4 LANGUAGE sql AS 'SELECT 1';
+/
+SELECT argument_name, data_type, data_length, data_precision, data_scale, radix
+FROM user_arguments WHERE object_name = 'ARG_COLLISION' AND position > 0
+ORDER BY position;
+ argument_name |      data_type      | data_length | data_precision | data_scale | radix 
+---------------+---------------------+-------------+----------------+------------+-------
+ A             | ARG_SHADOW.INT4     |             |                |            | 
+ B             | ARG_SHADOW.FLOAT8   |             |                |            | 
+ C             | ARG_SHADOW.LONG_RAW |             |                |            | 
+ D             | NUMBER              | 22          | 38             |            | 10
+(4 rows)
+
+DROP FUNCTION arg_collision;
+DROP DOMAIN arg_shadow.int4, arg_shadow.float8, arg_shadow.long_raw;
+DROP SCHEMA arg_shadow;
 -- Ownership checks also handle quoted role names without regrole folding.
 CREATE ROLE "ArgsOwner";
 GRANT CREATE ON SCHEMA public TO "ArgsOwner";

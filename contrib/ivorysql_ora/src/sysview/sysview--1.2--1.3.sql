@@ -1,0 +1,353 @@
+/*
+ * Install the corrected type projection without changing existing view
+ * OIDs, grants or the VARCHAR2 semantics chosen at installation time.
+ * Released 1.2 installations can have three standalone views, while newer
+ * 1.2 installations already project the shared _ora_arguments view.
+ */
+DO $upgrade$
+DECLARE
+	varchar2_type text;
+	has_shared_view boolean := pg_catalog.to_regclass('sys._ora_arguments') IS NOT NULL;
+BEGIN
+	SELECT pg_catalog.format('%I.%I', n.nspname, t.typname) INTO STRICT varchar2_type
+	FROM pg_catalog.pg_attribute a
+	JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
+	JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+	WHERE a.attrelid = 'sys.dba_arguments'::pg_catalog.regclass
+	  AND a.attname = 'object_name';
+
+	EXECUTE pg_catalog.format($view$
+CREATE OR REPLACE VIEW SYS._ORA_ARGUMENTS AS
+WITH PACKAGE_ROUTINES AS
+(
+    SELECT S.*,
+           COUNT(*) OVER (PARTITION BY S.OID, S.PROC_NAME) AS OVERLOAD_COUNT,
+           ROW_NUMBER() OVER (PARTITION BY S.OID, S.PROC_NAME ORDER BY S.FNO) AS OVERLOAD_NO
+    FROM PG_CATALOG.PG_GET_SUBPROCS_IN_PACKAGE() S
+),
+ARGUMENT_ROWS AS
+(
+    SELECT P.PROOWNER AS OWNER_OID, P.PRONAMESPACE AS NAMESPACE_OID,
+           P.OID AS OBJECT_OID, P.PRONAME::TEXT AS OBJECT_NAME,
+           NULL::TEXT AS PACKAGE_NAME, NULL::TEXT AS OVERLOAD,
+           1 AS SUBPROGRAM_ID, P.PROKIND AS KIND,
+           SQ.ARGUMENT_NAME, SQ.DATA_TYPE, SQ.IN_OUT, SQ.POSITION,
+           PG_CATALOG.PG_GET_FUNCTION_ARG_DEFAULT(P.OID, SQ.POSITION) IS NOT NULL AS DEFAULTED,
+           ARG.TYPE_NAME, ARG.TYPE_SUBNAME, ARG.TYPE_OBJECT_TYPE,
+           ARG.DATA_LENGTH, ARG.DATA_PRECISION, ARG.DATA_SCALE, ARG.PLS_TYPE
+    FROM PG_CATALOG.PG_PROC P
+    CROSS JOIN LATERAL
+    (
+        -- A function return is a real row, including for a no-argument function.
+        SELECT NULL::TEXT AS ARGUMENT_NAME, P.PRORETTYPE AS DATA_TYPE,
+               'o'::TEXT AS IN_OUT, 0 AS POSITION
+        WHERE P.PROKIND = 'f'
+        UNION ALL
+        -- WITH ORDINALITY works for both zero-based oidvectors and oid arrays.
+        SELECT P.PROARGNAMES[X.ORD], X.TYPE_OID,
+               COALESCE(P.PROARGMODES[X.ORD]::TEXT, 'i'::TEXT), X.ORD::INTEGER
+        FROM UNNEST(COALESCE(P.PROALLARGTYPES, P.PROARGTYPES::OID[]))
+             WITH ORDINALITY AS X(TYPE_OID, ORD)
+    ) SQ
+    LEFT JOIN PG_CATALOG.PG_GET_FUNCTION_ARG_REFERENCE_TYPEROWTYPE() ARG
+      ON ARG.OID = P.OID AND ARG.POSITION = SQ.POSITION
+    WHERE P.PROKIND IN ('f', 'p')
+      AND P.PRONAMESPACE NOT IN ('pg_catalog'::REGNAMESPACE,
+                                'pg_toast'::REGNAMESPACE,
+                                'information_schema'::REGNAMESPACE)
+      AND NOT EXISTS (SELECT 1 FROM PG_CATALOG.PG_TRIGGER TR WHERE TR.TGFOID = P.OID)
+    UNION ALL
+    SELECT P.OWNER, P.NAMESPACE, P.OID, P.PROC_NAME, P.PACKAGE_NAME,
+           CASE WHEN P.OVERLOAD_COUNT > 1 THEN P.OVERLOAD_NO::TEXT ELSE NULL END,
+           P.FNO + 1, P.KIND,
+           NULLIF(P.ARGNAMES[X.ORD], '_NULL_'), P.ARGTYPES[X.ORD - 1], P.ARGMODES[X.ORD]::TEXT,
+           X.ORD - CASE WHEN P.KIND = 'f' THEN 1 ELSE 0 END,
+           P.ARGDEFAULTS[X.ORD] IS NOT NULL AND P.ARGDEFAULTS[X.ORD] <> '_NULL_',
+           P.TYPE_NAMES[X.ORD], NULL::TEXT, P.TYPE_OBJECT_TYPES[X.ORD],
+           NULLIF(P.DATA_LENGTHS[X.ORD], 0),
+           NULLIF(P.DATA_PRECISIONS[X.ORD], 0),
+           CASE WHEN P.DATA_PRECISIONS[X.ORD] > 0 THEN P.DATA_SCALES[X.ORD] ELSE NULL END,
+           P.ARGTYPENAMES[X.ORD]
+    FROM PACKAGE_ROUTINES P
+    CROSS JOIN LATERAL GENERATE_SUBSCRIPTS(P.ARGNAMES, 1) AS X(ORD)
+)
+SELECT
+	SYS.ORA_CASE_TRANS(
+		PG_GET_USERBYID(A.OWNER_OID)::%1$s
+	)::%1$s(128) AS OWNER,
+	SYS.ORA_CASE_TRANS(A.OBJECT_NAME::%1$s)::%1$s(128) AS OBJECT_NAME,
+	SYS.ORA_CASE_TRANS(A.PACKAGE_NAME::%1$s)::%1$s(128) AS PACKAGE_NAME,
+	A.OBJECT_OID::%1$s(10)::sys.number AS OBJECT_ID,
+	A.OVERLOAD::%1$s(40) AS OVERLOAD,
+	A.SUBPROGRAM_ID::sys.number AS SUBPROGRAM_ID,
+	SYS.ORA_CASE_TRANS(
+		A.ARGUMENT_NAME::%1$s
+	)::%1$s(128) AS ARGUMENT_NAME,
+	A.POSITION::sys.number AS POSITION,
+	CASE
+		WHEN A.KIND = 'f'
+			THEN A.POSITION + 1
+		ELSE A.POSITION
+	END::sys.number AS SEQUENCE,
+	0::sys.number AS DATA_LEVEL,
+	CASE
+		WHEN A.TYPE_OBJECT_TYPE::%1$s = 'table' OR A.TYPE_OBJECT_TYPE::%1$s = 'TABLE'
+		  OR A.TYPE_OBJECT_TYPE::%1$s = 'view' OR A.TYPE_OBJECT_TYPE::%1$s = 'VIEW'
+		  THEN 'PL/SQL RECORD'
+		WHEN T.OID IN ('pg_catalog.int2'::REGTYPE, 'pg_catalog.int4'::REGTYPE,
+					   'pg_catalog.int8'::REGTYPE, 'pg_catalog.numeric'::REGTYPE,
+					   'sys.number'::REGTYPE)
+			THEN 'NUMBER'
+		WHEN T.OID IN ('pg_catalog.float4'::REGTYPE, 'pg_catalog.float8'::REGTYPE)
+			THEN 'FLOAT'
+		WHEN T.OID = 'pg_catalog.bpchar'::REGTYPE
+			THEN 'CHAR'
+		ELSE ORA_CASE_TRANS(T.OID::REGTYPE::%1$s)::%1$s(58)
+	END::%1$s(30) AS DATA_TYPE,
+	CASE
+		WHEN NOT A.DEFAULTED
+			THEN 'N'
+		ELSE 'Y'
+	END::%1$s(1) AS DEFAULTED,
+	NULL::sys.long AS DEFAULT_VALUE,
+	NULL::sys.number AS DEFAULT_LENGTH,
+	CASE
+		WHEN A.IN_OUT = 'i' OR A.IN_OUT IS NULL
+			THEN 'IN'
+		WHEN A.IN_OUT = 'o'
+			THEN 'OUT'
+		WHEN A.IN_OUT = 'b'
+			THEN 'IN/OUT'
+		ELSE NULL
+	END::%1$s(9) AS IN_OUT,
+	CASE
+		WHEN A.DATA_LENGTH IS NOT NULL
+		    THEN A.DATA_LENGTH
+		WHEN T.OID IN ('pg_catalog.int2'::REGTYPE, 'pg_catalog.int4'::REGTYPE,
+					   'pg_catalog.int8'::REGTYPE, 'pg_catalog.float4'::REGTYPE,
+					   'pg_catalog.float8'::REGTYPE, 'pg_catalog.numeric'::REGTYPE,
+					   'sys.number'::REGTYPE)
+			THEN 22
+		WHEN T.OID IN ('sys.long'::REGTYPE, 'sys.long_raw'::REGTYPE)
+			THEN 32760
+		ELSE NULL
+	END::sys.number AS DATA_LENGTH,
+	CASE
+		WHEN A.DATA_PRECISION IS NOT NULL
+		    THEN A.DATA_PRECISION
+		WHEN T.OID IN ('pg_catalog.int2'::REGTYPE, 'pg_catalog.int4'::REGTYPE,
+					   'pg_catalog.int8'::REGTYPE)
+			THEN 38
+		WHEN T.OID = 'pg_catalog.float4'::REGTYPE
+			THEN 63
+		WHEN T.OID = 'pg_catalog.float8'::REGTYPE
+			THEN 126
+		WHEN T.OID IN ('pg_catalog.timestamp'::REGTYPE,
+					   'pg_catalog.timestamptz'::REGTYPE,
+					   'sys.oratimestamp'::REGTYPE, 'sys.oratimestamptz'::REGTYPE,
+					   'sys.oratimestampltz'::REGTYPE)
+			THEN 6
+		ELSE NULL
+	END::sys.number AS DATA_PRECISION,
+	CASE
+		WHEN A.DATA_SCALE IS NOT NULL
+		    THEN A.DATA_SCALE
+		WHEN T.OID IN ('pg_catalog.float4'::REGTYPE, 'pg_catalog.float8'::REGTYPE)
+			THEN -127
+		ELSE NULL
+	END::sys.number AS DATA_SCALE,
+	CASE
+		WHEN T.OID IN ('pg_catalog.numeric'::REGTYPE, 'sys.number'::REGTYPE,
+					   'pg_catalog.int2'::REGTYPE, 'pg_catalog.int4'::REGTYPE,
+					   'pg_catalog.int8'::REGTYPE, 'pg_catalog.float4'::REGTYPE,
+					   'pg_catalog.float8'::REGTYPE)
+			THEN 10
+		ELSE NULL
+	END::sys.number AS RADIX,
+	CASE
+		WHEN T.OID::REGTYPE::%1$s(58) = ANY(ARRAY['char',
+													  'character',
+													  'varchar2',
+													  'clob'])
+			THEN 'CHAR_CS'
+		WHEN T.OID::REGTYPE::%1$s(58) = ANY(ARRAY['nchar', 'nvarchar2',
+													  'nclob'])
+			THEN 'NCHAR_CS'
+	END::%1$s(44) AS CHARACTER_SET_NAME,
+	NULL::%1$s(128) AS TYPE_OWNER,
+	CASE
+	   WHEN A.TYPE_NAME != '_NULL_'
+	        THEN SYS.ORA_CASE_TRANS(A.TYPE_NAME::%1$s)::%1$s(128)
+	   ELSE
+	        NULL
+	END::%1$s(128) AS TYPE_NAME,
+	CASE
+	   WHEN A.TYPE_SUBNAME != '_NULL_'
+	        THEN SYS.ORA_CASE_TRANS(A.TYPE_SUBNAME::%1$s)::%1$s(128)
+	   ELSE
+	        NULL
+	END::%1$s(128) AS TYPE_SUBNAME,
+	NULL::%1$s(128) AS TYPE_LINK,
+	CASE
+	   WHEN A.TYPE_OBJECT_TYPE != '_NULL_'
+	        THEN SYS.ORA_CASE_TRANS(A.TYPE_OBJECT_TYPE::%1$s)::%1$s(128)
+	   ELSE
+	        NULL
+	END::%1$s(128) AS TYPE_OBJECT_TYPE,
+	CASE
+		WHEN (T.TYPTYPE = 'b' OR T.TYPTYPE = 'c') AND A.PLS_TYPE IS NOT NULL
+			THEN SYS.ORA_CASE_TRANS(A.PLS_TYPE)
+		WHEN T.TYPTYPE = 'b' AND A.PLS_TYPE IS NULL
+			THEN SYS.ORA_CASE_TRANS(T.OID::REGTYPE::%1$s)
+		WHEN T.TYPTYPE = 'd' AND T.TYPNAME = 'raw'
+			THEN 'RAW'
+		WHEN T.TYPTYPE = 'd' AND T.TYPNAME = 'blob'
+			THEN 'BLOB'
+		WHEN T.TYPTYPE = 'd' AND T.TYPNAME = 'clob'
+			THEN 'CLOB'
+		WHEN T.TYPTYPE = 'd' AND T.TYPNAME = 'nclob'
+			THEN 'CLOB'
+		WHEN T.TYPTYPE = 'd' AND T.TYPNAME = 'long'
+			THEN 'LONG'
+		WHEN T.TYPTYPE = 'd' AND T.TYPNAME = 'long_raw'
+			THEN 'LONG_RAW'
+		ELSE NULL
+	END::%1$s(30) AS PLS_TYPE,
+	CASE
+		WHEN T.OID::REGTYPE::%1$s(58) = ANY(ARRAY['char',
+													  'character',
+													  'varchar2'])
+			THEN NULL
+		ELSE 0
+	END::sys.number AS CHAR_LENGTH,
+	CASE
+		WHEN T.OID::REGTYPE::%1$s(58) = ANY(ARRAY['char',
+													  'character',
+													  'varchar2'])
+			THEN 'B'
+		ELSE '0'
+	END::%1$s(1) AS CHAR_USED,
+	0::%1$s(256) AS ORIGIN_CON_ID,
+    A.OWNER_OID AS _OWNER_OID,
+    A.NAMESPACE_OID AS _NAMESPACE_OID,
+    A.OBJECT_OID AS _OBJECT_OID,
+    A.PACKAGE_NAME IS NOT NULL AS _IS_PACKAGE
+FROM ARGUMENT_ROWS A
+LEFT JOIN PG_CATALOG.PG_TYPE T ON T.OID = A.DATA_TYPE
+	$view$, varchar2_type);
+
+	IF NOT has_shared_view THEN
+		EXECUTE $view$
+CREATE OR REPLACE VIEW SYS.DBA_ARGUMENTS AS
+SELECT
+	OWNER,
+	OBJECT_NAME,
+	PACKAGE_NAME,
+	OBJECT_ID,
+	OVERLOAD,
+	SUBPROGRAM_ID,
+	ARGUMENT_NAME,
+	POSITION,
+	SEQUENCE,
+	DATA_LEVEL,
+	DATA_TYPE,
+	DEFAULTED,
+	DEFAULT_VALUE,
+	DEFAULT_LENGTH,
+	IN_OUT,
+	DATA_LENGTH,
+	DATA_PRECISION,
+	DATA_SCALE,
+	RADIX,
+	CHARACTER_SET_NAME,
+	TYPE_OWNER,
+	TYPE_NAME,
+	TYPE_SUBNAME,
+	TYPE_LINK,
+	TYPE_OBJECT_TYPE,
+	PLS_TYPE,
+	CHAR_LENGTH,
+	CHAR_USED,
+	ORIGIN_CON_ID
+FROM SYS._ORA_ARGUMENTS
+ORDER BY OWNER, OBJECT_ID, SUBPROGRAM_ID, SEQUENCE
+		$view$;
+
+		EXECUTE $view$
+CREATE OR REPLACE VIEW SYS.ALL_ARGUMENTS AS
+SELECT
+	OWNER,
+	OBJECT_NAME,
+	PACKAGE_NAME,
+	OBJECT_ID,
+	OVERLOAD,
+	SUBPROGRAM_ID,
+	ARGUMENT_NAME,
+	POSITION,
+	SEQUENCE,
+	DATA_LEVEL,
+	DATA_TYPE,
+	DEFAULTED,
+	DEFAULT_VALUE,
+	DEFAULT_LENGTH,
+	IN_OUT,
+	DATA_LENGTH,
+	DATA_PRECISION,
+	DATA_SCALE,
+	RADIX,
+	CHARACTER_SET_NAME,
+	TYPE_OWNER,
+	TYPE_NAME,
+	TYPE_SUBNAME,
+	TYPE_LINK,
+	TYPE_OBJECT_TYPE,
+	PLS_TYPE,
+	CHAR_LENGTH,
+	CHAR_USED,
+	ORIGIN_CON_ID
+FROM SYS._ORA_ARGUMENTS
+WHERE PG_CATALOG.HAS_SCHEMA_PRIVILEGE(_NAMESPACE_OID, 'USAGE')
+  AND CASE WHEN _IS_PACKAGE
+           THEN PG_CATALOG.HAS_PACKAGE_PRIVILEGE(_OBJECT_OID, 'EXECUTE')
+           ELSE PG_CATALOG.HAS_FUNCTION_PRIVILEGE(_OBJECT_OID, 'EXECUTE') END
+ORDER BY OWNER, OBJECT_ID, SUBPROGRAM_ID, SEQUENCE
+		$view$;
+
+		EXECUTE $view$
+CREATE OR REPLACE VIEW SYS.USER_ARGUMENTS AS
+SELECT
+	OBJECT_NAME,
+	PACKAGE_NAME,
+	OBJECT_ID,
+	OVERLOAD,
+	SUBPROGRAM_ID,
+	ARGUMENT_NAME,
+	POSITION,
+	SEQUENCE,
+	DATA_LEVEL,
+	DATA_TYPE,
+	DEFAULTED,
+	DEFAULT_VALUE,
+	DEFAULT_LENGTH,
+	IN_OUT,
+	DATA_LENGTH,
+	DATA_PRECISION,
+	DATA_SCALE,
+	RADIX,
+	CHARACTER_SET_NAME,
+	TYPE_OWNER,
+	TYPE_NAME,
+	TYPE_SUBNAME,
+	TYPE_LINK,
+	TYPE_OBJECT_TYPE,
+	PLS_TYPE,
+	CHAR_LENGTH,
+	CHAR_USED,
+	ORIGIN_CON_ID
+FROM SYS._ORA_ARGUMENTS
+WHERE PG_CATALOG.PG_GET_USERBYID(_OWNER_OID) = CURRENT_USER
+ORDER BY OBJECT_ID, SUBPROGRAM_ID, SEQUENCE
+		$view$;
+	END IF;
+END
+$upgrade$ LANGUAGE plpgsql;
