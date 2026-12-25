@@ -112,7 +112,7 @@ CREATE OR REPLACE PACKAGE BODY dbms_output IS
         IF v_lb IS NULL THEN
             RETURN;
         END IF;
-        FOR i IN v_lb .. v_lb + numlines - 1 LOOP
+        FOR i IN v_lb .. LEAST(v_lb + numlines - 1, array_upper(lines, 1)) LOOP
             PERFORM sys.ora_dbms_output_put_line(lines[i]);
         END LOOP;
     END;
@@ -127,7 +127,7 @@ CREATE OR REPLACE PACKAGE BODY dbms_output IS
         IF v_lb IS NULL THEN
             RETURN;
         END IF;
-        FOR i IN v_lb .. v_lb + numlines - 1 LOOP
+        FOR i IN v_lb .. LEAST(v_lb + numlines - 1, array_upper(lines, 1)) LOOP
             PERFORM sys.ora_dbms_output_put_line(lines[i]);
         END LOOP;
     END;

@@ -902,6 +902,44 @@ BEGIN
 END;
 $$;
 NOTICE:  Test 14.4 - PUT_LINES non-one-based: 2 lines: [zero based one] [zero based two]
+-- Test 14.5: numlines greater than the array length writes only existing entries
+DO $$
+DECLARE
+    v_in TEXT[] := ARRAY['clamped one', 'clamped two'];
+    v_out TEXT[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 5);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 2 THEN
+        RAISE NOTICE 'Test 14.5 - PUT_LINES numlines > array length: % lines: [%] [%]',
+            v_numlines, v_out[1], v_out[2];
+    ELSE
+        RAISE NOTICE 'Test 14.5 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+NOTICE:  Test 14.5 - PUT_LINES numlines > array length: 2 lines: [clamped one] [clamped two]
+-- Test 14.6: same clamping for the VARCHAR2[] overload
+DO $$
+DECLARE
+    v_in VARCHAR2[] := ARRAY['varchar clamped one', 'varchar clamped two', 'varchar clamped three'];
+    v_out VARCHAR2[];
+    v_numlines INTEGER := 10;
+BEGIN
+    dbms_output.enable(1000000);
+    dbms_output.put_lines(v_in, 9);
+    dbms_output.get_lines(v_out, v_numlines);
+    IF v_numlines = 3 THEN
+        RAISE NOTICE 'Test 14.6 - PUT_LINES VARCHAR2[] numlines > array length: % lines: [%] [%] [%]',
+            v_numlines, v_out[1], v_out[2], v_out[3];
+    ELSE
+        RAISE NOTICE 'Test 14.6 FAILED - got % lines', v_numlines;
+    END IF;
+END;
+$$;
+NOTICE:  Test 14.6 - PUT_LINES VARCHAR2[] numlines > array length: 3 lines: [varchar clamped one] [varchar clamped two] [varchar clamped three]
 -- =============================================================================
 -- Cleanup
 -- =============================================================================
