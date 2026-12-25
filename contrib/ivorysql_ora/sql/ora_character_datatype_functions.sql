@@ -1592,6 +1592,15 @@ SELECT LOWER(DATE '2026-12-24') = LOWER(CAST(DATE '2026-12-24' AS VARCHAR2)) FRO
 SELECT UPPER(DATE '2026-12-24'), INITCAP(DATE '2026-12-24'), TRANSLATE(DATE '2026-12-24', '2', 'x') FROM dual;
 SELECT TRANSLATE(111, 'x1', 'x') IS NULL AS number_is_null FROM dual;
 
+-- Mapping arguments also follow Oracle's implicit NUMBER -> VARCHAR2 conversion.
+SELECT TRANSLATE(12345::number, 2::number, 9::number) FROM dual;
+SELECT TRANSLATE(12345::number, 2::number, '9') FROM dual;
+SELECT TRANSLATE(12345::number, '2', 9::number) FROM dual;
+SELECT TRANSLATE(12345, 2, 'x'), TRANSLATE(12345, '2', 9) FROM dual;
+SELECT TRANSLATE(DATE '2026-12-24', 2::number, 9::number) FROM dual;
+SELECT TRANSLATE(DATE '2026-12-24', 2::number, '9') FROM dual;
+SELECT TRANSLATE(DATE '2026-12-24', '2', 9::number) FROM dual;
+
 CREATE TABLE test_char_number_funcs (n NUMBER, v VARCHAR2(20), t TEXT);
 INSERT INTO test_char_number_funcs VALUES (12345, 'AbC', 'AbC');
 SELECT LOWER(n), UPPER(n), INITCAP(n), TRANSLATE(n, '2', 'x') FROM test_char_number_funcs;

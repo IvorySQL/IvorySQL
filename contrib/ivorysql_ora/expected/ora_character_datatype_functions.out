@@ -4165,6 +4165,49 @@ SELECT TRANSLATE(111, 'x1', 'x') IS NULL AS number_is_null FROM dual;
  t
 (1 row)
 
+-- Mapping arguments also follow Oracle's implicit NUMBER -> VARCHAR2 conversion.
+SELECT TRANSLATE(12345::number, 2::number, 9::number) FROM dual;
+ translate 
+-----------
+ 19345
+(1 row)
+
+SELECT TRANSLATE(12345::number, 2::number, '9') FROM dual;
+ translate 
+-----------
+ 19345
+(1 row)
+
+SELECT TRANSLATE(12345::number, '2', 9::number) FROM dual;
+ translate 
+-----------
+ 19345
+(1 row)
+
+SELECT TRANSLATE(12345, 2, 'x'), TRANSLATE(12345, '2', 9) FROM dual;
+ translate | translate 
+-----------+-----------
+ 1x345     | 19345
+(1 row)
+
+SELECT TRANSLATE(DATE '2026-12-24', 2::number, 9::number) FROM dual;
+ translate  
+------------
+ 9096-19-94
+(1 row)
+
+SELECT TRANSLATE(DATE '2026-12-24', 2::number, '9') FROM dual;
+ translate  
+------------
+ 9096-19-94
+(1 row)
+
+SELECT TRANSLATE(DATE '2026-12-24', '2', 9::number) FROM dual;
+ translate  
+------------
+ 9096-19-94
+(1 row)
+
 CREATE TABLE test_char_number_funcs (n NUMBER, v VARCHAR2(20), t TEXT);
 INSERT INTO test_char_number_funcs VALUES (12345, 'AbC', 'AbC');
 SELECT LOWER(n), UPPER(n), INITCAP(n), TRANSLATE(n, '2', 'x') FROM test_char_number_funcs;

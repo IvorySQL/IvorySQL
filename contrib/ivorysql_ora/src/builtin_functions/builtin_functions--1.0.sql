@@ -2002,6 +2002,10 @@ STABLE;
  * Oracle treats a zero-length character value as NULL.  TRANSLATE deletes
  * characters when the replacement string is shorter than the search string,
  * so normalize an empty result for the implicit NUMBER/DATE paths.
+ *
+ * Character mapping arguments use text so typed VARCHAR2 sources keep
+ * dispatching to pg_catalog.translate(text).  Numeric mapping arguments need
+ * number overloads because NUMBER has no implicit cast to text.
  */
 CREATE FUNCTION sys.translate(number, text, text) RETURNS varchar2 AS
 $$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
@@ -2011,7 +2015,55 @@ STRICT
 PARALLEL SAFE
 IMMUTABLE;
 
+CREATE FUNCTION sys.translate(number, number, number) RETURNS varchar2 AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::text, $2::text, $3::text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.translate(number, number, text) RETURNS varchar2 AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::text, $2::text, $3::text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+CREATE FUNCTION sys.translate(number, text, number) RETURNS varchar2 AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::text, $2::text, $3::text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
 CREATE FUNCTION sys.translate(date, text, text) RETURNS varchar2 AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::text, $2::text, $3::text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(date, number, number) RETURNS varchar2 AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::text, $2::text, $3::text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(date, number, text) RETURNS varchar2 AS
+$$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
+   FROM (SELECT pg_catalog.translate($1::text, $2::text, $3::text) AS r) s; $$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+STABLE;
+
+CREATE FUNCTION sys.translate(date, text, number) RETURNS varchar2 AS
 $$ SELECT CASE WHEN pg_catalog.length(r) > 0 THEN r END
    FROM (SELECT pg_catalog.translate($1::text, $2::text, $3::text) AS r) s; $$
 LANGUAGE SQL
