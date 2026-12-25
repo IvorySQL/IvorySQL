@@ -57,6 +57,18 @@ IvyHandled(const IvyPreparedStatement *stmtHandle)
 		stmtHandle->stmttype == IVY_STMT_DOHANDLED_INTO;
 }
 
+/*
+ * A converted CALL already has its own parameter order.  In particular,
+ * named blocks use the name list, not SQL positions, on every execution.
+ */
+static bool
+IvyNeedsParameterDescription(const IvyPreparedStatement *stmt)
+{
+	return stmt->stmttype == IVY_STMT_UNKNOW ||
+		(stmt->namebind != NULL && !stmt->name_replace &&
+		 !IvyFromCall(stmt) && !IvyHandled(stmt));
+}
+
 static void IvyassignOutParameters(const Ivyresult *res, IvyBindOutInfo *outbind);
 static void IvyreplaceParamTypeByOutParameter(IvyPreparedStatement *stmtHandle,
 											 const Ivyargmode *argmodes);
@@ -462,17 +474,8 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 		return NULL;
 	}
 
-	/* The placeholder varable is binded by name, change it to be by position */
-	if (stmtHandle->namebind != NULL &&
-		stmtHandle->name_replace == 0 &&
+	if (IvyNeedsParameterDescription(stmtHandle) &&
 		!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf))
-	{
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		free(tresult);
-		return NULL;
-	}
-	else if (stmtHandle->stmttype == IVY_STMT_UNKNOW &&
-			!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
@@ -599,9 +602,22 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 }
 
 
+static void
+IvyFreeOutputBindings(IvyBindOutInfo *bindings)
+{
+	while (bindings)
+	{
+		IvyBindOutInfo *next = bindings->next;
+
+		free(bindings);
+		bindings = next;
+	}
+}
+
 /*
  * Check the whole output layout before changing any saved destination.
- * A caller may supply equivalent descriptors in any order.
+ * A caller may supply equivalent descriptors in any order.  When replacing
+ * a destination, the descriptor must specify its type in dtype.
  */
 static bool
 IvyRefreshCallOutputs(IvyPreparedStatement *stmt, const IvyBindOutInfo *input)
@@ -638,6 +654,11 @@ IvyRefreshCallOutputs(IvyPreparedStatement *stmt, const IvyBindOutInfo *input)
 		if (pos < 1 || pos > stmt->nParams ||
 			!byPosition[pos - 1].input || byPosition[pos - 1].saved ||
 			byPosition[pos - 1].input->val_size != saved->val_size)
+			goto done;
+		input = byPosition[pos - 1].input;
+		if (input->var != saved->var &&
+			(!input->dtype ||
+			 (input->dtype & 0x1FFFFFFF) != (saved->dtype & 0x1FFFFFFF)))
 			goto done;
 		byPosition[pos - 1].saved = saved;
 		remaining--;
@@ -680,6 +701,7 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 	PGconn *conn = NULL;
 	PGresult *presult = NULL;
 	bool	sendPrepare = true;
+	bool	copiedOutputs = false;
 
 	if (tconn == NULL || tconn->conn == NULL ||
 		stmtHandle == NULL || stmtHandle->query == NULL)
@@ -733,13 +755,7 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 			tmp = (IvyBindOutInfo *) malloc(sizeof(IvyBindOutInfo));
 			if (tmp == NULL)
 			{
-				while (dumpbindinfo)
-				{
-					IvyBindOutInfo *next = dumpbindinfo->next;
-
-					free(dumpbindinfo);
-					dumpbindinfo = next;
-				}
+				IvyFreeOutputBindings(dumpbindinfo);
 				PGSemaphoreUnlock(&stmtHandle->lock);
 				snprintf(errmsg, size_error_buf, "%s", "malloc failed");
 				free(tresult);
@@ -759,33 +775,18 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 		}
 
 		stmtHandle->outbind = dumpbindinfo;
+		copiedOutputs = true;
 	}
 
-	/* The placeholder varable is binded by name, change it to be by position */
-	if (stmtHandle->namebind != NULL &&
-		stmtHandle->name_replace == 0 &&
-		Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf) != 1)
-	{
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		free(tresult);
-		return NULL;
-	}
-	else if (stmtHandle->stmttype == IVY_STMT_UNKNOW &&
-			!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf))
-	{
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		free(tresult);
-		return NULL;
-	}
+	/* Keep the converted block on retry, but discard failed output copies. */
+	if (IvyNeedsParameterDescription(stmtHandle) &&
+		!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf))
+		goto binding_failed;
 
 	if ((stmtHandle->stmttype == IVY_STMT_DO ||
 		 IvyFromCall(stmtHandle)) &&
 		!IvyHandleDostmt(tconn, stmtHandle, false, errmsg, size_error_buf))
-	{
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		free(tresult);
-		return NULL;
-	}
+		goto binding_failed;
 
 	PGSemaphoreLock(&tconn->self_lock);
 	conn = tconn->conn;
@@ -904,6 +905,16 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 	PGSemaphoreUnlock(&stmtHandle->lock);
 
 	return tresult;
+
+binding_failed:
+	if (copiedOutputs)
+	{
+		IvyFreeOutputBindings(stmtHandle->outbind);
+		stmtHandle->outbind = NULL;
+	}
+	PGSemaphoreUnlock(&stmtHandle->lock);
+	free(tresult);
+	return NULL;
 }
 
 /*
@@ -926,19 +937,8 @@ IvyFreePreparedStatement(IvyPreparedStatement *stmtHandle)
 	}
 
 	/* free bind info of out parameter */
-	if (stmtHandle->outbind != NULL)
-	{
-		IvyBindOutInfo *tmp = stmtHandle->outbind;
-		IvyBindOutInfo *next = NULL;
-
-		while (tmp != NULL)
-		{
-			next = tmp->next;
-			free(tmp);
-			tmp = next;
-		}
-		stmtHandle->outbind = NULL;
-	}
+	IvyFreeOutputBindings(stmtHandle->outbind);
+	stmtHandle->outbind = NULL;
 
 	/* free name info of out parameter */
 	if (stmtHandle->namebind != NULL)
@@ -2315,18 +2315,8 @@ IvyStmtExecute(Ivyconn *tconn,
 		return NULL;
 	}
 
-	/* handle placeholder variables bind-by-name, change it to bind-by-position */
-	if (stmtHandle->namebind != NULL &&
-		stmtHandle->name_replace == 0 &&
+	if (IvyNeedsParameterDescription(stmtHandle) &&
 		!Ivyreplacenamebindtoposition2(tconn, stmtHandle, errhp))
-	{
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		free(tresult);
-
-		return NULL;
-	}
-	else if (stmtHandle->stmttype == IVY_STMT_UNKNOW &&
-			!Ivyreplacenamebindtoposition2(tconn, stmtHandle, errhp))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
@@ -2614,17 +2604,8 @@ IvyStmtExecute2(Ivyconn *tconn,
 		return NULL;
 	}
 
-	/* handle placevar bind byname, we replace it bind by position */
-	if (stmtHandle->namebind != NULL &&
-		stmtHandle->name_replace == 0 &&
+	if (IvyNeedsParameterDescription(stmtHandle) &&
 		!Ivyreplacenamebindtoposition3(tconn, stmtHandle, errhp, host))
-	{
-		PGSemaphoreUnlock(&stmtHandle->lock);
-		free(tresult);
-		return NULL;
-	}
-	else if (stmtHandle->stmttype == IVY_STMT_UNKNOW &&
-			!Ivyreplacenamebindtoposition3(tconn, stmtHandle, errhp, host))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);

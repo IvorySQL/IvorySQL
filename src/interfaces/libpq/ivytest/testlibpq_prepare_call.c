@@ -148,7 +148,22 @@ exec_prepare_func(Ivyconn *conn, const int *order)
 	printf("y:%s:%d\n", y, index[1]);
 	printf("z:%s:%d\n", z, index[2]);
 
-	if (order != NULL)
+	if (order == NULL)
+	{
+		/* The block's named parameters must retain their original order. */
+		strcpy(x, "rome");
+		res = IvyStmtExecute(conn, stmthandle, errhp);
+		if (!res || (IvyresultStatus(res) != PGRES_TUPLES_OK &&
+					 IvyresultStatus(res) != PGRES_COMMAND_OK) ||
+			strcmp(x, "rome") || strcmp(y, "rome") || strcmp(z, "romerome"))
+		{
+			fprintf(stderr, "Repeated named CALL returned x=%s, y=%s, z=%s\n",
+					x, y, z);
+			exit(EXIT_FAILURE);
+		}
+		Ivyclear(res);
+	}
+	else
 	{
 		IvyBindInfo *input = NULL;
 		IvyBindInfo *output = NULL;

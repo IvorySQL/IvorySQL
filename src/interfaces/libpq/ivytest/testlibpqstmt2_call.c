@@ -69,7 +69,7 @@ init_data(Ivyconn *conn)
 }
 
 static IvyPreparedStatement *
-init_statement()
+init_statement(void)
 {
 	IvyPreparedStatement *prestmt1;
 	const char *stmt1_name = "test1_stmt";
@@ -96,7 +96,7 @@ main(int argc, char **argv)
 	/* Step1: making connection */
 	Ivyconn    *conn1;
 	IvyPreparedStatement *stmt1;
-	IvyBindOutInfo bindinfos[4];
+	IvyBindOutInfo bindinfos[4] = {0};
 
 	const char *pgport = getenv("PGPORT");
 	const char *conninfo = (pgport && pgport[0]) ?
@@ -172,7 +172,10 @@ static void
 run_stmt(Ivyconn *tconn,IvyPreparedStatement *stmt, IvyBindOutInfo *bindinfos)
 {
 	Ivyresult *res;
+	IvyPreparedStatement *retry;
 	char new_return[256] = {0};
+	float wrong_type = 0;
+	void *saved_integer = bindinfos[2].var;
 	Ivyargmode argmodes[5];
 	int param_lengths[5];
 	int param_formats[5];
@@ -209,6 +212,39 @@ run_stmt(Ivyconn *tconn,IvyPreparedStatement *stmt, IvyBindOutInfo *bindinfos)
 	argmodes[3] = argmode_out;
 	argmodes[4] = argmode_out;
 
+	/* Fail parameter description with bindings present, then retry. */
+	retry = IvyCreatePreparedStatement("retry_stmt", stmt->query,
+									   stmt->nParams, stmt->paramTypes);
+	if (!retry)
+		exit(EXIT_FAILURE);
+	res = Ivyexec(tconn, "BEGIN");
+	if (IvyresultStatus(res) != PGRES_COMMAND_OK)
+		exit(EXIT_FAILURE);
+	Ivyclear(res);
+	res = Ivyexec(tconn, "SELECT 1 / 0");
+	if (IvyresultStatus(res) != PGRES_FATAL_ERROR)
+		exit(EXIT_FAILURE);
+	Ivyclear(res);
+	res = IvyexecPreparedStatement2(tconn, retry, 5, param_values, param_lengths,
+									param_formats, argmodes, bindinfos, 1, errmsg, 256);
+	if (res || retry->stmttype != IVY_STMT_UNKNOW)
+		exit(EXIT_FAILURE);
+	res = Ivyexec(tconn, "ROLLBACK");
+	if (IvyresultStatus(res) != PGRES_COMMAND_OK)
+		exit(EXIT_FAILURE);
+	Ivyclear(res);
+	res = IvyexecPreparedStatement2(tconn, retry, 5, param_values, param_lengths,
+									param_formats, argmodes, bindinfos, 1, errmsg, 256);
+	if (!res || strcmp((char *) bindinfos[3].var, "xiexie"))
+	{
+		fprintf(stderr, "Retry after failed CALL description: %s\n",
+				res ? "wrong return value" : errmsg);
+		exit(EXIT_FAILURE);
+	}
+	Ivyclear(res);
+	IvyFreePreparedStatement(retry);
+	((char *) bindinfos[3].var)[0] = '\0';
+
 	/* Convert the statement without outputs, then retry with bindings. */
 	res = IvyexecPreparedStatement2(tconn, stmt, 5, param_values, param_lengths,
 									param_formats, argmodes, NULL, 1, errmsg, 256);
@@ -223,7 +259,8 @@ run_stmt(Ivyconn *tconn,IvyPreparedStatement *stmt, IvyBindOutInfo *bindinfos)
 									param_formats, argmodes,
 									bindinfos, 1, errmsg, 256);
 
-	if (!res || param_values[0] != custid || param_values[4] != ret ||
+	if (!res || strcmp((char *) bindinfos[3].var, "xiexie") ||
+		param_values[0] != custid || param_values[4] != ret ||
 		param_lengths[0] != 1 || argmodes[0] != argmode_in)
 	{
 		fprintf(stderr, "CALL INTO modified caller arrays\n");
@@ -251,6 +288,20 @@ run_stmt(Ivyconn *tconn,IvyPreparedStatement *stmt, IvyBindOutInfo *bindinfos)
 		exit(EXIT_FAILURE);
 	}
 	bindinfos[3].val_size++;
+
+	/* A different output type can have the same buffer size. */
+	bindinfos[3].dtype = 9503;
+	bindinfos[2].var = &wrong_type;
+	bindinfos[2].dtype = 700;	/* float4 instead of int4 */
+	res = IvyexecPreparedStatement2(tconn, stmt, 5, param_values, param_lengths,
+									param_formats, argmodes, bindinfos, 1, errmsg, 256);
+	if (res || wrong_type != 0 || new_return[0] != '\0')
+	{
+		fprintf(stderr, "Changed CALL output type was accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	bindinfos[2].var = saved_integer;
+	bindinfos[2].dtype = 23;
 
 	/* Reuse the arrays, reverse the descriptors and change the destination. */
 	bindinfos[3].next = &bindinfos[2];
