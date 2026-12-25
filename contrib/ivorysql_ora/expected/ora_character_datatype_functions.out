@@ -4066,6 +4066,32 @@ select to_multi_byte(NULL);
  
 (1 row)
 
+-- Backtick maps to FULLWIDTH GRAVE ACCENT (U+FF40), not U+2018, and
+-- TO_SINGLE_BYTE converts U+FF40 back to backtick while leaving U+2018 intact.
+select encode(convert_to(to_multi_byte('`'), 'UTF8'), 'hex');
+ encode 
+--------
+ efbd80
+(1 row)
+
+select encode(convert_to(to_single_byte(chr(65344)), 'UTF8'), 'hex');
+ encode 
+--------
+ 60
+(1 row)
+
+select encode(convert_to(to_single_byte(chr(8216)), 'UTF8'), 'hex');
+ encode 
+--------
+ e28098
+(1 row)
+
+select to_single_byte(to_multi_byte('`'));
+ to_single_byte 
+----------------
+ `
+(1 row)
+
 -- Tests for to_single_byte
 select to_single_byte('123$test');
  to_single_byte 
