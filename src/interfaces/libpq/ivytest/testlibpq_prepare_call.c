@@ -34,7 +34,7 @@ exit_nicely(Ivyconn *conn)
 }
 
 static void
-exec_prepare_func(Ivyconn *conn, int byname)
+exec_prepare_func(Ivyconn *conn, const int *order)
 {
 	Ivyresult   *res;
 	IvyPreparedStatement *stmthandle = NULL;
@@ -42,6 +42,8 @@ exec_prepare_func(Ivyconn *conn, int byname)
 	char	x[256] = "beijing";
 	char	y[256] = "welcome to beijing";
 	char	z[256] = "welcome to IvorySQL";
+	char	new_x[256] = "rome";
+	char	new_z[256] = "";
 	IvyBindInfo *bindinfo[3] = {NULL, NULL, NULL};
 	int index[3] = {0,0,0};
 
@@ -65,7 +67,7 @@ exec_prepare_func(Ivyconn *conn, int byname)
 		IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
 		exit_nicely(conn);
 	}
-	if (byname)
+	if (order == NULL)
 	{
 		IvyBindByName(stmthandle,
 					&bindinfo[0],
@@ -112,45 +114,22 @@ exec_prepare_func(Ivyconn *conn, int byname)
 	}
 	else
 	{
-		IvyBindByPos(stmthandle,
-					&bindinfo[0],
-					errhp,
-					1,
-					x,
-					256,
-					9503  | 0x20000000  /* in */,
-					&index[0],
-					NULL,
-					NULL,
-					256,
-					NULL,
-					0);
-		IvyBindByPos(stmthandle,
-					&bindinfo[1],
-					errhp,
-					2,
-					y,
-					256,
-					9503  | 0x40000000  /* out */,
-					&index[1],
-					NULL,
-					NULL,
-					256,
-					NULL,
-					0);
-		IvyBindByPos(stmthandle,
-					&bindinfo[2],
-					errhp,
-					3,
-					z,
-					256,
-					9503  | 0x40000000  /* out */,
-					&index[2],
-					NULL,
-					NULL,
-					256,
-					NULL,
-					0);
+		char	   *values[] = {x, y, z};
+		int			i;
+
+		for (i = 0; i < 3; i++)
+		{
+			int			pos = order[i];
+			int			mode = pos == 1 ? 0x20000000 : 0x40000000;
+
+			if (!IvyBindByPos(stmthandle, &bindinfo[pos - 1], errhp, pos,
+							  values[pos - 1], 256, 9503 | mode, &index[pos - 1],
+							  NULL, NULL, 256, NULL, 0))
+			{
+				fprintf(stderr, "%s\n", errhp->error_msg);
+				exit(EXIT_FAILURE);
+			}
+		}
 	}
 
 	res = IvyStmtExecute(conn, stmthandle, errhp);
@@ -165,12 +144,55 @@ exec_prepare_func(Ivyconn *conn, int byname)
 	}
 
 	Ivyclear(res);
-	IvyFreeHandle(stmthandle, IVY_HANDLE_STMT);
-	IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
-
 	printf("x:%s:%d\n", x, index[0]);
 	printf("y:%s:%d\n", y, index[1]);
 	printf("z:%s:%d\n", z, index[2]);
+
+	if (order == NULL)
+	{
+		/* The block's named parameters must retain their original order. */
+		strcpy(x, "rome");
+		res = IvyStmtExecute(conn, stmthandle, errhp);
+		if (!res || (IvyresultStatus(res) != PGRES_TUPLES_OK &&
+					 IvyresultStatus(res) != PGRES_COMMAND_OK) ||
+			strcmp(x, "rome") || strcmp(y, "rome") || strcmp(z, "romerome"))
+		{
+			fprintf(stderr, "Repeated named CALL returned x=%s, y=%s, z=%s\n",
+					x, y, z);
+			exit(EXIT_FAILURE);
+		}
+		Ivyclear(res);
+	}
+	else
+	{
+		IvyBindInfo *input = NULL;
+		IvyBindInfo *output = NULL;
+
+		/* Rebind by SQL position after the CALL was converted to a block. */
+		if (!IvyBindByPos(stmthandle, &input, errhp, 1, new_x,
+						  sizeof(new_x), 9503 | 0x20000000, &index[0],
+						  NULL, NULL, 256, NULL, 0) ||
+			!IvyBindByPos(stmthandle, &output, errhp, 3, new_z,
+						  sizeof(new_z), 9503 | 0x40000000, &index[2],
+						  NULL, NULL, 256, NULL, 0))
+		{
+			fprintf(stderr, "%s\n", errhp->error_msg);
+			exit(EXIT_FAILURE);
+		}
+
+		res = IvyStmtExecute(conn, stmthandle, errhp);
+		if (!res || (IvyresultStatus(res) != PGRES_TUPLES_OK &&
+					 IvyresultStatus(res) != PGRES_COMMAND_OK) ||
+			strcmp(new_x, "rome") || strcmp(y, "rome") ||
+			strcmp(new_z, "romerome") || strcmp(z, "beijingbeijing"))
+		{
+			fprintf(stderr, "rebinding CALL changed the wrong buffer\n");
+			exit(EXIT_FAILURE);
+		}
+		Ivyclear(res);
+	}
+	IvyFreeHandle(stmthandle, IVY_HANDLE_STMT);
+	IvyFreeHandle(errhp, IVY_HANDLE_ERROR);
 
 	return;
 }
@@ -291,6 +313,9 @@ exec_prepare_proc(Ivyconn *conn, int byname)
 int
 main(int argc, char **argv)
 {
+	/* Bind the INTO target last, first and between the arguments. */
+	static const int orders[][3] = {{1, 2, 3}, {3, 1, 2}, {2, 3, 1}};
+	size_t		i;
 	Ivyconn    *conn;
 	Ivyresult   *res;
 	const char *pgport = getenv("PGPORT");
@@ -328,8 +353,9 @@ main(int argc, char **argv)
 	}
 	Ivyclear(res);
 
-	exec_prepare_func(conn, 1);
-	exec_prepare_func(conn, 0);
+	exec_prepare_func(conn, NULL);
+	for (i = 0; i < sizeof(orders) / sizeof(orders[0]); i++)
+		exec_prepare_func(conn, orders[i]);
 	exec_prepare_proc(conn, 1);
 	exec_prepare_proc(conn, 0);
 	/* end the transaction */
