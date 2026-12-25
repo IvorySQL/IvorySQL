@@ -59,6 +59,31 @@ exec_prepare_func(Ivyconn *conn)
 	param_types[1] = 9503 | 0x40000000  /* out */;
 	param_types[2] = 9503 | 0x40000000  /* out */;
 	stmthandle = IvyCreatePreparedStatement(stmt_name, stmt, 3, param_types);
+	param_values[0] = x;
+	param_values[1] = y;
+	param_values[2] = z;
+
+	param_lengths[0] = strlen(x);
+	param_lengths[1] = strlen(y);
+	param_lengths[2] = strlen(z);
+
+	param_formats[0] = 0;
+	param_formats[1] = 0;
+	param_formats[2] = 0;
+
+	modes[0] = argmode_in;
+	modes[1] = modes[2] = argmode_out;
+
+	/* A missing OUT binding must leave the prepared CALL ready for retry. */
+	res = IvyexecPreparedStatement(conn, stmthandle, 3, param_values, param_lengths,
+									param_formats, modes, result_format, errmsg, 256);
+	if (res || stmthandle->paramTypes[0] != param_types[2] ||
+		stmthandle->paramTypes[1] != param_types[0] ||
+		stmthandle->paramTypes[2] != param_types[1])
+	{
+		fprintf(stderr, "CALL INTO lost its type order after a failed execution\n");
+		exit(EXIT_FAILURE);
+	}
 	/* Bind the INTO target before the other OUT parameter. */
 	IvybindOutParameterByPos(stmthandle,
 							&bindinfo[1],
@@ -78,29 +103,16 @@ exec_prepare_func(Ivyconn *conn)
 							1,
 							errmsg,
 							256);
-	param_values[0] = x;
-	param_values[1] = y;
-	param_values[2] = z;
-
-	param_lengths[0] = strlen(x);
-	param_lengths[1] = strlen(y);
-	param_lengths[2] = strlen(z);
-
-	param_formats[0] = 0;
-	param_formats[1] = 0;
-	param_formats[2] = 0;
-
-	modes[0] = argmode_in;
-	modes[1] = modes[2] = argmode_out;
 
 	res = IvyexecPreparedStatement(conn, stmthandle, 3, param_values, param_lengths,
 									param_formats, modes, result_format, errmsg, 256);
-	if (IvyresultStatus(res) != PGRES_TUPLES_OK && IvyresultStatus(res) != PGRES_COMMAND_OK &&
-		IvyresultStatus(res) != PGRES_EMPTY_QUERY)
+	if (!res || (IvyresultStatus(res) != PGRES_TUPLES_OK &&
+				 IvyresultStatus(res) != PGRES_COMMAND_OK &&
+				 IvyresultStatus(res) != PGRES_EMPTY_QUERY))
 	{
-		fprintf(stderr, "PQexecPrepared statement didn't return tuples properly\n");
+		fprintf(stderr, "Retrying CALL INTO failed: %s\n", res ? "unexpected status" : errmsg);
 		Ivyclear(res);
-		exit_nicely(conn);
+		exit(EXIT_FAILURE);
 	}
 
 	if (param_values[0] != x || param_values[1] != y || param_values[2] != z ||

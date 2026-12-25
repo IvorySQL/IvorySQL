@@ -90,8 +90,7 @@ static int IvyhandleParamsValues(IvyPreparedStatement *stmtHandle,
 static int Ivyreplacenamebindtoposition(Ivyconn *tconn,
 						IvyPreparedStatement *stmtHandle,
 						char *errmsg,
-						size_t size_error_buf,
-						bool *iscallinto);
+						size_t size_error_buf);
 static int Ivyreplacenamebindtoposition2(Ivyconn *tconn,
 						IvyPreparedStatement *stmtHandle,
 						IvyError *errhp);
@@ -429,7 +428,6 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 	PGconn *conn = NULL;
 	PGresult *presult = NULL;
 	bool	sendPrepare = true;
-	bool	iscallinto = false;
 
 	if (tconn == NULL || tconn->conn == NULL ||
 		stmtHandle == NULL || stmtHandle->query == NULL)
@@ -467,14 +465,14 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 	/* The placeholder varable is binded by name, change it to be by position */
 	if (stmtHandle->namebind != NULL &&
 		stmtHandle->name_replace == 0 &&
-		!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf, &iscallinto))
+		!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
 		return NULL;
 	}
 	else if (stmtHandle->stmttype == IVY_STMT_UNKNOW &&
-			!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf, &iscallinto))
+			!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
@@ -489,9 +487,6 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 		free(tresult);
 		return NULL;
 	}
-
-	if (iscallinto)
-		IvyAdjustCallTypes(stmtHandle);
 
 	PGSemaphoreLock(&tconn->self_lock);
 	conn = tconn->conn;
@@ -605,6 +600,65 @@ IvyexecPreparedStatement(Ivyconn *tconn,
 
 
 /*
+ * Check the whole output layout before changing any saved destination.
+ * A caller may supply equivalent descriptors in any order.
+ */
+static bool
+IvyRefreshCallOutputs(IvyPreparedStatement *stmt, const IvyBindOutInfo *input)
+{
+	struct OutputBinding
+	{
+		const IvyBindOutInfo *input;
+		IvyBindOutInfo *saved;
+	} *byPosition;
+	IvyBindOutInfo *saved;
+	int		remaining = 0;
+	bool	valid = false;
+
+	if (stmt->stmttype != IVY_STMT_DOHANDLED_INTO || stmt->nParams < 1)
+		return false;
+	byPosition = calloc(stmt->nParams, sizeof(*byPosition));
+	if (!byPosition)
+		return false;
+
+	for (; input; input = input->next)
+	{
+		int		pos = input->position;
+
+		if (pos < 1 || pos > stmt->nParams || byPosition[pos - 1].input)
+			goto done;
+		byPosition[pos - 1].input = input;
+		remaining++;
+	}
+
+	for (saved = stmt->outbind; saved; saved = saved->next)
+	{
+		int		pos = saved->position;
+
+		if (pos < 1 || pos > stmt->nParams ||
+			!byPosition[pos - 1].input || byPosition[pos - 1].saved ||
+			byPosition[pos - 1].input->val_size != saved->val_size)
+			goto done;
+		byPosition[pos - 1].saved = saved;
+		remaining--;
+	}
+	if (remaining != 0)
+		goto done;
+
+	for (saved = stmt->outbind; saved; saved = saved->next)
+	{
+		input = byPosition[saved->position - 1].input;
+		saved->var = input->var;
+		saved->indp = input->indp;
+	}
+	valid = true;
+
+done:
+	free(byPosition);
+	return valid;
+}
+
+/*
  *
  * like IvyexecPreparedStatement
  * but use bindinfo as a parameter
@@ -626,7 +680,6 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 	PGconn *conn = NULL;
 	PGresult *presult = NULL;
 	bool	sendPrepare = true;
-	bool	iscallinto = false;
 
 	if (tconn == NULL || tconn->conn == NULL ||
 		stmtHandle == NULL || stmtHandle->query == NULL)
@@ -661,34 +714,12 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 		return NULL;
 	}
 
-	/*
-	 * A converted CALL INTO owns copies of its output descriptors.  Reuse
-	 * the prepared layout but take the destinations from this execution.
-	 */
-	if (stmtHandle->outbind != NULL)
+	if (stmtHandle->outbind != NULL && !IvyRefreshCallOutputs(stmtHandle, bindinfos))
 	{
-		IvyBindOutInfo *saved = stmtHandle->outbind;
-		IvyBindOutInfo *input = bindinfos;
-
-		while (saved && input && saved->position == input->position &&
-			   saved->val_size == input->val_size)
-		{
-			saved = saved->next;
-			input = input->next;
-		}
-		if (stmtHandle->stmttype != IVY_STMT_DOHANDLED_INTO || saved || input)
-		{
-			PGSemaphoreUnlock(&stmtHandle->lock);
-			snprintf(errmsg, size_error_buf, "%s", "incompatible output bindings");
-			free(tresult);
-			return NULL;
-		}
-		for (saved = stmtHandle->outbind, input = bindinfos; saved;
-			 saved = saved->next, input = input->next)
-		{
-			saved->var = input->var;
-			saved->indp = input->indp;
-		}
+		PGSemaphoreUnlock(&stmtHandle->lock);
+		snprintf(errmsg, size_error_buf, "%s", "incompatible output bindings");
+		free(tresult);
+		return NULL;
 	}
 	if (stmtHandle->outbind == NULL && bindinfos != NULL)
 	{
@@ -733,14 +764,14 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 	/* The placeholder varable is binded by name, change it to be by position */
 	if (stmtHandle->namebind != NULL &&
 		stmtHandle->name_replace == 0 &&
-		Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf, &iscallinto) != 1)
+		Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf) != 1)
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
 		return NULL;
 	}
 	else if (stmtHandle->stmttype == IVY_STMT_UNKNOW &&
-			!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf, &iscallinto))
+			!Ivyreplacenamebindtoposition(tconn, stmtHandle, errmsg, size_error_buf))
 	{
 		PGSemaphoreUnlock(&stmtHandle->lock);
 		free(tresult);
@@ -755,9 +786,6 @@ IvyexecPreparedStatement2(Ivyconn *tconn,
 		free(tresult);
 		return NULL;
 	}
-
-	if (iscallinto)
-		IvyAdjustCallTypes(stmtHandle);
 
 	PGSemaphoreLock(&tconn->self_lock);
 	conn = tconn->conn;
@@ -3838,8 +3866,7 @@ static int
 Ivyreplacenamebindtoposition(Ivyconn *tconn,
 				IvyPreparedStatement *stmtHandle,
 				char *errmsg,
-				size_t size_error_buf,
-				bool *iscallinto)
+				size_t size_error_buf)
 {
 	Ivyresult *res;
 	IvyBindOutNameInfo *tmp;
@@ -3956,7 +3983,6 @@ Ivyreplacenamebindtoposition(Ivyconn *tconn,
 			if (convertcall)
 			{
 				appendPQExpBuffer(dostmt_buf, "BEGIN %s END;", convertcall);
-				*iscallinto = true;
 			}
 			else
 			{
@@ -3974,7 +4000,6 @@ Ivyreplacenamebindtoposition(Ivyconn *tconn,
 				else
 					appendPQExpBuffer(dostmt_buf, "BEGIN %s; END;", stmtHandle->query);
 
-				*iscallinto = false;
 			}
 
 			/* Rewrite IvyPreparedStatement */
@@ -3990,6 +4015,9 @@ Ivyreplacenamebindtoposition(Ivyconn *tconn,
 
 			stmtHandle->stmttype = convertcall != NULL ?
 				IVY_STMT_DOFROMCALL_INTO : IVY_STMT_DOFROMCALL;
+			/* Commit the type order with the block, even if execution fails. */
+			if (convertcall != NULL)
+				IvyAdjustCallTypes(stmtHandle);
 			Ivyclear(res);
 			return 1;
 		}

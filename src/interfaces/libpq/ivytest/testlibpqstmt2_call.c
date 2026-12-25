@@ -209,6 +209,16 @@ run_stmt(Ivyconn *tconn,IvyPreparedStatement *stmt, IvyBindOutInfo *bindinfos)
 	argmodes[3] = argmode_out;
 	argmodes[4] = argmode_out;
 
+	/* Convert the statement without outputs, then retry with bindings. */
+	res = IvyexecPreparedStatement2(tconn, stmt, 5, param_values, param_lengths,
+									param_formats, argmodes, NULL, 1, errmsg, 256);
+	if (res || stmt->paramTypes[0] != (9503 | 0x40000000) ||
+		stmt->paramTypes[1] != (23 | 0x20000000))
+	{
+		fprintf(stderr, "Failed CALL INTO did not retain the block types\n");
+		exit(EXIT_FAILURE);
+	}
+
 	res = IvyexecPreparedStatement2(tconn, stmt, 5, param_values, param_lengths,
 									param_formats, argmodes,
 									bindinfos, 1, errmsg, 256);
@@ -221,11 +231,35 @@ run_stmt(Ivyconn *tconn,IvyPreparedStatement *stmt, IvyBindOutInfo *bindinfos)
 	}
 	Ivyclear(res);
 
-	/* Reuse the arrays and change the return destination. */
+	/* Invalid layouts must be rejected before replacing any destination. */
 	bindinfos[3].var = new_return;
+	bindinfos[3].position = bindinfos[2].position;
+	res = IvyexecPreparedStatement2(tconn, stmt, 5, param_values, param_lengths,
+									param_formats, argmodes, bindinfos, 1, errmsg, 256);
+	if (res || new_return[0] != '\0')
+	{
+		fprintf(stderr, "Duplicate CALL output position was accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	bindinfos[3].position = 5;
+	bindinfos[3].val_size--;
+	res = IvyexecPreparedStatement2(tconn, stmt, 5, param_values, param_lengths,
+									param_formats, argmodes, bindinfos, 1, errmsg, 256);
+	if (res)
+	{
+		fprintf(stderr, "Changed CALL output size was accepted\n");
+		exit(EXIT_FAILURE);
+	}
+	bindinfos[3].val_size++;
+
+	/* Reuse the arrays, reverse the descriptors and change the destination. */
+	bindinfos[3].next = &bindinfos[2];
+	bindinfos[2].next = &bindinfos[1];
+	bindinfos[1].next = &bindinfos[0];
+	bindinfos[0].next = NULL;
 	res = IvyexecPreparedStatement2(tconn, stmt, 5, param_values, param_lengths,
 									param_formats, argmodes,
-									bindinfos, 1, errmsg, 256);
+									&bindinfos[3], 1, errmsg, 256);
 	if (!res || strcmp(new_return, "xiexie") ||
 		param_values[0] != custid || argmodes[0] != argmode_in)
 	{
