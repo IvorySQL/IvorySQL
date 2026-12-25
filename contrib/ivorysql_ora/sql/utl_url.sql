@@ -58,7 +58,12 @@ SELECT utl_url.escape('a#b?c=d', FALSE) AS hash_query_default;
 SELECT utl_url.escape('a#b?c=d', TRUE) AS hash_query_reserved;
 
 -- Illegal ASCII characters are always escaped
-SELECT utl_url.escape('<>"{}|\\^[]`') AS illegal_ascii;
+SELECT utl_url.escape('<>"{}|\\^`') AS illegal_ascii;
+
+-- '[' and ']' are reserved delimiters like the other RFC 2396 reserved
+-- characters: passed through by default, escaped on request.
+SELECT utl_url.escape('http://[::1]/a') AS ipv6_default;
+SELECT utl_url.escape('http://[::1]/a', TRUE) AS ipv6_reserved;
 
 -- Control characters are escaped
 SELECT utl_url.escape('a' || chr(9) || 'b' || chr(10) || 'c') AS control_chars;
