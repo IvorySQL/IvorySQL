@@ -727,6 +727,17 @@ RESET SESSION AUTHORIZATION;
 DROP OWNED BY "1234567", "regress_Mixed-Case";
 DROP ROLE "1234567";
 DROP ROLE "regress_Mixed-Case";
+-- A read-only transaction on the primary does not change the database role.
+START TRANSACTION READ ONLY;
+SELECT sys_context('USERENV', 'DATABASE_ROLE') AS database_role,
+       sys_context('userenv', 'database_role', 3) AS role_prefix
+FROM dual;
+ database_role | role_prefix 
+---------------+-------------
+ PRIMARY       | PRI
+(1 row)
+
+COMMIT;
 -- ALL_SEQUENCES must follow the current user's schema and sequence privileges.
 \pset format unaligned
 CREATE USER regress_ora_seq_1;
