@@ -1595,6 +1595,7 @@ SELECT TRANSLATE(111, 'x1', 'x') IS NULL AS number_is_null FROM dual;
 CREATE TABLE test_char_number_funcs (n NUMBER, v VARCHAR2(20), t TEXT);
 INSERT INTO test_char_number_funcs VALUES (12345, 'AbC', 'AbC');
 SELECT LOWER(n), UPPER(n), INITCAP(n), TRANSLATE(n, '2', 'x') FROM test_char_number_funcs;
+SELECT TRANSLATE(n, CAST('23' AS VARCHAR2(2)), CAST('xy' AS VARCHAR2(2))) FROM test_char_number_funcs;
 SELECT LOWER(v), UPPER(v), INITCAP(v), TRANSLATE(v, 'A', 'x') FROM test_char_number_funcs;
 SELECT LOWER(t), UPPER(t), INITCAP(t), TRANSLATE(t, 'A', 'x') FROM test_char_number_funcs;
 DROP TABLE test_char_number_funcs;
@@ -1604,7 +1605,23 @@ DROP TABLE test_char_number_funcs;
 CREATE TABLE test_char_number_varchar2_idx (v VARCHAR2(20));
 CREATE UNIQUE INDEX test_char_number_varchar2_idx_lower ON test_char_number_varchar2_idx (lower(v::text));
 INSERT INTO test_char_number_varchar2_idx VALUES ('User77');
-SELECT LOWER(v), pg_typeof(LOWER(v)) FROM test_char_number_varchar2_idx;
+SELECT LOWER(v), pg_typeof(LOWER(v)), pg_typeof(TRANSLATE(v, 'A', 'x')) FROM test_char_number_varchar2_idx;
 INSERT INTO test_char_number_varchar2_idx VALUES ('user77') ON CONFLICT (lower(v)) DO NOTHING;
 SELECT count(*) FROM test_char_number_varchar2_idx;
 DROP TABLE test_char_number_varchar2_idx;
+
+-- Typed VARCHAR2 arguments must still dispatch to pg_catalog.translate(text).
+SELECT TRANSLATE('AbC'::varchar2, 'A'::varchar2, 'x'::varchar2),
+       pg_typeof(TRANSLATE('AbC'::varchar2, 'A'::varchar2, 'x'::varchar2));
+
+-- DATE overloads are STABLE because DATE->text conversion depends on nls_date_format.
+CREATE TABLE test_char_number_date_idx (n NUMBER, d DATE);
+CREATE INDEX test_char_number_date_idx_n ON test_char_number_date_idx (lower(n));
+CREATE INDEX test_char_number_date_idx_d ON test_char_number_date_idx (lower(d));
+DROP TABLE test_char_number_date_idx;
+
+SET nls_date_format = 'YYYY-MM-DD';
+SELECT LOWER(TO_DATE('2026-12-24', 'YYYY-MM-DD'));
+SET nls_date_format = 'DD-MON-YY';
+SELECT LOWER(TO_DATE('2026-12-24', 'YYYY-MM-DD'));
+RESET nls_date_format;
