@@ -42,6 +42,14 @@ SELECT length(TO_CHAR(1e63, 'TM')) AS tm_1e63,
        length(TO_CHAR(1e-63, 'TM')) AS tm_1e_63,
        TO_CHAR(1e-64, 'TM') AS tm_1e_64,
        TO_CHAR(1e63, 'TME') AS tme_1e63;
+-- sources already in scientific notation must still fit the 64-character budget
+SELECT length(TO_CHAR('1e63'::float8, 'TM')) AS float8_tm_1e63,
+       TO_CHAR('1e100'::float8, 'TM') AS float8_tm_1e100,
+       TO_CHAR('1e-100'::float8, 'TM') AS float8_tm_1e_100;
+
+-- S on a non-finite float
+SELECT '[' || TO_CHAR('Infinity'::float8, 'STM') || ']' AS s_infinity,
+       '[' || TO_CHAR('NaN'::float8, 'STM') || ']' AS s_nan;
 
 -- every numeric input type goes through the same path
 SELECT '[' || TO_CHAR(0.5::int4, 'TM') || ']' AS int4_trunc,
@@ -79,6 +87,11 @@ SELECT '[' || TO_CHAR(1.5, 'TM') || ']' AS pg_tm,
        '[' || TO_CHAR(1.5, 'TM9') || ']' AS pg_tm9,
        '[' || TO_CHAR(1.5, 'TME') || ']' AS pg_tme,
        '[' || TO_CHAR(1.5, 'STM') || ']' AS pg_stm;
+SELECT '[' || TO_CHAR(0.5::int4, 'TM9') || ']' AS pg_int4_tm9,
+       '[' || TO_CHAR(1000::int8, 'TME') || ']' AS pg_int8_tme,
+       '[' || TO_CHAR(1.5::numeric, 'TM9') || ']' AS pg_numeric_tm9,
+       '[' || TO_CHAR(0.5::float4, 'TME') || ']' AS pg_float4_tme,
+       '[' || TO_CHAR(0.5::float8, 'TM9') || ']' AS pg_float8_tm9;
 RESET ivorysql.compatible_mode;
 
 -- A TM inside a double-quoted literal is literal text, not the element;

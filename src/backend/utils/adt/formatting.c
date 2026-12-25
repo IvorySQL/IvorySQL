@@ -6084,6 +6084,7 @@ ora_tm_format_text(const char *src, bool scientific, bool force_sign)
 	char	   *digits;
 	char	   *out;
 	int			srclen = strlen(src);
+	int			out_size;
 	int			nd = 0;
 	int			point = 0;
 	int			exp = 0;
@@ -6103,7 +6104,14 @@ ora_tm_format_text(const char *src, bool scientific, bool force_sign)
 		p++;
 
 	digits = (char *) palloc(srclen + 1);
-	out = (char *) palloc(srclen + 32);
+
+	/*
+	 * A fixed-point TM result is at most 64 characters plus a sign and the
+	 * terminator, which can be longer than a source that is already in
+	 * scientific notation (e.g. "1.0000000000000001e+63" for a float8).
+	 */
+	out_size = Max(srclen + 32, 80);
+	out = (char *) palloc(out_size);
 
 	/* mantissa */
 	while (*p)
@@ -6149,6 +6157,8 @@ ora_tm_format_text(const char *src, bool scientific, bool force_sign)
 	if (nd == 0)
 	{
 		/* not a decimal number: NaN, Infinity, ... */
+		if (force_sign && !neg && strncmp(src, "NaN", 3) != 0)
+			return cstring_to_text(psprintf("+%s", src));
 		return cstring_to_text(src);
 	}
 
@@ -6186,40 +6196,52 @@ ora_tm_format_text(const char *src, bool scientific, bool force_sign)
 
 	if (!scientific)
 	{
-		char	   *fixed = (char *) palloc(srclen + 80);
-		int			flen = 0;
+		int			flen;
 
+		/*
+		 * Work out the length of the fixed-point form before building it, so a
+		 * huge exponent in the source (e.g. a float8 printed as "1e+308") is
+		 * never expanded into a temporary buffer.
+		 */
 		if (exp >= 0)
-		{
-			if (nd - 1 <= exp)
-			{
-				memcpy(fixed, digits, nd);
-				flen = nd;
-				while (flen < exp + 1)
-					fixed[flen++] = '0';
-			}
-			else
-			{
-				memcpy(fixed, digits, exp + 1);
-				flen = exp + 1;
-				fixed[flen++] = '.';
-				memcpy(fixed + flen, digits + exp + 1, nd - exp - 1);
-				flen += nd - exp - 1;
-			}
-		}
+			flen = (nd - 1 <= exp) ? exp + 1 : nd + 1;
 		else
-		{
-			fixed[flen++] = '.';
-			for (i = 0; i < -exp - 1; i++)
-				fixed[flen++] = '0';
-			memcpy(fixed + flen, digits, nd);
-			flen += nd;
-		}
-		fixed[flen] = '\0';
+			flen = nd - exp;
 
 		/* Oracle counts the sign of the value, but not an explicit S plus */
 		if (flen + (neg ? 1 : 0) <= 64)
 		{
+			char	   *fixed = (char *) palloc(flen + 1);
+
+			flen = 0;
+			if (exp >= 0)
+			{
+				if (nd - 1 <= exp)
+				{
+					memcpy(fixed, digits, nd);
+					flen = nd;
+					while (flen < exp + 1)
+						fixed[flen++] = '0';
+				}
+				else
+				{
+					memcpy(fixed, digits, exp + 1);
+					flen = exp + 1;
+					fixed[flen++] = '.';
+					memcpy(fixed + flen, digits + exp + 1, nd - exp - 1);
+					flen += nd - exp - 1;
+				}
+			}
+			else
+			{
+				fixed[flen++] = '.';
+				for (i = 0; i < -exp - 1; i++)
+					fixed[flen++] = '0';
+				memcpy(fixed + flen, digits, nd);
+				flen += nd;
+			}
+			fixed[flen] = '\0';
+
 			memcpy(out + len, fixed, flen);
 			len += flen;
 			out[len] = '\0';
@@ -6227,7 +6249,6 @@ ora_tm_format_text(const char *src, bool scientific, bool force_sign)
 			pfree(digits);
 			return cstring_to_text(out);
 		}
-		pfree(fixed);
 	}
 
 	/* scientific notation, e.g. 1.2345E+02, 5E-01, 0E+00 */
@@ -6252,7 +6273,7 @@ ora_tm_format_text(const char *src, bool scientific, bool force_sign)
 		out[len++] = '0' + exp;
 	}
 	else
-		len += snprintf(out + len, srclen + 32 - len, "%d", exp);
+		len += snprintf(out + len, out_size - len, "%d", exp);
 	out[len] = '\0';
 
 	pfree(digits);
