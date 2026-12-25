@@ -1,0 +1,53 @@
+--
+-- ORA_TIMESTAMP_LITERAL
+-- A TIMESTAMP literal without a time part is accepted in Oracle mode and starts
+-- at midnight; the forms that already worked must keep working.
+--
+SELECT TIMESTAMP '2024-09-18' AS date_only;
+         date_only          
+----------------------------
+ 2024-09-18 00:00:00.000000
+(1 row)
+
+SELECT TIMESTAMP '2024-02-29' AS leap_day;
+          leap_day          
+----------------------------
+ 2024-02-29 00:00:00.000000
+(1 row)
+
+SELECT TIMESTAMP '0001-01-01' AS first_year;
+         first_year         
+----------------------------
+ 0001-01-01 00:00:00.000000
+(1 row)
+
+-- forms that already worked
+SELECT TIMESTAMP '2024-09-18 00:00:00' AS with_time;
+         with_time          
+----------------------------
+ 2024-09-18 00:00:00.000000
+(1 row)
+
+SELECT TIMESTAMP '2024-09-18 13:45:56' AS with_clock;
+         with_clock         
+----------------------------
+ 2024-09-18 13:45:56.000000
+(1 row)
+
+SELECT '2024-09-18'::timestamp AS cast_form;
+         cast_form          
+----------------------------
+ 2024-09-18 00:00:00.000000
+(1 row)
+
+SELECT DATE '2024-09-18' AS date_literal;
+ date_literal 
+--------------
+ 2024-09-18
+(1 row)
+
+-- still rejected
+SELECT TIMESTAMP '2024-13-01';
+ERROR:  datetime string and format model does not match
+SELECT TIMESTAMP 'not a date';
+ERROR:  datetime string and format model does not match
