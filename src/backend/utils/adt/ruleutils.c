@@ -10268,6 +10268,64 @@ get_json_expr_options(JsonExpr *jsexpr, deparse_context *context,
 		get_json_behavior(jsexpr->on_error, context, "ERROR");
 }
 
+/*
+ * transformdecodeexpr tests whether both operands are NULL before
+ * comparing them.  Those NullTests retain the operands before coercion
+ * to the common search type.  In particular, we must distinguish a
+ * string literal from an explicit VARCHAR2 cast for padding semantics.
+ * Fall back to the stored arguments if planning simplified the test.
+ */
+static void
+get_decode_operands(CaseWhen *when, Node **input, Node **search)
+{
+	CaseExpr   *cmp;
+	CaseWhen   *bothnull;
+	List	   *args;
+
+	if (!when->expr || !IsA(when->expr, CaseExpr))
+		return;
+	cmp = (CaseExpr *) when->expr;
+	if (!cmp->args)
+		return;
+	bothnull = linitial_node(CaseWhen, cmp->args);
+	if (!is_andclause(bothnull->expr))
+		return;
+	args = ((BoolExpr *) bothnull->expr)->args;
+	if (list_length(args) == 2 &&
+		IsA(linitial(args), NullTest) && IsA(lsecond(args), NullTest))
+	{
+		*input = (Node *) linitial_node(NullTest, args)->arg;
+		*search = (Node *) lsecond_node(NullTest, args)->arg;
+	}
+}
+
+/* A bare VARCHAR2 cast acquires the receiving session's length settings. */
+static void
+get_decode_argument(Node *arg, deparse_context *context)
+{
+	if (IsA(arg, Const))
+	{
+		Const	   *c = (Const *) arg;
+
+		if (c->consttype == UNKNOWNOID)
+		{
+			get_const_expr(c, context, -1);
+			return;
+		}
+		if (c->consttypmod == -1 &&
+			(c->consttype == ORAVARCHARBYTEOID ||
+			 c->consttype == ORAVARCHARCHAROID))
+		{
+			get_const_expr(c, context, -1);
+			appendStringInfo(context->buf, "::%s",
+							 generate_qualified_type_name(c->consttype));
+			get_const_collation(c, context);
+			return;
+		}
+	}
+	get_rule_expr(arg, context, true);
+}
+
 /* ----------
  * get_rule_expr			- Parse back an expression
  *
@@ -10838,6 +10896,30 @@ get_rule_expr(Node *node, deparse_context *context,
 			{
 				CaseExpr   *caseexpr = (CaseExpr *) node;
 				ListCell   *temp;
+
+				/* DECODE's WHEN clauses are predicates, not search values. */
+				if (caseexpr->is_decode)
+				{
+					appendStringInfoString(buf, "DECODE(");
+					foreach(temp, caseexpr->args)
+					{
+						CaseWhen   *when = lfirst_node(CaseWhen, temp);
+						Node	   *input = (Node *) caseexpr->arg;
+						Node	   *search = (Node *) when->orig_expr;
+
+						get_decode_operands(when, &input, &search);
+						if (temp == list_head(caseexpr->args))
+							get_decode_argument(input, context);
+						appendStringInfoString(buf, ", ");
+						get_decode_argument(search, context);
+						appendStringInfoString(buf, ", ");
+						get_decode_argument((Node *) when->result, context);
+					}
+					appendStringInfoString(buf, ", ");
+					get_decode_argument((Node *) caseexpr->defresult, context);
+					appendStringInfoChar(buf, ')');
+					break;
+				}
 
 				appendContextKeyword(context, "CASE",
 									 0, PRETTYINDENT_VAR, 0);
