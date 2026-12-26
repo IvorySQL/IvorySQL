@@ -679,6 +679,24 @@ ALTER SEQUENCE seq_scale_alter_currval SCALE EXTEND;
 SELECT seq_scale_alter_currval.currval FROM dual;
 DROP SEQUENCE seq_scale_alter_currval;
 
+-- Altering MAXVALUE width invalidates scale_value for future allocations while
+-- preserving the last returned value from currval (for both EXTEND and NOEXTEND).
+CREATE SEQUENCE seq_scale_widen_ext MINVALUE 1 MAXVALUE 100 START WITH 1 INCREMENT BY 1 SCALE EXTEND NOCACHE;
+SELECT seq_scale_widen_ext.nextval FROM dual;
+ALTER SEQUENCE seq_scale_widen_ext MAXVALUE 9999;
+SELECT seq_scale_widen_ext.currval FROM dual;
+SELECT seq_scale_widen_ext.nextval FROM dual;
+SELECT seq_scale_widen_ext.currval FROM dual;
+DROP SEQUENCE seq_scale_widen_ext;
+
+CREATE SEQUENCE seq_scale_widen_noext MINVALUE 1 MAXVALUE 9999999 START WITH 1 INCREMENT BY 1 SCALE NOEXTEND NOCACHE;
+SELECT seq_scale_widen_noext.nextval FROM dual;
+ALTER SEQUENCE seq_scale_widen_noext MAXVALUE 99999999;
+SELECT seq_scale_widen_noext.currval FROM dual;
+SELECT seq_scale_widen_noext.nextval FROM dual;
+SELECT seq_scale_widen_noext.currval FROM dual;
+DROP SEQUENCE seq_scale_widen_noext;
+
 SET ivorysql.enable_seq_scale_fixed = FALSE;
 
 -- Fresh connection: ALTER SEQUENCE ... SCALE EXTEND followed by currval must

@@ -80,7 +80,8 @@ typedef struct SeqTableData
 	/* if last != cached, we have not used up all the cached values */
 	int64		increment;		/* copy of sequence's increment field */
 	/* note that increment is zero until we first do nextval_internal() */
-	int64		scale_value;
+	int64		scale_value;	/* current prefix magnitude for nextval */
+	int64		last_scale_value;	/* prefix magnitude used for last returned */
 } SeqTableData;
 
 typedef SeqTableData *SeqTable;
@@ -793,6 +794,7 @@ nextval_internal(Oid relid, bool check_permissions)
 					elm->last = pgsform->seqmax;
 
 				result = apply_scale_offset(elm->last, elm->scale_value);
+				elm->last_scale_value = elm->scale_value;
 				return result;
 			}
 			else
@@ -814,6 +816,7 @@ nextval_internal(Oid relid, bool check_permissions)
 								RelationGetRelationName(seqrel), 6 + len - maxvalue_bits)));
 
 				result = apply_scale_offset(elm->last, elm->scale_value);
+				elm->last_scale_value = elm->scale_value;
 				return result;
 			}
 		}
@@ -1036,6 +1039,7 @@ nextval_internal(Oid relid, bool check_permissions)
 		if (isExtend)
 		{
 			result = apply_scale_offset(elm->last, elm->scale_value);
+			elm->last_scale_value = elm->scale_value;
 			return result;
 		}
 		else
@@ -1050,6 +1054,7 @@ nextval_internal(Oid relid, bool check_permissions)
 							RelationGetRelationName(seqrel), 6 + len - maxvalue_bits)));
 
 			result = apply_scale_offset(elm->last, elm->scale_value);
+			elm->last_scale_value = elm->scale_value;
 			return result;
 		}
 	}
@@ -1132,31 +1137,45 @@ currval_oid(PG_FUNCTION_ARGS)
 	{
 		int64		instanc_id;
 		int64		sessionid;
+		int64		currval_offset;
 
-		/* Check whether the scale value is cached */
-		if (!elm->scale_value)
+		/*
+		 * Preserve the prefix magnitude used for the last issued value even
+		 * after ALTER SEQUENCE invalidates elm->scale_value for subsequent
+		 * allocations.
+		 */
+		if (elm->last_scale_value)
+			currval_offset = elm->last_scale_value;
+		else
 		{
-			if (!scale_value)
+			/* Check whether the scale value is cached */
+			if (!elm->scale_value)
 			{
-				instanc_id = GetSystemIdentifier();
-				instanc_id = instanc_id % 100 + 100;
-				if (!session_id)
-					session_id = get_sessionid();
-				sessionid = session_id % 1000;
+				if (!scale_value)
+				{
+					instanc_id = GetSystemIdentifier();
+					instanc_id = instanc_id % 100 + 100;
+					if (!session_id)
+						session_id = get_sessionid();
+					sessionid = session_id % 1000;
 
-				if (seq_scale_fixed)
-					scale_value = 199999;
+					if (seq_scale_fixed)
+						scale_value = 199999;
+					else
+						scale_value = instanc_id * pow(10, 3) + sessionid;
+				}
+
+				if (isExtend)
+					elm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits));
 				else
-					scale_value = instanc_id * pow(10, 3) + sessionid;
+					elm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits - 6));
 			}
 
-			if (isExtend)
-				elm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits));
-			else
-				elm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits - 6));
+			currval_offset = elm->scale_value;
+			elm->last_scale_value = currval_offset;
 		}
 
-		result = apply_scale_offset(result, elm->scale_value);
+		result = apply_scale_offset(result, currval_offset);
 		PG_RETURN_INT64(result);
 	}
 
@@ -1424,6 +1443,7 @@ init_sequence(Oid relid, SeqTable *p_elm, Relation *p_rel)
 		elm->last_valid = false;
 		elm->last = elm->cached = 0;
 		elm->scale_value = 0;
+		elm->last_scale_value = 0;
 	}
 
 	/*
@@ -1440,6 +1460,8 @@ init_sequence(Oid relid, SeqTable *p_elm, Relation *p_rel)
 	{
 		elm->filenumber = seqrel->rd_rel->relfilenode;
 		elm->cached = elm->last;
+		if (elm->scale_value != 0)
+			elm->last_scale_value = elm->scale_value;
 		elm->scale_value = 0;
 	}
 
