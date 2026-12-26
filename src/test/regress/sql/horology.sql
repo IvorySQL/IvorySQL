@@ -714,3 +714,16 @@ SELECT to_timestamp('2024-01-01 12:30:00 A.M.', 'YYYY-MM-DD HH12:MI:SS A.M.');
 SELECT to_timestamp('2024-01-01 12:30:00 P.M.', 'YYYY-MM-DD HH12:MI:SS P.M.');
 SELECT to_timestamp('2024-01-01 AM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS');
 SELECT to_timestamp('2024-01-01 PM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS');
+
+--
+-- Check that Oracle-only DS/TS keywords stay literal in PostgreSQL mode
+-- (preserving case and working on intervals)
+--
+SELECT to_char(DATE '2024-02-29', 'DS') AS pg_ds,
+       to_char(DATE '2024-02-29', 'ds') AS pg_ds_lower,
+       to_char(TIMESTAMP '2024-02-29 13:45:56', 'TS') AS pg_ts,
+       to_char(TIMESTAMP '2024-02-29 13:45:56', 'ts') AS pg_ts_lower;
+SELECT to_char(INTERVAL '1 day', 'DS') AS pg_int_ds,
+       to_char(INTERVAL '1 day', 'ds') AS pg_int_ds_lower,
+       to_char(INTERVAL '1 day', 'TS') AS pg_int_ts,
+       to_char(INTERVAL '1 day', 'ts') AS pg_int_ts_lower;

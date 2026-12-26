@@ -3070,30 +3070,34 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				s += strlen(s);
 				break;
 			case DCH_DS:
+
 				/*
 				 * Oracle's short date: month and day without leading zeroes.
-				 * PostgreSQL mode treats an unknown element as literal text, so
-				 * keep that output there.
+				 * PostgreSQL mode treats an unknown element as literal text
+				 * for both datetimes and intervals, so preserve its original
+				 * case before checking INVALID_FOR_INTERVAL.
 				 */
-				INVALID_FOR_INTERVAL;
 				if (ORA_PARSER != compatible_db)
-					strcpy(s, "DS");
+					strcpy(s, n->key->name);
 				else
+				{
+					INVALID_FOR_INTERVAL;
 					sprintf(s, "%d/%d/%d",
 							tm->tm_mon,
 							tm->tm_mday,
 							ADJUST_YEAR(tm->tm_year, is_interval));
+				}
 				s += strlen(s);
 				break;
 			case DCH_TS:
 				/* Oracle's time format: 12-hour clock with a bare hour */
-				INVALID_FOR_INTERVAL;
 				if (ORA_PARSER != compatible_db)
-					strcpy(s, "TS");
+					strcpy(s, n->key->name);
 				else
 				{
 					int			hour12 = tm->tm_hour % 12;
 
+					INVALID_FOR_INTERVAL;
 					if (hour12 == 0)
 						hour12 = 12;
 					sprintf(s, "%d:%02d:%02d %s",
