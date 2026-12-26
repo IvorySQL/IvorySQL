@@ -135,6 +135,7 @@ typedef struct
 	bool		varprefix;		/* true to print prefixes on Vars */
 	bool		colNamesVisible;	/* do we care about output column names? */
 	bool		inGroupBy;		/* deparsing GROUP BY clause? */
+	bool		inDecode;		/* deparsing Oracle DECODE arguments? */
 	bool		varInOrderBy;	/* deparsing simple Var in ORDER BY? */
 	Bitmapset  *appendparents;	/* if not null, map child Vars of these relids
 								 * back to the parent rel */
@@ -1150,6 +1151,7 @@ pg_get_triggerdef_worker(Oid trigid, bool pretty)
 		context.indentLevel = PRETTYINDENT_STD;
 		context.colNamesVisible = true;
 		context.inGroupBy = false;
+		context.inDecode = false;
 		context.varInOrderBy = false;
 		context.appendparents = NULL;
 
@@ -4517,6 +4519,7 @@ deparse_expression_pretty(Node *expr, List *dpcontext,
 	context.indentLevel = startIndent;
 	context.colNamesVisible = true;
 	context.inGroupBy = false;
+	context.inDecode = false;
 	context.varInOrderBy = false;
 	context.appendparents = NULL;
 
@@ -6312,6 +6315,7 @@ make_ruledef(StringInfo buf, HeapTuple ruletup, TupleDesc rulettc,
 		context.indentLevel = PRETTYINDENT_STD;
 		context.colNamesVisible = true;
 		context.inGroupBy = false;
+		context.inDecode = false;
 		context.varInOrderBy = false;
 		context.appendparents = NULL;
 
@@ -6504,6 +6508,7 @@ get_query_def(Query *query, StringInfo buf, List *parentnamespace,
 	context.indentLevel = startIndent;
 	context.colNamesVisible = colNamesVisible;
 	context.inGroupBy = false;
+	context.inDecode = false;
 	context.varInOrderBy = false;
 	context.appendparents = NULL;
 
@@ -7758,6 +7763,7 @@ get_window_frame_options_for_explain(int frameOptions,
 	context.indentLevel = 0;
 	context.colNamesVisible = true;
 	context.inGroupBy = false;
+	context.inDecode = false;
 	context.varInOrderBy = false;
 	context.appendparents = NULL;
 
@@ -10299,31 +10305,18 @@ get_decode_operands(CaseWhen *when, Node **input, Node **search)
 	}
 }
 
-/* A bare VARCHAR2 cast acquires the receiving session's length settings. */
-static void
-get_decode_argument(Node *arg, deparse_context *context)
+/*
+ * A bare VARCHAR2 cast acquires both a default length and the receiving
+ * session's length semantics.  Preserve the exact type of DECODE arguments,
+ * whether a cast is attached to a constant or to a computed expression.
+ */
+static char *
+get_cast_type_name(deparse_context *context, Oid type, int32 typmod)
 {
-	if (IsA(arg, Const))
-	{
-		Const	   *c = (Const *) arg;
-
-		if (c->consttype == UNKNOWNOID)
-		{
-			get_const_expr(c, context, -1);
-			return;
-		}
-		if (c->consttypmod == -1 &&
-			(c->consttype == ORAVARCHARBYTEOID ||
-			 c->consttype == ORAVARCHARCHAROID))
-		{
-			get_const_expr(c, context, -1);
-			appendStringInfo(context->buf, "::%s",
-							 generate_qualified_type_name(c->consttype));
-			get_const_collation(c, context);
-			return;
-		}
-	}
-	get_rule_expr(arg, context, true);
+	if (context->inDecode && typmod == -1 &&
+		(type == ORAVARCHARBYTEOID || type == ORAVARCHARCHAROID))
+		return generate_qualified_type_name(type);
+	return format_type_with_typemod(type, typmod);
 }
 
 /* ----------
@@ -10900,6 +10893,9 @@ get_rule_expr(Node *node, deparse_context *context,
 				/* DECODE's WHEN clauses are predicates, not search values. */
 				if (caseexpr->is_decode)
 				{
+					bool		save_inDecode = context->inDecode;
+
+					context->inDecode = true;
 					appendStringInfoString(buf, "DECODE(");
 					foreach(temp, caseexpr->args)
 					{
@@ -10909,15 +10905,16 @@ get_rule_expr(Node *node, deparse_context *context,
 
 						get_decode_operands(when, &input, &search);
 						if (temp == list_head(caseexpr->args))
-							get_decode_argument(input, context);
+							get_rule_expr(input, context, true);
 						appendStringInfoString(buf, ", ");
-						get_decode_argument(search, context);
+						get_rule_expr(search, context, true);
 						appendStringInfoString(buf, ", ");
-						get_decode_argument((Node *) when->result, context);
+						get_rule_expr((Node *) when->result, context, true);
 					}
 					appendStringInfoString(buf, ", ");
-					get_decode_argument((Node *) caseexpr->defresult, context);
+					get_rule_expr((Node *) caseexpr->defresult, context, true);
 					appendStringInfoChar(buf, ')');
+					context->inDecode = save_inDecode;
 					break;
 				}
 
@@ -12617,7 +12614,7 @@ get_coercion_expr(Node *arg, deparse_context *context,
 	 * would work fine.
 	 */
 	appendStringInfo(buf, "::%s",
-					 format_type_with_typemod(resulttype, resulttypmod));
+					 get_cast_type_name(context, resulttype, resulttypmod));
 }
 
 /* ----------
@@ -12651,11 +12648,12 @@ get_const_expr(Const *constval, deparse_context *context, int showtype)
 		 * about type when reparsing.
 		 */
 		appendStringInfoString(buf, "NULL");
-		if (showtype >= 0)
+		if (showtype >= 0 &&
+			!(context->inDecode && constval->consttype == UNKNOWNOID))
 		{
 			appendStringInfo(buf, "::%s",
-							 format_type_with_typemod(constval->consttype,
-													  constval->consttypmod));
+							 get_cast_type_name(context, constval->consttype,
+												constval->consttypmod));
 			get_const_collation(constval, context);
 		}
 		return;
@@ -12768,8 +12766,8 @@ get_const_expr(Const *constval, deparse_context *context, int showtype)
 	}
 	if (needlabel || showtype > 0)
 		appendStringInfo(buf, "::%s",
-						 format_type_with_typemod(constval->consttype,
-												  constval->consttypmod));
+						 get_cast_type_name(context, constval->consttype,
+											constval->consttypmod));
 
 	get_const_collation(constval, context);
 }

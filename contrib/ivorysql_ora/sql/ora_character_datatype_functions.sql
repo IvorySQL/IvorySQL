@@ -1479,13 +1479,16 @@ CREATE VIEW decode_view AS
          decode(a IS NULL, false, 'present', 'missing') AS flag,
          decode(a, b, 'same', 'different') AS comparison,
          decode(a + 1, 2, 'two', 'other') AS label,
-         decode(a, 1, NULL::sys.oravarcharbyte, 'none') AS code
+         decode(a, 1, NULL::sys.oravarcharbyte, 'none') AS code,
+         decode(a, 1, repeat('x', 4101)::sys.oravarcharbyte, 'etc') AS memo,
+         decode(a, 0, 'zero', 1, decode(b, 1, 'both', 'first')) AS nested
   FROM test_decode;
 SET nls_length_semantics = char;
 SELECT 'CREATE OR REPLACE VIEW decode_view AS ' ||
        pg_get_viewdef('decode_view'::regclass) \gexec
 RESET nls_length_semantics;
-SELECT * FROM decode_view ORDER BY a NULLS LAST, b NULLS LAST;
+SELECT a, b, flag, comparison, label, code, length(memo), nested
+FROM decode_view ORDER BY a NULLS LAST, b NULLS LAST;
 DROP VIEW decode_view;
 
 -- Compare with the original instead of relying on a fixed number of
