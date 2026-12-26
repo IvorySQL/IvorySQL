@@ -2743,6 +2743,8 @@ is_interval_conversion_default(const CoalesceExpr *expr)
 		return false;
 
 	validator = linitial_node(FuncExpr, expr->args);
+	if (!FUNC_EXPR_FROM_PG_PROC(validator->function_from))
+		return false;
 	tuple = SearchSysCache1(PROCOID, ObjectIdGetDatum(validator->funcid));
 	if (!HeapTupleIsValid(tuple))
 		elog(ERROR, "cache lookup failed for function %u", validator->funcid);
