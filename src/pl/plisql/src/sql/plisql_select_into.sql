@@ -34,12 +34,15 @@ declare
   b int := -2;
   r record;
 begin
-  begin
-    select 1, 2 into a from dual;
-  exception
-    when datatype_mismatch then
-      raise notice 'extra column: a=%', a;
-  end;
+  -- Check the target count before NO_DATA_FOUND or TOO_MANY_ROWS.
+  for n in 0..2 loop
+    begin
+      select id, id + 1 into a from plisql_sio_t where id <= n;
+    exception
+      when datatype_mismatch then
+        raise notice 'extra column (rows=%): a=%', n, a;
+    end;
+  end loop;
 
   begin
     select 1 into a, b from dual;
