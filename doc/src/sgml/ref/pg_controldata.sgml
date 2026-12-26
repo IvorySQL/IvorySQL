@@ -50,8 +50,11 @@ PostgreSQL documentation
    For <literal>case conversion mode</literal>, <literal>0</literal> means
    <literal>normal</literal>, <literal>1</literal> means <literal>interchange</literal>,
    and <literal>2</literal> means <literal>lowercase</literal>.
-   These values describe the cluster defaults. A session can have different
-   parser and identifier case settings.
+   An Oracle-mode cluster uses the stored case conversion mode as its
+   startup default. Sessions in that cluster can select a different parser
+   or identifier case setting. In a <literal>pg</literal> cluster, startup
+   does not apply the stored case conversion mode, and sessions cannot
+   switch to the Oracle parser.
   </para>
 
   <para>
