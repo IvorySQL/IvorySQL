@@ -86,8 +86,19 @@ typedef struct SeqTableData
 typedef SeqTableData *SeqTable;
 
 static HTAB *seqhashtab = NULL; /* hash table for SeqTable items */
-static int64	session_id = 0;
-static int32	scale_value = 0;
+static int64 session_id = 0;
+static int32 scale_value = 0;
+
+/*
+ * Apply a non-negative SCALE prefix magnitude to a sequence value while
+ * preserving the sign of the current sequence value (so sequences that cross
+ * zero from negative to non-negative, or vice versa, keep the right sign).
+ */
+static inline int64
+apply_scale_offset(int64 val, int64 scale_offset)
+{
+	return (val >= 0) ? (scale_offset + val) : (val - scale_offset);
+}
 
 /*
  * last_used_seq is updated by nextval() to point to the last used
@@ -765,19 +776,9 @@ nextval_internal(Oid relid, bool check_permissions)
 				}
 
 				if (isExtend)
-				{
-					if (elm->last >= 0)
-						elm->scale_value = (int64)(scale_value * (int64)pow(10, maxvalue_bits));
-					else
-						elm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits));
-				}
+					elm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits));
 				else
-				{
-					if(elm->last >= 0)
-						elm->scale_value = scale_value * (int64)pow(10, maxvalue_bits - 6);
-					else
-						elm->scale_value = -(scale_value * (int64)pow(10, maxvalue_bits - 6));
-				}
+					elm->scale_value = scale_value * (int64) pow(10, maxvalue_bits - 6);
 			}
 
 			if (isExtend)
@@ -791,7 +792,7 @@ nextval_internal(Oid relid, bool check_permissions)
 				else if(elm->last < pgsform->seqmin && pgsform->seqcycle && pgsform->seqincrement < 0)
 					elm->last = pgsform->seqmax;
 
-				result = elm->scale_value + elm->last;
+				result = apply_scale_offset(elm->last, elm->scale_value);
 				return result;
 			}
 			else
@@ -812,7 +813,7 @@ nextval_internal(Oid relid, bool check_permissions)
 						errmsg("NEXTVAL cannot be instantiated for %s. Widen the sequence by %d digits or alter sequence with SCALE EXTEND",
 								RelationGetRelationName(seqrel), 6 + len - maxvalue_bits)));
 
-				result = elm->scale_value + elm->last;
+				result = apply_scale_offset(elm->last, elm->scale_value);
 				return result;
 			}
 		}
@@ -1028,23 +1029,13 @@ nextval_internal(Oid relid, bool check_permissions)
 			}
 
 			if (isExtend)
-			{
-				if(result >= 0)
-					elm->scale_value = (int64)(scale_value * (int64)pow(10, maxvalue_bits));
-				else
-					elm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits));
-			}
+				elm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits));
 			else
-			{
-				if(result >= 0)
-					elm->scale_value = (int64)(scale_value * (int64)pow(10, maxvalue_bits - 6));
-				else
-					elm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits - 6));
-			}
+				elm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits - 6));
 		}
 		if (isExtend)
 		{
-			result = elm->scale_value + elm->last;
+			result = apply_scale_offset(elm->last, elm->scale_value);
 			return result;
 		}
 		else
@@ -1058,7 +1049,7 @@ nextval_internal(Oid relid, bool check_permissions)
 					errmsg("NEXTVAL cannot be instantiated for %s. Widen the sequence by %d digits or alter sequence with SCALE EXTEND",
 							RelationGetRelationName(seqrel), 6 + len - maxvalue_bits)));
 
-			result = elm->scale_value + elm->last;
+			result = apply_scale_offset(elm->last, elm->scale_value);
 			return result;
 		}
 	}
@@ -1078,6 +1069,7 @@ currval_oid(PG_FUNCTION_ARGS)
 	bool		isScale = false;
 	bool		isExtend = false;
 	bool		isSession = false;
+	bool		is_called = false;
 	int		maxvalue_bits = 0;
 	int		minvalue_bits = 0;
 	char		maxstr[MAXINT8LEN + 1];
@@ -1131,14 +1123,15 @@ currval_oid(PG_FUNCTION_ARGS)
 						RelationGetRelationName(seqrel))));
 
 	result = elm->last;
+	is_called = seq->is_called;
 
 	sequence_close(seqrel, NoLock);
 	UnlockReleaseBuffer(buf);
 
-	if (isScale && seq->is_called)
+	if (isScale && is_called)
 	{
-		int64	instanc_id;
-		int64	sessionid;
+		int64		instanc_id;
+		int64		sessionid;
 
 		/* Check whether the scale value is cached */
 		if (!elm->scale_value)
@@ -1146,10 +1139,10 @@ currval_oid(PG_FUNCTION_ARGS)
 			if (!scale_value)
 			{
 				instanc_id = GetSystemIdentifier();
-				instanc_id = instanc_id%100 + 100;
-				sessionid = session_id%1000;
+				instanc_id = instanc_id % 100 + 100;
 				if (!session_id)
 					session_id = get_sessionid();
+				sessionid = session_id % 1000;
 
 				if (seq_scale_fixed)
 					scale_value = 199999;
@@ -1158,32 +1151,13 @@ currval_oid(PG_FUNCTION_ARGS)
 			}
 
 			if (isExtend)
-			{
-				if (result >= 0)
-					elm->scale_value = (int64)(scale_value * (int64)pow(10, maxvalue_bits));
-				else
-					elm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits));
-			}
+				elm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits));
 			else
-			{
-				if (result >= 0)
-					elm->scale_value = (int64)(scale_value * (int64)pow(10, maxvalue_bits - 6));
-				else
-					elm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits - 6));
-			}
+				elm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits - 6));
 		}
-		if (isExtend)
-		{
-			result = elm->scale_value + result;
 
-			PG_RETURN_INT64(result);
-		}
-		else
-		{
-			result = elm->scale_value + result;
-
-			PG_RETURN_INT64(result);
-		}
+		result = apply_scale_offset(result, elm->scale_value);
+		PG_RETURN_INT64(result);
 	}
 
 	PG_RETURN_INT64(result);
@@ -2242,20 +2216,10 @@ init_params(ParseState *pstate, List *options, bool for_identity,
 			}
 
 			if (seq_is_extend(seqform->flags))
-			{
-				if (seqelm->last >= 0)
-					seqelm->scale_value = (int64)(scale_value * (int64)pow(10, maxvalue_bits));
-				else
-					seqelm->scale_value = -(int64)(scale_value * (int64)pow(10, maxvalue_bits));
-			}
+				seqelm->scale_value = (int64) (scale_value * (int64) pow(10, maxvalue_bits));
 			else
-			{
-				if(seqelm->last >= 0)
-					seqelm->scale_value = scale_value * (int64)pow(10, maxvalue_bits - 6);
-				else
-					seqelm->scale_value = -(scale_value * (int64)pow(10, maxvalue_bits - 6));
-			}
-			seqelm->last += seqelm->scale_value;
+				seqelm->scale_value = scale_value * (int64) pow(10, maxvalue_bits - 6);
+			seqelm->last = apply_scale_offset(seqelm->last, seqelm->scale_value);
 		}
 	}
 	else if(global_flag)

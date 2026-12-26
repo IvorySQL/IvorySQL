@@ -644,4 +644,39 @@ DROP SEQUENCE seq;
 DROP SEQUENCE seq_scale2;
 create sequence seq_restart3 increment by 1 start with 32 minvalue 10 maxvalue 50;
 alter sequence seq_restart3 start with 20;
+
+-- SCALE EXTEND crossing zero from negative to non-negative (and back)
+CREATE SEQUENCE seq_scale_cross_up MINVALUE -5 MAXVALUE 5 START WITH -1 INCREMENT BY 1 SCALE EXTEND;
+SELECT seq_scale_cross_up.nextval FROM dual;
+SELECT seq_scale_cross_up.currval FROM dual;
+SELECT seq_scale_cross_up.nextval FROM dual;
+SELECT seq_scale_cross_up.currval FROM dual;
+SELECT seq_scale_cross_up.nextval FROM dual;
+SELECT seq_scale_cross_up.currval FROM dual;
+DROP SEQUENCE seq_scale_cross_up;
+
+CREATE SEQUENCE seq_scale_cross_down MINVALUE -5 MAXVALUE 5 START WITH 1 INCREMENT BY -1 SCALE EXTEND;
+SELECT seq_scale_cross_down.nextval FROM dual;
+SELECT seq_scale_cross_down.currval FROM dual;
+SELECT seq_scale_cross_down.nextval FROM dual;
+SELECT seq_scale_cross_down.currval FROM dual;
+SELECT seq_scale_cross_down.nextval FROM dual;
+SELECT seq_scale_cross_down.currval FROM dual;
+DROP SEQUENCE seq_scale_cross_down;
+
+-- SCALE NOEXTEND crossing zero
+CREATE SEQUENCE seq_scale_noext_cross MINVALUE -9999999 MAXVALUE 9999999 START WITH -1 INCREMENT BY 1 SCALE NOEXTEND;
+SELECT seq_scale_noext_cross.nextval FROM dual;
+SELECT seq_scale_noext_cross.nextval FROM dual;
+SELECT seq_scale_noext_cross.nextval FROM dual;
+SELECT seq_scale_noext_cross.currval FROM dual;
+DROP SEQUENCE seq_scale_noext_cross;
+
+-- ALTER SEQUENCE ... SCALE followed by currval
+CREATE SEQUENCE seq_scale_alter_currval MINVALUE 1 MAXVALUE 100 START WITH 1 INCREMENT BY 1 NOSCALE;
+SELECT seq_scale_alter_currval.nextval FROM dual;
+ALTER SEQUENCE seq_scale_alter_currval SCALE EXTEND;
+SELECT seq_scale_alter_currval.currval FROM dual;
+DROP SEQUENCE seq_scale_alter_currval;
+
 SET ivorysql.enable_seq_scale_fixed = FALSE;
