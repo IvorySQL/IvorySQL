@@ -837,6 +837,37 @@ EXPLAIN (COSTS OFF)
 SELECT x, count(*) FROM test3cs GROUP BY x HAVING x = 'abc' COLLATE case_insensitive ORDER BY 1;
 SELECT x, count(*) FROM test3cs GROUP BY x HAVING x = 'abc' COLLATE case_insensitive ORDER BY 1;
 
+-- Explicit character semantics use a different operator class from CHAR(n BYTE).
+-- Keep equality, ordering and hash lookups consistent for padded ICU keys.
+BEGIN;
+CREATE TABLE char_ci (k char(8 char) COLLATE case_insensitive);
+INSERT INTO char_ci VALUES ('Blue'), ('BLUE'), ('green');
+SELECT count(*) AS matches FROM char_ci WHERE k = 'BLUE'::char(8 char);
+SELECT count(*) AS others FROM char_ci WHERE k <> 'BLUE'::char(8 char);
+SELECT count(*) AS folded FROM char_ci WHERE k = 'blue'::char(6 char);
+SELECT count(*) AS exact FROM char_ci WHERE k COLLATE "C" = 'BLUE'::char(8 char);
+SET LOCAL enable_seqscan = off;
+SET LOCAL enable_bitmapscan = off;
+CREATE INDEX char_ci_bt ON char_ci (k);
+SELECT count(*) AS btree_matches FROM char_ci WHERE k = 'BLUE'::char(8 char);
+DROP INDEX char_ci_bt;
+CREATE INDEX char_ci_hash ON char_ci USING hash (k);
+SELECT count(*) AS hash_matches FROM char_ci WHERE k = 'BLUE'::char(8 char);
+SET LOCAL enable_seqscan = on;
+-- Both argument orders share a hash family, even with different typmods.
+CREATE TABLE mixed_ci (c char(8 char) COLLATE case_insensitive,
+                       b char(6 byte) COLLATE case_insensitive);
+INSERT INTO mixed_ci VALUES ('Blue', 'BLUE'), ('BLUE', 'Blue'), ('green', 'green');
+SELECT bool_and(c = b AND b = c) AS symmetric,
+       bool_or(c <> b OR b <> c) AS different,
+       bool_and(sys.oracharcharhash(c) = sys.oracharbytehash(b)) AS compatible
+FROM mixed_ci;
+SELECT count(*) AS exact_byte FROM mixed_ci WHERE b COLLATE "C" = 'BLUE'::char(6 byte);
+SET LOCAL enable_nestloop = off;
+SET LOCAL enable_mergejoin = off;
+SELECT count(*) AS joined FROM mixed_ci l JOIN mixed_ci r ON l.c = r.b;
+ROLLBACK;
+
 -- bpchar
 CREATE TABLE test1bpci (x char(3) COLLATE case_insensitive);
 CREATE TABLE test2bpci (x char(3) COLLATE case_insensitive);
