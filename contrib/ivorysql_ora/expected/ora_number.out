@@ -1921,6 +1921,13 @@ SELECT '[' || to_char(CAST(-0.49 AS BINARY_FLOAT), '$') || ']' AS binary_nonzero
  [##]
 (1 row)
 
+SELECT '[' || to_char(1::numeric, '$B') || ']' AS dollar_blank_overflow,
+       '[' || to_char(1::numeric, '$S') || ']' AS dollar_sign_overflow;
+ dollar_blank_overflow | dollar_sign_overflow 
+-----------------------+----------------------
+ [##]                  | [##]
+(1 row)
+
 SELECT to_number('$123', '$999') AS dollar_value;
  dollar_value 
 --------------

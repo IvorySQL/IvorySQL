@@ -8249,6 +8249,31 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 
 	if (Np->is_to_char)
 	{
+		/*
+		 * A zero-digit Oracle model such as '$B', '$S', '$MI', or '$PR' never
+		 * calls NUM_numpart_to_char(), so the floating '$' (and, when no
+		 * explicit MI/PR/PL/SG element ran, the sign slot) would otherwise be
+		 * dropped completely, causing ora_fill_overflow() to compute width 0
+		 * and emit an empty string.
+		 */
+		if (Np->dollar)
+		{
+			if (!Np->sign_wrote && !IS_MINUS(Np->Num) && !IS_PLUS(Np->Num) &&
+				!IS_BRACKET(Np->Num))
+			{
+				if (IS_LSIGN(Np->Num))
+					NUM_add_locale_symbol(Np, (Np->sign == '-') ?
+										  Np->L_negative_sign :
+										  Np->L_positive_sign);
+				else if (Np->sign == '-')
+					*Np->inout_p++ = '-';
+				else if (!IS_FILLMODE(Np->Num))
+					*Np->inout_p++ = ' ';
+				Np->sign_wrote = true;
+			}
+			*Np->inout_p++ = (*Np->number == '#') ? '#' : '$';
+			Np->dollar = false;
+		}
 		*Np->inout_p = '\0';
 		return Np->inout;
 	}

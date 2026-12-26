@@ -978,6 +978,8 @@ SELECT '[' || to_char(0, '$') || ']' AS zero_dollar,
 SELECT '[' || to_char(-0.49, 'FM$') || ']' AS rounded_zero,
        '[' || to_char(0.5, '$') || ']' AS rounded_nonzero;
 SELECT '[' || to_char(CAST(-0.49 AS BINARY_FLOAT), '$') || ']' AS binary_nonzero;
+SELECT '[' || to_char(1::numeric, '$B') || ']' AS dollar_blank_overflow,
+       '[' || to_char(1::numeric, '$S') || ']' AS dollar_sign_overflow;
 SELECT to_number('$123', '$999') AS dollar_value;
 SELECT to_number('-$123', '$999') AS negative_value;
 SELECT to_number('+$123', '$999') AS plus_value;
