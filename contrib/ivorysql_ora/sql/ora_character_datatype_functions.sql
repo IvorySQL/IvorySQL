@@ -1106,7 +1106,9 @@ select length(cast('Highgo DB!' as char(10))) from dual;
 select length(cast('Highgo DB!' as char(20))) from dual;
 select length(cast('Highgo DB!' as varchar(20))) from dual;
 select length(cast('Highgo DB!' as oravarcharchar(20))) from dual;
-select length(cast('Highgo DB!' as oravarcharchar(20))) from dual;
+-- BYTE limits storage, but LENGTH still counts characters.
+select length(v) as chars, lengthb(v) as bytes
+from (select cast('今天A' as varchar2(7 byte)) as v from dual) t;
 select length(cast('Highgo DB!' as text)) from dual;
 select length(cast('今天' as text)) from dual;
 select length(cast('今天是Monday' as char(20))) from dual;
