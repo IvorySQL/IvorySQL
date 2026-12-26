@@ -372,7 +372,7 @@ typedef struct
  * resp. NUM_CACHE_ENTRIES.
  */
 #define DCH_CACHE_OVERHEAD \
-	MAXALIGN(sizeof(bool) + sizeof(int))
+	MAXALIGN(3 * sizeof(bool) + sizeof(int))
 #define NUM_CACHE_OVERHEAD \
 	MAXALIGN(sizeof(bool) + sizeof(int) + sizeof(NUMDesc))
 
@@ -389,6 +389,7 @@ typedef struct
 	FormatNode	format[DCH_CACHE_SIZE + 1];
 	char		str[DCH_CACHE_SIZE + 1];
 	bool		std;
+	bool		is_oracle;
 	bool		valid;
 	int			age;
 } DCHCacheEntry;
@@ -1165,8 +1166,18 @@ index_seq_search(const char *str, const KeyWord *kw, const int *index)
 	{
 		const KeyWord *k = kw + poz;
 
-		do
+		for (; k->name && *str == *k->name; k++)
 		{
+			/*
+			 * DS and TS are Oracle-only.  In PostgreSQL mode, leave D
+			 * available as a weekday and T as a literal, so an adjacent SS
+			 * can still be read as seconds.
+			 */
+			if (kw == DCH_keywords &&
+				(k->id == DCH_DS || k->id == DCH_TS) &&
+				compatible_db != ORA_PARSER)
+				continue;
+
 			if (strncmp(str, k->name, k->len) == 0)
 			{
 				if(temk == NULL || temk->len <= k->len)
@@ -1184,11 +1195,7 @@ index_seq_search(const char *str, const KeyWord *kw, const int *index)
 				if(temk == NULL || temk->len < k->len || *(str + 1) >= 'a')
 					temk = (KeyWord *)k;
 			}
-
-			k++;
-			if (!k->name)
-				break;
-		} while (*str == *k->name);
+		}
 	}
 
 	if (temk != NULL)
@@ -1453,6 +1460,8 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 		if (*str && (n->key = index_seq_search(str, kw, index)) != NULL)
 		{
 			n->type = NODE_TYPE_ACTION;
+			/* A recycled node may retain a previous input's separator flag. */
+			n->sep = false;
 			n->suffix = suffix;
 			if ((flags & DCH_FLAG) && ora_fm)
 				n->suffix |= DCH_SUFFIX_FM_INH;
@@ -3070,30 +3079,20 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				s += strlen(s);
 				break;
 			case DCH_DS:
-				/*
-				 * Oracle's short date: month and day without leading zeroes.
-				 * PostgreSQL mode treats an unknown element as literal text, so
-				 * keep that output there.
-				 */
+				/* Oracle's short date: month and day without leading zeroes. */
 				INVALID_FOR_INTERVAL;
-				if (ORA_PARSER != compatible_db)
-					strcpy(s, "DS");
-				else
-					sprintf(s, "%d/%d/%d",
-							tm->tm_mon,
-							tm->tm_mday,
-							ADJUST_YEAR(tm->tm_year, is_interval));
+				sprintf(s, "%d/%d/%d",
+						tm->tm_mon,
+						tm->tm_mday,
+						ADJUST_YEAR(tm->tm_year, is_interval));
 				s += strlen(s);
 				break;
 			case DCH_TS:
-				/* Oracle's time format: 12-hour clock with a bare hour */
-				INVALID_FOR_INTERVAL;
-				if (ORA_PARSER != compatible_db)
-					strcpy(s, "TS");
-				else
 				{
+					/* Oracle's time format: 12-hour clock with a bare hour */
 					int			hour12 = tm->tm_hour % 12;
 
+					INVALID_FOR_INTERVAL;
 					if (hour12 == 0)
 						hour12 = 12;
 					sprintf(s, "%d:%02d:%02d %s",
@@ -4519,6 +4518,7 @@ DCH_cache_getnew(const char *str, bool std)
 #endif
 		old->valid = false;
 		strlcpy(old->str, str, DCH_CACHE_SIZE + 1);
+		old->std = std;
 		old->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		return old;
@@ -4552,7 +4552,9 @@ DCH_cache_search(const char *str, bool std)
 	{
 		DCHCacheEntry *ent = DCHCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std)
+		if (ent->valid && ent->std == std &&
+			ent->is_oracle == (compatible_db == ORA_PARSER) &&
+			strcmp(ent->str, str) == 0)
 		{
 			ent->age = (++DCHCounter);
 			return ent;
@@ -4576,6 +4578,7 @@ DCH_cache_fetch(const char *str, bool std)
 		 * succeeds.
 		 */
 		ent = DCH_cache_getnew(str, std);
+		ent->is_oracle = (compatible_db == ORA_PARSER);
 
 		parse_format(ent->format, str, DCH_keywords, DCH_suff, DCH_index,
 					 DCH_FLAG | (std ? STD_FLAG : 0), NULL);
