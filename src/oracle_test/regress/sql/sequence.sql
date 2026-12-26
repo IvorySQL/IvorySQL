@@ -644,4 +644,69 @@ DROP SEQUENCE seq;
 DROP SEQUENCE seq_scale2;
 create sequence seq_restart3 increment by 1 start with 32 minvalue 10 maxvalue 50;
 alter sequence seq_restart3 start with 20;
+
+-- SCALE EXTEND crossing zero from negative to non-negative (and back)
+CREATE SEQUENCE seq_scale_cross_up MINVALUE -5 MAXVALUE 5 START WITH -1 INCREMENT BY 1 SCALE EXTEND;
+SELECT seq_scale_cross_up.nextval FROM dual;
+SELECT seq_scale_cross_up.currval FROM dual;
+SELECT seq_scale_cross_up.nextval FROM dual;
+SELECT seq_scale_cross_up.currval FROM dual;
+SELECT seq_scale_cross_up.nextval FROM dual;
+SELECT seq_scale_cross_up.currval FROM dual;
+DROP SEQUENCE seq_scale_cross_up;
+
+CREATE SEQUENCE seq_scale_cross_down MINVALUE -5 MAXVALUE 5 START WITH 1 INCREMENT BY -1 SCALE EXTEND;
+SELECT seq_scale_cross_down.nextval FROM dual;
+SELECT seq_scale_cross_down.currval FROM dual;
+SELECT seq_scale_cross_down.nextval FROM dual;
+SELECT seq_scale_cross_down.currval FROM dual;
+SELECT seq_scale_cross_down.nextval FROM dual;
+SELECT seq_scale_cross_down.currval FROM dual;
+DROP SEQUENCE seq_scale_cross_down;
+
+-- SCALE NOEXTEND crossing zero
+CREATE SEQUENCE seq_scale_noext_cross MINVALUE -9999999 MAXVALUE 9999999 START WITH -1 INCREMENT BY 1 SCALE NOEXTEND;
+SELECT seq_scale_noext_cross.nextval FROM dual;
+SELECT seq_scale_noext_cross.nextval FROM dual;
+SELECT seq_scale_noext_cross.nextval FROM dual;
+SELECT seq_scale_noext_cross.currval FROM dual;
+DROP SEQUENCE seq_scale_noext_cross;
+
+-- ALTER SEQUENCE ... SCALE followed by currval
+CREATE SEQUENCE seq_scale_alter_currval MINVALUE 1 MAXVALUE 100 START WITH 1 INCREMENT BY 1 NOSCALE;
+SELECT seq_scale_alter_currval.nextval FROM dual;
+ALTER SEQUENCE seq_scale_alter_currval SCALE EXTEND;
+SELECT seq_scale_alter_currval.currval FROM dual;
+DROP SEQUENCE seq_scale_alter_currval;
+
+-- Altering MAXVALUE width invalidates scale_value for future allocations while
+-- preserving the last returned value from currval (for both EXTEND and NOEXTEND).
+CREATE SEQUENCE seq_scale_widen_ext MINVALUE 1 MAXVALUE 100 START WITH 1 INCREMENT BY 1 SCALE EXTEND NOCACHE;
+SELECT seq_scale_widen_ext.nextval FROM dual;
+ALTER SEQUENCE seq_scale_widen_ext MAXVALUE 9999;
+SELECT seq_scale_widen_ext.currval FROM dual;
+SELECT seq_scale_widen_ext.nextval FROM dual;
+SELECT seq_scale_widen_ext.currval FROM dual;
+DROP SEQUENCE seq_scale_widen_ext;
+
+CREATE SEQUENCE seq_scale_widen_noext MINVALUE 1 MAXVALUE 9999999 START WITH 1 INCREMENT BY 1 SCALE NOEXTEND NOCACHE;
+SELECT seq_scale_widen_noext.nextval FROM dual;
+ALTER SEQUENCE seq_scale_widen_noext MAXVALUE 99999999;
+SELECT seq_scale_widen_noext.currval FROM dual;
+SELECT seq_scale_widen_noext.nextval FROM dual;
+SELECT seq_scale_widen_noext.currval FROM dual;
+DROP SEQUENCE seq_scale_widen_noext;
+
 SET ivorysql.enable_seq_scale_fixed = FALSE;
+
+-- Fresh connection: ALTER SEQUENCE ... SCALE EXTEND followed by currval must
+-- initialize session_id before computing the prefix (avoiding zero session id).
+\c -
+SET ivorysql.enable_seq_scale_fixed = FALSE;
+CREATE SEQUENCE seq_scale_fresh_sess MINVALUE 1 MAXVALUE 100 START WITH 1 INCREMENT BY 1 NOSCALE;
+SELECT seq_scale_fresh_sess.nextval FROM dual;
+ALTER SEQUENCE seq_scale_fresh_sess SCALE EXTEND;
+SELECT ((seq_scale_fresh_sess.currval / 1000) % 1000) > 0 AS currval_has_nonzero_session,
+       ((seq_scale_fresh_sess.currval / 1000) % 1000) = ((seq_scale_fresh_sess.nextval / 1000) % 1000) AS matches_nextval_session
+  FROM dual;
+DROP SEQUENCE seq_scale_fresh_sess;
