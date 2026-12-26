@@ -3069,13 +3069,14 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 		 * REBUILD PARTITION <partition_name>
 		 *
 		 * Oracle-compatible syntax: <partition_name> is the name of the TABLE
-		 * partition, not the name of the index partition.  We search the direct
-		 * children of the parent partitioned index for the child index that
-		 * belongs to the table partition named <partition_name>.
+		 * partition (or subpartition), not the name of the index partition.
+		 * We search all descendant indexes of the parent partitioned index
+		 * for the index that belongs to the table partition named
+		 * <partition_name>.
 		 *
 		 * Locking strategy mirrors ReindexIndex():
 		 *   - concurrent (ONLINE): ShareUpdateExclusiveLock on both the
-		 *     parent index and the leaf partition.
+		 *     parent index and the descendant partitions.
 		 *   - non-concurrent:      AccessExclusiveLock.
 		 */
 		struct ReindexIndexCallbackState cbstate;
@@ -3111,18 +3112,24 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 					 errhint("REBUILD PARTITION is only valid for a partitioned index.")));
 
 		/*
-		 * Search the direct children of the partitioned index for the child
-		 * index that belongs to the table partition named <partitionname>.
-		 * For each child index, call IndexGetRelation() to get its heap table
-		 * OID, then compare the table's name with the requested partition name.
+		 * Search all descendant indexes of the partitioned index (including
+		 * intermediate partitions and leaf subpartitions in multi-level
+		 * partitioned tables) for the index that belongs to the table
+		 * partition named <partitionname>.  For each descendant index, call
+		 * IndexGetRelation() to get its heap table OID, then compare the
+		 * table's name with the requested partition name.
 		 */
-		children = find_inheritance_children(parentIndexOid, lockmode);
+		children = find_all_inheritors(parentIndexOid, lockmode, NULL);
 		foreach(lc2, children)
 		{
-			Oid		childOid = lfirst_oid(lc2);
-			Oid		childHeapOid = IndexGetRelation(childOid, true);
+			Oid			childOid = lfirst_oid(lc2);
+			Oid			childHeapOid;
 			char	   *childHeapName;
 
+			if (childOid == parentIndexOid)
+				continue;
+
+			childHeapOid = IndexGetRelation(childOid, true);
 			if (!OidIsValid(childHeapOid))
 				continue;
 
@@ -3133,6 +3140,7 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 				break;
 			}
 		}
+		list_free(children);
 
 		if (!OidIsValid(partIndexOid))
 			ereport(ERROR,
@@ -3142,27 +3150,37 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 							stmt->relation->relname)));
 
 		/*
-		 * Rebuild the leaf partition.  Enable progress reporting so
-		 * pg_stat_progress_create_index shows the operation, consistent
-		 * with the non-PARTITION path in ReindexIndex().
+		 * If the matched partition is itself a partitioned index (an
+		 * intermediate level in a multi-level partitioned table), delegate to
+		 * ReindexPartitions() to rebuild all of its leaf partitions.
+		 * Otherwise rebuild the physical leaf index directly, enabling
+		 * progress reporting consistent with ReindexIndex().
 		 */
-		persistence = get_rel_persistence(partIndexOid);
-		newparams = params;
-		newparams.options |= REINDEXOPT_REPORT_PROGRESS;
-
-		if (online && persistence != RELPERSISTENCE_TEMP)
+		if (get_rel_relkind(partIndexOid) == RELKIND_PARTITIONED_INDEX)
 		{
-			/*
-			 * NOTE: the CONCURRENTLY path recovers a manually disabled leaf
-			 * partition too, the same way as the non-PARTITION CONCURRENTLY
-			 * case below -- by swapping in a freshly built index, which
-			 * never had indisunusable set in the first place.
-			 */
-			ReindexRelationConcurrently(&reindex_stub, partIndexOid, &newparams);
+			ReindexPartitions(&reindex_stub, partIndexOid, &params, isTopLevel);
 		}
 		else
-			reindex_index(&reindex_stub, partIndexOid, false, persistence,
-						  &newparams);
+		{
+			persistence = get_rel_persistence(partIndexOid);
+			newparams = params;
+			newparams.options |= REINDEXOPT_REPORT_PROGRESS;
+
+			if (online && persistence != RELPERSISTENCE_TEMP)
+			{
+				/*
+				 * NOTE: the CONCURRENTLY path recovers a manually disabled
+				 * leaf partition too, the same way as the non-PARTITION
+				 * CONCURRENTLY case below -- by swapping in a freshly built
+				 * index, which never had indisunusable set in the first
+				 * place.
+				 */
+				ReindexRelationConcurrently(&reindex_stub, partIndexOid, &newparams);
+			}
+			else
+				reindex_index(&reindex_stub, partIndexOid, false, persistence,
+							  &newparams);
+		}
 	}
 	else
 	{

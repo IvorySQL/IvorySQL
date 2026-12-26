@@ -505,3 +505,55 @@ DROP TABLE unusable_altertype;
 
 -- Cleanup GROUP 9
 DROP TABLE unusable_t CASCADE;
+
+-- ============================================================
+-- GROUP 10: REBUILD PARTITION on multi-level partitioned tables
+-- ============================================================
+
+CREATE TABLE ml_sales (id int, region text) PARTITION BY RANGE (id);
+CREATE TABLE ml_sales_2026 PARTITION OF ml_sales
+  FOR VALUES FROM (1) TO (1000) PARTITION BY LIST (region);
+CREATE TABLE ml_sales_2026_east PARTITION OF ml_sales_2026
+  FOR VALUES IN ('east');
+CREATE TABLE ml_sales_2026_west PARTITION OF ml_sales_2026
+  FOR VALUES IN ('west');
+INSERT INTO ml_sales VALUES (1, 'east'), (2, 'west'), (500, 'east'), (600, 'west');
+CREATE INDEX idx_ml_sales_id ON ml_sales(id);
+
+-- M01: rebuild an intermediate partitioned partition (must rebuild all leaf subpartitions)
+ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026;
+
+-- M02: rebuild an intermediate partitioned partition ONLINE
+ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026 ONLINE;
+
+-- M03: rebuild a leaf subpartition directly by table subpartition name
+ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026_east;
+
+-- M04: rebuild a leaf subpartition ONLINE with TABLESPACE
+ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026_west TABLESPACE pg_default ONLINE;
+
+-- M05: rebuilding an intermediate partition heals an UNUSABLE leaf subpartition index
+ALTER INDEX ml_sales_2026_east_id_idx UNUSABLE;
+SELECT indisunusable FROM pg_index
+  WHERE indexrelid = 'ml_sales_2026_east_id_idx'::regclass;
+ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026;
+SELECT indisunusable FROM pg_index
+  WHERE indexrelid = 'ml_sales_2026_east_id_idx'::regclass;
+
+-- M06: rebuilding an intermediate partition ONLINE also heals an UNUSABLE leaf subpartition
+ALTER INDEX ml_sales_2026_west_id_idx UNUSABLE;
+ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026 ONLINE;
+SELECT indisunusable FROM pg_index
+  WHERE indexrelid = 'ml_sales_2026_west_id_idx'::regclass;
+
+-- M07: index scan still returns expected rows after multi-level REBUILD PARTITION
+SET enable_seqscan = off;
+SELECT id, region FROM ml_sales WHERE id = 500;
+RESET enable_seqscan;
+
+-- M08: rebuilding an intermediate partition inside an explicit transaction block must error
+BEGIN;
+ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026;
+ROLLBACK;
+
+DROP TABLE ml_sales CASCADE;
