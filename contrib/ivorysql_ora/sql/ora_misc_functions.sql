@@ -34,6 +34,11 @@ select decode(3, 1, null, 2, 42, 'NA') as fallback,
 select pg_typeof(decode(2, 1, cast(null as number), 42)) as typed_null,
        pg_typeof(decode(2, 1, null, point(1, 2))) as pg_type,
        pg_typeof(nvl(null, 42)) as nvl_type;
+set nls_length_semantics = byte;
+select pg_typeof(decode(2, 1, null, 42)) = 'sys.oravarcharbyte'::regtype as byte_result;
+set nls_length_semantics = char;
+select pg_typeof(decode(2, 1, null, 42)) = 'sys.oravarcharchar'::regtype as char_result;
+reset nls_length_semantics;
 \pset format aligned
 --return type is number
 create table tmp_decode as

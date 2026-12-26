@@ -86,6 +86,17 @@ select pg_typeof(decode(2, 1, cast(null as number), 42)) as typed_null,
 typed_null|pg_type|nvl_type
 number|point|number
 (1 row)
+set nls_length_semantics = byte;
+select pg_typeof(decode(2, 1, null, 42)) = 'sys.oravarcharbyte'::regtype as byte_result;
+byte_result
+t
+(1 row)
+set nls_length_semantics = char;
+select pg_typeof(decode(2, 1, null, 42)) = 'sys.oravarcharchar'::regtype as char_result;
+char_result
+t
+(1 row)
+reset nls_length_semantics;
 \pset format aligned
 --return type is number
 create table tmp_decode as
