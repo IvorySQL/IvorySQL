@@ -534,17 +534,27 @@ ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026_west TABLESPACE pg_d
 
 -- M05: rebuilding an intermediate partition heals an UNUSABLE leaf subpartition index
 ALTER INDEX ml_sales_2026_east_id_idx UNUSABLE;
+INSERT INTO ml_sales VALUES (501, 'east');
 SELECT indisunusable FROM pg_index
   WHERE indexrelid = 'ml_sales_2026_east_id_idx'::regclass;
 ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026;
 SELECT indisunusable FROM pg_index
   WHERE indexrelid = 'ml_sales_2026_east_id_idx'::regclass;
+SET enable_seqscan = off;
+EXPLAIN (COSTS OFF) SELECT id, region FROM ml_sales WHERE id = 501;
+SELECT id, region FROM ml_sales WHERE id = 501;
+RESET enable_seqscan;
 
 -- M06: rebuilding an intermediate partition ONLINE also heals an UNUSABLE leaf subpartition
 ALTER INDEX ml_sales_2026_west_id_idx UNUSABLE;
+INSERT INTO ml_sales VALUES (601, 'west');
 ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026 ONLINE;
 SELECT indisunusable FROM pg_index
   WHERE indexrelid = 'ml_sales_2026_west_id_idx'::regclass;
+SET enable_seqscan = off;
+EXPLAIN (COSTS OFF) SELECT id, region FROM ml_sales WHERE id = 601;
+SELECT id, region FROM ml_sales WHERE id = 601;
+RESET enable_seqscan;
 
 -- M07: index scan still returns expected rows after multi-level REBUILD PARTITION
 SET enable_seqscan = off;
@@ -557,3 +567,18 @@ ALTER INDEX idx_ml_sales_id REBUILD PARTITION ml_sales_2026;
 ROLLBACK;
 
 DROP TABLE ml_sales CASCADE;
+
+-- M09: ambiguous descendant partition names across schemas must be rejected
+CREATE SCHEMA ml_amb_s1;
+CREATE SCHEMA ml_amb_s2;
+CREATE TABLE ml_amb_root (id int, region text) PARTITION BY RANGE (id);
+CREATE TABLE ml_amb_p1 PARTITION OF ml_amb_root
+  FOR VALUES FROM (1) TO (100) PARTITION BY LIST (region);
+CREATE TABLE ml_amb_p2 PARTITION OF ml_amb_root
+  FOR VALUES FROM (100) TO (200) PARTITION BY LIST (region);
+CREATE TABLE ml_amb_s1.ml_amb_dup PARTITION OF ml_amb_p1 FOR VALUES IN ('east');
+CREATE TABLE ml_amb_s2.ml_amb_dup PARTITION OF ml_amb_p2 FOR VALUES IN ('east');
+CREATE INDEX idx_ml_amb ON ml_amb_root(id);
+ALTER INDEX idx_ml_amb REBUILD PARTITION ml_amb_dup;
+DROP TABLE ml_amb_root CASCADE;
+DROP SCHEMA ml_amb_s1, ml_amb_s2;

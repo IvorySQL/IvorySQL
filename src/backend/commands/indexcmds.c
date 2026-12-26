@@ -3084,11 +3084,15 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 		Oid			parentIndexOid;
 		List	   *children;
 		Oid			partIndexOid = InvalidOid;
+		Oid			partHeapOid = InvalidOid;
+		char		partRelkind = 0;
 		ListCell   *lc2;
 		char		persistence;
 		ReindexParams newparams;
+		LOCKMODE	table_lockmode;
 
 		lockmode = online ? ShareUpdateExclusiveLock : AccessExclusiveLock;
+		table_lockmode = online ? ShareUpdateExclusiveLock : ShareLock;
 		cbstate.params = params;
 		cbstate.locked_table_oid = InvalidOid;
 
@@ -3114,12 +3118,11 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 		/*
 		 * Search all descendant indexes of the partitioned index (including
 		 * intermediate partitions and leaf subpartitions in multi-level
-		 * partitioned tables) for the index that belongs to the table
-		 * partition named <partitionname>.  For each descendant index, call
-		 * IndexGetRelation() to get its heap table OID, then compare the
-		 * table's name with the requested partition name.
+		 * partitioned tables) using only AccessShareLock so we do not take
+		 * rebuild-strength locks on unrelated partitions.  Collect matches to
+		 * reject ambiguous partition names across schemas.
 		 */
-		children = find_all_inheritors(parentIndexOid, lockmode, NULL);
+		children = find_all_inheritors(parentIndexOid, AccessShareLock, NULL);
 		foreach(lc2, children)
 		{
 			Oid			childOid = lfirst_oid(lc2);
@@ -3136,9 +3139,34 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 			childHeapName = get_rel_name(childHeapOid);
 			if (childHeapName && strcmp(childHeapName, partitionname) == 0)
 			{
+				if (OidIsValid(partIndexOid))
+				{
+					list_free(children);
+					ereport(ERROR,
+							(errcode(ERRCODE_DUPLICATE_OBJECT),
+							 errmsg("partition \"%s\" of index \"%s\" is ambiguous",
+									partitionname,
+									stmt->relation->relname),
+							 errhint("Multiple descendant partitions have this name in different schemas.")));
+				}
 				partIndexOid = childOid;
-				break;
+				partHeapOid = childHeapOid;
+				partRelkind = get_rel_relkind(childOid);
 			}
+		}
+
+		/*
+		 * Release discovery locks on all descendants before taking the
+		 * rebuild-strength locks on the chosen target in heap-before-index
+		 * order.  (We still hold lockmode on parentIndexOid and
+		 * table_lockmode on its heap.)
+		 */
+		foreach(lc2, children)
+		{
+			Oid			childOid = lfirst_oid(lc2);
+
+			if (childOid != parentIndexOid)
+				UnlockRelationOid(childOid, AccessShareLock);
 		}
 		list_free(children);
 
@@ -3150,13 +3178,28 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 							stmt->relation->relname)));
 
 		/*
+		 * Re-lock the target heap before its index to match
+		 * RangeVarCallbackForReindexIndex() lock ordering, and re-validate
+		 * the relation mapping after locking.
+		 */
+		LockRelationOid(partHeapOid, table_lockmode);
+		LockRelationOid(partIndexOid, lockmode);
+		if (IndexGetRelation(partIndexOid, true) != partHeapOid)
+			ereport(ERROR,
+					(errcode(ERRCODE_UNDEFINED_OBJECT),
+					 errmsg("partition \"%s\" of index \"%s\" no longer exists",
+							partitionname,
+							stmt->relation->relname)));
+		partRelkind = get_rel_relkind(partIndexOid);
+
+		/*
 		 * If the matched partition is itself a partitioned index (an
 		 * intermediate level in a multi-level partitioned table), delegate to
 		 * ReindexPartitions() to rebuild all of its leaf partitions.
 		 * Otherwise rebuild the physical leaf index directly, enabling
 		 * progress reporting consistent with ReindexIndex().
 		 */
-		if (get_rel_relkind(partIndexOid) == RELKIND_PARTITIONED_INDEX)
+		if (partRelkind == RELKIND_PARTITIONED_INDEX)
 		{
 			ReindexPartitions(&reindex_stub, partIndexOid, &params, isTopLevel);
 		}
