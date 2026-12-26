@@ -44,6 +44,20 @@ PostgreSQL documentation
   </para>
 
   <para>
+   IvorySQL also reports two numeric settings from the cluster control file.
+   For <literal>database mode</literal>, <literal>0</literal> means
+   <literal>pg</literal> and <literal>1</literal> means <literal>oracle</literal>.
+   For <literal>case conversion mode</literal>, <literal>0</literal> means
+   <literal>normal</literal>, <literal>1</literal> means <literal>interchange</literal>,
+   and <literal>2</literal> means <literal>lowercase</literal>.
+   An Oracle-mode cluster uses the stored case conversion mode as its
+   startup default. Sessions in that cluster can select a different parser
+   or identifier case setting. In a <literal>pg</literal> cluster, startup
+   does not apply the stored case conversion mode, and sessions cannot
+   switch to the Oracle parser.
+  </para>
+
+  <para>
    This utility can only be run by the user who initialized the cluster because
    it requires read access to the data directory.
    You can specify the data directory on the command line, or use
