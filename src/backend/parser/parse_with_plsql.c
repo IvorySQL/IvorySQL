@@ -42,6 +42,7 @@
 #include "catalog/namespace.h"
 #include "oracle_parser/ora_with_function.h"
 #include "parser/parse_coerce.h"
+#include "parser/parse_collate.h"
 #include "parser/parse_expr.h"
 #include "parser/parse_func.h"
 #include "parser/parse_type.h"
@@ -242,24 +243,44 @@ transformWithFuncDefs(ParseState *pstate, List *plsql_defs)
 
 		/*
 		 * Pre-analyze each parameter's DEFAULT expression in the current
-		 * ParseState context.  Storing analyzed expressions here avoids
-		 * calling transformExpr inside the hook (which runs in a narrower
-		 * context and can trigger a crash).
+		 * ParseState context and coerce it to the declared parameter type
+		 * using assignment coercion (consistent with
+		 * interpret_function_parameter_list()).  Storing coerced expressions
+		 * here validates incompatible defaults at parse time and avoids
+		 * failing later during implicit call-site coercion.
 		 */
 		{
 			int			ndefaults = 0;
 			List	   *analyzed = NIL;
 			ListCell   *alc;
+			ListCell   *tlc;
 
-			foreach(alc, ifd->args)
+			forboth(alc, ifd->args, tlc, entry->argtypes)
 			{
 				FunctionParameter *fp = (FunctionParameter *) lfirst(alc);
+				Oid			argtype = lfirst_oid(tlc);
 
 				if (fp->defexpr != NULL)
 				{
-					Node	   *expr = transformExpr(pstate,
-													 copyObject(fp->defexpr),
-													 EXPR_KIND_FUNCTION_DEFAULT);
+					Node	   *expr;
+
+					if (fp->mode == FUNC_PARAM_OUT)
+						ereport(ERROR,
+								(errcode(ERRCODE_INVALID_FUNCTION_DEFINITION),
+								 errmsg("only input parameters can have default values"),
+								 parser_errposition(pstate, fp->location)));
+					if (fp->mode == FUNC_PARAM_INOUT)
+						ereport(ERROR,
+								(errcode(ERRCODE_INVALID_FUNCTION_DEFINITION),
+								 errmsg("IN OUT formal parameters may have no default expressions"),
+								 parser_errposition(pstate, fp->location)));
+
+					expr = transformExpr(pstate,
+										 copyObject(fp->defexpr),
+										 EXPR_KIND_FUNCTION_DEFAULT);
+					expr = coerce_to_specific_type(pstate, expr, argtype,
+												   "DEFAULT");
+					assign_expr_collations(pstate, expr);
 
 					analyzed = lappend(analyzed, expr);
 					ndefaults++;

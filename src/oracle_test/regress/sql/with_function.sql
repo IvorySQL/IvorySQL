@@ -257,3 +257,34 @@ EXPLAIN (COSTS OFF, VERBOSE)
 WITH FUNCTION shows_body(n NUMBER) RETURN NUMBER IS
 BEGIN RETURN n + 100; END;
 SELECT shows_body(5) FROM dual;
+
+-- X04: DEFAULT expressions use assignment coercion to declared parameter types
+WITH FUNCTION wf_def_smallint(x smallint DEFAULT 1) RETURN smallint IS
+BEGIN RETURN x; END;
+SELECT wf_def_smallint() FROM dual;
+
+WITH FUNCTION wf_def_num2int(x int DEFAULT 1.5) RETURN int IS
+BEGIN RETURN x; END;
+SELECT wf_def_num2int() FROM dual;
+
+WITH FUNCTION wf_def_int2text(x text DEFAULT 123) RETURN text IS
+BEGIN RETURN x; END;
+SELECT wf_def_int2text() FROM dual;
+
+WITH FUNCTION wf_def_null(x smallint DEFAULT NULL) RETURN smallint IS
+BEGIN RETURN x; END;
+SELECT wf_def_null() IS NULL AS is_null FROM dual;
+
+-- X05: Incompatible DEFAULT type is rejected at parse time even when argument is supplied
+WITH FUNCTION wf_def_bad(x int DEFAULT DATE '2024-01-01') RETURN int IS
+BEGIN RETURN x; END;
+SELECT wf_def_bad(1) FROM dual;
+
+-- X06: OUT and IN OUT parameters in WITH PROCEDURE cannot declare DEFAULT values
+WITH PROCEDURE wf_out_def(x OUT int DEFAULT 1) IS
+BEGIN x := 2; END;
+SELECT 1 FROM dual;
+
+WITH PROCEDURE wf_inout_def(x IN OUT int DEFAULT 1) IS
+BEGIN x := x + 1; END;
+SELECT 1 FROM dual;
