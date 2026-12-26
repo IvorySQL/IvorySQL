@@ -8372,6 +8372,52 @@ numeric_to_number(PG_FUNCTION_ARGS)
 }
 
 /*
+ * V shifts the decimal point before rounding.  Even when no rounding is
+ * needed, a floating-point product can lose low digits or overflow.
+ * Render those exact cases directly, keeping the usual rounding path
+ * for other inputs.
+ */
+static char *
+ora_exact_v_digits(double value, int scale)
+{
+	double		whole;
+	double		frac;
+	char	   *str;
+	char	   *point;
+	char	   *digits;
+
+	if (scale == 0 || isnan(value) || isinf(value))
+		return NULL;
+
+	/*
+	 * A binary fraction times 10^scale is integral exactly when the fraction
+	 * times 2^scale is integral.  Check just the fractional part and bound
+	 * the exponent before scaling it.
+	 */
+	frac = modf(value, &whole);
+	if (frac != 0)
+	{
+		frac = ldexp(frac, Min(scale, DBL_MAX_10_EXP));
+		if (frac != trunc(frac))
+			return NULL;
+	}
+
+	str = psprintf("%.*f", scale, value);
+	point = strchr(str, '.');
+	if (point == NULL)
+		return NULL;
+	memmove(point, point + 1, strlen(point + 1) + 1);
+
+	/* Leave one zero for zero, and let the model handle padding. */
+	digits = str + (*str == '-');
+	while (*digits == '0' && digits[1] != '\0')
+		digits++;
+	if (*str == '-')
+		*--digits = '-';
+	return digits;
+}
+
+/*
  * NUMERIC to_char()
  */
 Datum
@@ -8770,12 +8816,18 @@ float4_to_char(PG_FUNCTION_ARGS)
 		float4		val = value;
 		char	   *orgnum;
 		size_t		numstr_pre_len;
+		char	   *scaled = NULL;
 
 		if (IS_MULTI(&Num))
 		{
-			float		multi = pow((double) 10, (double) Num.multi);
+			if (compatible_db == ORA_PARSER)
+				scaled = ora_exact_v_digits(value, Num.multi);
+			if (scaled == NULL)
+			{
+				float		multi = pow((double) 10, (double) Num.multi);
 
-			val = value * multi;
+				val = value * multi;
+			}
 			Num.pre += Num.multi;
 		}
 
@@ -8787,7 +8839,7 @@ float4_to_char(PG_FUNCTION_ARGS)
 			Num.post = 0;
 		else if (numstr_pre_len + Num.post > FLT_DIG)
 			Num.post = FLT_DIG - numstr_pre_len;
-		orgnum = psprintf("%.*f", Num.post, val);
+		orgnum = scaled ? scaled : psprintf("%.*f", Num.post, val);
 
 		if (*orgnum == '-')
 		{						/* < 0 */
@@ -8884,12 +8936,18 @@ float8_to_char(PG_FUNCTION_ARGS)
 		float8		val = value;
 		char	   *orgnum;
 		size_t		numstr_pre_len;
+		char	   *scaled = NULL;
 
 		if (IS_MULTI(&Num))
 		{
-			double		multi = pow((double) 10, (double) Num.multi);
+			if (compatible_db == ORA_PARSER)
+				scaled = ora_exact_v_digits(value, Num.multi);
+			if (scaled == NULL)
+			{
+				double		multi = pow((double) 10, (double) Num.multi);
 
-			val = value * multi;
+				val = value * multi;
+			}
 			Num.pre += Num.multi;
 		}
 
@@ -8901,7 +8959,7 @@ float8_to_char(PG_FUNCTION_ARGS)
 			Num.post = 0;
 		else if (numstr_pre_len + Num.post > DBL_DIG)
 			Num.post = DBL_DIG - numstr_pre_len;
-		orgnum = psprintf("%.*f", Num.post, val);
+		orgnum = scaled ? scaled : psprintf("%.*f", Num.post, val);
 
 		if (*orgnum == '-')
 		{						/* < 0 */
