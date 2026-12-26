@@ -120,6 +120,9 @@ _copyA_Const(const A_Const *from)
 				COPY_SCALAR_FIELD(val.ival.ival);
 				break;
 			case T_Float:
+			case T_BFloat:
+			case T_BDouble:
+				/* All three literal kinds store their spelling in val.fval. */
 				COPY_STRING_FIELD(val.fval.fval);
 				break;
 			case T_Boolean:
