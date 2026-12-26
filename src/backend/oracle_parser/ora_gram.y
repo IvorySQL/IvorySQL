@@ -20835,46 +20835,27 @@ case_expr:	CASE case_arg when_clause_list case_default END_P
 				}
 			| NVL2 '(' a_expr ',' a_expr ',' a_expr ')'
 				{
-					List *args = NIL;
-					NullTest *n_expr = NULL;
-					CaseExpr *c = NULL;
-					CaseWhen *w = NULL;
+					ResTarget  *res = makeNode(ResTarget);
+					NullTest   *test = makeNode(NullTest);
+					CaseExpr   *c = makeNode(CaseExpr);
+					CaseWhen   *w = makeNode(CaseWhen);
 
-					ResTarget *res = makeNode(ResTarget);
+					/* Both results determine the type even for a constant test. */
+					test->arg = (Expr *) $3;
+					test->nulltesttype = IS_NULL;
+					test->location = @3;
+
+					w->expr = (Expr *) test;
+					w->result = (Expr *) $7;
+					w->location = @3;
+					c->args = list_make1(w);
+					c->defresult = (Expr *) $5;
+					c->location = @1;
+					c->is_nvl2 = true;
+
 					res->name = pstrdup($1);
-					res->indirection = NIL;
-
-					if($3->type == T_A_Const)
-					{
-						if(((A_Const *) $3)->isnull == false)
-						{
-							res->val = $5;
-							res->location = @5;
-						}
-						else
-						{
-							res->val = $7;
-							res->location = @7;
-						}
-					}
-					else
-					{
-						n_expr = makeNode(NullTest);
-						n_expr->arg = (Expr *) $3;
-						n_expr->nulltesttype = IS_NULL;
-						n_expr->location = @3;
-
-						c = makeNode(CaseExpr);
-						w = makeNode(CaseWhen);
-						w->expr = (Expr *) n_expr;
-						w->result = (Expr *) $7;
-						args = lappend(args, w);
-						c->args = args;
-						c->defresult = (Expr *) $5;
-
-						res->val = (Node *) c;
-						res->location = @1;
-					}
+					res->val = (Node *) c;
+					res->location = @1;
 					$$ = (Node *) res;
 				}
 		;

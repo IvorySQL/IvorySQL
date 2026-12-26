@@ -725,6 +725,22 @@ RESET ivorysql.compatible_mode;
 --
 --NVL2
 --
+-- NVL2 chooses a numeric type from both result arms, even for a literal
+-- null test.  16777217 is exact in BINARY_DOUBLE but loses a unit in BINARY_FLOAT.
+\pset format unaligned
+SELECT pg_typeof(nvl2(NULL, 1f, 16777217d)) AS literal,
+       pg_typeof(nvl2(NULL::int, 1f, 16777217d)) AS typed,
+       pg_typeof(nvl2(1, 2d, 1f)) AS reversed;
+SELECT flag, pg_typeof(nvl2(flag, 1f, 16777217d)) AS result_type,
+       nvl2(flag, 1f, 16777217d)::float8 AS val
+FROM (VALUES (1), (NULL)) AS t(flag) ORDER BY flag NULLS LAST;
+SELECT pg_typeof(nvl2(1, 1::number, 2f)) AS to_float,
+       pg_typeof(nvl2(1, 1::number, 2d)) AS to_double,
+       pg_typeof(nvl2(NULL, 2d, 1::number)) AS keep_double;
+SELECT nvl2(1, 1::number, 2d) / nvl2(1, 0::number, 2d) AS ratio,
+       nvl2(NULL, 1 / 0, 2d)::float8 AS selected;
+\pset format aligned
+
 --expr1为空
 SELECT NVL2(null,1,-2);
 SELECT NVL2(NULL, 1,cos(0));
