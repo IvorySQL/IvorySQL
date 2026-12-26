@@ -3668,6 +3668,72 @@ select decode(null, null, 2018, 2, 3) from test_decode; --expect:all
  2018
 (4 rows)
 
+-- A deparsed DECODE must work for Boolean and numeric inputs, and
+-- preserve NULL matches and column types across length settings.
+SET nls_length_semantics = byte;
+CREATE VIEW decode_view AS
+  SELECT a, b,
+         decode(a IS NULL, false, 'present', 'missing') AS flag,
+         decode(a, b, 'same', 'different') AS comparison,
+         decode(a + 1, 2, 'two', 'other') AS label,
+         decode(a, 1, NULL::sys.oravarcharbyte, 'none') AS code,
+         decode(a, 1, repeat('x', 4101)::sys.oravarcharbyte, 'etc') AS memo,
+         decode(a, 0, 'zero', 1, decode(b, 1, 'both', 'first')) AS nested
+  FROM test_decode;
+SET nls_length_semantics = char;
+SELECT 'CREATE OR REPLACE VIEW decode_view AS ' ||
+       pg_get_viewdef('decode_view'::regclass) \gexec
+CREATE OR REPLACE VIEW decode_view AS  SELECT a,
+    b,
+    DECODE((a IS NULL), false, 'present'::sys.oravarcharchar, 'missing'::sys.oravarcharchar) AS flag,
+    DECODE(a, b, 'same'::sys.oravarcharchar, 'different'::sys.oravarcharchar) AS comparison,
+    DECODE((a + 1), 2, 'two'::sys.oravarcharchar, 'other'::sys.oravarcharchar) AS label,
+    DECODE(a, 1, NULL::sys.oravarcharbyte, 'none'::sys.oravarcharbyte) AS code,
+    DECODE(a, 1, (repeat('x'::text, 4101))::sys.oravarcharbyte, 'etc'::sys.oravarcharbyte) AS memo,
+    DECODE(a, 0, 'zero'::sys.oravarcharchar, 1, DECODE(b, 1, 'both'::sys.oravarcharchar, 'first'::sys.oravarcharchar), NULL::sys.oravarcharchar) AS nested
+   FROM test_decode;
+RESET nls_length_semantics;
+SELECT a, b, flag, comparison, label, code, length(memo), nested
+FROM decode_view ORDER BY a NULLS LAST, b NULLS LAST;
+ a | b |  flag   | comparison | label | code | length | nested 
+---+---+---------+------------+-------+------+--------+--------
+ 1 | 1 | present | same       | two   |      |   4101 | both
+ 1 |   | present | different  | two   |      |   4101 | first
+   | 1 | missing | different  | other | none |      3 | 
+   |   | missing | same       | other | none |      3 | 
+(4 rows)
+
+DROP VIEW decode_view;
+-- Compare with the original instead of relying on a fixed number of
+-- evaluations of the volatile input.  Keep literal and cast searches distinct.
+CREATE SEQUENCE decode_seq;
+CREATE VIEW decode_inputs AS
+  SELECT decode(nextval('decode_seq'), 3, 1, 0) AS hit,
+         decode('a ', 'a', 1, 0) AS literal_match,
+         decode('a '::sys.oravarcharbyte, 'a'::sys.oravarcharbyte, 1, 0) AS cast_match;
+SELECT 'CREATE VIEW decode_copy AS ' ||
+       pg_get_viewdef('decode_inputs'::regclass) \gexec
+CREATE VIEW decode_copy AS  SELECT DECODE(nextval('decode_seq'::regclass), 3, (1)::number, (0)::number) AS hit,
+    DECODE('a ', 'a', (1)::number, (0)::number) AS literal_match,
+    DECODE('a '::sys.oravarcharbyte, 'a'::sys.oravarcharbyte, (1)::number, (0)::number) AS cast_match;
+SELECT * FROM decode_inputs \gset orig_
+SELECT currval('decode_seq') AS calls \gset orig_
+SELECT setval('decode_seq', 1, false) AS reset_value \gset
+SELECT hit = :orig_hit AND literal_match = :orig_literal_match
+       AND cast_match = :orig_cast_match AS same_results FROM decode_copy;
+ same_results 
+--------------
+ t
+(1 row)
+
+SELECT currval('decode_seq') = :orig_calls AS same_calls;
+ same_calls 
+------------
+ t
+(1 row)
+
+DROP VIEW decode_copy, decode_inputs;
+DROP SEQUENCE decode_seq;
 drop table test_decode;
 /*
  * instr
