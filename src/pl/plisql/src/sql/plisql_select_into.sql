@@ -27,6 +27,33 @@ begin
 end
 $$;
 
+-- A scalar INTO list must match the number of SELECT columns.
+do $$
+declare
+  a int := -1;
+  b int := -2;
+  r record;
+begin
+  begin
+    select 1, 2 into a from dual;
+  exception
+    when datatype_mismatch then
+      raise notice 'extra column: a=%', a;
+  end;
+
+  begin
+    select 1 into a, b from dual;
+  exception
+    when datatype_mismatch then
+      raise notice 'missing column: a=%, b=%', a, b;
+  end;
+
+  select 1, 2 into a, b from dual;
+  select 3 as x, 4 as y into r from dual;
+  raise notice 'matched: a=%, b=%, record=(%,%)', a, b, r.x, r.y;
+end
+$$;
+
 -- DML ... RETURNING INTO is not an implicit cursor: zero affected rows
 -- still sets the target to NULL instead of raising NO_DATA_FOUND.
 create table plisql_sio_dml (id int);

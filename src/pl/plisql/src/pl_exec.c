@@ -4917,6 +4917,21 @@ exec_stmt_execsql(PLiSQL_execstate * estate,
 			target = (PLiSQL_variable *) plisql_get_datum(estate, estate->datums[stmt->target->dno]);
 
 		/*
+		 * Oracle requires one scalar target per SELECT column, even if
+		 * the query returns no rows.  Exclude the synthetic SELECTs used
+		 * for cursor arguments, which have no statement ID.
+		 */
+		if (ora_select && stmt->stmtid != 0 && target->dtype == PLISQL_DTYPE_ROW)
+		{
+			PLiSQL_row *row = (PLiSQL_row *) target;
+
+			if (row->rowtupdesc == NULL && row->nfields != tuptab->tupdesc->natts)
+				ereport(ERROR,
+						(errcode(ERRCODE_DATATYPE_MISMATCH),
+						 errmsg("number of source and target fields in assignment does not match")));
+		}
+
+		/*
 		 * If SELECT ... INTO specified STRICT, and the query didn't find
 		 * exactly one row, throw an error.  If STRICT was not specified, then
 		 * allow the query to find any number of rows.

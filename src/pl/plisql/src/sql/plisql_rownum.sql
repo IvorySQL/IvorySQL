@@ -125,7 +125,8 @@ DECLARE
     v_first TEXT;
     v_second TEXT;
 BEGIN
-    SELECT * INTO v_first, v_second FROM test_rownum_out_param(v_first, v_second);
+    SELECT p_first_name, p_second_name INTO v_first, v_second
+    FROM test_rownum_out_param(v_first, v_second);
     RAISE NOTICE 'Result: first=%, second=%', v_first, v_second;
 END$$;
 
