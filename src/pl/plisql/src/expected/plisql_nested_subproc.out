@@ -2180,6 +2180,7 @@ BEGIN
 end; $$ language plisql;
 INFO:  var1=43,var2=5.5
 INFO:  (7,ok245.442245.44.5)
+DROP TABLE mds;
 --ok
 do $$
 DECLARE
@@ -3753,7 +3754,6 @@ INFO:  24
 INFO:  25.1
 --oracle raise error,but we succeed
 CREATE TABLE mds(id integer,name varchar2(256));
-ERROR:  relation "mds" already exists
 do $$
 DECLARE
   FUNCTION test_f(id integer) RETURN integer;
