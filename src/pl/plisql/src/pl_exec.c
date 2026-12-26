@@ -2712,6 +2712,11 @@ make_callstmt_target(PLiSQL_execstate * estate, PLiSQL_expr * expr)
 			if (estate->func && estate->func->do_from_call &&
 				strcmp(estate->func->fn_signature, "inline_code_block") == 0)
 				n = ParseParamVariable(n);
+			else if (compatible_db == ORA_PARSER)
+			{
+				/* Resolve the target through implicit casts, not explicit ones. */
+				n = strip_implicit_coercions(n);
+			}
 
 			if (IsA(n, Param))
 			{

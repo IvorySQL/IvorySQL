@@ -438,6 +438,32 @@ NOTICE:  a: 10, b: <NULL>, c: 11
 NOTICE:  _a: 10, _b: -1, _c: 7
 NOTICE:  a: 10, b: <NULL>, c: 11
 NOTICE:  _a: 10, _b: -1, _c: 7
+-- Implicit casts on OUT and IN OUT arguments must preserve the target variable.
+CREATE PROCEDURE test_proc_out_cast(p IN OUT NUMBER, old_p OUT NUMBER)
+AS
+BEGIN
+  old_p := p;
+  p := p + 5;
+END;
+/
+DO $$
+DECLARE x integer := 110; y integer;
+BEGIN
+  test_proc_out_cast(x, y);
+  RAISE NOTICE 'x = %, y = %', x, y;
+END
+$$;
+NOTICE:  x = 115, y = 110
+-- An explicit cast is still an expression, not an assignment target.
+DO $$
+DECLARE x integer := 110; y integer;
+BEGIN
+  test_proc_out_cast(CAST(x AS NUMBER), y);
+END
+$$;
+ERROR:  procedure parameter "p" is an output parameter but corresponding argument is not writable
+CONTEXT:  PL/iSQL function inline_code_block line 4 at CALL
+DROP PROCEDURE test_proc_out_cast;
 -- OUT + VARIADIC
 CREATE PROCEDURE test_proc11(a OUT int, VARIADIC b int[])
 LANGUAGE plisql

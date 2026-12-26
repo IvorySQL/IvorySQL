@@ -392,6 +392,33 @@ BEGIN
 END
 $$;
 
+-- Implicit casts on OUT and IN OUT arguments must preserve the target variable.
+CREATE PROCEDURE test_proc_out_cast(p IN OUT NUMBER, old_p OUT NUMBER)
+AS
+BEGIN
+  old_p := p;
+  p := p + 5;
+END;
+/
+
+DO $$
+DECLARE x integer := 110; y integer;
+BEGIN
+  test_proc_out_cast(x, y);
+  RAISE NOTICE 'x = %, y = %', x, y;
+END
+$$;
+
+-- An explicit cast is still an expression, not an assignment target.
+DO $$
+DECLARE x integer := 110; y integer;
+BEGIN
+  test_proc_out_cast(CAST(x AS NUMBER), y);
+END
+$$;
+
+DROP PROCEDURE test_proc_out_cast;
+
 -- OUT + VARIADIC
 
 CREATE PROCEDURE test_proc11(a OUT int, VARIADIC b int[])
