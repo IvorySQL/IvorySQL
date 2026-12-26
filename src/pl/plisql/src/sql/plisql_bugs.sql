@@ -129,3 +129,114 @@ END;
 
 SELECT test_bug1124_order() AS result FROM dual;
 DROP FUNCTION test_bug1124_order;
+
+
+-- Test 6: An error raised from inside an exception handler must not leave
+-- exception_handling_estate pointing at a dead PL/iSQL stack frame.
+DO $$
+BEGIN
+  BEGIN
+    RAISE EXCEPTION 'inner boom';
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'rethrow from handler';
+  END;
+END;
+$$;
+SELECT sys.ora_format_error_stack() IS NULL AS error_stack_is_null FROM dual;
+
+-- Test 7: Unwinding through nested exception handlers must restore the
+-- previous exception_handling_estate at each level.
+DO $$
+BEGIN
+  BEGIN
+    RAISE EXCEPTION 'outer boom';
+  EXCEPTION WHEN OTHERS THEN
+    BEGIN
+      RAISE EXCEPTION 'inner boom';
+    EXCEPTION WHEN OTHERS THEN
+      RAISE EXCEPTION 'rethrow from nested handler';
+    END;
+  END;
+END;
+$$;
+SELECT sys.ora_format_error_stack() IS NULL AS error_stack_is_null FROM dual;
+
+-- Test 8: A subsequent handler still observes its own error stack after the
+-- aborted handlers have been unwound.
+DO $$
+DECLARE
+  v text;
+BEGIN
+  BEGIN
+    RAISE EXCEPTION 'after rethrow';
+  EXCEPTION WHEN OTHERS THEN
+    v := sys.ora_format_error_stack();
+    IF v LIKE '%after rethrow%' THEN
+      RAISE NOTICE 'handler after rethrow: OK';
+    ELSE
+      RAISE NOTICE 'handler after rethrow: FAILED (%)', coalesce(v, '<NULL>');
+    END IF;
+  END;
+END;
+$$;
+
+-- Test 9: A rethrow from an inner handler can be caught by an enclosing handler.
+-- The enclosing handler must observe the propagated error through the
+-- DBMS_UTILITY package wrapper and restore state after returning normally.
+DO $$
+DECLARE
+  v text;
+BEGIN
+  BEGIN
+    BEGIN
+      RAISE EXCEPTION 'inner boom';
+    EXCEPTION WHEN OTHERS THEN
+      RAISE EXCEPTION 'caught by outer handler';
+    END;
+  EXCEPTION WHEN OTHERS THEN
+    v := DBMS_UTILITY.FORMAT_ERROR_STACK;
+    IF v LIKE '%caught by outer handler%' THEN
+      RAISE NOTICE 'outer handler: OK';
+    ELSE
+      RAISE NOTICE 'outer handler: FAILED (%)', coalesce(v, '<NULL>');
+    END IF;
+  END;
+END;
+$$;
+SELECT sys.ora_format_error_stack() IS NULL AS error_stack_is_null FROM dual;
+
+-- Test 10: Direct named PL/iSQL function whose exception handler raises.
+CREATE OR REPLACE FUNCTION test_bug4607_func_rethrow() RETURN NUMBER IS
+BEGIN
+  BEGIN
+    RAISE EXCEPTION 'inner in function';
+  EXCEPTION WHEN OTHERS THEN
+    RAISE EXCEPTION 'rethrow in function';
+  END;
+  RETURN 1;
+END;
+/
+SELECT test_bug4607_func_rethrow() AS result FROM dual;
+SELECT sys.ora_format_error_stack() IS NULL AS error_stack_is_null FROM dual;
+DROP FUNCTION test_bug4607_func_rethrow;
+
+-- Test 11: A handler calling another PL/iSQL function that raises must restore
+-- the caller's exception_handling_estate while both function frames unwind.
+CREATE OR REPLACE FUNCTION test_bug4607_helper_raise() RETURN NUMBER IS
+BEGIN
+  RAISE EXCEPTION 'helper boom';
+END;
+/
+DO $$
+DECLARE
+  v number;
+BEGIN
+  BEGIN
+    RAISE EXCEPTION 'inner boom';
+  EXCEPTION WHEN OTHERS THEN
+    v := test_bug4607_helper_raise();
+  END;
+END;
+$$;
+SELECT sys.ora_format_error_stack() IS NULL AS error_stack_is_null FROM dual;
+DROP FUNCTION test_bug4607_helper_raise;

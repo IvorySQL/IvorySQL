@@ -2245,15 +2245,19 @@ exec_stmt_block(PLiSQL_execstate * estate, PLiSQL_stmt_block * block)
 					 * Set exception_handling_estate so that functions called
 					 * from within the exception handler (like DBMS_UTILITY
 					 * package functions) can access the exception context.
+					 * Restore it even if the handler raises another error,
+					 * otherwise the global would outlive this stack frame.
 					 */
-					exception_handling_estate = estate;
-
-					rc = exec_stmts(estate, exception->action);
-
-					/*
-					 * Restore exception_handling_estate after handler execution.
-					 */
-					exception_handling_estate = save_exception_handling_estate;
+					PG_TRY(2);
+					{
+						exception_handling_estate = estate;
+						rc = exec_stmts(estate, exception->action);
+					}
+					PG_FINALLY(2);
+					{
+						exception_handling_estate = save_exception_handling_estate;
+					}
+					PG_END_TRY(2);
 
 					break;
 				}
