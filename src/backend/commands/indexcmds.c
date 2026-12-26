@@ -28,6 +28,7 @@
 #include "catalog/index.h"
 #include "catalog/indexing.h"
 #include "catalog/namespace.h"
+#include "catalog/partition.h"
 #include "catalog/pg_am.h"
 #include "catalog/pg_authid.h"
 #include "catalog/pg_collation.h"
@@ -3069,13 +3070,14 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 		 * REBUILD PARTITION <partition_name>
 		 *
 		 * Oracle-compatible syntax: <partition_name> is the name of the TABLE
-		 * partition, not the name of the index partition.  We search the direct
-		 * children of the parent partitioned index for the child index that
-		 * belongs to the table partition named <partition_name>.
+		 * partition (or subpartition), not the name of the index partition.
+		 * We search all descendant indexes of the parent partitioned index
+		 * for the index that belongs to the table partition named
+		 * <partition_name>.
 		 *
 		 * Locking strategy mirrors ReindexIndex():
 		 *   - concurrent (ONLINE): ShareUpdateExclusiveLock on both the
-		 *     parent index and the leaf partition.
+		 *     parent index and the descendant partitions.
 		 *   - non-concurrent:      AccessExclusiveLock.
 		 */
 		struct ReindexIndexCallbackState cbstate;
@@ -3083,11 +3085,15 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 		Oid			parentIndexOid;
 		List	   *children;
 		Oid			partIndexOid = InvalidOid;
+		Oid			partHeapOid = InvalidOid;
+		char		partRelkind = 0;
 		ListCell   *lc2;
 		char		persistence;
 		ReindexParams newparams;
+		LOCKMODE	table_lockmode;
 
 		lockmode = online ? ShareUpdateExclusiveLock : AccessExclusiveLock;
+		table_lockmode = online ? ShareUpdateExclusiveLock : ShareLock;
 		cbstate.params = params;
 		cbstate.locked_table_oid = InvalidOid;
 
@@ -3111,28 +3117,59 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 					 errhint("REBUILD PARTITION is only valid for a partitioned index.")));
 
 		/*
-		 * Search the direct children of the partitioned index for the child
-		 * index that belongs to the table partition named <partitionname>.
-		 * For each child index, call IndexGetRelation() to get its heap table
-		 * OID, then compare the table's name with the requested partition name.
+		 * Search all descendant indexes of the partitioned index (including
+		 * intermediate partitions and leaf subpartitions in multi-level
+		 * partitioned tables) using only AccessShareLock so we do not take
+		 * rebuild-strength locks on unrelated partitions.  Collect matches to
+		 * reject ambiguous partition names across schemas.
 		 */
-		children = find_inheritance_children(parentIndexOid, lockmode);
+		children = find_all_inheritors(parentIndexOid, AccessShareLock, NULL);
 		foreach(lc2, children)
 		{
-			Oid		childOid = lfirst_oid(lc2);
-			Oid		childHeapOid = IndexGetRelation(childOid, true);
+			Oid			childOid = lfirst_oid(lc2);
+			Oid			childHeapOid;
 			char	   *childHeapName;
 
+			if (childOid == parentIndexOid)
+				continue;
+
+			childHeapOid = IndexGetRelation(childOid, true);
 			if (!OidIsValid(childHeapOid))
 				continue;
 
 			childHeapName = get_rel_name(childHeapOid);
 			if (childHeapName && strcmp(childHeapName, partitionname) == 0)
 			{
+				if (OidIsValid(partIndexOid))
+				{
+					list_free(children);
+					ereport(ERROR,
+							(errcode(ERRCODE_DUPLICATE_OBJECT),
+							 errmsg("partition \"%s\" of index \"%s\" is ambiguous",
+									partitionname,
+									stmt->relation->relname),
+							 errhint("Multiple descendant partitions have this name in different schemas.")));
+				}
 				partIndexOid = childOid;
-				break;
+				partHeapOid = childHeapOid;
+				partRelkind = get_rel_relkind(childOid);
 			}
 		}
+
+		/*
+		 * Release discovery locks on all descendants before taking the
+		 * rebuild-strength locks on the chosen target in heap-before-index
+		 * order.  (We still hold lockmode on parentIndexOid and
+		 * table_lockmode on its heap.)
+		 */
+		foreach(lc2, children)
+		{
+			Oid			childOid = lfirst_oid(lc2);
+
+			if (childOid != parentIndexOid)
+				UnlockRelationOid(childOid, AccessShareLock);
+		}
+		list_free(children);
 
 		if (!OidIsValid(partIndexOid))
 			ereport(ERROR,
@@ -3142,27 +3179,61 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 							stmt->relation->relname)));
 
 		/*
-		 * Rebuild the leaf partition.  Enable progress reporting so
-		 * pg_stat_progress_create_index shows the operation, consistent
-		 * with the non-PARTITION path in ReindexIndex().
+		 * Re-lock the target heap before its index to match
+		 * RangeVarCallbackForReindexIndex() lock ordering, and re-validate
+		 * both the heap mapping and descendant membership after locking (a
+		 * concurrent DETACH could remove the target from parentIndexOid's
+		 * hierarchy between discovery and re-locking).
 		 */
-		persistence = get_rel_persistence(partIndexOid);
-		newparams = params;
-		newparams.options |= REINDEXOPT_REPORT_PROGRESS;
-
-		if (online && persistence != RELPERSISTENCE_TEMP)
+		LockRelationOid(partHeapOid, table_lockmode);
+		LockRelationOid(partIndexOid, lockmode);
 		{
-			/*
-			 * NOTE: the CONCURRENTLY path recovers a manually disabled leaf
-			 * partition too, the same way as the non-PARTITION CONCURRENTLY
-			 * case below -- by swapping in a freshly built index, which
-			 * never had indisunusable set in the first place.
-			 */
-			ReindexRelationConcurrently(&reindex_stub, partIndexOid, &newparams);
+			List	   *ancestors = get_partition_ancestors(partIndexOid);
+			bool		still_descendant = list_member_oid(ancestors, parentIndexOid);
+
+			list_free(ancestors);
+			if (IndexGetRelation(partIndexOid, true) != partHeapOid ||
+				!still_descendant)
+				ereport(ERROR,
+						(errcode(ERRCODE_UNDEFINED_OBJECT),
+						 errmsg("partition \"%s\" of index \"%s\" no longer exists",
+								partitionname,
+								stmt->relation->relname)));
+		}
+		partRelkind = get_rel_relkind(partIndexOid);
+
+		/*
+		 * If the matched partition is itself a partitioned index (an
+		 * intermediate level in a multi-level partitioned table), delegate to
+		 * ReindexPartitions() to rebuild all of its leaf partitions.
+		 * Otherwise rebuild the physical leaf index directly, enabling
+		 * progress reporting consistent with ReindexIndex().
+		 */
+		if (partRelkind == RELKIND_PARTITIONED_INDEX)
+		{
+			ReindexPartitions(&reindex_stub, partIndexOid, &params, isTopLevel);
 		}
 		else
-			reindex_index(&reindex_stub, partIndexOid, false, persistence,
-						  &newparams);
+		{
+			persistence = get_rel_persistence(partIndexOid);
+			newparams = params;
+			newparams.options |= REINDEXOPT_REPORT_PROGRESS;
+
+			if (online && persistence != RELPERSISTENCE_TEMP)
+			{
+				/*
+				 * NOTE: the CONCURRENTLY path recovers a manually disabled
+				 * leaf partition too, the same way as the non-PARTITION
+				 * CONCURRENTLY case below -- by swapping in a freshly built
+				 * index, which never had indisunusable set in the first
+				 * place.
+				 */
+				ReindexRelationConcurrently(&reindex_stub, partIndexOid, &newparams);
+			}
+			else
+				reindex_index(&reindex_stub, partIndexOid, false, persistence,
+							  &newparams);
+		}
 	}
 	else
 	{
