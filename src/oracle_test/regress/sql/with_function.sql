@@ -280,6 +280,11 @@ WITH FUNCTION wf_def_bad(x int DEFAULT DATE '2024-01-01') RETURN int IS
 BEGIN RETURN x; END;
 SELECT wf_def_bad(1) FROM dual;
 
+-- Parse-time collation mismatch in DEFAULT expression is rejected even when argument is supplied
+WITH FUNCTION wf_def_coll_bad(x boolean DEFAULT ('a' COLLATE "C" = 'b' COLLATE "POSIX")) RETURN boolean IS
+BEGIN RETURN x; END;
+SELECT wf_def_coll_bad(true) FROM dual;
+
 -- X06: OUT and IN OUT parameters in WITH PROCEDURE cannot declare DEFAULT values
 WITH PROCEDURE wf_out_def(x OUT int DEFAULT 1) IS
 BEGIN x := 2; END;
