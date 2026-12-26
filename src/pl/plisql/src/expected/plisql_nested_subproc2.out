@@ -2127,6 +2127,7 @@ end;
 /
 INFO:  var1=43,var2=5.5
 INFO:  (7,ok245.442245.44.5)
+DROP TABLE mds;
 --ok
 DECLARE
     function f1(x anyelement) return anyarray as
@@ -3777,7 +3778,6 @@ INFO:  24
 INFO:  25.1
 --oracle raise error,but we succeed
 CREATE TABLE mds(id integer,name varchar2(256));
-ERROR:  relation "mds" already exists
 DECLARE
   FUNCTION test_f(id integer) RETURN integer;
   FUNCTION test_f1(id integer) RETURN integer IS
@@ -4622,6 +4622,8 @@ SELECT func_tinc001111019(23) FROM dual;
 
 DROP FUNCTION func_tinc001111019;
 --clean data
+DROP FUNCTION test_f(integer);
+DROP FUNCTION test_f2(integer);
 DROP PROCEDURE test.test_proc;
 DROP PROCEDURE test.test_proc1;
 DROP FUNCTION test.test_f;

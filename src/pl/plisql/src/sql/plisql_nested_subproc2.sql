@@ -1945,6 +1945,8 @@ BEGIN
 end;
 /
 
+DROP TABLE mds;
+
 --ok
 DECLARE
     function f1(x anyelement) return anyarray as
@@ -4132,6 +4134,8 @@ SELECT func_tinc001111019(23) FROM dual;
 
 DROP FUNCTION func_tinc001111019;
 --clean data
+DROP FUNCTION test_f(integer);
+DROP FUNCTION test_f2(integer);
 DROP PROCEDURE test.test_proc;
 DROP PROCEDURE test.test_proc1;
 DROP FUNCTION test.test_f;

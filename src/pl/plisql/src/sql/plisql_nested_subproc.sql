@@ -2077,6 +2077,8 @@ BEGIN
    raise info '%', var3;
 end; $$ language plisql;
 
+DROP TABLE mds;
+
 --ok
 do $$
 DECLARE
