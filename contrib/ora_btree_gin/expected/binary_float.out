@@ -1,6 +1,8 @@
 -- binary_float check
 CREATE TABLE binary_float_test (a binary_float);
 \copy binary_float_test from 'data/binary_float.data'
+-- Include the boundary so strict and inclusive scans return different counts.
+INSERT INTO binary_float_test VALUES (179.0);
 SET enable_seqscan=on;
 SELECT count(*) FROM binary_float_test WHERE a <  179.0;
  count 
@@ -11,19 +13,19 @@ SELECT count(*) FROM binary_float_test WHERE a <  179.0;
 SELECT count(*) FROM binary_float_test WHERE a <= 179.0;
  count 
 -------
-   265
+   266
 (1 row)
 
 SELECT count(*) FROM binary_float_test WHERE a  = 179.0;
  count 
 -------
-     0
+     1
 (1 row)
 
 SELECT count(*) FROM binary_float_test WHERE a >= 179.0;
  count 
 -------
-   282
+   283
 (1 row)
 
 SELECT count(*) FROM binary_float_test WHERE a >  179.0;
@@ -65,7 +67,7 @@ SELECT count(*) FROM binary_float_test WHERE a <= 179.0::binary_float;
 SELECT count(*) FROM binary_float_test WHERE a <= 179.0::binary_float;
  count 
 -------
-   265
+   266
 (1 row)
 
 EXPLAIN (COSTS OFF)
@@ -82,7 +84,7 @@ SELECT count(*) FROM binary_float_test WHERE a  = 179.0::binary_float;
 SELECT count(*) FROM binary_float_test WHERE a  = 179.0::binary_float;
  count 
 -------
-     0
+     1
 (1 row)
 
 EXPLAIN (COSTS OFF)
@@ -99,7 +101,7 @@ SELECT count(*) FROM binary_float_test WHERE a >= 179.0::binary_float;
 SELECT count(*) FROM binary_float_test WHERE a >= 179.0::binary_float;
  count 
 -------
-   282
+   283
 (1 row)
 
 EXPLAIN (COSTS OFF)
