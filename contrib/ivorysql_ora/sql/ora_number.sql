@@ -1002,3 +1002,25 @@ SELECT to_number('1e0') AS exp_zero;
 SELECT to_number('1e+0') AS exp_plus_zero;
 SELECT to_number('1e-0') AS exp_minus_zero;
 /* End - to_number scientific notation */
+
+-- A single non-null NUMBER distinguishes VARIANCE and STDDEV from *_SAMP.
+\pset format unaligned
+SELECT variance(n), stddev(n), var_samp(n), stddev_samp(n)
+FROM (VALUES (7::number), (NULL::number)) AS v(n);
+SELECT variance(n), stddev(n) FROM (SELECT 7::number AS n) AS v WHERE false;
+SELECT variance(DISTINCT n), stddev(DISTINCT n)
+FROM (VALUES (7::number), (7::number)) AS v(n);
+
+-- Move between one, multiple and no observations as values leave the frame.
+SELECT i, count(n) OVER w, variance(n) OVER w, round(stddev(n) OVER w, 3),
+       var_samp(n) OVER w, round(stddev_samp(n) OVER w, 3)
+FROM (VALUES (1, 1::number), (2, 3::number), (3, NULL::number),
+             (4, NULL::number), (5, 5::number)) AS v(i, n)
+WINDOW w AS (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
+ORDER BY i;
+-- Non-finite NUMBER values retain the sample functions' NULL result.
+SELECT n, variance(n), stddev(n)
+FROM (VALUES ('NaN'::number), ('Infinity'::number), ('-Infinity'::number)) AS v(n)
+GROUP BY n ORDER BY n;
+SELECT variance(7::pg_catalog.numeric), stddev(7::pg_catalog.numeric);
+\pset format aligned
