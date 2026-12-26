@@ -2565,7 +2565,8 @@ extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 				}
 
 				pstate->p_orajoin_state = &mjs;
-				tlexpr = transformExpr(pstate, aexpr->lexpr, EXPR_KIND_WHERE);
+				tlexpr = transformExpr(pstate, copyObject(aexpr->lexpr),
+									   EXPR_KIND_WHERE);
 				pstate->p_orajoin_state = NULL;
 
 				if (mjs.var != NULL && mjs.cref != NULL &&
@@ -2588,7 +2589,7 @@ extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 						foreach(rlc, (List *) aexpr->rexpr)
 						{
 							Node	   *trexpr = transformExpr(pstate,
-															   (Node *) lfirst(rlc),
+															   copyObject((Node *) lfirst(rlc)),
 															   EXPR_KIND_WHERE);
 
 							orajoin_collect_varnos_walker(trexpr, &varnos);

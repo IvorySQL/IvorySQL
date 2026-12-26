@@ -583,6 +583,12 @@ WHERE (e.deptno(+) + 0) IN (d.deptno);
 SELECT d.dname, e.ename FROM oj_d d, oj_e e
 WHERE d.deptno = e.deptno(+) AND (e.deptno(+) + d.deptno) NOT BETWEEN 1 AND 50;
 
+-- Probing raw NullTest inside IN rexpr must not mutate the retained AST
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+)
+  AND e.ename(+) IN (CASE WHEN e.ename IS NULL THEN 'missing' ELSE 'ann' END)
+ORDER BY d.deptno, e.ename;
+
 DROP TABLE oj_e;
 DROP TABLE oj_d;
 DROP TABLE oj_l;

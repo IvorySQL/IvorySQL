@@ -1025,6 +1025,18 @@ ERROR:  cross-table outer join predicate is not supported with IN or [NOT] BETWE
 SELECT d.dname, e.ename FROM oj_d d, oj_e e
 WHERE d.deptno = e.deptno(+) AND (e.deptno(+) + d.deptno) NOT BETWEEN 1 AND 50;
 ERROR:  cross-table outer join predicate is not supported with IN or [NOT] BETWEEN [SYMMETRIC]
+-- Probing raw NullTest inside IN rexpr must not mutate the retained AST
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+)
+  AND e.ename(+) IN (CASE WHEN e.ename IS NULL THEN 'missing' ELSE 'ann' END)
+ORDER BY d.deptno, e.ename;
+ dname | ename 
+-------+-------
+ sales | ann
+ ops   | 
+ hr    | 
+(3 rows)
+
 DROP TABLE oj_e;
 DROP TABLE oj_d;
 DROP TABLE oj_l;
