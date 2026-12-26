@@ -70,6 +70,7 @@ parseCommandLine(int argc, char *argv[])
 		{NULL, 0, NULL, 0}
 	};
 	int			option;			/* Command line option */
+	int			parsed_port;
 	int			optindex = 0;	/* used by getopt_long */
 	int			os_user_effective_id;
 	DataDirSyncMethod unused;
@@ -182,23 +183,31 @@ parseCommandLine(int argc, char *argv[])
 				break;
 
 			case 'p':
-				if ((old_cluster.port = atoi(optarg)) <= 0)
-					pg_fatal("invalid old port number");
+				if (!option_parse_int(optarg, "-p/--old-port", 1, 65535,
+									  &parsed_port))
+					exit(1);
+				old_cluster.port = parsed_port;
 				break;
 
 			case 'P':
-				if ((new_cluster.port = atoi(optarg)) <= 0)
-					pg_fatal("invalid new port number");
+				if (!option_parse_int(optarg, "-P/--new-port", 1, 65535,
+									  &parsed_port))
+					exit(1);
+				new_cluster.port = parsed_port;
 				break;
 
 			case 'q':
-				if ((old_cluster.oraport = atoi(optarg)) <= 0)
-					pg_fatal("invalid old port number\n");
+				if (!option_parse_int(optarg, "-q/--old-oraport", 1, 65535,
+									  &parsed_port))
+					exit(1);
+				old_cluster.oraport = parsed_port;
 				break;
 
 			case 'Q':
-				if ((new_cluster.oraport = atoi(optarg)) <= 0)
-					pg_fatal("invalid new port number\n");
+				if (!option_parse_int(optarg, "-Q/--new-oraport", 1, 65535,
+									  &parsed_port))
+					exit(1);
+				new_cluster.oraport = parsed_port;
 				break;
 
 			case 'r':
