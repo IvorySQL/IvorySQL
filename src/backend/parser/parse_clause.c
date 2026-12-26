@@ -2510,28 +2510,44 @@ extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 			}
 
 			/*
-			 * IN-list and NOT BETWEEN raw-parse with a bare List
-			 * (not a Node) as rexpr -- transformExpr() cannot be called on
-			 * that directly (it has no case for a raw List and falls into
-			 * "unrecognized node type"). A (+) marker in this shape is
-			 * always a single-table predicate (there is no second column
-			 * to join against: "t1.c1(+) IN (10,20)" has nothing on the
-			 * right that could be another relation's column), so route it
-			 * through the same single-table deferred-filter path as
-			 * "t.c(+) IS NULL" instead of the two-sided join-building code
-			 * below, and never touch rexpr with transformExpr().
+			 * IN-list, NOT BETWEEN, and [NOT] BETWEEN SYMMETRIC raw-parse
+			 * with a bare List (not a Node) as rexpr -- transformExpr()
+			 * cannot be called on that directly (it has no case for a raw
+			 * List and falls into "unrecognized node type").  Detect a (+)
+			 * marker anywhere in lexpr (so wrapped columns such as
+			 * "upper(t1.c1(+)) IN (...)" and "(t1.c1(+) + 1) NOT BETWEEN ..."
+			 * work consistently with "=" and "BETWEEN"), reject any (+)
+			 * marker in rexpr, and route through the single-table
+			 * deferred-filter path without touching rexpr with
+			 * transformExpr().
 			 */
-			if ((aexpr->kind == AEXPR_IN || aexpr->kind == AEXPR_NOT_BETWEEN) &&
-				IsA(aexpr->lexpr, ColumnRef) &&
-				((ColumnRef *) aexpr->lexpr)->ora_join_op_exists)
+			if ((aexpr->kind == AEXPR_IN ||
+				 aexpr->kind == AEXPR_NOT_BETWEEN ||
+				 aexpr->kind == AEXPR_BETWEEN_SYM ||
+				 aexpr->kind == AEXPR_NOT_BETWEEN_SYM) &&
+				orajoin_marker_walker(aexpr->lexpr, NULL))
 			{
 				OraJoinState mjs = {NULL, NULL};
+
+				if (IsA(aexpr->rexpr, List))
+				{
+					ListCell   *rlc;
+
+					foreach(rlc, (List *) aexpr->rexpr)
+					{
+						if (orajoin_marker_walker((Node *) lfirst(rlc), NULL))
+							ereport(ERROR,
+									(errcode(ERRCODE_SYNTAX_ERROR),
+									 errmsg("a predicate may reference only one outer-joined table")));
+					}
+				}
 
 				pstate->p_orajoin_state = &mjs;
 				transformExpr(pstate, aexpr->lexpr, EXPR_KIND_WHERE);
 				pstate->p_orajoin_state = NULL;
 
-				if (mjs.var != NULL)
+				if (mjs.var != NULL && mjs.cref != NULL &&
+					mjs.cref->ora_join_op_exists)
 				{
 					OraJoinFilterEntry *f;
 

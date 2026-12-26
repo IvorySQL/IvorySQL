@@ -959,6 +959,62 @@ SELECT d.dname, e.ename FROM oj_d d, oj_e e
 WHERE e.deptno(+) = (SELECT MAX(deptno) FROM oj_l);
 ERROR:  a column may not be outer-joined to a subquery
 DETAIL:  *Cause: An outer join was specified on a subquery. *Action: Remove the outer join specification.
+-- Wrapped (+) column expressions in IN, NOT BETWEEN, and [NOT] BETWEEN SYMMETRIC
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND upper(e.ename(+)) IN ('ANN', 'UNKNOWN')
+ORDER BY d.deptno, e.ename;
+ dname | ename 
+-------+-------
+ sales | ann
+ ops   | 
+ hr    | 
+(3 rows)
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND (e.deptno(+) + 1) NOT BETWEEN 15 AND 25
+ORDER BY d.deptno, e.ename;
+ dname | ename 
+-------+-------
+ sales | ann
+ sales | bob
+ ops   | 
+ hr    | 
+(4 rows)
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno(+) BETWEEN SYMMETRIC 15 AND 5
+ORDER BY d.deptno, e.ename;
+ dname | ename 
+-------+-------
+ sales | ann
+ sales | bob
+ ops   | 
+ hr    | 
+(4 rows)
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno(+) NOT BETWEEN SYMMETRIC 25 AND 15
+ORDER BY d.deptno, e.ename;
+ dname | ename 
+-------+-------
+ sales | ann
+ sales | bob
+ ops   | 
+ hr    | 
+(4 rows)
+
+-- (+) in both lexpr and rexpr of IN / NOT BETWEEN must be rejected
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno(+) IN (e.deptno(+), 10);
+ERROR:  a predicate may reference only one outer-joined table
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno(+) NOT BETWEEN e.deptno(+) AND 20;
+ERROR:  a predicate may reference only one outer-joined table
+-- Correlated (+) column wrapped in IN expression must report correlation error
+SELECT d.dname FROM oj_d d
+WHERE EXISTS (SELECT 1 FROM oj_e e WHERE upper(d.dname(+)) IN ('ENG'));
+ERROR:  an outer join cannot be specified on a correlation column
+DETAIL:  *Cause: An outer join was specified on a correlation column in a subquery. *Action: Remove the outer join specification from the correlation column.
 DROP TABLE oj_e;
 DROP TABLE oj_d;
 DROP TABLE oj_l;
