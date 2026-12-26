@@ -245,6 +245,25 @@ SELECT to_binary_double('inf');
 SELECT to_binary_double('-Infinity');
 SELECT to_binary_double('-inf');
 
+-- Preserve BINARY_DOUBLE through grouped and window extrema.  A float8
+-- result would raise on division by zero or overflow in the next step.
+\pset format unaligned
+SELECT pg_typeof(min(x)), pg_typeof(max(x)), max(x) / min(x) AS ratio
+FROM (VALUES (0d), (1d), (NULL)) AS t(x);
+SELECT max(x) - min(x) AS span
+FROM (VALUES ('-1e308'::binary_double), ('1e308'::binary_double)) AS t(x);
+SELECT i, pg_typeof(min(x) OVER w), pg_typeof(max(x) OVER w),
+       max(x) OVER w - min(x) OVER w = 1d AS adjacent
+FROM (VALUES (1, 16777216d), (2, 16777217d), (3, NULL)) AS t(i, x)
+WINDOW w AS (ORDER BY i ROWS BETWEEN 1 PRECEDING AND CURRENT ROW)
+ORDER BY i;
+SELECT min(x) = 1d AS finite, max(x) = 'NaN'::binary_double AS nan
+FROM (VALUES (1d), ('NaN'::binary_double)) AS t(x);
+SELECT min(x) IS NULL AS lo, max(x) IS NULL AS hi
+FROM (VALUES (NULL::binary_double)) AS t(x);
+SELECT pg_typeof(min(1::float8)), pg_typeof(max(1f));
+\pset format aligned
+
 -- Conversion overloads from other numeric types
 SELECT to_binary_double(42::numeric);
 SELECT to_binary_double(42::sys.binary_double);
