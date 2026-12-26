@@ -2353,6 +2353,33 @@ transformCaseExpr(ParseState *pstate, CaseExpr *c)
 	return (Node *) newc;
 }
 
+/*
+ * Oracle DECODE returns VARCHAR2 for a bare NULL first result.  Apply
+ * that rule to character and numeric results only, leaving IvorySQL's
+ * handling of other types (such as money and intervals) intact.
+ */
+static bool
+decodeReturnsVarchar2(List *results, Oid varchar_type)
+{
+	Node	   *first = linitial(results);
+	ListCell   *lc;
+
+	if (!IsA(first, Const) || !((Const *) first)->constisnull ||
+		((Const *) first)->consttype != UNKNOWNOID)
+		return false;
+
+	foreach(lc, results)
+	{
+		Oid			type = exprType(lfirst(lc));
+
+		if (type != UNKNOWNOID && !OidIsValid(oracleMinMaxNumericType(type)) &&
+			TypeCategory(getBaseType(type)) != TYPCATEGORY_STRING)
+			return false;
+	}
+
+	return verify_common_type(varchar_type, results);
+}
+
 static Node *
 transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 {
@@ -2692,7 +2719,15 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 	if (compatible_db == PG_PARSER)
 		ptype = select_common_type(pstate, resultexprs, "DECODE", NULL);
 	else if (compatible_db == ORA_PARSER)
-		ptype = select_common_type_for_nvl(pstate, resultexprs, "DECODE", NULL);
+	{
+		Oid			varchar_type = nls_length_semantics == NLS_LENGTH_CHAR ?
+			ORAVARCHARCHAROID : ORAVARCHARBYTEOID;
+
+		if (decodeReturnsVarchar2(resultexprs, varchar_type))
+			ptype = varchar_type;
+		else
+			ptype = select_common_type_for_nvl(pstate, resultexprs, "DECODE", NULL);
+	}
 	Assert(OidIsValid(ptype));
 	newc->casetype = ptype;
 	/* casecollid will be set by parse_collate.c */

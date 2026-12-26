@@ -24,6 +24,17 @@ select decode(NULL, 1, interval'1-1' year to month, 2, timestamp'2018-2-1 00:00:
 -- ok
 select decode('123', 123, date'2018-8-1', '456', timestamp'2018-08-1 00:00:00') from dual;
 select decode(NULL, 1, '2018', 2, timestamp'2018-2-1 00:00:00', timestamp'2018-5-1 00:00:00');
+-- A bare NULL as the first DECODE result selects VARCHAR2, even when
+-- a later result is numeric.
+\pset format unaligned
+select pg_typeof(decode(2, 1, null, 42)) as result_type,
+       decode(3, 1, null, 2, 42, '0001') as code;
+select decode(3, 1, null, 2, 42, 'NA') as fallback,
+       decode(2, 1, null, 2, 42, 'NA') as matched;
+select pg_typeof(decode(2, 1, cast(null as number), 42)) as typed_null,
+       pg_typeof(decode(2, 1, null, point(1, 2))) as pg_type,
+       pg_typeof(nvl(null, 42)) as nvl_type;
+\pset format aligned
 --return type is number
 create table tmp_decode as
   select decode('123', 123, 1, '456', '2018') as b from dual;
