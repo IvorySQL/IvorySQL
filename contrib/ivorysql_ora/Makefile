@@ -47,7 +47,7 @@ OBJS = \
 EXTENSION = ivorysql_ora
 
 # SQL(s) which need to be generated only if which is specified here.
-DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql ivorysql_ora--1.1--1.2.sql
+DATA_built = ivorysql_ora--1.0.sql ivorysql_ora--1.0--1.1.sql ivorysql_ora--1.1--1.2.sql ivorysql_ora--1.2--1.3.sql
 
 install: install-data
 
@@ -56,6 +56,8 @@ clean: cleansql
 # SQL(s) merge using perl
 ivorysql_ora--1.1--1.2.sql: src/builtin_functions/builtin_functions--1.1--1.2.sql \
 	src/sysview/sysview--1.1--1.2.sql
+
+ivorysql_ora--1.2--1.3.sql: src/builtin_functions/builtin_functions--1.2--1.3.sql
 
 $(DATA_built): gensql.pl
 	$(PERL) $< gcc_build $(patsubst ivorysql_ora--%.sql, %,$@)
@@ -108,6 +110,7 @@ ORA_REGRESS = \
 	ora_dbms_output \
 	ora_ascii \
 	ora_stragg \
+	ora_stats_mode \
 	dbms_lock \
 	utl_file \
 	utl_file_putf \
