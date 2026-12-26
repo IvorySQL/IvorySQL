@@ -1440,6 +1440,7 @@ init_sequence(Oid relid, SeqTable *p_elm, Relation *p_rel)
 	{
 		elm->filenumber = seqrel->rd_rel->relfilenode;
 		elm->cached = elm->last;
+		elm->scale_value = 0;
 	}
 
 	/* Return results */

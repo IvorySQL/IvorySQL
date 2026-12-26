@@ -680,3 +680,15 @@ SELECT seq_scale_alter_currval.currval FROM dual;
 DROP SEQUENCE seq_scale_alter_currval;
 
 SET ivorysql.enable_seq_scale_fixed = FALSE;
+
+-- Fresh connection: ALTER SEQUENCE ... SCALE EXTEND followed by currval must
+-- initialize session_id before computing the prefix (avoiding zero session id).
+\c -
+SET ivorysql.enable_seq_scale_fixed = FALSE;
+CREATE SEQUENCE seq_scale_fresh_sess MINVALUE 1 MAXVALUE 100 START WITH 1 INCREMENT BY 1 NOSCALE;
+SELECT seq_scale_fresh_sess.nextval FROM dual;
+ALTER SEQUENCE seq_scale_fresh_sess SCALE EXTEND;
+SELECT ((seq_scale_fresh_sess.currval / 1000) % 1000) > 0 AS currval_has_nonzero_session,
+       ((seq_scale_fresh_sess.currval / 1000) % 1000) = ((seq_scale_fresh_sess.nextval / 1000) % 1000) AS matches_nextval_session
+  FROM dual;
+DROP SEQUENCE seq_scale_fresh_sess;
