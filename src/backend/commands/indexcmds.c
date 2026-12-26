@@ -28,6 +28,7 @@
 #include "catalog/index.h"
 #include "catalog/indexing.h"
 #include "catalog/namespace.h"
+#include "catalog/partition.h"
 #include "catalog/pg_am.h"
 #include "catalog/pg_authid.h"
 #include "catalog/pg_collation.h"
@@ -3180,16 +3181,25 @@ ExecOraAlterIndexRebuild(ParseState *pstate,
 		/*
 		 * Re-lock the target heap before its index to match
 		 * RangeVarCallbackForReindexIndex() lock ordering, and re-validate
-		 * the relation mapping after locking.
+		 * both the heap mapping and descendant membership after locking (a
+		 * concurrent DETACH could remove the target from parentIndexOid's
+		 * hierarchy between discovery and re-locking).
 		 */
 		LockRelationOid(partHeapOid, table_lockmode);
 		LockRelationOid(partIndexOid, lockmode);
-		if (IndexGetRelation(partIndexOid, true) != partHeapOid)
-			ereport(ERROR,
-					(errcode(ERRCODE_UNDEFINED_OBJECT),
-					 errmsg("partition \"%s\" of index \"%s\" no longer exists",
-							partitionname,
-							stmt->relation->relname)));
+		{
+			List	   *ancestors = get_partition_ancestors(partIndexOid);
+			bool		still_descendant = list_member_oid(ancestors, parentIndexOid);
+
+			list_free(ancestors);
+			if (IndexGetRelation(partIndexOid, true) != partHeapOid ||
+				!still_descendant)
+				ereport(ERROR,
+						(errcode(ERRCODE_UNDEFINED_OBJECT),
+						 errmsg("partition \"%s\" of index \"%s\" no longer exists",
+								partitionname,
+								stmt->relation->relname)));
+		}
 		partRelkind = get_rel_relkind(partIndexOid);
 
 		/*
