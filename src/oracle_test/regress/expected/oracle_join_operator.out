@@ -1015,6 +1015,16 @@ SELECT d.dname FROM oj_d d
 WHERE EXISTS (SELECT 1 FROM oj_e e WHERE upper(d.dname(+)) IN ('ENG'));
 ERROR:  an outer join cannot be specified on a correlation column
 DETAIL:  *Cause: An outer join was specified on a correlation column in a subquery. *Action: Remove the outer join specification from the correlation column.
+-- Cross-table predicates in IN / BETWEEN SYMMETRIC must not silently degrade to WHERE
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE e.deptno(+) BETWEEN SYMMETRIC d.deptno AND d.deptno + 5;
+ERROR:  cross-table outer join predicate is not supported with IN or [NOT] BETWEEN [SYMMETRIC]
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE (e.deptno(+) + 0) IN (d.deptno);
+ERROR:  cross-table outer join predicate is not supported with IN or [NOT] BETWEEN [SYMMETRIC]
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND (e.deptno(+) + d.deptno) NOT BETWEEN 1 AND 50;
+ERROR:  cross-table outer join predicate is not supported with IN or [NOT] BETWEEN [SYMMETRIC]
 DROP TABLE oj_e;
 DROP TABLE oj_d;
 DROP TABLE oj_l;

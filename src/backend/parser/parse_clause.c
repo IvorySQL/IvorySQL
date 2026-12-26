@@ -2436,6 +2436,26 @@ reorder_orajoin_args(ParseState *pstate, List *args)
 	}
 }
 
+static bool
+orajoin_collect_varnos_walker(Node *node, void *context)
+{
+	Bitmapset **varnos = (Bitmapset **) context;
+
+	if (node == NULL)
+		return false;
+
+	if (IsA(node, Var))
+	{
+		Var		   *v = (Var *) node;
+
+		if (v->varlevelsup == 0)
+			*varnos = bms_add_member(*varnos, v->varno);
+		return false;
+	}
+
+	return expression_tree_walker(node, orajoin_collect_varnos_walker, context);
+}
+
 static Node *
 extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 				List **whereClause, List **joinClause)
@@ -2528,6 +2548,8 @@ extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 				orajoin_marker_walker(aexpr->lexpr, NULL))
 			{
 				OraJoinState mjs = {NULL, NULL};
+				Node	   *tlexpr;
+				Bitmapset  *varnos = NULL;
 
 				if (IsA(aexpr->rexpr, List))
 				{
@@ -2543,7 +2565,7 @@ extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 				}
 
 				pstate->p_orajoin_state = &mjs;
-				transformExpr(pstate, aexpr->lexpr, EXPR_KIND_WHERE);
+				tlexpr = transformExpr(pstate, aexpr->lexpr, EXPR_KIND_WHERE);
 				pstate->p_orajoin_state = NULL;
 
 				if (mjs.var != NULL && mjs.cref != NULL &&
@@ -2557,6 +2579,30 @@ extractOraJoins(ParseState *pstate, Node *expr, OraJoinBuildState *build,
 								 errmsg("an outer join cannot be specified on a correlation column"),
 								 errdetail("*Cause: An outer join was specified on a correlation column in a subquery. "
 										   "*Action: Remove the outer join specification from the correlation column.")));
+
+					orajoin_collect_varnos_walker(tlexpr, &varnos);
+					if (IsA(aexpr->rexpr, List))
+					{
+						ListCell   *rlc;
+
+						foreach(rlc, (List *) aexpr->rexpr)
+						{
+							Node	   *trexpr = transformExpr(pstate,
+															   (Node *) lfirst(rlc),
+															   EXPR_KIND_WHERE);
+
+							orajoin_collect_varnos_walker(trexpr, &varnos);
+						}
+					}
+					varnos = bms_del_member(varnos, mjs.var->varno);
+					if (!bms_is_empty(varnos))
+					{
+						bms_free(varnos);
+						ereport(ERROR,
+								(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+								 errmsg("cross-table outer join predicate is not supported with IN or [NOT] BETWEEN [SYMMETRIC]")));
+					}
+					bms_free(varnos);
 
 					f = palloc(sizeof(OraJoinFilterEntry));
 					f->rtindex = mjs.var->varno;

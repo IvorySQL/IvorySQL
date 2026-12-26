@@ -573,6 +573,16 @@ WHERE d.deptno = e.deptno(+) AND e.deptno(+) NOT BETWEEN e.deptno(+) AND 20;
 SELECT d.dname FROM oj_d d
 WHERE EXISTS (SELECT 1 FROM oj_e e WHERE upper(d.dname(+)) IN ('ENG'));
 
+-- Cross-table predicates in IN / BETWEEN SYMMETRIC must not silently degrade to WHERE
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE e.deptno(+) BETWEEN SYMMETRIC d.deptno AND d.deptno + 5;
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE (e.deptno(+) + 0) IN (d.deptno);
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND (e.deptno(+) + d.deptno) NOT BETWEEN 1 AND 50;
+
 DROP TABLE oj_e;
 DROP TABLE oj_d;
 DROP TABLE oj_l;
