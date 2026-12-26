@@ -699,14 +699,14 @@ SET enable_bitmapscan = ON;
 CREATE INDEX intarrayidx ON array_index_op_test USING gin (i);
 explain (costs off)
 SELECT * FROM array_index_op_test WHERE i @> '{32}' ORDER BY seqno;
-                         QUERY PLAN                         
-------------------------------------------------------------
+                     QUERY PLAN                     
+----------------------------------------------------
  Sort
    Sort Key: seqno
    ->  Bitmap Heap Scan on array_index_op_test
-         Recheck Cond: (i @> '{32}'::pg_catalog.int4[])
+         Recheck Cond: (i @> '{32}'::integer[])
          ->  Bitmap Index Scan on intarrayidx
-               Index Cond: (i @> '{32}'::pg_catalog.int4[])
+               Index Cond: (i @> '{32}'::integer[])
 (6 rows)
 
 SELECT * FROM array_index_op_test WHERE i @> '{32}' ORDER BY seqno;
@@ -1212,10 +1212,10 @@ DROP TABLE array_gin_test;
 CREATE INDEX gin_relopts_test ON array_index_op_test USING gin (i)
   WITH (FASTUPDATE=on, GIN_PENDING_LIST_LIMIT=128);
 \d+ gin_relopts_test
-                    Index "public.gin_relopts_test"
- Column |      Type       | Key? | Definition | Storage | Stats target 
---------+-----------------+------+------------+---------+--------------
- i      | pg_catalog.int4 | yes  | i          | plain   | 
+                Index "public.gin_relopts_test"
+ Column |  Type   | Key? | Definition | Storage | Stats target 
+--------+---------+------+------------+---------+--------------
+ i      | integer | yes  | i          | plain   | 
 gin, for table "public.array_index_op_test"
 Options: fastupdate=on, gin_pending_list_limit=128
 
@@ -1292,27 +1292,27 @@ DETAIL:  Key (i)=(null) is duplicated.
 DELETE FROM unique_tbl WHERE t = 'seven';
 CREATE UNIQUE INDEX unique_idx4 ON unique_tbl (i) NULLS NOT DISTINCT;  -- ok now
 \d unique_tbl
-                 Table "public.unique_tbl"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- i      | pg_catalog.int4 |           |          | 
- t      | text            |           |          | 
+             Table "public.unique_tbl"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ i      | integer |           |          | 
+ t      | text    |           |          | 
 Indexes:
     "unique_idx3" UNIQUE, btree (i)
     "unique_idx4" UNIQUE, btree (i) NULLS NOT DISTINCT
 
 \d unique_idx3
-          Index "public.unique_idx3"
- Column |      Type       | Key? | Definition 
---------+-----------------+------+------------
- i      | pg_catalog.int4 | yes  | i
+      Index "public.unique_idx3"
+ Column |  Type   | Key? | Definition 
+--------+---------+------+------------
+ i      | integer | yes  | i
 unique, btree, for table "public.unique_tbl"
 
 \d unique_idx4
-          Index "public.unique_idx4"
- Column |      Type       | Key? | Definition 
---------+-----------------+------+------------
- i      | pg_catalog.int4 | yes  | i
+      Index "public.unique_idx4"
+ Column |  Type   | Key? | Definition 
+--------+---------+------+------------
+ i      | integer | yes  | i
 unique nulls not distinct, btree, for table "public.unique_tbl"
 
 SELECT pg_get_indexdef('unique_idx3'::regclass);
@@ -1569,21 +1569,21 @@ INSERT INTO cwi_test VALUES(1, 2), (3, 4), (5, 6);
 CREATE UNIQUE INDEX cwi_uniq_idx ON cwi_test(a , b);
 ALTER TABLE cwi_test ADD primary key USING INDEX cwi_uniq_idx;
 \d cwi_test
-                  Table "public.cwi_test"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           | not null | 
- b      | varchar2(10)    |           | not null | 
- c      | char(1)         |           |          | 
+                Table "public.cwi_test"
+ Column |     Type     | Collation | Nullable | Default 
+--------+--------------+-----------+----------+---------
+ a      | integer      |           | not null | 
+ b      | varchar2(10) |           | not null | 
+ c      | char(1)      |           |          | 
 Indexes:
     "cwi_uniq_idx" PRIMARY KEY, btree (a, b)
 
 \d cwi_uniq_idx
-         Index "public.cwi_uniq_idx"
- Column |      Type       | Key? | Definition 
---------+-----------------+------+------------
- a      | pg_catalog.int4 | yes  | a
- b      | varchar2(10)    | yes  | b
+        Index "public.cwi_uniq_idx"
+ Column |     Type     | Key? | Definition 
+--------+--------------+------+------------
+ a      | integer      | yes  | a
+ b      | varchar2(10) | yes  | b
 primary key, btree, for table "public.cwi_test"
 
 CREATE UNIQUE INDEX cwi_uniq2_idx ON cwi_test(b , a);
@@ -1592,21 +1592,21 @@ ALTER TABLE cwi_test DROP CONSTRAINT cwi_uniq_idx,
 		USING INDEX cwi_uniq2_idx;
 NOTICE:  ALTER TABLE / ADD CONSTRAINT USING INDEX will rename index "cwi_uniq2_idx" to "cwi_replaced_pkey"
 \d cwi_test
-                  Table "public.cwi_test"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           | not null | 
- b      | varchar2(10)    |           | not null | 
- c      | char(1)         |           |          | 
+                Table "public.cwi_test"
+ Column |     Type     | Collation | Nullable | Default 
+--------+--------------+-----------+----------+---------
+ a      | integer      |           | not null | 
+ b      | varchar2(10) |           | not null | 
+ c      | char(1)      |           |          | 
 Indexes:
     "cwi_replaced_pkey" PRIMARY KEY, btree (b, a)
 
 \d cwi_replaced_pkey
-       Index "public.cwi_replaced_pkey"
- Column |      Type       | Key? | Definition 
---------+-----------------+------+------------
- b      | varchar2(10)    | yes  | b
- a      | pg_catalog.int4 | yes  | a
+     Index "public.cwi_replaced_pkey"
+ Column |     Type     | Key? | Definition 
+--------+--------------+------+------------
+ b      | varchar2(10) | yes  | b
+ a      | integer      | yes  | a
 primary key, btree, for table "public.cwi_test"
 
 DROP INDEX cwi_replaced_pkey;	-- Should fail; a constraint depends on it
@@ -1911,10 +1911,10 @@ DROP TABLE onek_with_null;
 EXPLAIN (COSTS OFF)
 SELECT * FROM tenk1
   WHERE thousand = 42 AND (tenthous = 1 OR tenthous = 3 OR tenthous = 42 OR tenthous = 0);
-                                       QUERY PLAN                                       
-----------------------------------------------------------------------------------------
+                                   QUERY PLAN                                   
+--------------------------------------------------------------------------------
  Index Scan using tenk1_thous_tenthous on tenk1
-   Index Cond: ((thousand = 42) AND (tenthous = ANY ('{1,3,42,0}'::pg_catalog.int4[])))
+   Index Cond: ((thousand = 42) AND (tenthous = ANY ('{1,3,42,0}'::integer[])))
 (2 rows)
 
 SELECT * FROM tenk1
@@ -1952,7 +1952,7 @@ SELECT * FROM tenk1
    Filter: ((tenthous = 1) OR (tenthous = 3) OR (tenthous = 42) OR (tenthous IS NULL))
    ->  BitmapOr
          ->  Bitmap Index Scan on tenk1_thous_tenthous
-               Index Cond: ((thousand = 42) AND (tenthous = ANY ('{1,3,42}'::pg_catalog.int4[])))
+               Index Cond: ((thousand = 42) AND (tenthous = ANY ('{1,3,42}'::integer[])))
          ->  Bitmap Index Scan on tenk1_thous_tenthous
                Index Cond: ((thousand = 42) AND (tenthous IS NULL))
 (8 rows)
@@ -2008,7 +2008,7 @@ SELECT count(*) FROM tenk1
                ->  Bitmap Index Scan on tenk1_hundred
                      Index Cond: (hundred = 42)
                ->  Bitmap Index Scan on tenk1_thous_tenthous
-                     Index Cond: (thousand = ANY ('{42,99}'::pg_catalog.int4[]))
+                     Index Cond: (thousand = ANY ('{42,99}'::integer[]))
 (8 rows)
 
 SELECT count(*) FROM tenk1
@@ -2021,10 +2021,10 @@ SELECT count(*) FROM tenk1
 EXPLAIN (COSTS OFF)
 SELECT * FROM tenk1
   WHERE thousand = 42 AND (tenthous = 1 OR tenthous = 3 OR tenthous = 42);
-                                      QUERY PLAN                                      
---------------------------------------------------------------------------------------
+                                  QUERY PLAN                                  
+------------------------------------------------------------------------------
  Index Scan using tenk1_thous_tenthous on tenk1
-   Index Cond: ((thousand = 42) AND (tenthous = ANY ('{1,3,42}'::pg_catalog.int4[])))
+   Index Cond: ((thousand = 42) AND (tenthous = ANY ('{1,3,42}'::integer[])))
 (2 rows)
 
 SELECT * FROM tenk1
@@ -2088,7 +2088,7 @@ SELECT count(*) FROM tenk1
                ->  Bitmap Index Scan on tenk1_hundred
                      Index Cond: (hundred = 42)
                ->  Bitmap Index Scan on tenk1_thous_tenthous
-                     Index Cond: (thousand = ANY ('{42,99}'::pg_catalog.int4[]))
+                     Index Cond: (thousand = ANY ('{42,99}'::integer[]))
 (8 rows)
 
 SELECT count(*) FROM tenk1
@@ -2110,7 +2110,7 @@ SELECT count(*) FROM tenk1
                ->  Bitmap Index Scan on tenk1_hundred
                      Index Cond: (hundred = 42)
                ->  Bitmap Index Scan on tenk1_thous_tenthous
-                     Index Cond: (thousand < ANY ('{42,99,43,42}'::pg_catalog.int4[]))
+                     Index Cond: (thousand < ANY ('{42,99,43,42}'::integer[]))
 (8 rows)
 
 SELECT count(*) FROM tenk1
@@ -2130,7 +2130,7 @@ SELECT count(*) FROM tenk1
          Recheck Cond: (((thousand = 42) AND ((tenthous = 1) OR (tenthous = 3))) OR (thousand = 41))
          ->  BitmapOr
                ->  Bitmap Index Scan on tenk1_thous_tenthous
-                     Index Cond: ((thousand = 42) AND (tenthous = ANY ('{1,3}'::pg_catalog.int4[])))
+                     Index Cond: ((thousand = 42) AND (tenthous = ANY ('{1,3}'::integer[])))
                ->  Bitmap Index Scan on tenk1_thous_tenthous
                      Index Cond: (thousand = 41)
 (8 rows)
@@ -2157,7 +2157,7 @@ SELECT count(*) FROM tenk1
                            Index Cond: (hundred = 42)
                      ->  BitmapOr
                            ->  Bitmap Index Scan on tenk1_thous_tenthous
-                                 Index Cond: (thousand = ANY ('{42,99}'::pg_catalog.int4[]))
+                                 Index Cond: (thousand = ANY ('{42,99}'::integer[]))
                            ->  Bitmap Index Scan on tenk1_thous_tenthous
                                  Index Cond: (tenthous < 2)
                ->  Bitmap Index Scan on tenk1_thous_tenthous
@@ -2185,7 +2185,7 @@ SELECT count(*) FROM tenk1
                      Index Cond: (hundred = 42)
                ->  BitmapOr
                      ->  Bitmap Index Scan on tenk1_thous_tenthous
-                           Index Cond: (thousand = ANY ('{42,41}'::pg_catalog.int4[]))
+                           Index Cond: (thousand = ANY ('{42,41}'::integer[]))
                      ->  Bitmap Index Scan on tenk1_thous_tenthous
                            Index Cond: ((thousand = 99) AND (tenthous = 2))
 (12 rows)
@@ -2303,10 +2303,10 @@ explain (costs off)
 SELECT unique1 FROM tenk1
 WHERE unique1 IN (1,42,7)
 ORDER BY unique1;
-                          QUERY PLAN                           
----------------------------------------------------------------
+                      QUERY PLAN                       
+-------------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: (unique1 = ANY ('{1,42,7}'::pg_catalog.int4[]))
+   Index Cond: (unique1 = ANY ('{1,42,7}'::integer[]))
 (2 rows)
 
 SELECT unique1 FROM tenk1
@@ -2324,10 +2324,10 @@ explain (costs off)
 SELECT thousand, tenthous FROM tenk1
 WHERE thousand < 2 AND tenthous IN (1001,3000)
 ORDER BY thousand;
-                                       QUERY PLAN                                       
-----------------------------------------------------------------------------------------
+                                   QUERY PLAN                                   
+--------------------------------------------------------------------------------
  Index Only Scan using tenk1_thous_tenthous on tenk1
-   Index Cond: ((thousand < 2) AND (tenthous = ANY ('{1001,3000}'::pg_catalog.int4[])))
+   Index Cond: ((thousand < 2) AND (tenthous = ANY ('{1001,3000}'::integer[])))
 (2 rows)
 
 SELECT thousand, tenthous FROM tenk1
@@ -2344,10 +2344,10 @@ explain (costs off)
 SELECT thousand, tenthous FROM tenk1
 WHERE thousand < 2 AND tenthous IN (1001,3000)
 ORDER BY thousand DESC, tenthous DESC;
-                                       QUERY PLAN                                       
-----------------------------------------------------------------------------------------
+                                   QUERY PLAN                                   
+--------------------------------------------------------------------------------
  Index Only Scan Backward using tenk1_thous_tenthous on tenk1
-   Index Cond: ((thousand < 2) AND (tenthous = ANY ('{1001,3000}'::pg_catalog.int4[])))
+   Index Cond: ((thousand < 2) AND (tenthous = ANY ('{1001,3000}'::integer[])))
 (2 rows)
 
 SELECT thousand, tenthous FROM tenk1
@@ -2363,10 +2363,10 @@ explain (costs off)
 SELECT thousand, tenthous FROM tenk1
 WHERE thousand > 995 and tenthous in (998, 999)
 ORDER BY thousand desc;
-                                       QUERY PLAN                                       
-----------------------------------------------------------------------------------------
+                                   QUERY PLAN                                   
+--------------------------------------------------------------------------------
  Index Only Scan Backward using tenk1_thous_tenthous on tenk1
-   Index Cond: ((thousand > 995) AND (tenthous = ANY ('{998,999}'::pg_catalog.int4[])))
+   Index Cond: ((thousand > 995) AND (tenthous = ANY ('{998,999}'::integer[])))
 (2 rows)
 
 SELECT thousand, tenthous FROM tenk1
@@ -2383,10 +2383,10 @@ ORDER BY thousand desc;
 --
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 = ANY('{7, 8, 9}');
-                                                     QUERY PLAN                                                     
---------------------------------------------------------------------------------------------------------------------
+                                             QUERY PLAN                                             
+----------------------------------------------------------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: ((unique1 = ANY ('{1,42,7}'::pg_catalog.int4[])) AND (unique1 = ANY ('{7,8,9}'::pg_catalog.int4[])))
+   Index Cond: ((unique1 = ANY ('{1,42,7}'::integer[])) AND (unique1 = ANY ('{7,8,9}'::integer[])))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 = ANY('{7, 8, 9}');
@@ -2397,10 +2397,10 @@ SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 = ANY('{7, 8, 
 
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE unique1 = ANY('{7, 14, 22}') and unique1 = ANY('{33, 44}'::bigint[]);
-                                                     QUERY PLAN                                                      
----------------------------------------------------------------------------------------------------------------------
+                                                 QUERY PLAN                                                  
+-------------------------------------------------------------------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: ((unique1 = ANY ('{7,14,22}'::pg_catalog.int4[])) AND (unique1 = ANY ('{33,44}'::pg_catalog.int8[])))
+   Index Cond: ((unique1 = ANY ('{7,14,22}'::integer[])) AND (unique1 = ANY ('{33,44}'::pg_catalog.int8[])))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE unique1 = ANY('{7, 14, 22}') and unique1 = ANY('{33, 44}'::bigint[]);
@@ -2410,10 +2410,10 @@ SELECT unique1 FROM tenk1 WHERE unique1 = ANY('{7, 14, 22}') and unique1 = ANY('
 
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE unique1 = ANY(NULL);
-                       QUERY PLAN                        
----------------------------------------------------------
+                   QUERY PLAN                    
+-------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: (unique1 = ANY (NULL::pg_catalog.int4[]))
+   Index Cond: (unique1 = ANY (NULL::integer[]))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE unique1 = ANY(NULL);
@@ -2423,10 +2423,10 @@ SELECT unique1 FROM tenk1 WHERE unique1 = ANY(NULL);
 
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE unique1 = ANY('{NULL,NULL,NULL}');
-                              QUERY PLAN                               
------------------------------------------------------------------------
+                          QUERY PLAN                           
+---------------------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: (unique1 = ANY ('{NULL,NULL,NULL}'::pg_catalog.int4[]))
+   Index Cond: (unique1 = ANY ('{NULL,NULL,NULL}'::integer[]))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE unique1 = ANY('{NULL,NULL,NULL}');
@@ -2449,10 +2449,10 @@ SELECT unique1 FROM tenk1 WHERE unique1 IS NULL AND unique1 IS NULL;
 
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 = 1;
-                                    QUERY PLAN                                     
------------------------------------------------------------------------------------
+                                QUERY PLAN                                 
+---------------------------------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: ((unique1 = ANY ('{1,42,7}'::pg_catalog.int4[])) AND (unique1 = 1))
+   Index Cond: ((unique1 = ANY ('{1,42,7}'::integer[])) AND (unique1 = 1))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 = 1;
@@ -2463,10 +2463,10 @@ SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 = 1;
 
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 = 12345;
-                                      QUERY PLAN                                       
----------------------------------------------------------------------------------------
+                                  QUERY PLAN                                   
+-------------------------------------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: ((unique1 = ANY ('{1,42,7}'::pg_catalog.int4[])) AND (unique1 = 12345))
+   Index Cond: ((unique1 = ANY ('{1,42,7}'::integer[])) AND (unique1 = 12345))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 = 12345;
@@ -2476,10 +2476,10 @@ SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 = 12345;
 
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 >= 42;
-                                     QUERY PLAN                                      
--------------------------------------------------------------------------------------
+                                 QUERY PLAN                                  
+-----------------------------------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: ((unique1 = ANY ('{1,42,7}'::pg_catalog.int4[])) AND (unique1 >= 42))
+   Index Cond: ((unique1 = ANY ('{1,42,7}'::integer[])) AND (unique1 >= 42))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 >= 42;
@@ -2490,10 +2490,10 @@ SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 >= 42;
 
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 > 42;
-                                     QUERY PLAN                                     
-------------------------------------------------------------------------------------
+                                 QUERY PLAN                                 
+----------------------------------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: ((unique1 = ANY ('{1,42,7}'::pg_catalog.int4[])) AND (unique1 > 42))
+   Index Cond: ((unique1 = ANY ('{1,42,7}'::integer[])) AND (unique1 > 42))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 > 42;
@@ -2546,10 +2546,10 @@ SELECT unique1 FROM tenk1 WHERE unique1 < 3 and unique1 < (-1)::bigint;
 
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 < (-1)::bigint;
-                                              QUERY PLAN                                               
--------------------------------------------------------------------------------------------------------
+                                          QUERY PLAN                                           
+-----------------------------------------------------------------------------------------------
  Index Only Scan using tenk1_unique1 on tenk1
-   Index Cond: ((unique1 = ANY ('{1,42,7}'::pg_catalog.int4[])) AND (unique1 < '-1'::pg_catalog.int8))
+   Index Cond: ((unique1 = ANY ('{1,42,7}'::integer[])) AND (unique1 < '-1'::pg_catalog.int8))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 < (-1)::bigint;
@@ -2559,10 +2559,10 @@ SELECT unique1 FROM tenk1 WHERE unique1 IN (1, 42, 7) and unique1 < (-1)::bigint
 
 explain (costs off)
 SELECT unique1 FROM tenk1 WHERE (thousand, tenthous) > (NULL, 5);
-                               QUERY PLAN                                
--------------------------------------------------------------------------
+                           QUERY PLAN                            
+-----------------------------------------------------------------
  Index Scan using tenk1_thous_tenthous on tenk1
-   Index Cond: (ROW(thousand, tenthous) > ROW(NULL::pg_catalog.int4, 5))
+   Index Cond: (ROW(thousand, tenthous) > ROW(NULL::integer, 5))
 (2 rows)
 
 SELECT unique1 FROM tenk1 WHERE (thousand, tenthous) > (NULL, 5);
@@ -2575,10 +2575,10 @@ explain (costs off)
 SELECT thousand, tenthous FROM tenk1
 WHERE thousand > -1 and thousand >= 0 AND tenthous = 3000
 ORDER BY thousand;
-                                          QUERY PLAN                                          
-----------------------------------------------------------------------------------------------
+                                      QUERY PLAN                                      
+--------------------------------------------------------------------------------------
  Index Only Scan using tenk1_thous_tenthous on tenk1
-   Index Cond: ((thousand > '-1'::pg_catalog.int4) AND (thousand >= 0) AND (tenthous = 3000))
+   Index Cond: ((thousand > '-1'::integer) AND (thousand >= 0) AND (tenthous = 3000))
 (2 rows)
 
 SELECT thousand, tenthous FROM tenk1
@@ -2613,11 +2613,11 @@ explain (costs off)
 SELECT thousand, tenthous FROM tenk1
 WHERE thousand > -1 AND tenthous IN (1001,3000)
 ORDER BY thousand limit 2;
-                                                    QUERY PLAN                                                    
-------------------------------------------------------------------------------------------------------------------
+                                            QUERY PLAN                                            
+--------------------------------------------------------------------------------------------------
  Limit
    ->  Index Only Scan using tenk1_thous_tenthous on tenk1
-         Index Cond: ((thousand > '-1'::pg_catalog.int4) AND (tenthous = ANY ('{1001,3000}'::pg_catalog.int4[])))
+         Index Cond: ((thousand > '-1'::integer) AND (tenthous = ANY ('{1001,3000}'::integer[])))
 (3 rows)
 
 SELECT thousand, tenthous FROM tenk1
@@ -3196,11 +3196,11 @@ REINDEX DATABASE not_current_database;
 ERROR:  can only reindex the currently open database
 -- Check the relation status, there should not be invalid indexes
 \d concur_reindex_tab
-             Table "public.concur_reindex_tab"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- c1     | pg_catalog.int4 |           | not null | 
- c2     | text            |           |          | 
+         Table "public.concur_reindex_tab"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ c1     | integer |           | not null | 
+ c2     | text    |           |          | 
 Indexes:
     "concur_reindex_ind1" PRIMARY KEY, btree (c1)
     "concur_reindex_ind2" btree (c2)
@@ -3224,10 +3224,10 @@ REINDEX INDEX CONCURRENTLY concur_reindex_ind5;
 ERROR:  could not create unique index "concur_reindex_ind5_ccnew"
 DETAIL:  Key (c1)=(1) is duplicated.
 \d concur_reindex_tab4
-            Table "public.concur_reindex_tab4"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- c1     | pg_catalog.int4 |           |          | 
+        Table "public.concur_reindex_tab4"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ c1     | integer |           |          | 
 Indexes:
     "concur_reindex_ind5" UNIQUE, btree (c1) INVALID
     "concur_reindex_ind5_ccnew" UNIQUE, btree (c1) INVALID
@@ -3241,20 +3241,20 @@ WARNING:  skipping reindex of invalid index "public.concur_reindex_ind5"
 HINT:  Use DROP INDEX or REINDEX INDEX.
 NOTICE:  table "concur_reindex_tab4" has no indexes that can be reindexed concurrently
 \d concur_reindex_tab4
-            Table "public.concur_reindex_tab4"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- c1     | pg_catalog.int4 |           |          | 
+        Table "public.concur_reindex_tab4"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ c1     | integer |           |          | 
 Indexes:
     "concur_reindex_ind5" UNIQUE, btree (c1) INVALID
 
 -- But it is fixed with REINDEX INDEX.
 REINDEX INDEX CONCURRENTLY concur_reindex_ind5;
 \d concur_reindex_tab4
-            Table "public.concur_reindex_tab4"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- c1     | pg_catalog.int4 |           |          | 
+        Table "public.concur_reindex_tab4"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ c1     | integer |           |          | 
 Indexes:
     "concur_reindex_ind5" UNIQUE, btree (c1)
 
@@ -3437,13 +3437,13 @@ SELECT * FROM tenk1 WHERE unique1 < 1 OR hundred < 2;
 -- the 'unique1' column goes just after the first one.
 EXPLAIN (COSTS OFF)
 SELECT * FROM tenk1 WHERE unique1 < 1 OR unique1 < 3 OR hundred < 2;
-                               QUERY PLAN                               
-------------------------------------------------------------------------
+                             QUERY PLAN                              
+---------------------------------------------------------------------
  Bitmap Heap Scan on tenk1
    Recheck Cond: (((unique1 < 1) OR (unique1 < 3)) OR (hundred < 2))
    ->  BitmapOr
          ->  Bitmap Index Scan on tenk1_unique1
-               Index Cond: (unique1 < ANY ('{1,3}'::pg_catalog.int4[]))
+               Index Cond: (unique1 < ANY ('{1,3}'::integer[]))
          ->  Bitmap Index Scan on tenk1_hundred
                Index Cond: (hundred < 2)
 (7 rows)

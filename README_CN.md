@@ -2,7 +2,7 @@
 
 [![build](https://github.com/IvorySQL/IvorySQL/actions/workflows/build.yml/badge.svg?branch=master&event=push)](https://github.com/IvorySQL/IvorySQL/actions/workflows/build.yml)
 [![Contrib_regression](https://github.com/IvorySQL/IvorySQL/actions/workflows/contrib_regression.yml/badge.svg?branch=master&event=push)](https://github.com/IvorySQL/IvorySQL/actions/workflows/contrib_regression.yml)
-[![meson_build](https://github.com/IvorySQL/IvorySQL/actions/workflows/meson_build.yml/badge.svg?branch=master&event=push)](https://github.com/IvorySQL/IvorySQL/actions/workflows/meson_build.yml)
+[![meson_build](https://github.com/IvorySQL/IvorySQL/actions/workflows/meson_build_test.yml/badge.svg?branch=master&event=push)](https://github.com/IvorySQL/IvorySQL/actions/workflows/meson_build_test.yml)
 [![pg_regression](https://github.com/IvorySQL/IvorySQL/actions/workflows/pg_regression.yml/badge.svg?branch=master&event=push)](https://github.com/IvorySQL/IvorySQL/actions/workflows/pg_regression.yml)
 [![oracle_regression](https://github.com/IvorySQL/IvorySQL/actions/workflows/oracle_regression.yml/badge.svg?branch=master&event=push)](https://github.com/IvorySQL/IvorySQL/actions/workflows/oracle_regression.yml)
 
@@ -27,19 +27,19 @@ IvorySQL 项目采用 Apache 2.0 许可协议发布，并鼓励各种形式的�
 </br>
 
 ## 安装
-建议参考[快速入门](https://docs.ivorysql.org/cn/ivorysql-doc/v5.6/3.1#快速安装)了解如何安装和运行IvorySQL。
+建议参考[快速入门](https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/getting-started/quick_start#快速安装)了解如何安装和运行IvorySQL。
 
-此外，关于更详细的安装说明，请参阅[安装文档](https://docs.ivorysql.org/cn/ivorysql-doc/v5.6/4.1#概述)。我们提供以下四种 IvorySQL 的安装方法：
-- [Yum 安装](https://docs.ivorysql.org/cn/ivorysql-doc/v5.6/4.1#yum源安装)
-- [Docker 安装](https://docs.ivorysql.org/cn/ivorysql-doc/v5.6/4.1#docker安装)
-- [RPM 安装](https://docs.ivorysql.org/cn/ivorysql-doc/v5.6/4.1#rpm安装)
-- [源代码安装](https://docs.ivorysql.org/cn/ivorysql-doc/v5.6/4.1#源码安装)
+此外，关于更详细的安装说明，请参阅[安装文档](https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/installation_guide)。我们提供以下四种 IvorySQL 的安装方法：
+- [Yum 安装](https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/installation_guide#yum源安装)
+- [Docker 安装](https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/installation_guide#docker安装)
+- [RPM 安装](https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/installation_guide#rpm安装)
+- [源代码安装](https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/installation_guide#源码安装)
 
 ## 为IvorySQL做贡献
 有许多方式可以为 IvorySQL 做出贡献。您可以通过更新文档或提供文档翻译来贡献。如果您具备设计技能，还可以参与 IvorySQL 官网项目的建设。
 
 测试 IvorySQL 并报告问题、提交错误修复或新功能的 Pull Request，或者在邮件列表中回答问题，都是为 IvorySQL 贡献的方式。IvorySQL 社区欢迎并感谢所有类型的贡献。
-贡献方式请参考[社区贡献指南](https://ivorysql.org/zh/community/contribution-guidelines)和[开发者贡献指南](https://docs.ivorysql.org/cn/ivorysql-doc/v5.6/8.1)。
+贡献方式请参考[社区贡献指南](https://ivorysql.org/zh/community/contribution-guidelines)和[开发者贡献指南](https://docs.ivorysql.org/cn/ivorysql-doc/v6.0/contribution/contribution_guide)。
 
 **提示**：在提交任何代码贡献之前，所有贡献者都必须签署贡献者许可协议（CLA）。CLA 既能保护贡献者自身权益，也能保护项目，有助于社区建立更加规范、可持续的开源治理体系。
 
@@ -79,3 +79,13 @@ IvorySQL 是一个由社区共同建设的开源项目。无论你是遇到使�
 * **官方网站：** [ivorysql.org](https://ivorysql.org/zh)
 * **项目文档：** [docs.ivorysql.org](https://docs.ivorysql.org/)
 * **邮件列表：** [lists.ivorysql.org](https://lists.ivorysql.org/)
+
+## ®商标声明
+
+Oracle® 是 Oracle 公司及其关联公司的注册商标。
+
+PostgreSQL® 是 PostgreSQL Community Association of Canada 的注册商标。
+
+IvorySQL 是一个独立的开源数据库项目，与 Oracle 公司及 PostgreSQL 社区不存在隶属、赞助、背书或认证关系。本项目中涉及 Oracle 和 PostgreSQL 的相关描述，仅用于说明 IvorySQL 的兼容特性及迁移能力。
+
+本项目中引用的其他所有商标、服务标记和名称均归其各自所有者所有。
