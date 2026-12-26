@@ -64,15 +64,16 @@
 
 #include "postgres.h"
 
+#include <float.h>
 #include <ctype.h>
 #include <unistd.h>
 #include <math.h>
-#include <float.h>
 #include <limits.h>
 
 #include "catalog/pg_type.h"
 #include "common/int.h"
 #include "mb/pg_wchar.h"
+#include "miscadmin.h"
 #include "nodes/miscnodes.h"
 #include "parser/scansup.h"
 #include "utils/builtins.h"
@@ -8200,6 +8201,317 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 }
 
 /*
+ * Recognize Oracle hexadecimal number formats: optional FM/fm, optional 0,
+ * followed by one or more X/x characters.  Returns the total digit width
+ * (including any leading 0) or 0 if fmt is not a hexadecimal format.
+ */
+static int
+ora_parse_hex_format(text *fmt, bool *fill_mode, bool *zero_pad, bool *uppercase)
+{
+	const char *p = VARDATA_ANY(fmt);
+	const char *end = p + VARSIZE_ANY_EXHDR(fmt);
+	const char *first_x;
+	int			width = 0;
+
+	*fill_mode = false;
+	*zero_pad = false;
+	*uppercase = true;
+
+	if (end - p >= 2 && pg_strncasecmp(p, "FM", 2) == 0)
+	{
+		*fill_mode = true;
+		p += 2;
+	}
+	if (p < end && *p == '0')
+	{
+		*zero_pad = true;
+		width++;
+		p++;
+	}
+	first_x = p;
+	while (p < end && (*p == 'X' || *p == 'x'))
+	{
+		width++;
+		p++;
+	}
+
+	if (p != end || p == first_x)
+		return 0;
+
+	*uppercase = (*first_x == 'X');
+	return width;
+}
+
+static text *
+ora_hex_overflow_text(int width)
+{
+	text	   *result = (text *) palloc(VARHDRSZ + width + 1);
+
+	SET_VARSIZE(result, VARHDRSZ + width + 1);
+	memset(VARDATA(result), '#', width + 1);
+	return result;
+}
+
+static text *
+ora_format_hex_digits(const char *digits_lsb, int hexlen, int width,
+					  bool fill_mode, bool zero_pad)
+{
+	int			pad = width - hexlen;
+	int			outlen = fill_mode ? (zero_pad ? width : hexlen) : (width + 1);
+	text	   *result = (text *) palloc(VARHDRSZ + outlen);
+	char	   *out = VARDATA(result);
+	int			i;
+
+	SET_VARSIZE(result, VARHDRSZ + outlen);
+
+	if (!fill_mode)
+		*out++ = ' ';
+
+	if (!fill_mode || zero_pad)
+	{
+		char		padch = zero_pad ? '0' : ' ';
+
+		for (i = 0; i < pad; i++)
+			*out++ = padch;
+	}
+
+	for (i = hexlen - 1; i >= 0; i--)
+		*out++ = digits_lsb[i];
+
+	return result;
+}
+
+/*
+ * Format u * 16^zero_digits in hexadecimal.  zero_digits lets callers express
+ * values wider than 64 bits whose low-order hex digits are all zero.
+ */
+static text *
+ora_format_hex_uint64(uint64 u, int width, bool fill_mode,
+					  bool zero_pad, bool uppercase)
+{
+	const char *hexdigits = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
+	char	   *buf;
+	int			hexlen = 0;
+	text	   *res;
+
+	buf = (char *) palloc(width);
+
+	do
+	{
+		if (hexlen >= width)
+		{
+			pfree(buf);
+			return ora_hex_overflow_text(width);
+		}
+		buf[hexlen++] = hexdigits[u & 0xF];
+		u >>= 4;
+	} while (u > 0);
+
+	res = ora_format_hex_digits(buf, hexlen, width, fill_mode, zero_pad);
+	pfree(buf);
+	return res;
+}
+
+static text *
+ora_try_to_char_hex_int64(int64 value, text *fmt)
+{
+	bool		fill_mode;
+	bool		zero_pad;
+	bool		uppercase;
+	int			width = ora_parse_hex_format(fmt, &fill_mode, &zero_pad, &uppercase);
+
+	if (width <= 0)
+		return NULL;
+
+	if (value < 0)
+		return ora_hex_overflow_text(width);
+
+	return ora_format_hex_uint64((uint64) value, width, fill_mode, zero_pad,
+								 uppercase);
+}
+
+static text *
+ora_try_to_char_hex_numeric(Numeric value, text *fmt)
+{
+	bool		fill_mode;
+	bool		zero_pad;
+	bool		uppercase;
+	int			width = ora_parse_hex_format(fmt, &fill_mode, &zero_pad, &uppercase);
+	const char *hexdigits;
+	Numeric		zero;
+	Numeric		intpart;
+	Numeric		frac;
+	Numeric		half;
+	Numeric		sixteen;
+	int			cmp;
+	int			carry = 0;
+	char	   *buf;
+	int			hexlen = 0;
+	text	   *res;
+
+	if (width <= 0)
+		return NULL;
+
+	if (numeric_is_nan(value) || numeric_is_inf(value))
+		return ora_hex_overflow_text(width);
+
+	/*
+	 * Split into integer and fractional parts instead of calling
+	 * numeric_round(value, 0) up front: rounding a max-weight value such as
+	 * 999...9.5 can carry beyond NUMERIC's maximum stored weight and raise
+	 * "value overflows numeric format", whereas Oracle returns '#' overflow
+	 * text (or formats the carried value when the mask is wide enough).
+	 */
+	zero = int64_to_numeric(0);
+	cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+											NumericGetDatum(value),
+											NumericGetDatum(zero)));
+	if (cmp < 0)
+	{
+		Numeric		neg_half = DatumGetNumeric(DirectFunctionCall3(numeric_in,
+																   CStringGetDatum("-0.5"),
+																   ObjectIdGetDatum(InvalidOid),
+																   Int32GetDatum(-1)));
+		int			neg_cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+																NumericGetDatum(value),
+																NumericGetDatum(neg_half)));
+
+		pfree(neg_half);
+		pfree(zero);
+		if (neg_cmp <= 0)
+			return ora_hex_overflow_text(width);
+		return ora_format_hex_uint64(0, width, fill_mode, zero_pad, uppercase);
+	}
+
+	if (cmp == 0)
+	{
+		pfree(zero);
+		return ora_format_hex_uint64(0, width, fill_mode, zero_pad, uppercase);
+	}
+
+	intpart = DatumGetNumeric(DirectFunctionCall2(numeric_trunc,
+												  NumericGetDatum(value),
+												  Int32GetDatum(0)));
+	frac = numeric_sub_safe(value, intpart, NULL);
+	half = DatumGetNumeric(DirectFunctionCall3(numeric_in,
+											   CStringGetDatum("0.5"),
+											   ObjectIdGetDatum(InvalidOid),
+											   Int32GetDatum(-1)));
+	if (DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+										  NumericGetDatum(frac),
+										  NumericGetDatum(half))) >= 0)
+		carry = 1;
+	pfree(frac);
+	pfree(half);
+
+	cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+											NumericGetDatum(intpart),
+											NumericGetDatum(zero)));
+	if (cmp == 0 && carry == 0)
+	{
+		pfree(intpart);
+		pfree(zero);
+		return ora_format_hex_uint64(0, width, fill_mode, zero_pad, uppercase);
+	}
+
+	hexdigits = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
+	buf = (char *) palloc(width);
+	sixteen = int64_to_numeric(16);
+	res = NULL;
+
+	/*
+	 * Each numeric operation returns a fresh allocation, so release the
+	 * previous quotient and every remainder as we go; otherwise very wide
+	 * inputs retain one full-size quotient per output digit.  Propagating the
+	 * rounding carry in base 16 avoids ever materializing a NUMERIC that
+	 * exceeds NUMERIC_WEIGHT_MAX.
+	 */
+	while (cmp > 0 || carry > 0)
+	{
+		int32		digit;
+
+		CHECK_FOR_INTERRUPTS();
+
+		if (hexlen >= width)
+		{
+			res = ora_hex_overflow_text(width);
+			break;
+		}
+
+		if (cmp > 0)
+		{
+			Numeric		remainder;
+			Numeric		quotient;
+
+			remainder = DatumGetNumeric(DirectFunctionCall2(numeric_mod,
+															NumericGetDatum(intpart),
+															NumericGetDatum(sixteen)));
+			digit = DatumGetInt32(DirectFunctionCall1(numeric_int4,
+													  NumericGetDatum(remainder)));
+			pfree(remainder);
+
+			quotient = DatumGetNumeric(DirectFunctionCall2(numeric_div_trunc,
+														   NumericGetDatum(intpart),
+														   NumericGetDatum(sixteen)));
+			pfree(intpart);
+			intpart = quotient;
+			cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+													NumericGetDatum(intpart),
+													NumericGetDatum(zero)));
+		}
+		else
+			digit = 0;
+
+		digit += carry;
+		if (digit >= 16)
+		{
+			digit -= 16;
+			carry = 1;
+		}
+		else
+			carry = 0;
+
+		buf[hexlen++] = hexdigits[digit];
+	}
+
+	if (res == NULL)
+		res = ora_format_hex_digits(buf, hexlen, width, fill_mode, zero_pad);
+	pfree(buf);
+	pfree(intpart);
+	pfree(zero);
+	pfree(sixteen);
+	return res;
+}
+
+static text *
+ora_try_to_char_hex_float8(float8 value, text *fmt)
+{
+	bool		fill_mode;
+	bool		zero_pad;
+	bool		uppercase;
+	int			width = ora_parse_hex_format(fmt, &fill_mode, &zero_pad, &uppercase);
+	uint64		integer;
+
+	if (width <= 0)
+		return NULL;
+
+	if (!isfinite(value) || value < 0)
+		return ora_hex_overflow_text(width);
+
+	/*
+	 * Round in binary. At 2^52 and above, the value is already integral.
+	 * Oracle's half-unit adjustment rounds large odd doubles to the next
+	 * even double. The converted value then saturates at the signed limit
+	 * for BINARY_DOUBLE before rendering the format.
+	 */
+	value = value < 0x1p52 ? round(value) : value + 0.5;
+	integer = value >= 0x1p63 ? PG_INT64_MAX : (uint64) value;
+
+	return ora_format_hex_uint64(integer, width, fill_mode, zero_pad,
+								 uppercase);
+}
+
+/*
  * MACRO: Start part of NUM - for all NUM's to_char variants
  *	(sorry, but I hate copy same code - macro is better..)
  */
@@ -8390,6 +8702,10 @@ numeric_to_char(PG_FUNCTION_ARGS)
 			   *orgnum,
 			   *p;
 
+	if (ORA_PARSER == compatible_db &&
+		(result = ora_try_to_char_hex_numeric(value, fmt)) != NULL)
+		PG_RETURN_TEXT_P(result);
+
 	NUM_TOCHAR_prepare;
 
 	/*
@@ -8518,6 +8834,10 @@ int4_to_char(PG_FUNCTION_ARGS)
 	char	   *numstr,
 			   *orgnum;
 
+	if (ORA_PARSER == compatible_db &&
+		(result = ora_try_to_char_hex_int64((int64) value, fmt)) != NULL)
+		PG_RETURN_TEXT_P(result);
+
 	NUM_TOCHAR_prepare;
 
 	/*
@@ -8612,6 +8932,10 @@ int8_to_char(PG_FUNCTION_ARGS)
 	bool		overflow = false;
 	char	   *numstr,
 			   *orgnum;
+
+	if (ORA_PARSER == compatible_db &&
+		(result = ora_try_to_char_hex_int64(value, fmt)) != NULL)
+		PG_RETURN_TEXT_P(result);
 
 	NUM_TOCHAR_prepare;
 
@@ -8726,6 +9050,10 @@ float4_to_char(PG_FUNCTION_ARGS)
 	char	   *numstr,
 			   *p;
 
+	if (ORA_PARSER == compatible_db &&
+		(result = ora_try_to_char_hex_float8((float8) value, fmt)) != NULL)
+		PG_RETURN_TEXT_P(result);
+
 	NUM_TOCHAR_prepare;
 
 	if (IS_ROMAN(&Num))
@@ -8839,6 +9167,10 @@ float8_to_char(PG_FUNCTION_ARGS)
 	bool		overflow = false;
 	char	   *numstr,
 			   *p;
+
+	if (ORA_PARSER == compatible_db &&
+		(result = ora_try_to_char_hex_float8(value, fmt)) != NULL)
+		PG_RETURN_TEXT_P(result);
 
 	NUM_TOCHAR_prepare;
 
