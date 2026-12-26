@@ -184,6 +184,28 @@ PostgreSQL documentation
      </varlistentry>
 
      <varlistentry>
+      <term><option>-q</option> <replaceable>port</replaceable></term>
+      <term><option>--old-oraport=</option><replaceable>port</replaceable></term>
+      <listitem><para>
+       Use this port to connect to the old cluster if it was initialized
+       in Oracle mode and <option>-g</option> (<option>--using-ora-pg</option>)
+       is absent. Otherwise, connections use <option>--old-port</option>.
+       The default is <envar>ORAPORTOLD</envar> if set, otherwise 50433.
+      </para></listitem>
+     </varlistentry>
+
+     <varlistentry>
+      <term><option>-Q</option> <replaceable>port</replaceable></term>
+      <term><option>--new-oraport=</option><replaceable>port</replaceable></term>
+      <listitem><para>
+       Use this port to connect to the new cluster if it was initialized
+       in Oracle mode and <option>-g</option> (<option>--using-ora-pg</option>)
+       is absent. Otherwise, connections use <option>--new-port</option>.
+       The default is <envar>ORAPORTNEW</envar> if set, otherwise 50433.
+      </para></listitem>
+     </varlistentry>
+
+     <varlistentry>
       <term><option>-r</option></term>
       <term><option>--retain</option></term>
       <listitem><para>retain SQL and log files even after successful completion
@@ -1034,6 +1056,22 @@ psql --username=postgres --file=script.sql postgres
       </para>
      </listitem>
     </varlistentry>
+
+     <varlistentry>
+      <term><envar>ORAPORTOLD</envar></term>
+      <listitem><para>
+       The old cluster Oracle port number, set by <option>-q</option>
+       or <option>--old-oraport</option>.
+      </para></listitem>
+     </varlistentry>
+
+     <varlistentry>
+      <term><envar>ORAPORTNEW</envar></term>
+      <listitem><para>
+       The new cluster Oracle port number, set by <option>-Q</option>
+       or <option>--new-oraport</option>.
+      </para></listitem>
+     </varlistentry>
 
     <varlistentry>
      <term><envar>PGSOCKETDIR</envar></term>
