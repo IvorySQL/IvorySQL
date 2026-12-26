@@ -261,3 +261,20 @@ $$ LANGUAGE plisql SECURITY INVOKER
 	$fn$, arg_a, arg_b, result_type);
 END
 $do$ LANGUAGE plpgsql;
+
+-- Use the schema-qualified type name so ALTER EXTENSION UPDATE also works
+-- when the session runs in PostgreSQL compatibility mode.
+CREATE OR REPLACE FUNCTION sys.to_blob(sys.oravarcharbyte)
+RETURNS blob
+AS $$
+    SELECT pg_catalog.decode(
+        CASE WHEN pg_catalog.length($1::pg_catalog.text) % 2 = 1
+             THEN '0' || $1::pg_catalog.text
+             ELSE $1::pg_catalog.text
+        END,
+        'hex')::sys.blob;
+$$
+LANGUAGE SQL
+STRICT
+PARALLEL SAFE
+IMMUTABLE;

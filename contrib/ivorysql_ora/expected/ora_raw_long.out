@@ -28,8 +28,27 @@ SELECT TO_BLOB(NULL::bytea) IS NULL AS null_result,
        pg_catalog.encode(TO_BLOB('ff')::bytea, 'hex') AS literal_value,
        pg_catalog.encode(TO_BLOB('ff'::varchar2)::bytea, 'hex') AS varchar2_value;
 null_result|literal_value|varchar2_value
-t|6666|6666
+t|ff|ff
 (1 row)
+-- VARCHAR2 input uses Oracle hexadecimal semantics with a leading zero nibble
+-- for odd-length input.
+SELECT pg_catalog.encode(TO_BLOB('616263')::bytea, 'hex') AS even_hex,
+       length(TO_BLOB('616263')) AS even_length,
+       pg_catalog.encode(TO_BLOB('abc')::bytea, 'hex') AS odd_hex,
+       length(TO_BLOB('abc')) AS odd_length,
+       pg_catalog.encode(TO_BLOB('6')::bytea, 'hex') AS single_hex,
+       length(TO_BLOB('6')) AS single_length;
+even_hex|even_length|odd_hex|odd_length|single_hex|single_length
+616263|3|0abc|2|06|1
+(1 row)
+SELECT TO_BLOB('') IS NULL AS empty_result,
+       TO_BLOB(NULL::varchar2) IS NULL AS null_varchar2_result;
+empty_result|null_varchar2_result
+t|t
+(1 row)
+SELECT TO_BLOB('zz') FROM dual;
+ERROR:  invalid hexadecimal digit: "z"
+CONTEXT:  SQL function "to_blob" statement 1
 \pset format aligned
 SELECT * FROM RW_TEXT WHERE a = '\xFFFF';
  ii |   a    
