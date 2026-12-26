@@ -67,6 +67,28 @@ SELECT TO_CHAR(12345::int8, '999') AS int8_over,
  ####      | ####        | ####        |  123      |  12.5
 (1 row)
 
+-- V shifts these exact binary fractions to integers.  A floating product
+-- would change low digits, or even turn a finite value into infinity.
+\pset format unaligned
+SELECT to_char(123456.125::real, 'FM999999V999') AS eighths,
+       to_char((-123456.125)::real, 'FM999999V999') AS negative,
+       to_char(99999999999999.25::binary_double, 'FM99999999999999V99') AS cents;
+eighths|negative|cents
+123456125|-123456125|9999999999999925
+(1 row)
+SELECT to_char(1234567::real, 'FM9999999V999') AS whole,
+       to_char(123456.125::real, 'FM99999V999') AS overflow,
+       to_char(0.125::float8, 'FM9V999') AS fraction,
+       to_char(1.234::float8, 'FM9V99') AS rounded;
+whole|overflow|fraction|rounded
+1234567000|#########|125|123
+(1 row)
+SELECT to_char(0::real, 'FM9V' || repeat('9', 39)) AS wide_zero,
+       to_char(1::real, 'FM9V' || repeat('9', 39)) AS wide_one;
+wide_zero|wide_one
+0|1000000000000000000000000000000000000000
+(1 row)
+\pset format aligned
 -- Negative values use the same width
 SELECT TO_CHAR(-12345, '9999PR') AS neg_pr,
        TO_CHAR(-12345, '9999MI') AS neg_mi,
