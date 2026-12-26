@@ -1166,8 +1166,18 @@ index_seq_search(const char *str, const KeyWord *kw, const int *index)
 	{
 		const KeyWord *k = kw + poz;
 
-		do
+		for (; k->name && *str == *k->name; k++)
 		{
+			/*
+			 * DS and TS are Oracle-only.  In PostgreSQL mode, leave D
+			 * available as a weekday and T as a literal, so an adjacent SS
+			 * can still be read as seconds.
+			 */
+			if (kw == DCH_keywords &&
+				(k->id == DCH_DS || k->id == DCH_TS) &&
+				compatible_db != ORA_PARSER)
+				continue;
+
 			if (strncmp(str, k->name, k->len) == 0)
 			{
 				if(temk == NULL || temk->len <= k->len)
@@ -1185,11 +1195,7 @@ index_seq_search(const char *str, const KeyWord *kw, const int *index)
 				if(temk == NULL || temk->len < k->len || *(str + 1) >= 'a')
 					temk = (KeyWord *)k;
 			}
-
-			k++;
-			if (!k->name)
-				break;
-		} while (*str == *k->name);
+		}
 	}
 
 	if (temk != NULL)
@@ -3071,30 +3077,20 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				s += strlen(s);
 				break;
 			case DCH_DS:
-				/*
-				 * Oracle's short date: month and day without leading zeroes.
-				 * PostgreSQL mode treats an unknown element as literal text, so
-				 * keep that output there.
-				 */
+				/* Oracle's short date: month and day without leading zeroes. */
 				INVALID_FOR_INTERVAL;
-				if (ORA_PARSER != compatible_db)
-					strcpy(s, "DS");
-				else
-					sprintf(s, "%d/%d/%d",
-							tm->tm_mon,
-							tm->tm_mday,
-							ADJUST_YEAR(tm->tm_year, is_interval));
+				sprintf(s, "%d/%d/%d",
+						tm->tm_mon,
+						tm->tm_mday,
+						ADJUST_YEAR(tm->tm_year, is_interval));
 				s += strlen(s);
 				break;
 			case DCH_TS:
-				/* Oracle's time format: 12-hour clock with a bare hour */
-				INVALID_FOR_INTERVAL;
-				if (ORA_PARSER != compatible_db)
-					strcpy(s, "TS");
-				else
 				{
+					/* Oracle's time format: 12-hour clock with a bare hour */
 					int			hour12 = tm->tm_hour % 12;
 
+					INVALID_FOR_INTERVAL;
 					if (hour12 == 0)
 						hour12 = 12;
 					sprintf(s, "%d:%02d:%02d %s",
