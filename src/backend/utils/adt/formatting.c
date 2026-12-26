@@ -372,7 +372,7 @@ typedef struct
  * resp. NUM_CACHE_ENTRIES.
  */
 #define DCH_CACHE_OVERHEAD \
-	MAXALIGN(sizeof(bool) + sizeof(int))
+	MAXALIGN(3 * sizeof(bool) + sizeof(int))
 #define NUM_CACHE_OVERHEAD \
 	MAXALIGN(sizeof(bool) + sizeof(int) + sizeof(NUMDesc))
 
@@ -389,6 +389,7 @@ typedef struct
 	FormatNode	format[DCH_CACHE_SIZE + 1];
 	char		str[DCH_CACHE_SIZE + 1];
 	bool		std;
+	bool		is_oracle;
 	bool		valid;
 	int			age;
 } DCHCacheEntry;
@@ -4552,7 +4553,9 @@ DCH_cache_search(const char *str, bool std)
 	{
 		DCHCacheEntry *ent = DCHCache[i];
 
-		if (ent->valid && strcmp(ent->str, str) == 0 && ent->std == std)
+		if (ent->valid && ent->std == std &&
+			ent->is_oracle == (compatible_db == ORA_PARSER) &&
+			strcmp(ent->str, str) == 0)
 		{
 			ent->age = (++DCHCounter);
 			return ent;
@@ -4576,6 +4579,7 @@ DCH_cache_fetch(const char *str, bool std)
 		 * succeeds.
 		 */
 		ent = DCH_cache_getnew(str, std);
+		ent->is_oracle = (compatible_db == ORA_PARSER);
 
 		parse_format(ent->format, str, DCH_keywords, DCH_suff, DCH_index,
 					 DCH_FLAG | (std ? STD_FLAG : 0), NULL);
