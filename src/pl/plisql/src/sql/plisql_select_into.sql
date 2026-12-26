@@ -27,6 +27,36 @@ begin
 end
 $$;
 
+-- A scalar INTO list must match the number of SELECT columns.
+do $$
+declare
+  a int := -1;
+  b int := -2;
+  r record;
+begin
+  -- Check the target count before NO_DATA_FOUND or TOO_MANY_ROWS.
+  for n in 0..2 loop
+    begin
+      select id, id + 1 into a from plisql_sio_t where id <= n;
+    exception
+      when datatype_mismatch then
+        raise notice 'extra column (rows=%): a=%', n, a;
+    end;
+  end loop;
+
+  begin
+    select 1 into a, b from dual;
+  exception
+    when datatype_mismatch then
+      raise notice 'missing column: a=%, b=%', a, b;
+  end;
+
+  select 1, 2 into a, b from dual;
+  select 3 as x, 4 as y into r from dual;
+  raise notice 'matched: a=%, b=%, record=(%,%)', a, b, r.x, r.y;
+end
+$$;
+
 -- DML ... RETURNING INTO is not an implicit cursor: zero affected rows
 -- still sets the target to NULL instead of raising NO_DATA_FOUND.
 create table plisql_sio_dml (id int);
