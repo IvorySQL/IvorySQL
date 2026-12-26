@@ -61,6 +61,7 @@ ivorysql_ora_sql_dependencies = {
     'src/builtin_functions/builtin_functions--1.1--1.2.sql',
     'src/sysview/sysview--1.1--1.2.sql',
   ),
+  '1.2--1.3': files('src/builtin_functions/builtin_functions--1.2--1.3.sql'),
 }
 
 foreach version, dependencies : ivorysql_ora_sql_dependencies

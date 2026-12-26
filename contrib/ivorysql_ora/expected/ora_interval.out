@@ -349,3 +349,93 @@ CREATE INDEX test_dsinterval_brin on TEST_DSINTERVAL USING brin (a);
 -- drop table
 DROP TABLE TEST_YMINTERVAL;
 DROP TABLE TEST_DSINTERVAL;
+-- DEFAULT ON CONVERSION ERROR accepts SQL and ISO interval strings.
+\pset format unaligned
+SELECT TO_YMINTERVAL('bad' DEFAULT '01-02' ON CONVERSION ERROR) AS ym,
+       TO_DSINTERVAL('bad' DEFAULT 'P1DT2H' ON CONVERSION ERROR) AS ds;
+ym|ds
++000000001-02|+000000001 02:00:00.000000000
+(1 row)
+SELECT TO_YMINTERVAL('1-12' DEFAULT 'P2Y' ON CONVERSION ERROR) AS ym,
+       SYS.TO_DSINTERVAL('1 24:01:00' DEFAULT '02 08:00:00' ON CONVERSION ERROR) AS ds;
+ym|ds
++000000002-00|+000000002 08:00:00.000000000
+(1 row)
+SELECT TO_YMINTERVAL('01-03' DEFAULT 'bad' ON CONVERSION ERROR) AS ym,
+       TO_DSINTERVAL('1 02:03:04' DEFAULT 'bad' ON CONVERSION ERROR) AS ds;
+ym|ds
++000000001-03|+000000001 02:03:04.000000000
+(1 row)
+SELECT TO_YMINTERVAL(NULL DEFAULT '01-02' ON CONVERSION ERROR) IS NULL AS null_input,
+       TO_DSINTERVAL('bad' DEFAULT NULL ON CONVERSION ERROR) IS NULL AS null_default;
+null_input|null_default
+t|t
+(1 row)
+-- Only convert the default after failure, even in a generic plan.
+SET plan_cache_mode = force_generic_plan;
+SELECT TO_YMINTERVAL($1 DEFAULT 'bad' ON CONVERSION ERROR) AS ym
+\parse interval_unused_default
+\bind_named interval_unused_default '01-03' \g
+ym
++000000001-03
+(1 row)
+\close_prepared interval_unused_default
+-- A generic plan must not fold a default expression before conversion.
+SELECT TO_YMINTERVAL($1 DEFAULT CAST(1 / 0 AS text) ON CONVERSION ERROR) AS ym
+\parse interval_ym_expr
+\bind_named interval_ym_expr '01-03' \g
+ym
++000000001-03
+(1 row)
+\bind_named interval_ym_expr 'bad' \g
+ERROR:  division by zero
+\close_prepared interval_ym_expr
+SELECT TO_DSINTERVAL($1 DEFAULT CAST(1 / 0 AS text) ON CONVERSION ERROR) AS ds
+\parse interval_ds_expr
+\bind_named interval_ds_expr '1 02:03:04' \g
+ds
++000000001 02:03:04.000000000
+(1 row)
+\close_prepared interval_ds_expr
+-- Test bound inputs and defaults, including a default that cannot be converted.
+SELECT TO_YMINTERVAL($1 DEFAULT $2 ON CONVERSION ERROR) AS ym
+\parse interval_default
+\bind_named interval_default '01-03' 'bad' \g
+ym
++000000001-03
+(1 row)
+\bind_named interval_default 'bad' '01-02' \g
+ym
++000000001-02
+(1 row)
+\bind_named interval_default 'bad' 'bad' \g
+ERROR:  invalid input syntax for type interval year to month: "bad"
+\close_prepared interval_default
+RESET plan_cache_mode;
+-- Evaluate the input once and skip a default expression when conversion succeeds.
+CREATE TEMP SEQUENCE interval_default_seq;
+SELECT TO_YMINTERVAL(CASE WHEN nextval('interval_default_seq') = 1
+                          THEN '01-02' ELSE 'bad' END
+                     DEFAULT CAST(nextval('interval_default_seq') AS text)
+                     ON CONVERSION ERROR) AS ym;
+ym
++000000001-02
+(1 row)
+SELECT currval('interval_default_seq') AS evaluations;
+evaluations
+1
+(1 row)
+DROP SEQUENCE interval_default_seq;
+-- Errors evaluating the input are outside the conversion attempt.
+SELECT TO_DSINTERVAL(CAST(1 / 0 AS text) DEFAULT '0 00:00:00' ON CONVERSION ERROR);
+ERROR:  division by zero
+-- A nonconstant input raises at execution time, outside the conversion.
+CREATE TEMP SEQUENCE interval_error_seq;
+SELECT TO_DSINTERVAL(CAST(1 / (nextval('interval_error_seq') - 1) AS text)
+                     DEFAULT '0 00:00:00' ON CONVERSION ERROR);
+ERROR:  division by zero
+SELECT currval('interval_error_seq') AS evaluations;
+evaluations
+1
+(1 row)
+DROP SEQUENCE interval_error_seq;

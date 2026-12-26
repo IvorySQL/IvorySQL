@@ -1028,8 +1028,8 @@ AdjustIntervalForTypmod(Interval *interval, int32 typmod)
 /*
  *	Adjust interval day for specified precision
  */
-static void
-AdjustTypmodForDay(Interval *interval, int32 typmod)
+static bool
+AdjustTypmodForDay(Interval *interval, int32 typmod, Node *escontext)
 {
 	if (typmod > 0)
 	{
@@ -1045,71 +1045,72 @@ AdjustTypmodForDay(Interval *interval, int32 typmod)
 			{
 				case 0:
 					if (interval_day != 0)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 1:
 					if (interval_day >= 10)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 2:
 					if (interval_day >= 100)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 3:
 					if (interval_day >= 1000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 4:
 					if (interval_day >= 10000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 5:
 					if (interval_day >= 100000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 6:
 					if (interval_day >= 1000000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 7:
 					if (interval_day >= 10000000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 8:
 					if (interval_day >= 100000000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				case 9:
 					if (interval_day >= 1000000000)
-						ereport(ERROR,
+						ereturn(escontext, false,
 								(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 								 errmsg("Leading precision of the interval is too small")));
 					break;
 				default:
-					ereport(ERROR,
+					ereturn(escontext, false,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("precision of interval is too large")));
 			}
 		}
 	}
+	return true;
 }
 
 /* copy&pasted from .../src/backend/utils/adt/datetime.c */
@@ -1457,6 +1458,7 @@ dsinterval_in(PG_FUNCTION_ARGS)
 	Oid			typelem = PG_GETARG_OID(1);
 #endif
 	int32		typmod = PG_GETARG_INT32(2);
+	Node	   *escontext = fcinfo->context;
 	Interval   *result;
 	fsec_t		fsec;
 	struct tm	tt,
@@ -1540,7 +1542,7 @@ dsinterval_in(PG_FUNCTION_ARGS)
 				istz++;
 		}
 		if (istz > 1 || (istz == 1 && ftype[0] != DTK_TZ))
-			ereport(ERROR,
+			ereturn(escontext, (Datum) 0,
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 					 errmsg("the interval is invalid")));
 	}
@@ -1561,7 +1563,8 @@ dsinterval_in(PG_FUNCTION_ARGS)
 	{
 		if (dterr == DTERR_FIELD_OVERFLOW)
 			dterr = DTERR_INTERVAL_OVERFLOW;
-		DateTimeParseError(dterr, &extra, str, "interval", NULL);
+		DateTimeParseError(dterr, &extra, str, "interval", escontext);
+		PG_RETURN_NULL();
 	}
 
 	/*
@@ -1585,7 +1588,7 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_sec) != INT_MAX ||
 					abs(tm->tm_hour) != INT_MAX ||
 					abs(tm->tm_mday) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 				break;
@@ -1597,12 +1600,12 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_sec) != INT_MAX ||
 					abs(tm->tm_hour) == INT_MAX ||
 					abs(tm->tm_mday) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 
 				if (abs(tm->tm_hour) < 0 || abs(tm->tm_hour) > 23)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("hour must be between 0 and 23")));
 				break;
@@ -1614,17 +1617,17 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_mday) == INT_MAX ||
 					abs(tm->tm_hour) == INT_MAX ||
 					abs(tm->tm_min) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 
 				if (abs(tm->tm_hour) < 0 || abs(tm->tm_hour) > 23)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("hour must be between 0 and 23")));
 
 				if (abs(tm->tm_min) < 0 || abs(tm->tm_min) > 59)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("minutes must be between 0 and 59")));
 				break;
@@ -1637,22 +1640,22 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_hour) == INT_MAX ||
 					abs(tm->tm_min) == INT_MAX ||
 					abs(tm->tm_sec) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 
 				if (abs(tm->tm_hour) < 0 || abs(tm->tm_hour) > 23)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("hour must be between 0 and 23")));
 
 				if (abs(tm->tm_min) < 0 || abs(tm->tm_min) > 59)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("minutes must be between 0 and 59")));
 
 				if (abs(tm->tm_sec) < 0 || abs(tm->tm_sec) > 59)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("seconds must be between 0 and 59")));
 				break;
@@ -1663,7 +1666,7 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_min) != INT_MAX ||
 					abs(tm->tm_sec) != INT_MAX ||
 					abs(tm->tm_hour) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 				break;
@@ -1674,12 +1677,12 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_sec) != INT_MAX ||
 					abs(tm->tm_hour) == INT_MAX ||
 					abs(tm->tm_min) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 
 				if (abs(tm->tm_min) < 0 || abs(tm->tm_min) > 59)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("minutes must be between 0 and 59")));
 				break;
@@ -1690,17 +1693,17 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_hour) == INT_MAX ||
 					abs(tm->tm_min) == INT_MAX ||
 					abs(tm->tm_sec) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 
 				if (abs(tm->tm_min) < 0 || abs(tm->tm_min) > 59)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("minutes must be between 0 and 59")));
 
 				if (abs(tm->tm_sec) < 0 || abs(tm->tm_sec) > 59)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("seconds must be between 0 and 59")));
 				break;
@@ -1711,7 +1714,7 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_hour) != INT_MAX ||
 					abs(tm->tm_sec) != INT_MAX ||
 					abs(tm->tm_min) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 				break;
@@ -1722,12 +1725,12 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_hour) != INT_MAX ||
 					abs(tm->tm_min) == INT_MAX ||
 					abs(tm->tm_sec) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 
 				if (abs(tm->tm_sec) < 0 || abs(tm->tm_sec) > 59)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("seconds must be between 0 and 59")));
 				break;
@@ -1738,12 +1741,12 @@ dsinterval_in(PG_FUNCTION_ARGS)
 					abs(tm->tm_hour) != INT_MAX ||
 					abs(tm->tm_min) != INT_MAX ||
 					abs(tm->tm_sec) == INT_MAX)
-					ereport(ERROR,
+					ereturn(escontext, (Datum) 0,
 							(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 							 errmsg("The character string you specified is not a valid interval")));
 				break;
 			default:
-				ereport(ERROR,
+				ereturn(escontext, (Datum) 0,
 						(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 						 errmsg("missing or invalid datetime field")));
 		}
@@ -1771,7 +1774,7 @@ dsinterval_in(PG_FUNCTION_ARGS)
 		 */
 		if (abs(tm->tm_year) != 0 || abs(tm->tm_mon) != 0)
 		{
-			ereport(ERROR,
+			ereturn(escontext, (Datum) 0,
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 					 errmsg("The character string you specified is not a valid interval")));
 		}
@@ -1786,7 +1789,7 @@ dsinterval_in(PG_FUNCTION_ARGS)
 	{
 		case DTK_DELTA:
 			if (tm2dsinterval(tm, fsec, result) != 0)
-				ereport(ERROR,
+				ereturn(escontext, (Datum) 0,
 						(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 						 errmsg("interval out of range")));
 			break;
@@ -1797,7 +1800,8 @@ dsinterval_in(PG_FUNCTION_ARGS)
 	}
 
 	AdjustIntervalForTypmod(result, typmod);
-	AdjustTypmodForDay(result, typmod);
+	if (!AdjustTypmodForDay(result, typmod, escontext))
+		PG_RETURN_NULL();
 
 	PG_RETURN_INTERVAL_P(result);
 }
@@ -1888,7 +1892,7 @@ dsinterval_recv(PG_FUNCTION_ARGS)
 	interval->month = pq_getmsgint(buf, sizeof(interval->month));
 
 	AdjustIntervalForTypmod(interval, typmod);
-	AdjustTypmodForDay(interval, typmod);
+	AdjustTypmodForDay(interval, typmod, NULL);
 
 	PG_RETURN_INTERVAL_P(interval);
 }
@@ -2118,7 +2122,7 @@ dsinterval(PG_FUNCTION_ARGS)
 	*result = *interval;
 
 	AdjustIntervalForTypmod(result, typmod);
-	AdjustTypmodForDay(result, typmod);
+	AdjustTypmodForDay(result, typmod, NULL);
 
 	PG_RETURN_INTERVAL_P(result);
 }
