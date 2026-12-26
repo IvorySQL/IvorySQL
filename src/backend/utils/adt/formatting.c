@@ -8222,10 +8222,13 @@ ora_try_to_char_hex_numeric(Numeric value, text *fmt)
 	bool		uppercase;
 	int			width = ora_parse_hex_format(fmt, &fill_mode, &zero_pad, &uppercase);
 	const char *hexdigits;
-	Numeric		rounded;
 	Numeric		zero;
+	Numeric		intpart;
+	Numeric		frac;
+	Numeric		half;
 	Numeric		sixteen;
 	int			cmp;
+	int			carry = 0;
 	char	   *buf;
 	int			hexlen = 0;
 	text	   *res;
@@ -8236,18 +8239,63 @@ ora_try_to_char_hex_numeric(Numeric value, text *fmt)
 	if (numeric_is_nan(value) || numeric_is_inf(value))
 		return ora_hex_overflow_text(width);
 
-	rounded = DatumGetNumeric(DirectFunctionCall2(numeric_round,
-												  NumericGetDatum(value),
-												  Int32GetDatum(0)));
+	/*
+	 * Split into integer and fractional parts instead of calling
+	 * numeric_round(value, 0) up front: rounding a max-weight value such as
+	 * 999...9.5 can carry beyond NUMERIC's maximum stored weight and raise
+	 * "value overflows numeric format", whereas Oracle returns '#' overflow
+	 * text (or formats the carried value when the mask is wide enough).
+	 */
 	zero = int64_to_numeric(0);
 	cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
-											NumericGetDatum(rounded),
+											NumericGetDatum(value),
 											NumericGetDatum(zero)));
 	if (cmp < 0)
 	{
-		pfree(rounded);
+		Numeric		neg_half = DatumGetNumeric(DirectFunctionCall3(numeric_in,
+																   CStringGetDatum("-0.5"),
+																   ObjectIdGetDatum(InvalidOid),
+																   Int32GetDatum(-1)));
+		int			neg_cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+																NumericGetDatum(value),
+																NumericGetDatum(neg_half)));
+
+		pfree(neg_half);
 		pfree(zero);
-		return ora_hex_overflow_text(width);
+		if (neg_cmp <= 0)
+			return ora_hex_overflow_text(width);
+		return ora_format_hex_uint64(0, width, fill_mode, zero_pad, uppercase);
+	}
+
+	if (cmp == 0)
+	{
+		pfree(zero);
+		return ora_format_hex_uint64(0, width, fill_mode, zero_pad, uppercase);
+	}
+
+	intpart = DatumGetNumeric(DirectFunctionCall2(numeric_trunc,
+												  NumericGetDatum(value),
+												  Int32GetDatum(0)));
+	frac = numeric_sub_safe(value, intpart, NULL);
+	half = DatumGetNumeric(DirectFunctionCall3(numeric_in,
+											   CStringGetDatum("0.5"),
+											   ObjectIdGetDatum(InvalidOid),
+											   Int32GetDatum(-1)));
+	if (DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+										  NumericGetDatum(frac),
+										  NumericGetDatum(half))) >= 0)
+		carry = 1;
+	pfree(frac);
+	pfree(half);
+
+	cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+											NumericGetDatum(intpart),
+											NumericGetDatum(zero)));
+	if (cmp == 0 && carry == 0)
+	{
+		pfree(intpart);
+		pfree(zero);
+		return ora_format_hex_uint64(0, width, fill_mode, zero_pad, uppercase);
 	}
 
 	hexdigits = uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
@@ -8255,18 +8303,16 @@ ora_try_to_char_hex_numeric(Numeric value, text *fmt)
 	sixteen = int64_to_numeric(16);
 	res = NULL;
 
-	if (cmp == 0)
-		buf[hexlen++] = '0';
-
 	/*
 	 * Each numeric operation returns a fresh allocation, so release the
 	 * previous quotient and every remainder as we go; otherwise very wide
-	 * inputs retain one full-size quotient per output digit.
+	 * inputs retain one full-size quotient per output digit.  Propagating the
+	 * rounding carry in base 16 avoids ever materializing a NUMERIC that
+	 * exceeds NUMERIC_WEIGHT_MAX.
 	 */
-	while (cmp > 0)
+	while (cmp > 0 || carry > 0)
 	{
-		Numeric		remainder;
-		Numeric		quotient;
+		int32		digit;
 
 		CHECK_FOR_INTERRUPTS();
 
@@ -8275,27 +8321,47 @@ ora_try_to_char_hex_numeric(Numeric value, text *fmt)
 			res = ora_hex_overflow_text(width);
 			break;
 		}
-		remainder = DatumGetNumeric(DirectFunctionCall2(numeric_mod,
-														NumericGetDatum(rounded),
-														NumericGetDatum(sixteen)));
-		buf[hexlen++] = hexdigits[DatumGetInt32(DirectFunctionCall1(numeric_int4,
-																	NumericGetDatum(remainder)))];
-		pfree(remainder);
 
-		quotient = DatumGetNumeric(DirectFunctionCall2(numeric_div_trunc,
-													   NumericGetDatum(rounded),
-													   NumericGetDatum(sixteen)));
-		pfree(rounded);
-		rounded = quotient;
-		cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
-												NumericGetDatum(rounded),
-												NumericGetDatum(zero)));
+		if (cmp > 0)
+		{
+			Numeric		remainder;
+			Numeric		quotient;
+
+			remainder = DatumGetNumeric(DirectFunctionCall2(numeric_mod,
+															NumericGetDatum(intpart),
+															NumericGetDatum(sixteen)));
+			digit = DatumGetInt32(DirectFunctionCall1(numeric_int4,
+													  NumericGetDatum(remainder)));
+			pfree(remainder);
+
+			quotient = DatumGetNumeric(DirectFunctionCall2(numeric_div_trunc,
+														   NumericGetDatum(intpart),
+														   NumericGetDatum(sixteen)));
+			pfree(intpart);
+			intpart = quotient;
+			cmp = DatumGetInt32(DirectFunctionCall2(numeric_cmp,
+													NumericGetDatum(intpart),
+													NumericGetDatum(zero)));
+		}
+		else
+			digit = 0;
+
+		digit += carry;
+		if (digit >= 16)
+		{
+			digit -= 16;
+			carry = 1;
+		}
+		else
+			carry = 0;
+
+		buf[hexlen++] = hexdigits[digit];
 	}
 
 	if (res == NULL)
 		res = ora_format_hex_digits(buf, hexlen, width, fill_mode, zero_pad);
 	pfree(buf);
-	pfree(rounded);
+	pfree(intpart);
 	pfree(zero);
 	pfree(sixteen);
 	return res;

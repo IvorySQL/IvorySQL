@@ -51,6 +51,11 @@ SELECT to_char(power(2::numeric, 64), 'XXXXXXXXXXXXXXXXX') AS two_pow_64,
        to_char(power(2::numeric, 64) - 1, 'FMXXXXXXXXXXXXXXXX') AS uint64_max
 FROM dual;
 
+-- Rounding at NUMERIC's maximum stored weight returns overflow text instead of raising.
+SELECT to_char((repeat('9', 131072) || '.4')::pg_catalog.numeric, 'FMX') AS max_weight_round_down,
+       to_char((repeat('9', 131072) || '.5')::pg_catalog.numeric, 'FMX') AS max_weight_round_up
+FROM dual;
+
 -- Binary rounding and saturation at the BINARY_DOUBLE integer boundary.
 SELECT '|' || to_char('15.499999999999998'::binary_double, 'FMX') || '|' AS below_half,
        to_char('9007199254740991'::binary_double, 'FMXXXXXXXXXXXXXX') AS max_safe_int,
