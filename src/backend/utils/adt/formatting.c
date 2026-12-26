@@ -1460,6 +1460,8 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 		if (*str && (n->key = index_seq_search(str, kw, index)) != NULL)
 		{
 			n->type = NODE_TYPE_ACTION;
+			/* A recycled node may retain a previous input's separator flag. */
+			n->sep = false;
 			n->suffix = suffix;
 			if ((flags & DCH_FLAG) && ora_fm)
 				n->suffix |= DCH_SUFFIX_FM_INH;
@@ -4516,6 +4518,7 @@ DCH_cache_getnew(const char *str, bool std)
 #endif
 		old->valid = false;
 		strlcpy(old->str, str, DCH_CACHE_SIZE + 1);
+		old->std = std;
 		old->age = (++DCHCounter);
 		/* caller is expected to fill format, then set valid */
 		return old;
