@@ -386,3 +386,61 @@ SELECT shows_body(5) FROM dual;
    Body: BEGIN RETURN n + 100; END
 (4 rows)
 
+-- X04: DEFAULT expressions use assignment coercion to declared parameter types
+WITH FUNCTION wf_def_smallint(x smallint DEFAULT 1) RETURN smallint IS
+BEGIN RETURN x; END;
+SELECT wf_def_smallint() FROM dual;
+ wf_def_smallint 
+-----------------
+               1
+(1 row)
+
+WITH FUNCTION wf_def_num2int(x int DEFAULT 1.5) RETURN int IS
+BEGIN RETURN x; END;
+SELECT wf_def_num2int() FROM dual;
+ wf_def_num2int 
+----------------
+              2
+(1 row)
+
+WITH FUNCTION wf_def_int2text(x text DEFAULT 123) RETURN text IS
+BEGIN RETURN x; END;
+SELECT wf_def_int2text() FROM dual;
+ wf_def_int2text 
+-----------------
+ 123
+(1 row)
+
+WITH FUNCTION wf_def_null(x smallint DEFAULT NULL) RETURN smallint IS
+BEGIN RETURN x; END;
+SELECT wf_def_null() IS NULL AS is_null FROM dual;
+ is_null 
+---------
+ t
+(1 row)
+
+-- X05: Incompatible DEFAULT type is rejected at parse time even when argument is supplied
+WITH FUNCTION wf_def_bad(x int DEFAULT DATE '2024-01-01') RETURN int IS
+BEGIN RETURN x; END;
+SELECT wf_def_bad(1) FROM dual;
+ERROR:  argument of DEFAULT must be type integer, not type date
+-- Parse-time collation mismatch in DEFAULT expression is rejected even when argument is supplied
+WITH FUNCTION wf_def_coll_bad(x boolean DEFAULT ('a' COLLATE "C" = 'b' COLLATE "POSIX")) RETURN boolean IS
+BEGIN RETURN x; END;
+SELECT wf_def_coll_bad(true) FROM dual;
+ERROR:  collation mismatch between explicit collations "C" and "POSIX"
+LINE 1: ...coll_bad(x boolean DEFAULT ('a' COLLATE "C" = 'b' COLLATE "P...
+                                                             ^
+-- X06: OUT and IN OUT parameters in WITH PROCEDURE cannot declare DEFAULT values
+WITH PROCEDURE wf_out_def(x OUT int DEFAULT 1) IS
+BEGIN x := 2; END;
+SELECT 1 FROM dual;
+ERROR:  only input parameters can have default values
+LINE 1: WITH PROCEDURE wf_out_def(x OUT int DEFAULT 1) IS
+        ^
+WITH PROCEDURE wf_inout_def(x IN OUT int DEFAULT 1) IS
+BEGIN x := x + 1; END;
+SELECT 1 FROM dual;
+ERROR:  IN OUT formal parameters may have no default expressions
+LINE 1: WITH PROCEDURE wf_inout_def(x IN OUT int DEFAULT 1) IS
+        ^
