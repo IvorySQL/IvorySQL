@@ -16,6 +16,17 @@ SELECT pg_catalog.encode(TO_BLOB(a)::bytea, 'hex') AS raw_column FROM RW_TEXT WH
 SELECT TO_BLOB(NULL::bytea) IS NULL AS null_result,
        pg_catalog.encode(TO_BLOB('ff')::bytea, 'hex') AS literal_value,
        pg_catalog.encode(TO_BLOB('ff'::varchar2)::bytea, 'hex') AS varchar2_value;
+-- VARCHAR2 input uses Oracle hexadecimal semantics with a leading zero nibble
+-- for odd-length input.
+SELECT pg_catalog.encode(TO_BLOB('616263')::bytea, 'hex') AS even_hex,
+       length(TO_BLOB('616263')) AS even_length,
+       pg_catalog.encode(TO_BLOB('abc')::bytea, 'hex') AS odd_hex,
+       length(TO_BLOB('abc')) AS odd_length,
+       pg_catalog.encode(TO_BLOB('6')::bytea, 'hex') AS single_hex,
+       length(TO_BLOB('6')) AS single_length;
+SELECT TO_BLOB('') IS NULL AS empty_result,
+       TO_BLOB(NULL::varchar2) IS NULL AS null_varchar2_result;
+SELECT TO_BLOB('zz') FROM dual;
 \pset format aligned
 
 SELECT * FROM RW_TEXT WHERE a = '\xFFFF';
