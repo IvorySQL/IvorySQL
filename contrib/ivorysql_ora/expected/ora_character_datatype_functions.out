@@ -3738,6 +3738,14 @@ SELECT INSTR('abcabc', 'b', 0, 0) FROM DUAL;
 ERROR:  argument '0' is out of range
 SELECT INSTRB('abcabc', 'b', 0, 0) FROM DUAL;
 ERROR:  argument '0' is out of range
+SELECT INSTRB('abcabc', 'b', 0, -1) FROM DUAL;
+ERROR:  argument '-1' is out of range
+SELECT INSTRB('abcabc', 'b', 0, 1) FROM DUAL;
+ instrb 
+--------
+      0
+(1 row)
+
 -- positions outside the string return 0, including the int4 extremes
 SELECT INSTR('abcabc', 'b', 7) FROM DUAL;
  instr 
