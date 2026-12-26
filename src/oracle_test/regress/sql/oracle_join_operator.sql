@@ -545,6 +545,50 @@ ORDER BY d.deptno;
 SELECT d.dname, e.ename FROM oj_d d, oj_e e
 WHERE e.deptno(+) = (SELECT MAX(deptno) FROM oj_l);
 
+-- Wrapped (+) column expressions in IN, NOT BETWEEN, and [NOT] BETWEEN SYMMETRIC
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND upper(e.ename(+)) IN ('ANN', 'UNKNOWN')
+ORDER BY d.deptno, e.ename;
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND (e.deptno(+) + 1) NOT BETWEEN 15 AND 25
+ORDER BY d.deptno, e.ename;
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno(+) BETWEEN SYMMETRIC 15 AND 5
+ORDER BY d.deptno, e.ename;
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno(+) NOT BETWEEN SYMMETRIC 25 AND 15
+ORDER BY d.deptno, e.ename;
+
+-- (+) in both lexpr and rexpr of IN / NOT BETWEEN must be rejected
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno(+) IN (e.deptno(+), 10);
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND e.deptno(+) NOT BETWEEN e.deptno(+) AND 20;
+
+-- Correlated (+) column wrapped in IN expression must report correlation error
+SELECT d.dname FROM oj_d d
+WHERE EXISTS (SELECT 1 FROM oj_e e WHERE upper(d.dname(+)) IN ('ENG'));
+
+-- Cross-table predicates in IN / BETWEEN SYMMETRIC must not silently degrade to WHERE
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE e.deptno(+) BETWEEN SYMMETRIC d.deptno AND d.deptno + 5;
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE (e.deptno(+) + 0) IN (d.deptno);
+
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+) AND (e.deptno(+) + d.deptno) NOT BETWEEN 1 AND 50;
+
+-- Probing raw NullTest inside IN rexpr must not mutate the retained AST
+SELECT d.dname, e.ename FROM oj_d d, oj_e e
+WHERE d.deptno = e.deptno(+)
+  AND e.ename(+) IN (CASE WHEN e.ename IS NULL THEN 'missing' ELSE 'ann' END)
+ORDER BY d.deptno, e.ename;
+
 DROP TABLE oj_e;
 DROP TABLE oj_d;
 DROP TABLE oj_l;
