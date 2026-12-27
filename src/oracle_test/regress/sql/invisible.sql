@@ -291,6 +291,7 @@ BEGIN
 END
 $$
 LANGUAGE plpgsql;
+/
 
 CALL test_plpgsq_returning(1);
 

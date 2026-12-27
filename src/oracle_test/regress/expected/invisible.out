@@ -643,7 +643,10 @@ BEGIN
 END
 $$
 LANGUAGE plpgsql;
+/
 CALL test_plpgsq_returning(1);
+NOTICE:  SELECT INTO Col b : htest1 one
+NOTICE:  RETURNING INTO Col b : htest1 one
 -- Join USING merges invisible keys without re-exposing them in SELECT *.
 -- A COALESCE, coercion or relabel must keep the inputs' common visibility.
 \pset format unaligned
@@ -712,8 +715,6 @@ DROP TABLE bill_l, bill_r, bill_result, bill_two, bill_r_big, bill_num_l, bill_n
 \pset format aligned
 -- Cleanup
 DROP TABLE htest0, htest1 CASCADE;
-NOTICE:  SELECT INTO Col b : htest1 one
-NOTICE:  RETURNING INTO Col b : htest1 one
 NOTICE:  drop cascades to 2 other objects
 DETAIL:  drop cascades to view viewt1
 drop cascades to materialized view mviewt1
