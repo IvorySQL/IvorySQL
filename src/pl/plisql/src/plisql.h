@@ -1452,6 +1452,7 @@ extern bool plisql_token_is_unreserved_keyword(int token);
 extern void plisql_append_source_text(StringInfo buf, int startlocation,
 									  int endlocation, yyscan_t yyscanner);
 extern int	plisql_peek(yyscan_t yyscanner);
+extern bool plisql_peek_is_word(const char *word, yyscan_t yyscanner);
 extern void plisql_peek2(int *tok1_p, int *tok2_p, int *tok1_loc, int *tok2_loc,
 						 yyscan_t yyscanner);
 extern int	plisql_scanner_errposition(int location, yyscan_t yyscanner);

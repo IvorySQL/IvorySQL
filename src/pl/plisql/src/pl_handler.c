@@ -743,6 +743,13 @@ plisql_inline_handler(PG_FUNCTION_ARGS)
 	int			oraparam_cur_level = -1;
 	MemoryContext oldcontext = CurrentMemoryContext;
 
+	/* fake_fcinfo has room for FUNC_MAX_ARGS arguments only */
+	if (codeblock->params != NULL && codeblock->params->numParams > FUNC_MAX_ARGS)
+		ereport(ERROR,
+				(errcode(ERRCODE_TOO_MANY_ARGUMENTS),
+				 errmsg("cannot pass more than %d arguments to an anonymous block",
+						FUNC_MAX_ARGS)));
+
 	/*
 	 * Connect to SPI manager
 	 */

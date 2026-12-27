@@ -5209,9 +5209,11 @@ exec_stmt_dynexecute(PLiSQL_execstate * estate,
 
 		/*
 		 * CALL returns the procedure's OUT arguments as one row, or no tuple
-		 * table at all if it has none.  Only a block stores them in paramLI.
+		 * table at all if it has none.  Only a block stores them in paramLI;
+		 * the row still wins if a block ran earlier in the same string.
 		 */
-		if (exec_res == SPI_OK_UTILITY && !paramLI->outassigned)
+		if (exec_res == SPI_OK_UTILITY &&
+			(tuptab != NULL || !paramLI->outassigned))
 		{
 			int			nvalues = 0;
 

@@ -171,6 +171,27 @@ BEGIN
 END;
 /
 
+-- the row of a CALL wins over a block earlier in the same string
+DECLARE
+  v int;
+BEGIN
+  EXECUTE IMMEDIATE 'DO $$BEGIN $1 := 7; END;$$; CALL ei_p(5, $1)' USING OUT v;
+  RAISE NOTICE 'v = %', v;
+END;
+/
+
+-- a block takes at most 100 bind arguments
+DECLARE
+  v int;
+BEGIN
+  EXECUTE IMMEDIATE 'BEGIN NULL; END;' USING OUT v,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+    1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1;
+END;
+/
+
 -- OUT parameter of a function called from SQL
 CREATE OR REPLACE FUNCTION ei_f(n int) RETURN varchar2 IS
   r varchar2(30);
@@ -265,6 +286,8 @@ BEGIN
   EXECUTE immediate || ' WHERE 1 = 1' INTO v USING 4;
   RAISE NOTICE 'v = %', v;
   EXECUTE immediate::text INTO v USING 5;
+  RAISE NOTICE 'v = %', v;
+  EXECUTE immediate COLLATE "C" INTO v USING 6;
   RAISE NOTICE 'v = %', v;
   EXECUTE IMMEDIATE 'SELECT 1 FROM dual' INTO v;
   RAISE NOTICE 'v = %', v;

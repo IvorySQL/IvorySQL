@@ -3038,16 +3038,18 @@ stmt_dynexecute : K_EXECUTE
 						/*
 						 * A variable named "immediate" is still the query
 						 * string when followed by ;, INTO, USING, an
-						 * operator, a cast or a subscript.
+						 * operator, a cast, a subscript or COLLATE.
 						 */
 						tok = yylex(&yylval, &yylloc, yyscanner);
 						if (tok_is_keyword(tok, &yylval, K_IMMEDIATE, "immediate"))
 						{
 							int			next = plisql_peek(yyscanner);
 
-							immediate = (next != ';' && next != K_INTO &&
-										 next != K_USING && next != Op &&
-										 next != TYPECAST && next != '[');
+							immediate = (next != K_INTO && next != K_USING &&
+										 next != Op && next != TYPECAST &&
+										 (next >= 256 || strchr(";[+-*/%^<>=", next) == NULL) &&
+										 !(tok == T_DATUM &&
+										   plisql_peek_is_word("collate", yyscanner)));
 						}
 						if (!immediate)
 							plisql_push_back_token(tok, &yylval, &yylloc, yyscanner);
