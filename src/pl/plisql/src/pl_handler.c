@@ -962,6 +962,7 @@ plisql_inline_handler(PG_FUNCTION_ARGS)
 				codeblock->params->params[i].isnull = fake_fcinfo->args[i].isnull;
 			}
 		}
+		codeblock->params->outassigned = true;
 
 		/* switch to old memory context */
 		MemoryContextSwitchTo(old);

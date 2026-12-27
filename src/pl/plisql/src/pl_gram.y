@@ -3037,8 +3037,8 @@ stmt_dynexecute : K_EXECUTE
 
 						/*
 						 * A variable named "immediate" is still the query
-						 * string when followed by ;, INTO, USING or an
-						 * operator.
+						 * string when followed by ;, INTO, USING, an
+						 * operator, a cast or a subscript.
 						 */
 						tok = yylex(&yylval, &yylloc, yyscanner);
 						if (tok_is_keyword(tok, &yylval, K_IMMEDIATE, "immediate"))
@@ -3046,7 +3046,8 @@ stmt_dynexecute : K_EXECUTE
 							int			next = plisql_peek(yyscanner);
 
 							immediate = (next != ';' && next != K_INTO &&
-										 next != K_USING && next != Op);
+										 next != K_USING && next != Op &&
+										 next != TYPECAST && next != '[');
 						}
 						if (!immediate)
 							plisql_push_back_token(tok, &yylval, &yylloc, yyscanner);

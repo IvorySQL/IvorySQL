@@ -126,6 +126,7 @@ typedef struct ParamListInfoData
 	bool 		topLevelIsCall;		/* is top level call statement ? */
 	MemoryContext	outctext;		/* save OUT parameter memorycontext */
 	bool		haveout;		/* OUT parameters exists */
+	bool		outassigned;	/* a block has stored its OUT values in params[] */
 	char		**paramnames;
 
 	/*

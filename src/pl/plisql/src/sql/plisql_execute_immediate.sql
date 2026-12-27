@@ -149,6 +149,28 @@ BEGIN
 END;
 /
 
+-- CALL of a procedure without OUT parameters has no value to return
+CREATE OR REPLACE PROCEDURE ei_in(a IN int) IS
+BEGIN
+  NULL;
+END;
+/
+DECLARE
+  v int := 5;
+BEGIN
+  EXECUTE IMMEDIATE 'CALL ei_in(:1)' USING OUT v;
+END;
+/
+
+-- the row returned by CALL cannot go to both INTO and the bind arguments
+DECLARE
+  v int;
+  w int;
+BEGIN
+  EXECUTE IMMEDIATE 'CALL ei_p(:1, :2)' INTO v USING 5, OUT w;
+END;
+/
+
 -- OUT parameter of a function called from SQL
 CREATE OR REPLACE FUNCTION ei_f(n int) RETURN varchar2 IS
   r varchar2(30);
@@ -242,6 +264,8 @@ BEGIN
   RAISE NOTICE 'v = %', v;
   EXECUTE immediate || ' WHERE 1 = 1' INTO v USING 4;
   RAISE NOTICE 'v = %', v;
+  EXECUTE immediate::text INTO v USING 5;
+  RAISE NOTICE 'v = %', v;
   EXECUTE IMMEDIATE 'SELECT 1 FROM dual' INTO v;
   RAISE NOTICE 'v = %', v;
   EXECUTE IMMEDIATE immediate INTO v USING out;
@@ -267,6 +291,16 @@ BEGIN
 END;
 /
 
+-- a subscripted variable named "immediate"
+DECLARE
+  immediate text[] := '{"SELECT 10 FROM dual","SELECT 20 FROM dual"}';
+  v int;
+BEGIN
+  EXECUTE immediate[2] INTO v;
+  RAISE NOTICE 'v = %', v;
+END;
+/
+
 -- an OUT target given as a positional parameter
 CREATE OR REPLACE PROCEDURE ei_pos(r OUT int) IS
 BEGIN
@@ -285,5 +319,6 @@ DROP PACKAGE ei_pkg;
 DROP FUNCTION ei_f;
 DROP PROCEDURE ei_p;
 DROP PROCEDURE ei_p2;
+DROP PROCEDURE ei_in;
 DROP PROCEDURE ei_pos;
 DROP TABLE ei_t;

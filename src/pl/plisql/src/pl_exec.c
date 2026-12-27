@@ -5137,6 +5137,12 @@ exec_stmt_dynexecute(PLiSQL_execstate * estate,
 					(errcode(ERRCODE_SYNTAX_ERROR),
 					 errmsg("INTO used with a command that cannot return data")));
 
+		/* The one row CALL returns belongs to the OUT bind arguments */
+		if (stmt->haveout && exec_res == SPI_OK_UTILITY)
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("CALL cannot use both INTO and OUT or IN OUT bind arguments")));
+
 		/* Fetch target's datum entry */
 		target = (PLiSQL_variable *) plisql_get_datum(estate,
 													  estate->datums[stmt->target->dno]);
@@ -5201,16 +5207,21 @@ exec_stmt_dynexecute(PLiSQL_execstate * estate,
 	{
 		SPITupleTable *tuptab = SPI_tuptable;
 
-		/* CALL returns the procedure's OUT arguments as one row */
-		if (exec_res == SPI_OK_UTILITY && !stmt->into && tuptab != NULL)
+		/*
+		 * CALL returns the procedure's OUT arguments as one row, or no tuple
+		 * table at all if it has none.  Only a block stores them in paramLI.
+		 */
+		if (exec_res == SPI_OK_UTILITY && !paramLI->outassigned)
 		{
-			if (SPI_processed != 1 ||
-				tuptab->tupdesc->natts != stmt->out->nfields)
+			int			nvalues = 0;
+
+			if (tuptab != NULL && SPI_processed == 1)
+				nvalues = tuptab->tupdesc->natts;
+			if (nvalues != stmt->out->nfields)
 				ereport(ERROR,
 						(errcode(ERRCODE_DATATYPE_MISMATCH),
 						 errmsg("statement returned %d values for %d OUT and IN OUT bind arguments",
-								SPI_processed == 1 ? tuptab->tupdesc->natts : 0,
-								stmt->out->nfields)));
+								nvalues, stmt->out->nfields)));
 			exec_move_row(estate, (PLiSQL_variable *) stmt->out,
 						  tuptab->vals[0], tuptab->tupdesc);
 		}
