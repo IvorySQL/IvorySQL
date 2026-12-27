@@ -137,6 +137,23 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=1',
   '2000-02-01 08:00:00+00', '2021-01-02 00:00:00+00') AS every_other_year;
+-- January 2, 2021 is in ISO year 2020.  A Gregorian anchor would pick 2021.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=1',
+  '2021-01-02 08:00:00+00', '2021-01-02 00:00:00+00') AS iso_anchor;
+-- The rollback at 00:01 repeats part of Saturday after Sunday's midnight.
+SET timezone TO 'America/Goose_Bay';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=44;BYDAY=SAT;BYHOUR=23;BYMINUTE=30;BYSECOND=0',
+  '2010-02-01 04:00:00+00'::pg_catalog.timestamptz,
+  '2010-11-07 03:00:30+00'::pg_catalog.timestamptz) AS previous_date;
+-- The clock jumps from 02:00 to 02:30.  02:20 maps to 02:50, after 02:40.
+SET timezone TO 'Australia/Lord_Howe';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=40;BYDAY=SUN;BYHOUR=2;BYMINUTE=20,40;BYSECOND=0',
+  '2026-02-01 00:00:00+00'::pg_catalog.timestamptz,
+  '2026-10-03 15:35:00+00'::pg_catalog.timestamptz) AS earliest_time;
+SET timezone TO 'UTC';
 \pset format aligned
 -- The five ISO years visited in this 400-year cycle are all short.
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(

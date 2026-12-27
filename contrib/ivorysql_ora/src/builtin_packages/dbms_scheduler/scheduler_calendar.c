@@ -859,6 +859,29 @@ consider_candidate(TimestampTz cand, TimestampTz start, TimestampTz after,
 }
 
 /*
+ * A forward clock change can map a nonexistent time past a later, valid
+ * time.  Only rely on the order of the lists if the UTC offset is stable.
+ * As in DetermineTimeZoneOffsetInternal, offsets are less than a day, so
+ * check the UTC day on either side of the local date as well.
+ */
+static bool
+date_has_stable_offset(int year, int mon, int mday)
+{
+	pg_time_t	midnight = (pg_time_t) (date2j(year, mon, mday) - UNIX_EPOCH_JDATE) * SECS_PER_DAY;
+	pg_time_t	from = midnight - SECS_PER_DAY;
+	pg_time_t	boundary;
+	long int	before,
+				after;
+	int			before_dst,
+				after_dst;
+	int			rc;
+
+	rc = pg_next_dst_boundary(&from, &before, &before_dst, &boundary,
+							  &after, &after_dst, session_timezone);
+	return rc == 0 || (rc > 0 && boundary >= midnight + 2 * SECS_PER_DAY);
+}
+
+/*
  * Enumerate candidates on one calendar date, honoring the time-of-day rules,
  * and fold them into best/found.  hour_fixed/min_fixed of -1 mean "use the
  * BYHOUR/BYMINUTE lists (or the start_date component)".
@@ -879,6 +902,7 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 	int			hi,
 				mi,
 				si;
+	bool		ordered;
 
 	if (hour_fixed >= 0)
 	{
@@ -904,8 +928,22 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 	else
 		ns = set_to_list(rule->bysecond, 60, rule->has_bysecond, tm_start->tm_sec, seconds);
 
+	ordered = nh * nm * ns <= 1 || date_has_stable_offset(year, mon, mday);
+	if (ordered && nh * nm * ns > 1)
+	{
+		TimestampTz last;
+
+		/* Skip a whole earlier date without enumerating a dense time list. */
+		if (local_time_to_timestamptz(year, mon, mday,
+									  hours[nh - 1], minutes[nm - 1], seconds[ns - 1],
+									  &last) &&
+			(last < start || last <= after))
+			return;
+	}
+
 	for (hi = 0; hi < nh; hi++)
 	{
+		CHECK_FOR_INTERRUPTS();
 		for (mi = 0; mi < nm; mi++)
 		{
 			for (si = 0; si < ns; si++)
@@ -916,12 +954,20 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 											  hours[hi], minutes[mi], seconds[si],
 											  &cand))
 				{
-					if (consider_candidate(cand, start, after, best, found))
-						return; /* lists ascend; first hit in this date wins */
+					if (consider_candidate(cand, start, after, best, found) && ordered)
+						return;
 				}
 			}
 		}
 	}
+}
+
+/* Floor, rather than truncate, instants before the PostgreSQL epoch. */
+static int
+utc_julian_day(TimestampTz t)
+{
+	return POSTGRES_EPOCH_JDATE + (int) (t / USECS_PER_DAY) -
+		(t % USECS_PER_DAY < 0);
 }
 
 /*
@@ -933,27 +979,30 @@ static bool
 eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 			TimestampTz start, TimestampTz after, TimestampTz *next)
 {
-	struct pg_tm probe = *tm_start;
 	int			year;
-	int			probe_year;
+	int			probe_year,
+				probe_month,
+				probe_day;
 	int			first_day;
+	bool		found = false;
 	int			i;
 
-	if (after > start)
-	{
-		int			tz;
-		fsec_t		fsec;
+	if (TIMESTAMP_IS_NOEND(after))
+		return false;
 
-		if (TIMESTAMP_NOT_FINITE(after) ||
-			timestamp2tm(after, &tz, &probe, &fsec, NULL, session_timezone) != 0)
-			return false;
-	}
+	/*
+	 * A clock change can repeat part of yesterday or skip a whole date. Bound
+	 * the local search by the adjacent days in UTC.  Compare actual instants
+	 * across dates, including week and ISO year boundaries.
+	 */
+	first_day = Max(0, utc_julian_day(Max(start, after)) - 1);
+	j2date(first_day, &probe_year, &probe_month, &probe_day);
+	probe_year = date2isoyear(probe_year, probe_month, probe_day);
 
-	/* Fast-forward in local ISO years without losing the INTERVAL phase. */
+	/* Fast-forward without changing the phase set by start's ISO year. */
 	year = date2isoyear(tm_start->tm_year, tm_start->tm_mon, tm_start->tm_mday);
-	probe_year = date2isoyear(probe.tm_year, probe.tm_mon, probe.tm_mday);
-	year += ((probe_year - year) / rule->interval) * rule->interval;
-	first_day = date2j(probe.tm_year, probe.tm_mon, probe.tm_mday);
+	if (probe_year > year)
+		year += ((probe_year - year) / rule->interval) * rule->interval;
 
 	/*
 	 * After 400 intervals the ISO calendar repeats, since the year has
@@ -983,21 +1032,19 @@ eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 				int			y,
 							m,
 							d;
-				bool		found = false;
 
-				if (jd >= TIMESTAMP_END_JULIAN)
-					return false;
+				if (jd >= TIMESTAMP_END_JULIAN ||
+					(found && jd > utc_julian_day(*next) + 1))
+					return found;
 				j2date(jd, &y, &m, &d);
 				if (!date_matches(rule, y, m, d))
 					continue;
 				scan_times_on_date(rule, y, m, d, -1, -1, -1, tm_start,
 								   start, after, next, &found);
-				if (found)
-					return true;
 			}
 		}
 	}
-	return false;
+	return found;
 }
 
 static bool
