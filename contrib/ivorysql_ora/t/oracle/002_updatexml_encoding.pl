@@ -81,5 +81,25 @@ is($node->safe_psql('postgres',
 		connect_to_oraport => 1),
 	'<done/>', 'skip the old root when XPath selects both document and root');
 
+# Even when libxml lacks an EUC-JP converter, a DTD default can be escaped.
+is($node->safe_psql('euc_jp',
+		q{SELECT updatexml(XMLType('<!DOCTYPE r [<!ATTLIST r a CDATA "x&#x1f600;y">]><r/>'),
+			'/', '')::text LIKE '%"x&#128512;y"%'},
+		connect_to_oraport => 1),
+	't', 'preserve a DTD default outside the EUC-JP repertoire');
+
+is($node->safe_psql('postgres',
+		q{SELECT existsnode(updatexml(XMLType('<r/>'), '/', '<s xml:lang="en"/>'),
+			'/s[@xml:lang="en"]')},
+		connect_to_oraport => 1),
+	'1', 'document replacement retains the reserved XML namespace');
+
+is($node->safe_psql('postgres',
+		q{SELECT existsnode(updatexml(XMLType('<r><x/></r>'), '/r/x',
+			'<s><c xml:space="preserve"/></s>', '/r/s/c/@xml:space', 'default'),
+			'/r/s/c[@xml:space="default"]')},
+		connect_to_oraport => 1),
+	'1', 'a later XPath pair can update a nested xml:space attribute');
+
 $node->stop;
 done_testing();

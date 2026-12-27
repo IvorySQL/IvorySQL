@@ -1009,13 +1009,9 @@ ivy_xml_replacenode(xpath_ws * ws, text *value, PgXmlErrorContext *errcxt)
 					/* Reserve cleanup space before acquiring any libxml nodes. */
 					ws->detached = lappend(ws->detached, NULL);
 
-					/*
-					 * Moved nodes outlive the temporary document, so their
-					 * names must not depend on its string dictionary.
-					 */
 					n_node = xmlReadDoc(new_node, NULL,
 										GetDatabaseEncoding() == PG_SQL_ASCII ? NULL : "UTF-8",
-										XML_PARSE_NODICT);
+										0);
 					root = n_node ? xmlDocGetRootElement(n_node) : NULL;
 					if (root == NULL || pg_xml_error_occurred(errcxt))
 					{
@@ -1023,12 +1019,26 @@ ivy_xml_replacenode(xpath_ws * ws, text *value, PgXmlErrorContext *errcxt)
 						xml_ereport(errcxt, ERROR, ERRCODE_INVALID_XML_DOCUMENT,
 									"could not parse XML new node");
 					}
+
+					/*
+					 * Copy before freeing the source document. Moving a node
+					 * can leave xml:lang pointing to the source document's
+					 * namespace.
+					 */
+					root = xmlDocCopyNode(root, ws->doc, 1);
+					xmlFreeDoc(n_node);
+					if (root == NULL || pg_xml_error_occurred(errcxt))
+					{
+						xmlFreeNode(root);
+						xml_ereport(errcxt, ERROR, ERRCODE_OUT_OF_MEMORY,
+									"could not copy XML replacement node");
+					}
+
 					/* A document has no parent.  Replace its element instead. */
 					if (cur->type == XML_DOCUMENT_NODE)
 						old = xmlDocSetRootElement((xmlDocPtr) cur, root);
 					else
 						old = xmlReplaceNode(cur, root);
-					xmlFreeDoc(n_node);
 
 					/*
 					 * A later match may still point into the displaced
@@ -1040,8 +1050,12 @@ ivy_xml_replacenode(xpath_ws * ws, text *value, PgXmlErrorContext *errcxt)
 					if (pg_xml_error_occurred(errcxt) ||
 						(cur->type == XML_DOCUMENT_NODE ?
 						 xmlDocGetRootElement((xmlDocPtr) cur) != root : old == NULL))
+					{
+						if (root->parent == NULL)
+							xmlFreeNode(root);
 						xml_ereport(errcxt, ERROR, ERRCODE_INVALID_XML_DOCUMENT,
 									"could not replace XML node");
+					}
 				}
 			}
 		}
@@ -2440,6 +2454,49 @@ updatexml_utf8(text *value)
 }
 
 /*
+ * The unlabelled serializer escapes character data, but writes DTD defaults
+ * verbatim.  Use numeric references there too, without requiring a libxml
+ * converter for the database encoding.  The document is about to be saved.
+ */
+static void
+updatexml_escape_defaults(xmlDtdPtr dtd)
+{
+	xmlNodePtr	node;
+
+	for (node = dtd->children; node; node = node->next)
+	{
+		xmlAttributePtr attr;
+		const xmlChar *p;
+		xmlChar    *escaped;
+		StringInfoData value;
+
+		if (node->type != XML_ATTRIBUTE_DECL)
+			continue;
+		attr = (xmlAttributePtr) node;
+		p = attr->defaultValue;
+		if (p == NULL || pg_is_ascii((const char *) p))
+			continue;
+
+		initStringInfo(&value);
+		for (; *p; p += pg_utf_mblen(p))
+		{
+			if (*p < 0x80)
+				appendStringInfoChar(&value, *p);
+			else
+				appendStringInfo(&value, "&#%u;", (unsigned) utf8_to_unicode(p));
+		}
+		escaped = xmlStrdup(BAD_CAST value.data);
+		pfree(value.data);
+		if (escaped == NULL)
+			ereport(ERROR, (errcode(ERRCODE_OUT_OF_MEMORY),
+							errmsg("could not copy XML attribute default")));
+		if (!dtd->doc->dict || !xmlDictOwns(dtd->doc->dict, attr->defaultValue))
+			xmlFree((xmlChar *) attr->defaultValue);
+		attr->defaultValue = escaped;
+	}
+}
+
+/*
  * Save non-UTF8 results in the database encoding. libxml emits character
  * references for unrepresentable text and an encoding declaration for
  * readers that would otherwise assume UTF-8.
@@ -2483,12 +2540,12 @@ updatexml_result(xmlDocPtr doc, PgXmlErrorContext *errcxt)
 	{
 		const xmlChar *saved = doc->encoding;
 
+		if (doc->intSubset != NULL)
+			updatexml_escape_defaults(doc->intSubset);
 		doc->encoding = NULL;
 		xmlDocDumpFormatMemoryEnc(doc, &buf, &len, NULL, 1);
 		doc->encoding = saved;
-		/* A surviving DTD can need character references in defaults. */
-		if ((!rootless || doc->intSubset != NULL) &&
-			buf != NULL && !pg_xml_error_occurred(errcxt) &&
+		if (!rootless && buf != NULL && !pg_xml_error_occurred(errcxt) &&
 			!pg_is_ascii((const char *) buf))
 		{
 			xmlFree(buf);
