@@ -920,6 +920,8 @@ SAVEPOINT valid_peer;
 CREATE UNIQUE INDEX legacy_ok ON legacy_ci (c);
 EXPLAIN (COSTS OFF)
 INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT (c) DO NOTHING;
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT (c) DO NOTHING RETURNING c;
+SELECT count(*) FROM legacy_ci;
 ROLLBACK TO valid_peer;
 INSERT INTO legacy_ci VALUES ('BLUE');
 -- Neither a scan nor a uniqueness proof for join removal may use it.
@@ -932,6 +934,11 @@ ROLLBACK TO legacy_upsert;
 INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT DO NOTHING;  -- error
 ROLLBACK TO legacy_upsert;
 -- The valid UNIQUE index must not replace the named exclusion constraint.
+INSERT INTO named_ci VALUES ('blue')
+  ON CONFLICT ON CONSTRAINT named_legacy DO NOTHING;  -- error
+ROLLBACK TO legacy_upsert;
+-- Disabling the named index must not let a different index stand in.
+ALTER INDEX named_legacy UNUSABLE;
 INSERT INTO named_ci VALUES ('blue')
   ON CONFLICT ON CONSTRAINT named_legacy DO NOTHING;  -- error
 ROLLBACK TO legacy_upsert;

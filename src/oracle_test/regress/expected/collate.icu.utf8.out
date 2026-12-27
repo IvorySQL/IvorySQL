@@ -2518,6 +2518,17 @@ INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT (c) DO NOTHING;
    ->  Result
 (4 rows)
 
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT (c) DO NOTHING RETURNING c;
+ c 
+---
+(0 rows)
+
+SELECT count(*) FROM legacy_ci;
+ count 
+-------
+     1
+(1 row)
+
 ROLLBACK TO valid_peer;
 INSERT INTO legacy_ci VALUES ('BLUE');
 -- Neither a scan nor a uniqueness proof for join removal may use it.
@@ -2544,6 +2555,12 @@ DETAIL:  The index uses an Oracle CHAR pattern operator class with a nondetermin
 HINT:  Replace the index with a collation-aware index.
 ROLLBACK TO legacy_upsert;
 -- The valid UNIQUE index must not replace the named exclusion constraint.
+INSERT INTO named_ci VALUES ('blue')
+  ON CONFLICT ON CONSTRAINT named_legacy DO NOTHING;  -- error
+ERROR:  there is no unique or exclusion constraint matching the ON CONFLICT specification
+ROLLBACK TO legacy_upsert;
+-- Disabling the named index must not let a different index stand in.
+ALTER INDEX named_legacy UNUSABLE;
 INSERT INTO named_ci VALUES ('blue')
   ON CONFLICT ON CONSTRAINT named_legacy DO NOTHING;  -- error
 ERROR:  there is no unique or exclusion constraint matching the ON CONFLICT specification
