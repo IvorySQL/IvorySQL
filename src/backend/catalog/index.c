@@ -27,6 +27,7 @@
 #include "access/attmap.h"
 #include "access/heapam.h"
 #include "access/multixact.h"
+#include "access/nbtree.h"
 #include "access/relscan.h"
 #include "access/tableam.h"
 #include "access/toast_compression.h"
@@ -46,8 +47,10 @@
 #include "catalog/pg_constraint.h"
 #include "catalog/pg_description.h"
 #include "catalog/pg_inherits.h"
+#include "catalog/pg_language.h"
 #include "catalog/pg_opclass.h"
 #include "catalog/pg_operator.h"
+#include "catalog/pg_proc.h"
 #include "catalog/pg_tablespace.h"
 #include "catalog/pg_trigger.h"
 #include "catalog/pg_type.h"
@@ -355,7 +358,7 @@ ConstructTupleDescriptor(Relation heapRelation,
 					elog(ERROR, "invalid column number %d", atnum);
 
 				from = TupleDescAttr(heapTupDesc,
-						 AttrNumberGetAttrOffset(atnum));
+									 AttrNumberGetAttrOffset(atnum));
 			}
 
 			to->atttypid = from->atttypid;
@@ -686,6 +689,84 @@ UpdateIndexRelation(Oid indexoid,
 
 
 /*
+ * The extension's operator family, classes and functions can be renamed.
+ * Follow the same-type B-tree ordering support function to its C entry
+ * point.  A family that takes over the old name need not be bytewise.
+ */
+static bool
+is_orachar_pattern_cmp(Oid opfamily, Oid opcintype)
+{
+	Oid			procid;
+	HeapTuple	tup;
+	bool		result = false;
+
+	if (opcintype != ORACHARCHAROID && opcintype != ORACHARBYTEOID)
+		return false;
+
+	procid = get_opfamily_proc(opfamily, opcintype, opcintype, BTORDER_PROC);
+	if (!OidIsValid(procid))
+		return false;
+
+	tup = SearchSysCache1(PROCOID, ObjectIdGetDatum(procid));
+	if (!HeapTupleIsValid(tup))
+		elog(ERROR, "cache lookup failed for function %u", procid);
+	if (((Form_pg_proc) GETSTRUCT(tup))->prolang == ClanguageId)
+	{
+		char	   *prosrc;
+		char	   *probin;
+
+		prosrc = TextDatumGetCString(SysCacheGetAttrNotNull(PROCOID, tup,
+															Anum_pg_proc_prosrc));
+		probin = TextDatumGetCString(SysCacheGetAttrNotNull(PROCOID, tup,
+															Anum_pg_proc_probin));
+		result = strcmp(prosrc, "btorachar_pattern_cmp") == 0 &&
+			strcmp(probin, "$libdir/ivorysql_ora") == 0;
+		pfree(prosrc);
+		pfree(probin);
+	}
+	ReleaseSysCache(tup);
+
+	return result;
+}
+
+static bool
+is_orachar_pattern_opclass(Oid opclass)
+{
+	Oid			opfamily;
+	Oid			opcintype;
+
+	if (!get_opclass_opfamily_and_input_type(opclass, &opfamily, &opcintype))
+		elog(ERROR, "cache lookup failed for operator class %u", opclass);
+	return is_orachar_pattern_cmp(opfamily, opcintype);
+}
+
+/*
+ * Older releases allowed these bytewise indexes with nondeterministic
+ * collations.  Existing indexes cannot safely implement equality, even if
+ * just one key is affected.  Ignore INCLUDE columns, which have no opclass.
+ */
+bool
+index_has_unsafe_orachar_pattern(Relation indexRelation)
+{
+	int			i;
+
+	if (indexRelation->rd_rel->relam != BTREE_AM_OID)
+		return false;
+
+	for (i = 0; i < indexRelation->rd_index->indnkeyatts; i++)
+	{
+		Oid			typid = indexRelation->rd_opcintype[i];
+		Oid			collid = indexRelation->rd_indcollation[i];
+
+		if ((typid == ORACHARCHAROID || typid == ORACHARBYTEOID) &&
+			OidIsValid(collid) && !get_collation_isdeterministic(collid) &&
+			is_orachar_pattern_cmp(indexRelation->rd_opfamily[i], typid))
+			return true;
+	}
+	return false;
+}
+
+/*
  * index_create
  *
  * heapRelation: table to build index on (suitably locked by caller)
@@ -823,10 +904,9 @@ index_create(Relation heapRelation,
 	 * comparison function).  We prevent such problems by refusing creation of
 	 * an index with that opclass and a nondeterministic collation.
 	 *
-	 * The same applies to varchar_pattern_ops and bpchar_pattern_ops.  If we
-	 * find more cases, we might decide to create a real mechanism for marking
-	 * opclasses as incompatible with nondeterminism; but for now, this small
-	 * hack suffices.
+	 * The same applies to varchar_pattern_ops, bpchar_pattern_ops and the
+	 * Oracle CHAR pattern family.  The latter is installed by ivorysql_ora
+	 * and has no fixed OID.
 	 *
 	 * Another solution is to use a special operator, not texteq, as the
 	 * equality opclass member; but that is undesirable because it would
@@ -839,10 +919,12 @@ index_create(Relation heapRelation,
 
 		if (collation)
 		{
-			if ((opclass == TEXT_BTREE_PATTERN_OPS_OID ||
+			if (accessMethodId == BTREE_AM_OID &&
+				!get_collation_isdeterministic(collation) &&
+				(opclass == TEXT_BTREE_PATTERN_OPS_OID ||
 				 opclass == VARCHAR_BTREE_PATTERN_OPS_OID ||
-				 opclass == BPCHAR_BTREE_PATTERN_OPS_OID) &&
-				!get_collation_isdeterministic(collation))
+				 opclass == BPCHAR_BTREE_PATTERN_OPS_OID ||
+				 is_orachar_pattern_opclass(opclass)))
 			{
 				HeapTuple	classtup;
 
@@ -2476,14 +2558,13 @@ BuildIndexInfo(Relation index)
 					   RelationGetIndexPredicate(index),
 					   indexStruct->indisunique,
 					   indexStruct->indnullsnotdistinct,
-					   /*
-						* A manually UNUSABLE index (Oracle compat) is treated
-						* as not ready for inserts, so DML stops maintaining
-						* it, same as an in-progress CREATE INDEX
-						* CONCURRENTLY.  Unconditional on indisunusable, not
-						* gated on compatible_db -- see the matching comment
-						* in plancat.c for why.
-						*/
+
+	/*
+	 * A manually UNUSABLE index (Oracle compat) is treated as not ready for
+	 * inserts, so DML stops maintaining it, same as an in-progress CREATE
+	 * INDEX CONCURRENTLY.  Unconditional on indisunusable, not gated on
+	 * compatible_db -- see the matching comment in plancat.c for why.
+	 */
 					   indexStruct->indisready && !indexStruct->indisunusable,
 					   false,
 					   index->rd_indam->amsummarizing,
@@ -3665,21 +3746,21 @@ index_set_unusable(Oid indexId, bool unusable)
 
 		/*
 		 * CatalogTupleUpdate() only sends a relcache invalidation for the
-		 * index itself (see IndexRelationId case in inval.c), which is
-		 * enough for per-index checks like plancat.c's.  But the owning
-		 * table's cached rd_pkindex/rd_replidindex (built by
-		 * RelationGetIndexList() in relcache.c) are keyed off the table's
-		 * own relcache entry and won't be recomputed unless we invalidate
-		 * it explicitly here too -- matching what reindex_index() already
-		 * does when it clears this flag after a successful rebuild.
+		 * index itself (see IndexRelationId case in inval.c), which is enough
+		 * for per-index checks like plancat.c's.  But the owning table's
+		 * cached rd_pkindex/rd_replidindex (built by RelationGetIndexList()
+		 * in relcache.c) are keyed off the table's own relcache entry and
+		 * won't be recomputed unless we invalidate it explicitly here too --
+		 * matching what reindex_index() already does when it clears this flag
+		 * after a successful rebuild.
 		 */
 		CacheInvalidateRelcacheByRelid(heapId);
 
 		/*
-		 * Propagate invalidation up the partitioned-index ancestor chain;
-		 * see the file comment above for why.  There is no equivalent
-		 * revalidation step for the other direction, so this only runs
-		 * when setting the flag.
+		 * Propagate invalidation up the partitioned-index ancestor chain; see
+		 * the file comment above for why.  There is no equivalent
+		 * revalidation step for the other direction, so this only runs when
+		 * setting the flag.
 		 */
 		if (unusable)
 		{
@@ -3958,10 +4039,10 @@ reindex_index(const ReindexStmt *stmt, Oid indexId,
 	 * Determine parallelism for this rebuild, honouring any Oracle
 	 * PARALLEL/NOPARALLEL override carried in params->nworkers:
 	 *
-	 *   nworkers ==  0: auto -- index_build() calls plan_create_index_workers()
-	 *   nworkers == -1: NOPARALLEL -- pass parallel=false, skip all parallel logic
-	 *   nworkers  >  0: PARALLEL N -- pre-set ii_ParallelWorkers so index_build()
-	 *                   skips plan_create_index_workers() (guard added there)
+	 * nworkers ==  0: auto -- index_build() calls plan_create_index_workers()
+	 * nworkers == -1: NOPARALLEL -- pass parallel=false, skip all parallel
+	 * logic nworkers  >  0: PARALLEL N -- pre-set ii_ParallelWorkers so
+	 * index_build() skips plan_create_index_workers() (guard added there)
 	 */
 	use_parallel = true;
 
@@ -3976,9 +4057,9 @@ reindex_index(const ReindexStmt *stmt, Oid indexId,
 	{
 		/*
 		 * PARALLEL N: pre-compute worker count with the explicit override.
-		 * Gates 1 and 2 in plan_create_index_workers() still apply.
-		 * Gate 4 (32 MB memory cap) is skipped, consistent with the
-		 * parallel_workers reloption behaviour.
+		 * Gates 1 and 2 in plan_create_index_workers() still apply. Gate 4
+		 * (32 MB memory cap) is skipped, consistent with the parallel_workers
+		 * reloption behaviour.
 		 */
 		indexInfo->ii_ParallelWorkers =
 			plan_create_index_workers(RelationGetRelid(heapRelation),

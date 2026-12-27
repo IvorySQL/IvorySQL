@@ -27,6 +27,7 @@
 #include "access/xlog.h"
 #include "catalog/catalog.h"
 #include "catalog/heap.h"
+#include "catalog/index.h"
 #include "catalog/pg_am.h"
 #include "catalog/pg_proc.h"
 #include "catalog/pg_statistic_ext.h"
@@ -256,8 +257,8 @@ get_relation_info(PlannerInfo *root, Oid relationObjectId, bool inhparent,
 			/*
 			 * Ignore indexes manually disabled via the Oracle-compatible
 			 * ALTER INDEX ... UNUSABLE.  This check is unconditional (not
-			 * gated on the current session's compatible_db): indisunusable
-			 * is a catalog fact about the index, not a per-session parser
+			 * gated on the current session's compatible_db): indisunusable is
+			 * a catalog fact about the index, not a per-session parser
 			 * choice, and every session must honor it consistently to avoid
 			 * planning against a stale/unmaintained index.  It can only ever
 			 * be set by the Oracle-only ALTER INDEX ... UNUSABLE command, so
@@ -280,6 +281,13 @@ get_relation_info(PlannerInfo *root, Oid relationObjectId, bool inhparent,
 									   TransactionXmin))
 			{
 				root->glob->transientPlan = true;
+				index_close(indexRelation, NoLock);
+				continue;
+			}
+
+			/* Skip legacy pattern indexes, including as uniqueness proofs. */
+			if (index_has_unsafe_orachar_pattern(indexRelation))
+			{
 				index_close(indexRelation, NoLock);
 				continue;
 			}
@@ -1004,6 +1012,22 @@ infer_arbiter_indexes(PlannerInfo *root)
 		 */
 		if (!idxForm->indisready)
 			continue;
+
+		/*
+		 * A legacy bytewise pattern index can miss an equal key.  As in
+		 * get_relation_info(), don't rely on its uniqueness.  If it backs the
+		 * named constraint, another match must not stand in for it, even if
+		 * the named index is marked UNUSABLE.
+		 */
+		if (index_has_unsafe_orachar_pattern(idxRel))
+		{
+			if (idxForm->indexrelid == indexOidFromConstraint)
+			{
+				results = NIL;
+				break;
+			}
+			continue;
+		}
 
 		/*
 		 * Also ignore an index manually disabled via the Oracle-compatible

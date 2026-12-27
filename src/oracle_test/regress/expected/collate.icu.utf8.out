@@ -1312,7 +1312,7 @@ CREATE COLLATION strength_in_rule (provider = icu, locale = 'und', deterministic
 SELECT 'a' = 'à' COLLATE strength_in_rule;
  ?column? 
 ----------
- f
+ t
 (1 row)
 
 -- nondeterministic collations
@@ -1516,7 +1516,7 @@ CREATE COLLATION lt_insensitive (provider = icu, locale = 'en-u-ks-level1', dete
 SELECT 'aBcD' COLLATE lt_insensitive = 'AbCd' COLLATE lt_insensitive;
  ?column? 
 ----------
- f
+ t
 (1 row)
 
 CREATE COLLATION lt_upperfirst (provider = icu, locale = 'und-u-kf-upper');
@@ -2358,6 +2358,222 @@ SELECT x, count(*) FROM test3cs GROUP BY x HAVING x = 'abc' COLLATE case_insensi
  ABC |     1
 (2 rows)
 
+-- Explicit character semantics use a different operator class from CHAR(n BYTE).
+-- Keep equality, ordering and hash lookups consistent for padded ICU keys.
+BEGIN;
+CREATE TABLE char_ci (k char(8 char) COLLATE case_insensitive);
+INSERT INTO char_ci VALUES ('Blue'), ('BLUE'), ('green');
+SELECT count(*) AS matches FROM char_ci WHERE k = 'BLUE'::char(8 char);
+ matches 
+---------
+       2
+(1 row)
+
+SELECT count(*) AS others FROM char_ci WHERE k <> 'BLUE'::char(8 char);
+ others 
+--------
+      1
+(1 row)
+
+SELECT count(*) AS folded FROM char_ci WHERE k = 'blue'::char(6 char);
+ folded 
+--------
+      2
+(1 row)
+
+SELECT count(*) AS exact FROM char_ci WHERE k COLLATE "C" = 'BLUE'::char(8 char);
+ exact 
+-------
+     1
+(1 row)
+
+SET LOCAL enable_seqscan = off;
+SET LOCAL enable_bitmapscan = off;
+CREATE INDEX char_ci_bt ON char_ci (k);
+SELECT count(*) AS btree_matches FROM char_ci WHERE k = 'BLUE'::char(8 char);
+ btree_matches 
+---------------
+             2
+(1 row)
+
+DROP INDEX char_ci_bt;
+CREATE INDEX char_ci_hash ON char_ci USING hash (k);
+SELECT count(*) AS hash_matches FROM char_ci WHERE k = 'BLUE'::char(8 char);
+ hash_matches 
+--------------
+            2
+(1 row)
+
+SET LOCAL enable_seqscan = on;
+-- Both argument orders share a hash family, even with different typmods.
+CREATE TABLE mixed_ci (c char(8 char) COLLATE case_insensitive,
+                       b char(6 byte) COLLATE case_insensitive);
+INSERT INTO mixed_ci VALUES ('Blue', 'BLUE'), ('BLUE', 'Blue'), ('green', 'green');
+SELECT bool_and(c = b AND b = c) AS symmetric,
+       bool_or(c <> b OR b <> c) AS different,
+       bool_and(sys.oracharcharhash(c) = sys.oracharbytehash(b)) AS compatible
+FROM mixed_ci;
+ symmetric | different | compatible 
+-----------+-----------+------------
+ t         | f         | t
+(1 row)
+
+SELECT count(*) AS exact_byte FROM mixed_ci WHERE b COLLATE "C" = 'BLUE'::char(6 byte);
+ exact_byte 
+------------
+          1
+(1 row)
+
+SET LOCAL enable_nestloop = off;
+SET LOCAL enable_mergejoin = off;
+SELECT count(*) AS joined FROM mixed_ci l JOIN mixed_ci r ON l.c = r.b;
+ joined 
+--------
+      5
+(1 row)
+
+-- The pattern B-tree comparator is bytewise even for padded keys.
+CREATE INDEX pat_c ON mixed_ci (c COLLATE "C" sys.oracharchar_pattern_ops);
+CREATE INDEX pat_b ON mixed_ci (b COLLATE "C" sys.oracharbyte_pattern_ops);
+SET LOCAL enable_seqscan = off;
+SELECT count(*) AS exact_c FROM mixed_ci WHERE c COLLATE "C" = 'BLUE'::char(8 char);
+ exact_c 
+---------
+       1
+(1 row)
+
+SELECT count(*) AS exact_b FROM mixed_ci WHERE b COLLATE "C" = 'BLUE'::char(6 byte);
+ exact_b 
+---------
+       1
+(1 row)
+
+SAVEPOINT before_patterns;
+CREATE INDEX bad_c ON mixed_ci (c sys.oracharchar_pattern_ops);  -- error
+ERROR:  nondeterministic collations are not supported for operator class "oracharchar_pattern_ops"
+ROLLBACK TO before_patterns;
+CREATE INDEX bad_b ON mixed_ci (b sys.oracharbyte_pattern_ops);  -- error
+ERROR:  nondeterministic collations are not supported for operator class "oracharbyte_pattern_ops"
+ROLLBACK TO before_patterns;
+-- The comparison function determines compatibility, even after a rename.
+ALTER OPERATOR FAMILY sys.orachar_pattern_ops USING btree RENAME TO renamed_char_pattern;
+CREATE INDEX renamed_det ON mixed_ci (c COLLATE "C" sys.oracharchar_pattern_ops);
+SAVEPOINT renamed_patterns;
+CREATE INDEX renamed_c ON mixed_ci (c sys.oracharchar_pattern_ops);  -- error
+ERROR:  nondeterministic collations are not supported for operator class "oracharchar_pattern_ops"
+ROLLBACK TO renamed_patterns;
+CREATE INDEX renamed_b ON mixed_ci (b sys.oracharbyte_pattern_ops);  -- error
+ERROR:  nondeterministic collations are not supported for operator class "oracharbyte_pattern_ops"
+ROLLBACK TO renamed_patterns;
+-- Reusing the old name must not disable ordinary collation-aware indexes.
+ALTER OPERATOR FAMILY sys.orachar_ops USING btree RENAME TO orachar_pattern_ops;
+CREATE INDEX renamed_regular ON mixed_ci (c, b);
+EXPLAIN (COSTS OFF)
+SELECT * FROM mixed_ci WHERE c = 'blue'::char(8 char);
+                    QUERY PLAN                     
+---------------------------------------------------
+ Index Only Scan using renamed_regular on mixed_ci
+   Index Cond: (c = 'blue    '::char(8 char))
+(2 rows)
+
+SELECT count(*) FROM mixed_ci WHERE c = 'blue'::char(8 char);
+ count 
+-------
+     2
+(1 row)
+
+-- Model an upgraded unique index without changing system catalogs.
+-- Both functions below call internal_bpchar_pattern_compare.  Bind the
+-- extension entry point after index creation, before inserting any rows.
+CREATE FUNCTION legacy_cmp(sys.oracharchar, sys.oracharchar)
+RETURNS pg_catalog.int4 LANGUAGE internal IMMUTABLE STRICT
+AS 'btbpchar_pattern_cmp';
+/
+CREATE OPERATOR CLASS legacy_pattern FOR TYPE sys.oracharchar USING btree AS
+  OPERATOR 1 sys.~<~, OPERATOR 2 sys.~<=~, OPERATOR 3 sys.=,
+  OPERATOR 4 sys.~>=~, OPERATOR 5 sys.~>~,
+  FUNCTION 1 legacy_cmp(sys.oracharchar, sys.oracharchar);
+CREATE TABLE legacy_ci (c char(8 char) COLLATE case_insensitive);
+CREATE UNIQUE INDEX legacy_idx ON legacy_ci (c legacy_pattern);
+CREATE TABLE named_ci (c char(8 char) COLLATE case_insensitive UNIQUE,
+                       CONSTRAINT named_legacy EXCLUDE USING btree (c legacy_pattern WITH =));
+CREATE TABLE legacy_root (k int PRIMARY KEY, c char(8 char) COLLATE case_insensitive)
+  PARTITION BY LIST (k);
+CREATE TABLE legacy_leaf PARTITION OF legacy_root FOR VALUES IN (1);
+CREATE UNIQUE INDEX legacy_local ON legacy_leaf (c legacy_pattern);
+CREATE OR REPLACE FUNCTION legacy_cmp(sys.oracharchar, sys.oracharchar)
+RETURNS pg_catalog.int4 LANGUAGE C IMMUTABLE STRICT
+AS '$libdir/ivorysql_ora', 'btorachar_pattern_cmp';
+/
+INSERT INTO legacy_ci VALUES ('Blue');
+SAVEPOINT valid_peer;
+CREATE UNIQUE INDEX legacy_ok ON legacy_ci (c);
+EXPLAIN (COSTS OFF)
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT (c) DO NOTHING;
+              QUERY PLAN               
+---------------------------------------
+ Insert on legacy_ci
+   Conflict Resolution: NOTHING
+   Conflict Arbiter Indexes: legacy_ok
+   ->  Result
+(4 rows)
+
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT (c) DO NOTHING RETURNING c;
+ c 
+---
+(0 rows)
+
+SELECT count(*) FROM legacy_ci;
+ count 
+-------
+     1
+(1 row)
+
+ROLLBACK TO valid_peer;
+INSERT INTO legacy_ci VALUES ('BLUE');
+-- Neither a scan nor a uniqueness proof for join removal may use it.
+SELECT count(*) FROM legacy_ci WHERE c = 'blue'::char(8 char);
+ count 
+-------
+     2
+(1 row)
+
+SELECT count(*) FROM mixed_ci l LEFT JOIN legacy_ci r ON l.c = r.c;
+ count 
+-------
+     5
+(1 row)
+
+SAVEPOINT legacy_upsert;
+INSERT INTO legacy_ci VALUES ('blue')
+  ON CONFLICT (c) DO UPDATE SET c = excluded.c;  -- error
+ERROR:  there is no unique or exclusion constraint matching the ON CONFLICT specification
+ROLLBACK TO legacy_upsert;
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT DO NOTHING;  -- error
+ERROR:  cannot use index "legacy_idx" as an ON CONFLICT arbiter
+DETAIL:  The index uses an Oracle CHAR pattern operator class with a nondeterministic collation.
+HINT:  Replace the index with a collation-aware index.
+ROLLBACK TO legacy_upsert;
+-- The valid UNIQUE index must not replace the named exclusion constraint.
+INSERT INTO named_ci VALUES ('blue')
+  ON CONFLICT ON CONSTRAINT named_legacy DO NOTHING;  -- error
+ERROR:  there is no unique or exclusion constraint matching the ON CONFLICT specification
+ROLLBACK TO legacy_upsert;
+-- Disabling the named index must not let a different index stand in.
+ALTER INDEX named_legacy UNUSABLE;
+INSERT INTO named_ci VALUES ('blue')
+  ON CONFLICT ON CONSTRAINT named_legacy DO NOTHING;  -- error
+ERROR:  there is no unique or exclusion constraint matching the ON CONFLICT specification
+ROLLBACK TO legacy_upsert;
+-- An explicit parent key is still usable alongside a legacy local index.
+INSERT INTO legacy_root VALUES (1, 'Blue');
+INSERT INTO legacy_root VALUES (1, 'blue') ON CONFLICT (k) DO NOTHING;
+INSERT INTO legacy_root VALUES (1, 'blue') ON CONFLICT DO NOTHING;  -- error
+ERROR:  cannot use index "legacy_local" as an ON CONFLICT arbiter
+DETAIL:  The index uses an Oracle CHAR pattern operator class with a nondeterministic collation.
+HINT:  Replace the index with a collation-aware index.
+ROLLBACK TO legacy_upsert;
+ROLLBACK;
 -- bpchar
 CREATE TABLE test1bpci (x char(3) COLLATE case_insensitive);
 CREATE TABLE test2bpci (x char(3) COLLATE case_insensitive);
@@ -2371,15 +2587,15 @@ SELECT x FROM test3bpci WHERE x = 'abc';
   x  
 -----
  abc
-(1 row)
+ ABC
+(2 rows)
 
 SELECT x FROM test3bpci WHERE x <> 'abc';
   x  
 -----
- ABC
  def
  ghi
-(3 rows)
+(2 rows)
 
 SELECT x FROM test3bpci WHERE x LIKE 'a%';
   x  
@@ -2398,74 +2614,70 @@ SELECT x FROM test1bpci UNION SELECT x FROM test2bpci ORDER BY x;
   x  
 -----
  abc
- ABC
  def
  ghi
-(4 rows)
+(3 rows)
 
 SELECT x FROM test2bpci UNION SELECT x FROM test1bpci ORDER BY x;
   x  
 -----
  ABC
- abc
  def
  ghi
-(4 rows)
+(3 rows)
 
 SELECT x FROM test1bpci INTERSECT SELECT x FROM test2bpci ORDER BY x;
   x  
 -----
+ abc
  ghi
-(1 row)
+(2 rows)
 
 SELECT x FROM test2bpci INTERSECT SELECT x FROM test1bpci ORDER BY x;
   x  
 -----
+ ABC
  ghi
-(1 row)
+(2 rows)
 
 SELECT x FROM test1bpci EXCEPT SELECT x FROM test2bpci;
   x  
 -----
- abc
  def
-(2 rows)
+(1 row)
 
 SELECT x FROM test2bpci EXCEPT SELECT x FROM test1bpci;
-  x  
------
- ABC
-(1 row)
+ x 
+---
+(0 rows)
 
 SELECT DISTINCT x FROM test3bpci ORDER BY x;
   x  
 -----
- ABC
  abc
  def
  ghi
-(4 rows)
+(3 rows)
 
 SELECT count(DISTINCT x) FROM test3bpci;
  count 
 -------
-     4
+     3
 (1 row)
 
 SELECT x, count(*) FROM test3bpci GROUP BY x ORDER BY x;
   x  | count 
 -----+-------
- ABC |     1
- abc |     1
+ abc |     2
  def |     1
  ghi |     1
-(4 rows)
+(3 rows)
 
 SELECT x, row_number() OVER (ORDER BY x), rank() OVER (ORDER BY x) FROM test3bpci ORDER BY x;
   x  | row_number | rank 
 -----+------------+------
  abc |          1 |    1
- ABC |          2 |    2
+ ABC |          2 |    1
  def |          3 |    3
  ghi |          4 |    4
 (4 rows)
@@ -2532,7 +2744,7 @@ SELECT 'ὀδυσσεύς' = 'ὈΔΥΣΣΕΎΣ' COLLATE case_sensitive;
 SELECT 'ὀδυσσεύς' = 'ὈΔΥΣΣΕΎΣ' COLLATE case_insensitive;
  ?column? 
 ----------
- f
+ t
 (1 row)
 
 -- name vs. text comparison operators
@@ -2728,7 +2940,7 @@ SELECT U&'\0061\0308bc' LIKE U&'_bc' COLLATE ignore_accents;
 SELECT U&'\0308bc' = 'bc' COLLATE ignore_accents;
  ?column? 
 ----------
- f
+ t
 (1 row)
 
 -- __ matches two codepoints that form one grapheme:

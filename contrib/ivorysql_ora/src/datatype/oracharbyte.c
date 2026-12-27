@@ -1,12 +1,12 @@
 /*-------------------------------------------------------------------------
  * Copyright 2025 IvorySQL Global Development Team
- * 
+ *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
  * You may obtain a copy of the License at
- * 
+ *
  *     http://www.apache.org/licenses/LICENSE-2.0
- * 
+ *
  * Unless required by applicable law or agreed to in writing, software
  * distributed under the License is distributed on an "AS IS" BASIS,
  * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
@@ -28,8 +28,8 @@
 
 #include "postgres.h"
 
-#include "access/hash.h"
 #include "access/detoast.h"
+#include "catalog/pg_type.h"
 #include "libpq/pqformat.h"
 #include "nodes/nodeFuncs.h"
 #include "utils/array.h"
@@ -105,7 +105,7 @@ bpchar_input(const char *s, size_t len, int32 atttypmod)
 }
 
 /****************************************************************
- * 
+ *
  * common code for oracharbytetypmodin
  *
  ****************************************************************/
@@ -148,7 +148,7 @@ anychar_typmodin(ArrayType *ta, const char *typename)
 }
 
 /****************************************************************
- * 
+ *
  * common code for oracharbytetypmodout
  *
  ****************************************************************/
@@ -211,7 +211,7 @@ oracharbytein(PG_FUNCTION_ARGS)
 }
 
 /*********************************************************************
- * 
+ *
  * Convert a CHARACTER value to a C string.
  * Uses the text conversion functions, which is only appropriate
  * if oracharbyte and text are equivalent types.
@@ -226,7 +226,7 @@ oracharbyteout(PG_FUNCTION_ARGS)
 }
 
 /*********************************************************************
- * 
+ *
  * oracharbyterecv()
  * converts external binary format to bpchar
  *
@@ -251,7 +251,7 @@ oracharbyterecv(PG_FUNCTION_ARGS)
 }
 
 /*********************************************************************
- * 
+ *
  * oracharbytesend()
  * converts bpchar to binary format
  *
@@ -264,9 +264,9 @@ oracharbytesend(PG_FUNCTION_ARGS)
 }
 
 /*********************************************************************
- * 
+ *
  * oracharbytetypmodin.
- * 
+ *
  *********************************************************************/
 Datum
 oracharbytetypmodin(PG_FUNCTION_ARGS)
@@ -277,9 +277,9 @@ oracharbytetypmodin(PG_FUNCTION_ARGS)
 }
 
 /*********************************************************************
- * 
+ *
  * oracharbytetypmodout.
- * 
+ *
  *********************************************************************/
 Datum
 oracharbytetypmodout(PG_FUNCTION_ARGS)
@@ -328,8 +328,8 @@ oracharbyte(PG_FUNCTION_ARGS)
 		PG_RETURN_BPCHAR_P(source);
 
 	/*
-	 * Report error for implicit conversion 
-	 * Truncate string for explicit conversion 
+	 * Report error for implicit conversion Truncate string for explicit
+	 * conversion
 	 */
 	if (len > maxlen)
 	{
@@ -338,7 +338,7 @@ oracharbyte(PG_FUNCTION_ARGS)
 					(errcode(ERRCODE_STRING_DATA_RIGHT_TRUNCATION),
 					 errmsg("value too long for type char(%d byte)",
 							maxlen)));
-		len = maxlen;	
+		len = maxlen;
 	}
 
 	Assert(maxlen >= len);
@@ -357,64 +357,26 @@ oracharbyte(PG_FUNCTION_ARGS)
 }
 
 /*****************************************************************************
- *	Comparison Functions 
+ *	Comparison Functions
  *
  * Note: btree indexes need these routines not to leak memory; therefore,
  * be careful to free working copies of toasted datums.  Most places don't
  * need to be so careful.
  *****************************************************************************/
+/*
+ * The mixed-type operators dispatch by their left operand.  Keep both
+ * directions consistent with oracharchar and with the B-tree comparator.
+ */
 Datum
 oracharbyteeq(PG_FUNCTION_ARGS)
 {
-	BpChar	   *arg1 = PG_GETARG_BPCHAR_PP(0);
-	BpChar	   *arg2 = PG_GETARG_BPCHAR_PP(1);
-	int			len1,
-				len2;
-	bool		result;
-
-	len1 = bcTruelen(arg1);
-	len2 = bcTruelen(arg2);
-
-	/*
-	 * Since we only care about equality or not-equality, we can avoid all the
-	 * expense of strcoll() here, and just do bitwise comparison.
-	 */
-	if (len1 != len2)
-		result = false;
-	else
-		result = (memcmp(VARDATA_ANY(arg1), VARDATA_ANY(arg2), len1) == 0);
-
-	PG_FREE_IF_COPY(arg1, 0);
-	PG_FREE_IF_COPY(arg2, 1);
-
-	PG_RETURN_BOOL(result);
+	return bpchareq(fcinfo);
 }
 
 Datum
 oracharbytene(PG_FUNCTION_ARGS)
 {
-	BpChar	   *arg1 = PG_GETARG_BPCHAR_PP(0);
-	BpChar	   *arg2 = PG_GETARG_BPCHAR_PP(1);
-	int			len1,
-				len2;
-	bool		result;
-
-	len1 = bcTruelen(arg1);
-	len2 = bcTruelen(arg2);
-
-	/*
-	 * Since we only care about equality or not-equality, we can avoid all the
-	 * expense of strcoll() here, and just do bitwise comparison.
-	 */
-	if (len1 != len2)
-		result = true;
-	else
-		result = (memcmp(VARDATA_ANY(arg1), VARDATA_ANY(arg2), len1) != 0);
-
-	PG_FREE_IF_COPY(arg1, 0);
-	PG_FREE_IF_COPY(arg2, 1);
-
-	PG_RETURN_BOOL(result);
+	return bpcharne(fcinfo);
 }
 
 Datum
@@ -502,7 +464,7 @@ oracharbytege(PG_FUNCTION_ARGS)
 }
 
 /*************************************************************************
- * 
+ *
  * Aggregate Function
  *
  **************************************************************************/
@@ -546,7 +508,7 @@ oracharbyte_smaller(PG_FUNCTION_ARGS)
 
 /**********************************************************************
  *
- * Index support procedure 
+ * Index support procedure
  *
  *********************************************************************/
 
@@ -589,32 +551,9 @@ oracharbyte_sortsupport(PG_FUNCTION_ARGS)
 	PG_RETURN_VOID();
 }
 
-/*
- * The support routine for hash.
- *
- * orachar needs a specialized hash function because we want to ignore
- * trailing blanks in comparisons.
- *
- * Note: currently there is no need for locale-specific behavior here,
- * but if we ever change the semantics of orachar comparison to trust
- * strcoll() completely, we'd need to do something different in non-C locales.
- */
+/* Equal keys in the shared hash family must hash alike. */
 Datum
 oracharbytehash(PG_FUNCTION_ARGS)
 {
-	BpChar	   *key = PG_GETARG_BPCHAR_PP(0);
-	char	   *keydata;
-	int			keylen;
-	Datum		result;
-
-	keydata = VARDATA_ANY(key);
-	keylen = bcTruelen(key);
-
-	result = hash_any((unsigned char *) keydata, keylen);
-
-	/* Avoid leaking memory for toasted inputs */
-	PG_FREE_IF_COPY(key, 0);
-
-	return result;
+	return hashbpchar(fcinfo);
 }
-

@@ -837,6 +837,118 @@ EXPLAIN (COSTS OFF)
 SELECT x, count(*) FROM test3cs GROUP BY x HAVING x = 'abc' COLLATE case_insensitive ORDER BY 1;
 SELECT x, count(*) FROM test3cs GROUP BY x HAVING x = 'abc' COLLATE case_insensitive ORDER BY 1;
 
+-- Explicit character semantics use a different operator class from CHAR(n BYTE).
+-- Keep equality, ordering and hash lookups consistent for padded ICU keys.
+BEGIN;
+CREATE TABLE char_ci (k char(8 char) COLLATE case_insensitive);
+INSERT INTO char_ci VALUES ('Blue'), ('BLUE'), ('green');
+SELECT count(*) AS matches FROM char_ci WHERE k = 'BLUE'::char(8 char);
+SELECT count(*) AS others FROM char_ci WHERE k <> 'BLUE'::char(8 char);
+SELECT count(*) AS folded FROM char_ci WHERE k = 'blue'::char(6 char);
+SELECT count(*) AS exact FROM char_ci WHERE k COLLATE "C" = 'BLUE'::char(8 char);
+SET LOCAL enable_seqscan = off;
+SET LOCAL enable_bitmapscan = off;
+CREATE INDEX char_ci_bt ON char_ci (k);
+SELECT count(*) AS btree_matches FROM char_ci WHERE k = 'BLUE'::char(8 char);
+DROP INDEX char_ci_bt;
+CREATE INDEX char_ci_hash ON char_ci USING hash (k);
+SELECT count(*) AS hash_matches FROM char_ci WHERE k = 'BLUE'::char(8 char);
+SET LOCAL enable_seqscan = on;
+-- Both argument orders share a hash family, even with different typmods.
+CREATE TABLE mixed_ci (c char(8 char) COLLATE case_insensitive,
+                       b char(6 byte) COLLATE case_insensitive);
+INSERT INTO mixed_ci VALUES ('Blue', 'BLUE'), ('BLUE', 'Blue'), ('green', 'green');
+SELECT bool_and(c = b AND b = c) AS symmetric,
+       bool_or(c <> b OR b <> c) AS different,
+       bool_and(sys.oracharcharhash(c) = sys.oracharbytehash(b)) AS compatible
+FROM mixed_ci;
+SELECT count(*) AS exact_byte FROM mixed_ci WHERE b COLLATE "C" = 'BLUE'::char(6 byte);
+SET LOCAL enable_nestloop = off;
+SET LOCAL enable_mergejoin = off;
+SELECT count(*) AS joined FROM mixed_ci l JOIN mixed_ci r ON l.c = r.b;
+-- The pattern B-tree comparator is bytewise even for padded keys.
+CREATE INDEX pat_c ON mixed_ci (c COLLATE "C" sys.oracharchar_pattern_ops);
+CREATE INDEX pat_b ON mixed_ci (b COLLATE "C" sys.oracharbyte_pattern_ops);
+SET LOCAL enable_seqscan = off;
+SELECT count(*) AS exact_c FROM mixed_ci WHERE c COLLATE "C" = 'BLUE'::char(8 char);
+SELECT count(*) AS exact_b FROM mixed_ci WHERE b COLLATE "C" = 'BLUE'::char(6 byte);
+SAVEPOINT before_patterns;
+CREATE INDEX bad_c ON mixed_ci (c sys.oracharchar_pattern_ops);  -- error
+ROLLBACK TO before_patterns;
+CREATE INDEX bad_b ON mixed_ci (b sys.oracharbyte_pattern_ops);  -- error
+ROLLBACK TO before_patterns;
+-- The comparison function determines compatibility, even after a rename.
+ALTER OPERATOR FAMILY sys.orachar_pattern_ops USING btree RENAME TO renamed_char_pattern;
+CREATE INDEX renamed_det ON mixed_ci (c COLLATE "C" sys.oracharchar_pattern_ops);
+SAVEPOINT renamed_patterns;
+CREATE INDEX renamed_c ON mixed_ci (c sys.oracharchar_pattern_ops);  -- error
+ROLLBACK TO renamed_patterns;
+CREATE INDEX renamed_b ON mixed_ci (b sys.oracharbyte_pattern_ops);  -- error
+ROLLBACK TO renamed_patterns;
+-- Reusing the old name must not disable ordinary collation-aware indexes.
+ALTER OPERATOR FAMILY sys.orachar_ops USING btree RENAME TO orachar_pattern_ops;
+CREATE INDEX renamed_regular ON mixed_ci (c, b);
+EXPLAIN (COSTS OFF)
+SELECT * FROM mixed_ci WHERE c = 'blue'::char(8 char);
+SELECT count(*) FROM mixed_ci WHERE c = 'blue'::char(8 char);
+
+-- Model an upgraded unique index without changing system catalogs.
+-- Both functions below call internal_bpchar_pattern_compare.  Bind the
+-- extension entry point after index creation, before inserting any rows.
+CREATE FUNCTION legacy_cmp(sys.oracharchar, sys.oracharchar)
+RETURNS pg_catalog.int4 LANGUAGE internal IMMUTABLE STRICT
+AS 'btbpchar_pattern_cmp';
+/
+CREATE OPERATOR CLASS legacy_pattern FOR TYPE sys.oracharchar USING btree AS
+  OPERATOR 1 sys.~<~, OPERATOR 2 sys.~<=~, OPERATOR 3 sys.=,
+  OPERATOR 4 sys.~>=~, OPERATOR 5 sys.~>~,
+  FUNCTION 1 legacy_cmp(sys.oracharchar, sys.oracharchar);
+CREATE TABLE legacy_ci (c char(8 char) COLLATE case_insensitive);
+CREATE UNIQUE INDEX legacy_idx ON legacy_ci (c legacy_pattern);
+CREATE TABLE named_ci (c char(8 char) COLLATE case_insensitive UNIQUE,
+                       CONSTRAINT named_legacy EXCLUDE USING btree (c legacy_pattern WITH =));
+CREATE TABLE legacy_root (k int PRIMARY KEY, c char(8 char) COLLATE case_insensitive)
+  PARTITION BY LIST (k);
+CREATE TABLE legacy_leaf PARTITION OF legacy_root FOR VALUES IN (1);
+CREATE UNIQUE INDEX legacy_local ON legacy_leaf (c legacy_pattern);
+CREATE OR REPLACE FUNCTION legacy_cmp(sys.oracharchar, sys.oracharchar)
+RETURNS pg_catalog.int4 LANGUAGE C IMMUTABLE STRICT
+AS '$libdir/ivorysql_ora', 'btorachar_pattern_cmp';
+/
+INSERT INTO legacy_ci VALUES ('Blue');
+SAVEPOINT valid_peer;
+CREATE UNIQUE INDEX legacy_ok ON legacy_ci (c);
+EXPLAIN (COSTS OFF)
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT (c) DO NOTHING;
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT (c) DO NOTHING RETURNING c;
+SELECT count(*) FROM legacy_ci;
+ROLLBACK TO valid_peer;
+INSERT INTO legacy_ci VALUES ('BLUE');
+-- Neither a scan nor a uniqueness proof for join removal may use it.
+SELECT count(*) FROM legacy_ci WHERE c = 'blue'::char(8 char);
+SELECT count(*) FROM mixed_ci l LEFT JOIN legacy_ci r ON l.c = r.c;
+SAVEPOINT legacy_upsert;
+INSERT INTO legacy_ci VALUES ('blue')
+  ON CONFLICT (c) DO UPDATE SET c = excluded.c;  -- error
+ROLLBACK TO legacy_upsert;
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT DO NOTHING;  -- error
+ROLLBACK TO legacy_upsert;
+-- The valid UNIQUE index must not replace the named exclusion constraint.
+INSERT INTO named_ci VALUES ('blue')
+  ON CONFLICT ON CONSTRAINT named_legacy DO NOTHING;  -- error
+ROLLBACK TO legacy_upsert;
+-- Disabling the named index must not let a different index stand in.
+ALTER INDEX named_legacy UNUSABLE;
+INSERT INTO named_ci VALUES ('blue')
+  ON CONFLICT ON CONSTRAINT named_legacy DO NOTHING;  -- error
+ROLLBACK TO legacy_upsert;
+-- An explicit parent key is still usable alongside a legacy local index.
+INSERT INTO legacy_root VALUES (1, 'Blue');
+INSERT INTO legacy_root VALUES (1, 'blue') ON CONFLICT (k) DO NOTHING;
+INSERT INTO legacy_root VALUES (1, 'blue') ON CONFLICT DO NOTHING;  -- error
+ROLLBACK TO legacy_upsert;
+ROLLBACK;
+
 -- bpchar
 CREATE TABLE test1bpci (x char(3) COLLATE case_insensitive);
 CREATE TABLE test2bpci (x char(3) COLLATE case_insensitive);

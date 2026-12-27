@@ -216,6 +216,29 @@ ExecOpenIndices(ResultRelInfo *resultRelInfo, bool speculative)
 		ii = BuildIndexInfo(indexDesc);
 
 		/*
+		 * DO NOTHING without an inference clause uses all unique and
+		 * exclusion indexes.  Check once per index, not once per tuple. For a
+		 * routed insert, the leaf's arbiter list isn't mapped yet. The root
+		 * already tells us whether the user specified a target.
+		 */
+		if (speculative && ii->ii_ReadyForInserts &&
+			(ii->ii_Unique || ii->ii_ExclusionOps) &&
+			index_has_unsafe_orachar_pattern(indexDesc))
+		{
+			ResultRelInfo *root = resultRelInfo->ri_RootResultRelInfo;
+
+			if ((root ? root : resultRelInfo)->ri_onConflictArbiterIndexes == NIL)
+				ereport(ERROR,
+						(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+						 errmsg("cannot use index \"%s\" as an ON CONFLICT arbiter",
+								RelationGetRelationName(indexDesc)),
+						 errdetail("The index uses an Oracle CHAR pattern operator class with a nondeterministic collation."),
+						 errhint("Replace the index with a collation-aware index."),
+						 errtableconstraint(resultRelation,
+											RelationGetRelationName(indexDesc))));
+		}
+
+		/*
 		 * If the indexes are to be used for speculative insertion, add extra
 		 * information required by unique index entries.
 		 */
