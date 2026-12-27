@@ -267,6 +267,18 @@ SELECT
 
 ROLLBACK;
 
+-- Preserve distinct values when the Oracle binary floating arms are reversed.
+\pset format unaligned
+\pset tuples_only on
+SELECT count(DISTINCT CASE WHEN i = 1 THEN d ELSE f END),
+       count(DISTINCT CASE i WHEN 0 THEN f ELSE d END),
+       count(DISTINCT CASE WHEN i = 0 THEN f WHEN i = 1 THEN d END)
+FROM (VALUES (0, 16777216f, 16777217d), (1, 16777216f, 16777217d)) AS v(i,f,d);
+SELECT pg_typeof(CASE 1 WHEN 1 THEN 1d ELSE 0f END),
+       pg_typeof(CASE WHEN true THEN 1f ELSE 0f END);
+\pset tuples_only off
+\pset format aligned
+
 --
 -- Clean up
 --

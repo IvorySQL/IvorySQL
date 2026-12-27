@@ -2314,6 +2314,24 @@ transformCaseExpr(ParseState *pstate, CaseExpr *c)
 
 	ptype = select_common_type(pstate, resultexprs, "CASE", NULL);
 	Assert(OidIsValid(ptype));
+
+	/*
+	 * The two Oracle binary floating types implicitly cast to each other, so
+	 * ELSE can determine the common type regardless of numeric precedence.
+	 * Never narrow a BINARY_DOUBLE result to BINARY_FLOAT in Oracle mode.
+	 */
+	if (compatible_db == ORA_PARSER && ptype == BINARY_FLOATOID)
+	{
+		foreach(l, resultexprs)
+		{
+			if (getBaseType(exprType(lfirst(l))) == BINARY_DOUBLEOID)
+			{
+				ptype = BINARY_DOUBLEOID;
+				break;
+			}
+		}
+	}
+
 	newc->casetype = ptype;
 	/* casecollid will be set by parse_collate.c */
 
