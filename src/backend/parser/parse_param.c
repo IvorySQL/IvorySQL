@@ -891,6 +891,31 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				return true;		
 		}
 			break;
+		case T_MergeStmt:
+		{
+			MergeStmt  *stmt = (MergeStmt *) node;
+
+			if (WALK(stmt->withClause) ||
+				WALK(stmt->relation) ||
+				WALK(stmt->sourceRelation) ||
+				WALK(stmt->joinCondition) ||
+				WALK(stmt->mergeWhenClauses) ||
+				(stmt->returningClause && WALK(stmt->returningClause->exprs)))
+				return true;
+		}
+			break;
+		case T_MergeWhenClause:
+		{
+			MergeWhenClause *clause = (MergeWhenClause *) node;
+
+			/* Oracle puts the action's WHERE after SET or VALUES. */
+			if (WALK(clause->targetList) ||
+				WALK(clause->values) ||
+				WALK(clause->condition) ||
+				WALK(clause->update_delete))
+				return true;
+		}
+			break;
 		case T_AlterTableStmt:
 		{
 			AlterTableStmt    *stmt = (AlterTableStmt *)node;

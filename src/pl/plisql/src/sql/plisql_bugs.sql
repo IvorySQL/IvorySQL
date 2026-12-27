@@ -1,3 +1,29 @@
+-- Number binds in the source, actions, filters and RETURNING list of MERGE.
+CREATE TEMP TABLE bind_values (id int, amount int);
+DO $$
+DECLARE
+    k int;
+    v int;
+BEGIN
+    EXECUTE 'MERGE INTO bind_values t USING (SELECT :id AS x FROM dual) s ON (t.id = s.x)
+             WHEN MATCHED THEN UPDATE SET amount = :v
+             WHEN NOT MATCHED THEN INSERT (id, amount) VALUES (s.x, :new_v)
+             RETURNING id, :tag'
+        INTO k, v USING 2, 70, 20, 101;
+    RAISE NOTICE 'inserted id and tag: %, %', k, v;
+
+    EXECUTE 'WITH src AS (SELECT :a AS x FROM dual UNION ALL SELECT :b FROM dual)
+             MERGE INTO bind_values t USING src s ON (t.id = s.x)
+             WHEN MATCHED THEN UPDATE SET amount = :v WHERE t.amount < :max_old
+             WHEN NOT MATCHED THEN INSERT (id, amount) VALUES (s.x, :new_v) WHERE s.x < :max_id'
+        USING 2, 4, 70, 30, 80, 5;
+    SELECT amount INTO k FROM bind_values WHERE id = 2;
+    SELECT amount INTO v FROM bind_values WHERE id = 4;
+    RAISE NOTICE 'merge: %, %', k, v;
+END;
+$$;
+DROP TABLE bind_values;
+
 --
 -- Test for GitHub Issue #1124: Variable Reset Bug in Nested Functions
 --
