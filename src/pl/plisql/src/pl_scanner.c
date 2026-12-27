@@ -615,6 +615,21 @@ plisql_peek(yyscan_t yyscanner)
 }
 
 /*
+ * Tell whether the next token is the given word, not double-quoted.
+ */
+bool
+plisql_peek_is_word(const char *word, yyscan_t yyscanner)
+{
+	int			tok1;
+	TokenAuxData aux1;
+
+	tok1 = internal_yylex(&aux1, yyscanner);
+	push_back_token(tok1, &aux1, yyscanner);
+	return tok1 == IDENT && strcmp(aux1.lval.str, word) == 0 &&
+		yyextra->scanorig[aux1.lloc] != '"';
+}
+
+/*
  * Peek two tokens ahead in the input stream. The first token and its
  * location in the query are returned in *tok1_p and *tok1_loc, second token
  * and its location in *tok2_p and *tok2_loc.

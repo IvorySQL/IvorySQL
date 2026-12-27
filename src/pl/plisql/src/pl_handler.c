@@ -743,6 +743,13 @@ plisql_inline_handler(PG_FUNCTION_ARGS)
 	int			oraparam_cur_level = -1;
 	MemoryContext oldcontext = CurrentMemoryContext;
 
+	/* fake_fcinfo has room for FUNC_MAX_ARGS arguments only */
+	if (codeblock->params != NULL && codeblock->params->numParams > FUNC_MAX_ARGS)
+		ereport(ERROR,
+				(errcode(ERRCODE_TOO_MANY_ARGUMENTS),
+				 errmsg("cannot pass more than %d arguments to an anonymous block",
+						FUNC_MAX_ARGS)));
+
 	/*
 	 * Connect to SPI manager
 	 */
@@ -936,8 +943,13 @@ plisql_inline_handler(PG_FUNCTION_ARGS)
 		bool		typByVal;
 		MemoryContext old;
 
-		/* use datumCopy to pass variables, first switch to saved memory context */
-		old = MemoryContextSwitchTo(Ora_spi_saved_memorycontext());
+		/*
+		 * use datumCopy to pass variables, first switch to the caller's
+		 * context if it gave one, else to the saved memory context
+		 */
+		old = MemoryContextSwitchTo(codeblock->params->outctext ?
+									codeblock->params->outctext :
+									Ora_spi_saved_memorycontext());
 		for (i = 0; i < fake_fcinfo->nargs; ++i)
 		{
 			if (!fake_fcinfo->args[i].isnull)
@@ -957,6 +969,7 @@ plisql_inline_handler(PG_FUNCTION_ARGS)
 				codeblock->params->params[i].isnull = fake_fcinfo->args[i].isnull;
 			}
 		}
+		codeblock->params->outassigned = true;
 
 		/* switch to old memory context */
 		MemoryContextSwitchTo(old);
