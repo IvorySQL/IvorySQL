@@ -339,6 +339,11 @@ RESET enable_seqscan;
 -- U02: mark it unusable
 ALTER INDEX idx_unusable_val UNUSABLE;
 
+\pset format unaligned
+\d unusable_t
+\d idx_unusable_val
+\pset format aligned
+
 -- U03: planner no longer chooses it, even with seqscan discouraged --
 -- it falls back to the only plan left, a Seq Scan
 SET enable_seqscan = off;
@@ -357,6 +362,11 @@ ALTER INDEX idx_unusable_val REBUILD;
 -- U06: clean up the duplicate, then REBUILD succeeds
 DELETE FROM unusable_t WHERE id = 201;
 ALTER INDEX idx_unusable_val REBUILD;
+
+\pset format unaligned
+\d unusable_t
+\d idx_unusable_val
+\pset format aligned
 
 -- U07: planner uses the index again
 SET enable_seqscan = off;
