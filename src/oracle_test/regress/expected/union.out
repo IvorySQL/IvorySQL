@@ -1677,4 +1677,38 @@ select null::int[] union all select null::int[] union all select null::bigint[];
          Output: NULL::pg_catalog.int8[]
 (10 rows)
 
+-- Oracle set operations use numeric precedence in either input order.
+-- 16777217 is distinct from 16777216 in BINARY_DOUBLE but not BINARY_FLOAT.
+SELECT COUNT(*) FROM (SELECT 16777216f FROM dual UNION SELECT 16777217d FROM dual) s;
+ count 
+-------
+     2
+(1 row)
+
+SELECT COUNT(*) FROM (SELECT 16777217d FROM dual UNION SELECT 16777216f FROM dual) s;
+ count 
+-------
+     2
+(1 row)
+
+SELECT COUNT(*) FROM (SELECT 16777216f FROM dual INTERSECT SELECT 16777217d FROM dual) s;
+ count 
+-------
+     0
+(1 row)
+
+SELECT COUNT(*) FROM (SELECT 16777216f FROM dual EXCEPT SELECT 16777217d FROM dual) s;
+ count 
+-------
+     1
+(1 row)
+
+SELECT pg_typeof(n), COUNT(DISTINCT n)
+FROM (SELECT 16777216f AS n FROM dual UNION ALL SELECT 16777217d FROM dual) s
+GROUP BY 1;
+   pg_typeof   | count 
+---------------+-------
+ binary_double |     2
+(1 row)
+
 reset ivorysql.enable_emptystring_to_null;

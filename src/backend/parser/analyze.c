@@ -2692,6 +2692,18 @@ constructSetOpTargetlist(ParseState *pstate, SetOperationStmt *op,
 										list_make2(lcolnode, rcolnode),
 										context,
 										&bestexpr);
+
+		/*
+		 * In Oracle mode both binary floating-point types accept implicit
+		 * casts from each other.  Never narrow a BINARY_DOUBLE to the
+		 * BINARY_FLOAT on the left before comparing set members.
+		 */
+		if (compatible_db == ORA_PARSER &&
+			lcoltype == BINARY_FLOATOID && rcoltype == BINARY_DOUBLEOID)
+		{
+			rescoltype = rcoltype;
+			bestexpr = rcolnode;
+		}
 		bestlocation = exprLocation(bestexpr);
 
 		/*
