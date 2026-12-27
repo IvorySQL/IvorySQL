@@ -306,6 +306,10 @@ print v1 a'b v2
 -- PRINT keeps every argument in order, including an invalid single-quoted name.
 print v1 "v2" v1 'v2' v2
 
+-- PRINT keeps every argument in order across list capacity growth boundaries.
+print v1 v1 v1 v1 v1 v1 v1 v1 v2
+print v1 v1 v1 v1 v1 v1 v1 v1 v1 v1 v1 v1 v1 v1 v1 v1 v2
+
 -- For a'b, an error is reported when the bind variable 'a' is not exits:
 --	SP2-0552: Bind variable "A" not declared. 
 -- But when we declare the bind variable 'a' and execute it repeatedly, an error will be reported:
