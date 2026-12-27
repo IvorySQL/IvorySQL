@@ -900,7 +900,7 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				WALK(stmt->sourceRelation) ||
 				WALK(stmt->joinCondition) ||
 				WALK(stmt->mergeWhenClauses) ||
-				WALK(stmt->returningClause))
+				(stmt->returningClause && WALK(stmt->returningClause->exprs)))
 				return true;
 		}
 			break;
@@ -916,8 +916,6 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				return true;
 		}
 			break;
-		case T_ReturningClause:
-			return WALK(((ReturningClause *) node)->exprs);
 		case T_AlterTableStmt:
 		{
 			AlterTableStmt    *stmt = (AlterTableStmt *)node;
@@ -974,14 +972,7 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				 return true;
 			 if (WALK(stmt->sortClause))
 				 return true;
-			 /* LIMIT can precede OFFSET, while FETCH normally follows it. */
-			 if (stmt->limitCount && stmt->limitOffset &&
-				 exprLocation(stmt->limitCount) < exprLocation(stmt->limitOffset))
-			 {
-				 if (WALK(stmt->limitCount) || WALK(stmt->limitOffset))
-					 return true;
-			 }
-			 else if (WALK(stmt->limitOffset) || WALK(stmt->limitCount))
+			 if (WALK(stmt->limitOffset))
 				 return true;
 			 if (WALK(stmt->lockingClause))
 				 return true;
