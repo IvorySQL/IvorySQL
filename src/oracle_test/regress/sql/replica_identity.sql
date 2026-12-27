@@ -58,6 +58,13 @@ SELECT relreplident FROM pg_class WHERE oid = 'test_replica_identity'::regclass;
 -- succeed, nondeferrable unique constraint over nonnullable cols
 ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_unique_nondefer;
 
+-- A manually disabled index must not displace the current identity.
+ALTER INDEX test_replica_identity_keyab_key UNUSABLE;
+ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_keyab_key;
+SELECT pg_get_replica_identity_index('test_replica_identity'::regclass)::regclass AS active_key \gset
+\echo :active_key
+ALTER INDEX test_replica_identity_keyab_key REBUILD;
+
 -- succeed unique index over nonnullable cols
 ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_keyab_key;
 ALTER TABLE test_replica_identity REPLICA IDENTITY USING INDEX test_replica_identity_keyab_key;

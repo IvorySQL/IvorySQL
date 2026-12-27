@@ -19813,6 +19813,7 @@ ATExecReplicaIdentity(Relation rel, ReplicaIdentityStmt *stmt, LOCKMODE lockmode
 {
 	Oid			indexOid;
 	Relation	indexRel;
+	HeapTuple	indexTuple;
 	int			key;
 
 	if (stmt->identity_type == REPLICA_IDENTITY_DEFAULT)
@@ -19912,6 +19913,21 @@ ATExecReplicaIdentity(Relation rel, ReplicaIdentityStmt *stmt, LOCKMODE lockmode
 							RelationGetRelationName(indexRel),
 							NameStr(attr->attname))));
 	}
+
+	/*
+	 * RelationGetIndexList skips unusable indexes when choosing the
+	 * replica identity.  Check pg_index before replacing the current
+	 * identity so we see changes made earlier in this transaction.
+	 */
+	indexTuple = SearchSysCache1(INDEXRELID, ObjectIdGetDatum(indexOid));
+	if (!HeapTupleIsValid(indexTuple))
+		elog(ERROR, "cache lookup failed for index %u", indexOid);
+	if (((Form_pg_index) GETSTRUCT(indexTuple))->indisunusable)
+		ereport(ERROR,
+				(errcode(ERRCODE_OBJECT_NOT_IN_PREREQUISITE_STATE),
+				 errmsg("cannot use unusable index \"%s\" as replica identity",
+						RelationGetRelationName(indexRel))));
+	ReleaseSysCache(indexTuple);
 
 	/* This index is suitable for use as a replica identity. Mark it. */
 	relation_mark_replica_identity(rel, stmt->identity_type, indexOid, true);
