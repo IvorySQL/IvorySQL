@@ -129,3 +129,36 @@ END;
 
 SELECT test_bug1124_order() AS result FROM dual;
 DROP FUNCTION test_bug1124_order;
+
+-- Number Oracle bind variables in a WITH clause before the outer statement.
+CREATE TEMP TABLE bind_order (id int, amount int);
+INSERT INTO bind_order VALUES (1, 10), (2, 20);
+DO $$
+DECLARE
+    k int;
+    v int;
+BEGIN
+    EXECUTE 'WITH src AS (SELECT :a AS x FROM dual)
+             SELECT x, :b FROM src'
+        INTO k, v USING 1, 2;
+    RAISE NOTICE 'select: %, %', k, v;
+
+    EXECUTE 'WITH src AS (SELECT :a AS x FROM dual)
+             INSERT INTO bind_order SELECT x, :b FROM src RETURNING id, amount'
+        INTO k, v USING 3, 30;
+    RAISE NOTICE 'insert: %, %', k, v;
+
+    EXECUTE 'WITH src AS (SELECT :a AS x FROM dual)
+             UPDATE bind_order SET amount = :b WHERE id = (SELECT x FROM src)
+             RETURNING id, amount'
+        INTO k, v USING 1, 2;
+    RAISE NOTICE 'update: %, %', k, v;
+
+    EXECUTE 'WITH src AS (SELECT :a AS x FROM dual)
+             DELETE FROM bind_order WHERE id = (SELECT x FROM src) AND amount >= :b
+             RETURNING id, amount'
+        INTO k, v USING 1, 2;
+    RAISE NOTICE 'delete: %, %', k, v;
+END;
+$$;
+DROP TABLE bind_order;

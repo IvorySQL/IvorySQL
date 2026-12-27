@@ -859,9 +859,12 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				return true;		
 		}
 			break;
+		/* Visit WITH first in each statement to number binds in text order. */
 		case T_DeleteStmt:
 		{
 			DeleteStmt    *stmt = (DeleteStmt *)node;
+			if (WALK(stmt->withClause))
+				return true;
 			if (WALK(stmt->relation))
 				return true;
 			if (WALK(stmt->usingClause))
@@ -870,13 +873,13 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				return true;
 			if (WALK(stmt->returningClause))
 				return true;		
-			if (WALK(stmt->withClause))
-				return true;		
 		}
 			break;
 		case T_UpdateStmt:
 		{
 			UpdateStmt    *stmt = (UpdateStmt *)node;
+			if (WALK(stmt->withClause))
+				return true;
 			if (WALK(stmt->relation))
 				return true;
 			if (WALK(stmt->targetList))
@@ -886,8 +889,6 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 			if (WALK(stmt->whereClause))
 				return true;		
 			if (WALK(stmt->returningClause))
-				return true;		
-			if (WALK(stmt->withClause))
 				return true;		
 		}
 			break;
@@ -927,6 +928,8 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 		{
 			 SelectStmt *stmt = (SelectStmt *)node;
 
+			 if (WALK(stmt->withClause))
+				 return true;
 			 if (WALK(stmt->distinctClause))
 				 return true;
 			 if (WALK(stmt->intoClause))
@@ -951,8 +954,6 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				 return true;
 			 if (WALK(stmt->lockingClause))
 				 return true;
-			 if (WALK(stmt->withClause))
-				 return true;
 			 if (WALK(stmt->larg))
 				 return true;
 			 if (WALK(stmt->rarg))
@@ -963,6 +964,8 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 		{
 			 InsertStmt *stmt = (InsertStmt *)node;
 
+			 if (WALK(stmt->withClause))
+				 return true;
 			 if (WALK(stmt->relation))
 				 return true;
 			 if (WALK(stmt->cols))
@@ -972,8 +975,6 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 			 if (WALK(stmt->onConflictClause))
 				 return true;
 			 if (WALK(stmt->returningClause))
-				 return true;
-			 if (WALK(stmt->withClause))
 				 return true;
 		}
 			break;
