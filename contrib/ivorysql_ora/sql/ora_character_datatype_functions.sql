@@ -230,6 +230,23 @@ select lpad(NULL,6,'0') from dual;
 --null
 select rpad(NULL,6,'0') from dual;
 
+-- Oracle measures LPAD/RPAD target length and padding characters in display columns
+select lpad('中', 3, '文') = ' 中' as lpad_wide_pad_space,
+       rpad('中', 3, '文') = '中 ' as rpad_wide_pad_space,
+       lpad('中', 4, '文') = '文中' as lpad_exact_width,
+       lpad('中', 4, 'a文') = ' a中' as lpad_wide_pad_order,
+       rpad('中', 4, 'a文') = '中a ' as rpad_wide_pad_order,
+       lpad('中', 5, '文a') = '文a中' as lpad_mixed_pad,
+       lpad('x', 4, '文') = ' 文x' as lpad_wide_lead_space,
+       lpad('a', 4, 'a文') = 'a文a' as lpad_pad_wrap,
+       lpad('a', 6, 'a文') = ' a文aa' as lpad_pad_wrap_leftover_space,
+       lpad('中文', 3, 'x') = ' 中' as lpad_trunc_wide_space,
+       rpad('中文', 3, 'x') = '中 ' as rpad_trunc_wide_space,
+       lpad('ABCDE', 3, 'x') = 'ABC' as lpad_ascii_trunc,
+       rpad('ABCDE', 3, 'x') = 'ABC' as rpad_ascii_trunc;
+select pg_catalog.encode(pg_catalog.convert_to(lpad('中', 5, '文a'), 'UTF8'), 'hex') as lpad_mixed_hex,
+       pg_catalog.encode(pg_catalog.convert_to(rpad('中', 4, 'a文'), 'UTF8'), 'hex') as rpad_mixed_hex;
+
 --create view
 create table test_t(id varchar2(23));
 
