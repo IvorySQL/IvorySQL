@@ -18,6 +18,7 @@
 #include "getopt_long.h"
 #include "libpq-fe.h"
 #include "mb/pg_wchar.h"
+#include "oracle_fe_utils/ora_string_utils.h"
 #include "utils/memdebug.h"
 
 
@@ -879,6 +880,55 @@ test_one_vector(pe_test_config *tc, const pe_test_vector *tv)
 	}
 }
 
+static PQExpBuffer
+testLocalOraclePQExpBuffer(void)
+{
+	static PQExpBuffer id_return = NULL;
+
+	if (id_return)
+		resetPQExpBuffer(id_return);
+	else
+		id_return = createPQExpBuffer();
+
+	return id_return;
+}
+
+/*
+ * Verify that Oracle-mode fmtId() uses the buffer returned by
+ * getLocalPQExpBuffer(), which pg_dump replaces with a thread-local allocator
+ * in parallel workers on Windows.
+ */
+static void
+test_oracle_fmtid_buffer(pe_test_config *tc)
+{
+	DBMode		old_mode = db_mode;
+	PQExpBuffer (*old_getLocalPQExpBuffer) (void) = getLocalPQExpBuffer;
+	PQExpBuffer localbuf;
+	const char *result;
+	bool		ok;
+
+	setFmtEncoding(PG_UTF8);
+	db_mode = DB_ORACLE;
+	getLocalPQExpBuffer = testLocalOraclePQExpBuffer;
+
+	localbuf = getLocalPQExpBuffer();
+	result = fmtId("plain");
+	ok = (result == localbuf->data && strcmp(result, "plain") == 0);
+	report_result(tc, ok,
+				  "fmtId", "Oracle identifier formatting uses getLocalPQExpBuffer()",
+				  "unquoted identifier", ok ? "ok" : "uses a separate buffer");
+
+	localbuf = getLocalPQExpBuffer();
+	result = fmtId("Mixed");
+	ok = (result == localbuf->data && strcmp(result, "\"Mixed\"") == 0);
+	report_result(tc, ok,
+				  "fmtId", "Oracle identifier formatting uses getLocalPQExpBuffer()",
+				  "quoted identifier", ok ? "ok" : "uses a separate buffer");
+
+	getLocalPQExpBuffer = old_getLocalPQExpBuffer;
+	db_mode = old_mode;
+}
+
 static void
 usage(const char *hint)
 {
@@ -956,6 +1006,7 @@ main(int argc, char *argv[])
 		exit(1);
 	}
 
+	test_oracle_fmtid_buffer(&tc);
 	test_gb18030_page_multiple(&tc);
 	test_gb18030_json(&tc);
 
