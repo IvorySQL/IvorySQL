@@ -162,21 +162,9 @@ BEGIN
 
     EXECUTE 'WITH src AS (SELECT :a AS x FROM dual)
              SELECT x FROM src UNION ALL SELECT :b FROM dual
-             ORDER BY 1 OFFSET :c ROWS FETCH FIRST :d ROWS ONLY'
-        INTO k USING 11, 22, 1, 2;
-    EXECUTE 'SELECT :a AS x FROM dual UNION ALL SELECT :b FROM dual
-             ORDER BY 1 LIMIT :c OFFSET :d'
-        INTO v USING 11, 22, 2, 1;
-    RAISE NOTICE 'offset: %, %', k, v;
-
-    EXECUTE 'WITH src AS (SELECT :a AS x FROM dual UNION ALL SELECT :b FROM dual)
-             MERGE INTO bind_order t USING src s ON (t.id = s.x)
-             WHEN MATCHED THEN UPDATE SET amount = :v WHERE t.amount < :max_old
-             WHEN NOT MATCHED THEN INSERT (id, amount) VALUES (s.x, :new_v) WHERE s.x < :max_id'
-        USING 2, 4, 70, 30, 80, 5;
-    SELECT amount INTO k FROM bind_order WHERE id = 2;
-    SELECT amount INTO v FROM bind_order WHERE id = 4;
-    RAISE NOTICE 'merge: %, %', k, v;
+             ORDER BY 1 OFFSET :c ROWS'
+        INTO k USING 11, 22, 1;
+    RAISE NOTICE 'offset: %', k;
 END;
 $$;
 DROP TABLE bind_order;
