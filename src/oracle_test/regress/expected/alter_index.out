@@ -352,6 +352,21 @@ EXPLAIN (COSTS OFF) SELECT val FROM unusable_t WHERE val = 'val100';
 RESET enable_seqscan;
 -- U02: mark it unusable
 ALTER INDEX idx_unusable_val UNUSABLE;
+\pset format unaligned
+\d unusable_t
+Table "public.unusable_t"
+Column|Type|Collation|Nullable|Default
+id|integer||not null|
+val|text|||
+Indexes:
+    "unusable_t_pkey" PRIMARY KEY, btree (id)
+    "idx_unusable_val" UNIQUE, btree (val) UNUSABLE
+\d idx_unusable_val
+Index "public.idx_unusable_val"
+Column|Type|Key?|Definition
+val|text|yes|val
+unique, btree, for table "public.unusable_t", unusable
+\pset format aligned
 -- U03: planner no longer chooses it, even with seqscan discouraged --
 -- it falls back to the only plan left, a Seq Scan
 SET enable_seqscan = off;
@@ -376,6 +391,21 @@ DETAIL:  Key (val)=(val100) is duplicated.
 -- U06: clean up the duplicate, then REBUILD succeeds
 DELETE FROM unusable_t WHERE id = 201;
 ALTER INDEX idx_unusable_val REBUILD;
+\pset format unaligned
+\d unusable_t
+Table "public.unusable_t"
+Column|Type|Collation|Nullable|Default
+id|integer||not null|
+val|text|||
+Indexes:
+    "unusable_t_pkey" PRIMARY KEY, btree (id)
+    "idx_unusable_val" UNIQUE, btree (val)
+\d idx_unusable_val
+Index "public.idx_unusable_val"
+Column|Type|Key?|Definition
+val|text|yes|val
+unique, btree, for table "public.unusable_t"
+\pset format aligned
 -- U07: planner uses the index again
 SET enable_seqscan = off;
 EXPLAIN (COSTS OFF) SELECT val FROM unusable_t WHERE val = 'val100';
@@ -511,6 +541,37 @@ SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_unusable_part2_id'::regc
  f
 (1 row)
 
+\pset format unaligned
+\d unusable_part2
+Partitioned table "public.unusable_part2"
+Column|Type|Collation|Nullable|Default
+id|integer|||
+region|text|||
+Partition key: RANGE (id)
+Indexes:
+    "idx_unusable_part2_id" btree (id) INVALID
+Number of partitions: 2 (Use \d+ to list them.)
+\d idx_unusable_part2_id
+Partitioned index "public.idx_unusable_part2_id"
+Column|Type|Key?|Definition
+id|integer|yes|id
+btree, for table "public.unusable_part2", invalid
+Number of partitions: 2 (Use \d+ to list them.)
+\d unusable_part2_p1
+Table "public.unusable_part2_p1"
+Column|Type|Collation|Nullable|Default
+id|integer|||
+region|text|||
+Partition of: unusable_part2 FOR VALUES FROM (1) TO (1001)
+Indexes:
+    "idx_unusable_part2_p1_id" btree (id) UNUSABLE
+\d idx_unusable_part2_p1_id
+Index "public.idx_unusable_part2_p1_id"
+Column|Type|Key?|Definition
+id|integer|yes|id
+Partition of: idx_unusable_part2_id 
+btree, for table "public.unusable_part2_p1", unusable
+\pset format aligned
 DROP TABLE unusable_part2;
 -- U18: a new foreign key cannot be backed by an unusable primary key
 -- (transformFkeyGetPrimaryKey) -- uniqueness is no longer enforced

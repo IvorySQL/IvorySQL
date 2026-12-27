@@ -1654,6 +1654,7 @@ describeOneTableDetails(const char *schemaname,
 		char	   *relam;
 	}			tableinfo;
 	bool		show_column_details = false;
+	bool		has_indisunusable;
 	bool		has_column_visibility;
 	bool		show_invisible_columns;
 
@@ -1675,7 +1676,10 @@ describeOneTableDetails(const char *schemaname,
 						  "c.relhastriggers, c.relrowsecurity, c.relforcerowsecurity, "
 						  "false AS relhasoids, c.relispartition, %s, c.reltablespace, "
 						  "CASE WHEN c.reloftype = 0 THEN '' ELSE c.reloftype::pg_catalog.regtype::pg_catalog.text END, "
-						  "c.relpersistence, c.relreplident, am.amname, c.relhasrowid\n"
+						  "c.relpersistence, c.relreplident, am.amname, c.relhasrowid,\n"
+						  "  EXISTS (SELECT 1 FROM pg_catalog.pg_attribute\n"
+						  "          WHERE attrelid = 'pg_catalog.pg_index'::pg_catalog.regclass\n"
+						  "            AND attname = 'indisunusable' AND NOT attisdropped)\n"
 						  "FROM pg_catalog.pg_class c\n "
 						  "LEFT JOIN pg_catalog.pg_class tc ON (c.reltoastrelid = tc.oid)\n"
 						  "LEFT JOIN pg_catalog.pg_am am ON (c.relam = am.oid)\n"
@@ -1810,6 +1814,10 @@ describeOneTableDetails(const char *schemaname,
 		tableinfo.hasrowid = strcmp(PQgetvalue(res, 0, 15), "t") == 0;
 	else
 		tableinfo.hasrowid = false;
+
+	/* Older servers may not have the Oracle index flag. */
+	has_indisunusable = pset.sversion >= 170000 &&
+		strcmp(PQgetvalue(res, 0, 16), "t") == 0;
 	PQclear(res);
 	res = NULL;
 
@@ -2536,10 +2544,11 @@ describeOneTableDetails(const char *schemaname,
 			appendPQExpBufferStr(&buf, "false AS indnullsnotdistinct,\n");
 
 		appendPQExpBuffer(&buf, "  a.amname, c2.relname, "
-						  "pg_catalog.pg_get_expr(i.indpred, i.indrelid, true)\n"
+						  "pg_catalog.pg_get_expr(i.indpred, i.indrelid, true)%s\n"
 						  "FROM pg_catalog.pg_index i, pg_catalog.pg_class c, pg_catalog.pg_class c2, pg_catalog.pg_am a\n"
 						  "WHERE i.indexrelid = c.oid AND c.oid = '%s' AND c.relam = a.oid\n"
 						  "AND i.indrelid = c2.oid;",
+						  has_indisunusable ? ", i.indisunusable" : "",
 						  oid);
 
 		result = PSQLexec(buf.data);
@@ -2589,6 +2598,9 @@ describeOneTableDetails(const char *schemaname,
 
 			if (strcmp(indisvalid, "t") != 0)
 				appendPQExpBufferStr(&tmpbuf, _(", invalid"));
+
+			if (has_indisunusable && strcmp(PQgetvalue(result, 0, 11), "t") == 0)
+				appendPQExpBufferStr(&tmpbuf, _(", unusable"));
 
 			if (strcmp(deferrable, "t") == 0)
 				appendPQExpBufferStr(&tmpbuf, _(", deferrable"));
@@ -2642,6 +2654,8 @@ describeOneTableDetails(const char *schemaname,
 				appendPQExpBufferStr(&buf, ", con.conperiod");
 			else
 				appendPQExpBufferStr(&buf, ", false AS conperiod");
+			if (has_indisunusable)
+				appendPQExpBufferStr(&buf, ", i.indisunusable");
 			appendPQExpBuffer(&buf,
 							  "\nFROM pg_catalog.pg_class c, pg_catalog.pg_class c2, pg_catalog.pg_index i\n"
 							  "  LEFT JOIN pg_catalog.pg_constraint con ON (conrelid = i.indrelid AND conindid = i.indexrelid AND contype IN ("
@@ -2713,6 +2727,9 @@ describeOneTableDetails(const char *schemaname,
 
 					if (strcmp(PQgetvalue(result, i, 4), "t") != 0)
 						appendPQExpBufferStr(&buf, " INVALID");
+
+					if (has_indisunusable && strcmp(PQgetvalue(result, i, 13), "t") == 0)
+						appendPQExpBufferStr(&buf, " UNUSABLE");
 
 					if (strcmp(PQgetvalue(result, i, 10), "t") == 0)
 						appendPQExpBufferStr(&buf, " REPLICA IDENTITY");

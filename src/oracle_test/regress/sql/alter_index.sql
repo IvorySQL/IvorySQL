@@ -339,6 +339,11 @@ RESET enable_seqscan;
 -- U02: mark it unusable
 ALTER INDEX idx_unusable_val UNUSABLE;
 
+\pset format unaligned
+\d unusable_t
+\d idx_unusable_val
+\pset format aligned
+
 -- U03: planner no longer chooses it, even with seqscan discouraged --
 -- it falls back to the only plan left, a Seq Scan
 SET enable_seqscan = off;
@@ -357,6 +362,11 @@ ALTER INDEX idx_unusable_val REBUILD;
 -- U06: clean up the duplicate, then REBUILD succeeds
 DELETE FROM unusable_t WHERE id = 201;
 ALTER INDEX idx_unusable_val REBUILD;
+
+\pset format unaligned
+\d unusable_t
+\d idx_unusable_val
+\pset format aligned
 
 -- U07: planner uses the index again
 SET enable_seqscan = off;
@@ -447,6 +457,12 @@ CREATE INDEX idx_unusable_part2_p2_id ON unusable_part2_p2 (id);
 ALTER INDEX idx_unusable_part2_id ATTACH PARTITION idx_unusable_part2_p2_id;
 -- must still be f: p1's leaf is unusable, so it must not count toward completeness
 SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_unusable_part2_id'::regclass;
+\pset format unaligned
+\d unusable_part2
+\d idx_unusable_part2_id
+\d unusable_part2_p1
+\d idx_unusable_part2_p1_id
+\pset format aligned
 DROP TABLE unusable_part2;
 
 -- U18: a new foreign key cannot be backed by an unusable primary key
