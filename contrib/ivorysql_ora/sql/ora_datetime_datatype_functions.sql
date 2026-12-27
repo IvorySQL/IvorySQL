@@ -509,9 +509,10 @@ select trunc(to_timestamp_tz('2020-02-29 14:40:50 + 08', 'YYYY-MM-DD HH24:MI:SS 
 -- for YY. The actual windows start at the most recent years ending in
 -- 50 and 00 respectively. Subtract the difference only for short inputs,
 -- so picking the wrong century still changes the output.
-select y - mod(y - 50, 100) - 1950 as rr_shift,
-       y - mod(y, 100) - 2000 as yy_shift
-from (select to_char(current_date, 'YYYY')::int as y from dual) yr \gset
+-- Expand each shift in the statement that parses the date, so that both
+-- use the same transaction date even across a year boundary.
+\set rr_shift '(100 * floor((extract(year from current_date) - 1950) / 100))'
+\set yy_shift '(100 * floor((extract(year from current_date) - 2000) / 100))'
 select to_date('50-11-28 17:04:55','RR-MM-dd hh24:mi:ss')
      - numtoyminterval(:rr_shift, 'YEAR') as to_date from dual;
 select to_date('50-11-28 17:04:55','YY-MM-dd hh24:mi:ss')
