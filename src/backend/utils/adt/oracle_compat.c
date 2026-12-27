@@ -20,7 +20,9 @@
 #include "miscadmin.h"
 #include "utils/builtins.h"
 #include "utils/formatting.h"
+#include "utils/guc.h"
 #include "utils/memutils.h"
+#include "utils/ora_compatible.h"
 #include "varatt.h"
 
 
@@ -29,6 +31,8 @@ static text *dotrim(const char *string, int stringlen,
 					bool doltrim, bool dortrim);
 static bytea *dobyteatrim(bytea *string, bytea *set,
 						  bool doltrim, bool dortrim);
+static text *oracle_lrpad(text *string1, int32 len, text *string2,
+						  bool is_lpad);
 
 
 /********************************************************************
@@ -143,6 +147,162 @@ casefold(PG_FUNCTION_ARGS)
 }
 
 
+/*
+ * Oracle-mode LPAD/RPAD.
+ *
+ * Oracle measures the target length and padding characters in display
+ * columns instead of characters.  A padding character that does not fit in
+ * the remaining display width ends padding and the remaining columns are
+ * filled with spaces.  Source truncation is also done on character
+ * boundaries using display width; any display width left over because a
+ * wide character did not fit is filled with spaces.
+ */
+static text *
+oracle_lrpad(text *string1, int32 len, text *string2, bool is_lpad)
+{
+	const char *s1 = VARDATA_ANY(string1);
+	int			s1len = VARSIZE_ANY_EXHDR(string1);
+	const char *s1end = s1 + s1len;
+	const char *s2 = VARDATA_ANY(string2);
+	int			s2len = VARSIZE_ANY_EXHDR(string2);
+	const char *s2end = s2 + s2len;
+	const char *p;
+	int			src_bytes = 0;
+	int			src_width = 0;
+	bool		truncated = false;
+	int			remaining;
+	int			maxlen = pg_database_encoding_max_length();
+	text	   *ret;
+	char	   *out;
+	char	   *pad_base;
+	char	   *pad_out;
+	int			leftover;
+	Size		alloc_size;
+
+	/* Keep the same "requested length too large" guard as core lpad/rpad. */
+	if (unlikely((Size) len > (MaxAllocSize - VARHDRSZ) / maxlen))
+		ereport(ERROR,
+				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+				 errmsg("requested length too large")));
+
+	/* Find the longest source prefix that fits in len display columns. */
+	p = s1;
+	while (p < s1end)
+	{
+		int			mlen = pg_mblen_range(p, s1end);
+		int			width = pg_dsplen(p);
+
+		if (width < 0)
+			width = 1;
+		if (src_width + width > len)
+		{
+			truncated = true;
+			break;
+		}
+		src_width += width;
+		src_bytes += mlen;
+		p += mlen;
+	}
+	if (p < s1end)
+		truncated = true;
+
+	remaining = len - src_width;
+	if (remaining < 0)
+		remaining = 0;
+
+	if (unlikely((Size) src_bytes > MaxAllocSize - VARHDRSZ - (Size) remaining * maxlen))
+		ereport(ERROR,
+				(errcode(ERRCODE_PROGRAM_LIMIT_EXCEEDED),
+				 errmsg("requested length too large")));
+	alloc_size = VARHDRSZ + src_bytes + (Size) remaining * maxlen;
+	ret = (text *) palloc(alloc_size);
+	out = VARDATA(ret);
+
+	if (truncated)
+	{
+		/*
+		 * A wide character in the source did not fit; Oracle fills the
+		 * unused display columns with spaces rather than pad characters.
+		 */
+		if (is_lpad)
+		{
+			memset(out, ' ', remaining);
+			out += remaining;
+			memcpy(out, s1, src_bytes);
+			out += src_bytes;
+		}
+		else
+		{
+			memcpy(out, s1, src_bytes);
+			out += src_bytes;
+			memset(out, ' ', remaining);
+			out += remaining;
+		}
+		SET_VARSIZE(ret, out - (char *) ret);
+		return ret;
+	}
+
+	if (is_lpad)
+	{
+		pad_base = out;
+		pad_out = out;
+	}
+	else
+	{
+		memcpy(out, s1, src_bytes);
+		pad_base = out + src_bytes;
+		pad_out = pad_base;
+	}
+
+	/*
+	 * Oracle stops padding at the first padding character that exceeds the
+	 * remaining display width; it does not skip to a later, narrower
+	 * character.  A zero-width combining pad character still consumes one
+	 * padding iteration (matching Oracle's behavior).
+	 */
+	p = s2;
+	while (remaining > 0)
+	{
+		int			mlen = pg_mblen_range(p, s2end);
+		int			width = pg_dsplen(p);
+
+		if (width <= 0)
+			width = 1;
+		if (width > remaining)
+			break;
+
+		memcpy(pad_out, p, mlen);
+		pad_out += mlen;
+		remaining -= width;
+		p += mlen;
+		if (p == s2end)
+			p = s2;
+	}
+
+	leftover = remaining;
+	if (is_lpad)
+	{
+		int			pad_bytes = pad_out - pad_base;
+
+		memmove(out + leftover, pad_base, pad_bytes);
+		if (leftover > 0)
+			memset(out, ' ', leftover);
+		out += leftover + pad_bytes;
+		memcpy(out, s1, src_bytes);
+		out += src_bytes;
+	}
+	else
+	{
+		out = pad_out;
+		if (leftover > 0)
+			memset(out, ' ', leftover);
+		out += leftover;
+	}
+
+	SET_VARSIZE(ret, out - (char *) ret);
+	return ret;
+}
+
 /********************************************************************
  *
  * lpad
@@ -187,6 +347,9 @@ lpad(PG_FUNCTION_ARGS)
 	s2len = VARSIZE_ANY_EXHDR(string2);
 	if (s2len < 0)
 		s2len = 0;				/* shouldn't happen */
+
+	if (ORA_PARSER == compatible_db && len > 0 && s2len > 0)
+		PG_RETURN_TEXT_P(oracle_lrpad(string1, len, string2, true));
 
 	s1len = pg_mbstrlen_with_len(VARDATA_ANY(string1), s1len);
 
@@ -285,6 +448,9 @@ rpad(PG_FUNCTION_ARGS)
 	s2len = VARSIZE_ANY_EXHDR(string2);
 	if (s2len < 0)
 		s2len = 0;				/* shouldn't happen */
+
+	if (ORA_PARSER == compatible_db && len > 0 && s2len > 0)
+		PG_RETURN_TEXT_P(oracle_lrpad(string1, len, string2, false));
 
 	s1len = pg_mbstrlen_with_len(VARDATA_ANY(string1), s1len);
 
