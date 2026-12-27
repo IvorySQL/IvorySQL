@@ -560,6 +560,75 @@ psql_fails_like(
 		'\\sf public.slash_semicolon_test ;',
 		qr/CREATE OR REPLACE FUNCTION public\.slash_semicolon_test\(\)/,
 		'Oracle \\sf strips a trailing semicolon');
+
+	# pg_restore -f can emit standalone SQL routines without a slash.
+	# COPY must reach the server before psql reads the following rows.
+	my $port = $oracle_node->safe_psql('postgres', 'SHOW ivorysql.port');
+	my $connstr = $oracle_node->connstr('postgres') . " port=$port";
+	my $sql = <<'SQL';
+CREATE TEMP TABLE copied (k integer);
+CREATE FUNCTION inc(k integer) RETURNS integer LANGUAGE SQL
+AS $$SELECT k + 1;$$;
+COPY copied FROM stdin;
+2
+5
+\.
+SELECT inc(sum(k)::integer) FROM copied;
+SQL
+	is($oracle_node->safe_psql('postgres', $sql, connstr => $connstr),
+		'8',
+		'COPY after a dollar-quoted SQL function');
+
+	$sql = <<'SQL';
+CREATE TEMP TABLE copied (k integer);
+CREATE OR REPLACE PROCEDURE add_row(k integer)
+AS /* body */ 'INSERT INTO copied VALUES (k);' LANGUAGE SQL;
+COPY copied FROM stdin;
+4
+\.
+CALL add_row(5);
+SELECT sum(k) FROM copied;
+SQL
+	is($oracle_node->safe_psql('postgres', $sql, connstr => $connstr),
+		'9',
+		'COPY after a quoted procedure with a trailing LANGUAGE clause');
+
+	$sql = <<'SQL';
+CREATE TABLE atomic_data (k integer);
+CREATE PROCEDURE add_atomic(k integer) LANGUAGE SQL
+BEGIN ATOMIC
+  INSERT INTO atomic_data VALUES (CASE WHEN k > 0 THEN k ELSE 0 END);
+  INSERT INTO atomic_data VALUES (1);
+END;
+COPY atomic_data FROM stdin;
+2
+\.
+CALL add_atomic(7);
+SELECT sum(k) FROM atomic_data;
+SQL
+	is($oracle_node->safe_psql('postgres', $sql, connstr => $connstr),
+		'10',
+		'COPY after a SQL-standard body with inner semicolons');
+
+	$sql = <<'SQL';
+CREATE TEMP TABLE copied (k integer);
+CREATE FUNCTION add_one(k integer) RETURNS integer LANGUAGE SQL
+BEGIN ATOMIC
+  SELECT k + 1;
+END;/
+CREATE PROCEDURE add_native(k integer) AS
+  v integer := 1;
+  w integer := 2;
+BEGIN
+  INSERT INTO copied VALUES (v + w + add_one(k));
+END;
+/
+CALL add_native(7);
+SELECT sum(k) FROM copied;
+SQL
+	is($oracle_node->safe_psql('postgres', $sql, connstr => $connstr),
+		'11',
+		'inline slash and declaration semicolons in the following PL/SQL body');
 }
 
 done_testing();
