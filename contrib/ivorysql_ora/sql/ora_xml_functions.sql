@@ -419,3 +419,27 @@ select insertxmlafter(XMLtype('<a>A<b>B</b></a>'), '/', XMLType('<c>C</c>'));
 select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>'));
 
 
+
+-- Overlapping replacement targets must stay alive until all are visited.
+SELECT updatexml(XMLType('<r><a><b>old</b></a></r>'),
+                 '/r/a | /r/a/b', XMLType('<new/>')) FROM dual;
+SELECT updatexml(XMLType('<r><a/><a/></r>'), '/r/a', XMLType('<new/>')) FROM dual;
+
+-- An element cannot replace an attribute. The document still owns it.
+SELECT updatexml(XMLType('<r x="1"/>'), '/r/@x', XMLType('<new/>')) FROM dual;
+-- A later XPath must see the result of the first replacement.
+SELECT updatexml(XMLType('<r><a/></r>'), '/r/a', XMLType('<b/>'),
+                 '/r/b', XMLType('<c/>')) FROM dual;
+
+-- Empty replacements clear all children and retain non-selected siblings.
+SELECT updatexml(XMLType('<r><a><x/><b/></a><keep/></r>'),
+                 '/r/a | /r/a/b', '') FROM dual;
+SELECT updatexml(XMLType('<r><a>one<b/>two</a></r>'),
+                 '/r/a | /r/a/text()', NULL) FROM dual;
+SELECT updatexml(XMLType('<r><a><x/></a></r>'), '/r/a', '',
+                 '/r/a', XMLType('<done/>')) FROM dual;
+
+-- Selecting the document removes its root. Selecting the element keeps it.
+SELECT length(updatexml(XMLType('<r><a/></r>'), '/', '')::text) AS empty_len,
+       length(updatexml(XMLType('<r><a/></r>'), '/', NULL)::text) AS null_len;
+SELECT updatexml(XMLType('<r><a/></r>'), '/r', NULL) AS root_element;

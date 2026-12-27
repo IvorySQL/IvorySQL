@@ -1053,3 +1053,82 @@ select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>')
  <a>A<b>B</b><c>C</c></a>
 (1 row)
 
+-- Overlapping replacement targets must stay alive until all are visited.
+SELECT updatexml(XMLType('<r><a><b>old</b></a></r>'),
+                 '/r/a | /r/a/b', XMLType('<new/>')) FROM dual;
+ updatexml 
+-----------
+ <r>      +
+   <new/> +
+ </r>
+(1 row)
+
+SELECT updatexml(XMLType('<r><a/><a/></r>'), '/r/a', XMLType('<new/>')) FROM dual;
+ updatexml 
+-----------
+ <r>      +
+   <new/> +
+   <new/> +
+ </r>
+(1 row)
+
+-- An element cannot replace an attribute. The document still owns it.
+SELECT updatexml(XMLType('<r x="1"/>'), '/r/@x', XMLType('<new/>')) FROM dual;
+ updatexml  
+------------
+ <r x="1"/>
+(1 row)
+
+-- A later XPath must see the result of the first replacement.
+SELECT updatexml(XMLType('<r><a/></r>'), '/r/a', XMLType('<b/>'),
+                 '/r/b', XMLType('<c/>')) FROM dual;
+ updatexml 
+-----------
+ <r>      +
+   <c/>   +
+ </r>
+(1 row)
+
+-- Empty replacements clear all children and retain non-selected siblings.
+SELECT updatexml(XMLType('<r><a><x/><b/></a><keep/></r>'),
+                 '/r/a | /r/a/b', '') FROM dual;
+ updatexml 
+-----------
+ <r>      +
+   <a/>   +
+   <keep/>+
+ </r>
+(1 row)
+
+SELECT updatexml(XMLType('<r><a>one<b/>two</a></r>'),
+                 '/r/a | /r/a/text()', NULL) FROM dual;
+ updatexml 
+-----------
+ <r>      +
+   <a/>   +
+ </r>
+(1 row)
+
+SELECT updatexml(XMLType('<r><a><x/></a></r>'), '/r/a', '',
+                 '/r/a', XMLType('<done/>')) FROM dual;
+ updatexml 
+-----------
+ <r>      +
+   <done/>+
+ </r>
+(1 row)
+
+-- Selecting the document removes its root. Selecting the element keeps it.
+SELECT length(updatexml(XMLType('<r><a/></r>'), '/', '')::text) AS empty_len,
+       length(updatexml(XMLType('<r><a/></r>'), '/', NULL)::text) AS null_len;
+ empty_len | null_len 
+-----------+----------
+         0 |        0
+(1 row)
+
+SELECT updatexml(XMLType('<r><a/></r>'), '/r', NULL) AS root_element;
+ root_element 
+--------------
+ <r/>
+(1 row)
+
