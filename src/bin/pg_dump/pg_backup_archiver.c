@@ -750,48 +750,34 @@ RestoreArchive(Archive *AHX)
 	else
 	{
 		/*
-		 * In serial mode, process everything in three phases: normal items,
-		 * then ACLs, then post-ACL items.  We might be able to skip one or
-		 * both extra phases in some cases, eg data-only restores.
+		 * Process main items immediately.  Remember which later passes
+		 * have work so that, for example, a data-only restore need not
+		 * scan the TOC again.
 		 */
-		bool		haveACL = false;
-		bool		havePostACL = false;
+		bool		havePass[RESTORE_PASS_LAST + 1] = {false};
+		RestorePass pass;
 
 		for (te = AH->toc->next; te != AH->toc; te = te->next)
 		{
 			if ((te->reqs & (REQ_SCHEMA | REQ_DATA | REQ_STATS)) == 0)
 				continue;		/* ignore if not to be dumped at all */
 
-			switch (_tocEntryRestorePass(te))
-			{
-				case RESTORE_PASS_MAIN:
-					(void) restore_toc_entry(AH, te, false);
-					break;
-				case RESTORE_PASS_ACL:
-					haveACL = true;
-					break;
-				case RESTORE_PASS_POST_ACL:
-					havePostACL = true;
-					break;
-			}
+			pass = _tocEntryRestorePass(te);
+			if (pass == RESTORE_PASS_MAIN)
+				(void) restore_toc_entry(AH, te, false);
+			else
+				havePass[pass] = true;
 		}
 
-		if (haveACL)
+		for (pass = RESTORE_PASS_ACL; pass <= RESTORE_PASS_LAST; pass++)
 		{
+			if (!havePass[pass])
+				continue;
+
 			for (te = AH->toc->next; te != AH->toc; te = te->next)
 			{
 				if ((te->reqs & (REQ_SCHEMA | REQ_DATA | REQ_STATS)) != 0 &&
-					_tocEntryRestorePass(te) == RESTORE_PASS_ACL)
-					(void) restore_toc_entry(AH, te, false);
-			}
-		}
-
-		if (havePostACL)
-		{
-			for (te = AH->toc->next; te != AH->toc; te = te->next)
-			{
-				if ((te->reqs & (REQ_SCHEMA | REQ_DATA | REQ_STATS)) != 0 &&
-					_tocEntryRestorePass(te) == RESTORE_PASS_POST_ACL)
+					_tocEntryRestorePass(te) == pass)
 					(void) restore_toc_entry(AH, te, false);
 			}
 		}
@@ -3381,10 +3367,12 @@ _tocEntryRestorePass(TocEntry *te)
 		strcmp(te->desc, "ACL LANGUAGE") == 0 ||
 		strcmp(te->desc, "DEFAULT ACL") == 0)
 		return RESTORE_PASS_ACL;
-	if (strcmp(te->desc, "EVENT TRIGGER") == 0 ||
-		strcmp(te->desc, "MATERIALIZED VIEW DATA") == 0 ||
+	if (strcmp(te->desc, "MATERIALIZED VIEW DATA") == 0 ||
 		strcmp(te->desc, "INDEX UNUSABLE") == 0)
 		return RESTORE_PASS_POST_ACL;
+
+	if (strcmp(te->desc, "EVENT TRIGGER") == 0)
+		return RESTORE_PASS_EVENT_TRIGGER;
 
 	/*
 	 * Comments and security labels need to be emitted in the same pass as
@@ -3396,7 +3384,7 @@ _tocEntryRestorePass(TocEntry *te)
 	if ((strcmp(te->desc, "COMMENT") == 0 ||
 		 strcmp(te->desc, "SECURITY LABEL") == 0) &&
 		strncmp(te->tag, "EVENT TRIGGER ", 14) == 0)
-		return RESTORE_PASS_POST_ACL;
+		return RESTORE_PASS_EVENT_TRIGGER;
 
 	/*
 	 * If statistics data is dependent on materialized view data, it must be

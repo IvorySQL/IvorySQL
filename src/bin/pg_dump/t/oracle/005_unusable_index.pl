@@ -12,7 +12,7 @@ $node->init;
 $node->start;
 
 my $dir = PostgreSQL::Test::Utils::tempdir;
-for my $db (qw(idx_src idx_plain idx_parallel))
+for my $db (qw(idx_src idx_plain idx_serial idx_parallel))
 {
 	$node->safe_psql('postgres', "CREATE DATABASE $db");
 }
@@ -76,15 +76,43 @@ $node->command_ok(
 is($node->safe_psql('idx_plain', $check), $expected,
 	'plain restore preserves data, usable siblings and disabled indexes');
 
+# Event triggers must not see ALTER INDEX commands issued by the restore.
+$node->safe_psql(
+	'idx_src',
+	q{
+		CREATE FUNCTION reject_alter_index() RETURNS event_trigger
+		LANGUAGE plpgsql AS $$
+		BEGIN
+			RAISE EXCEPTION 'unexpected ALTER INDEX during restore';
+		END;
+		$$;
+		CREATE EVENT TRIGGER index_guard ON ddl_command_start
+			WHEN TAG IN ('ALTER INDEX') EXECUTE FUNCTION reject_alter_index();
+		COMMENT ON EVENT TRIGGER index_guard IS 'restored last';
+	});
+$check .= q{
+	SELECT evtenabled, obj_description(oid, 'pg_event_trigger')
+	FROM pg_event_trigger WHERE evtname = 'index_guard';
+};
+$expected = $node->safe_psql('idx_src', $check);
+
 $node->command_ok(
 	[ 'pg_dump', '-Fc', '-d', 'idx_src', '-f', "$dir/index.dump" ],
 	'dump disabled indexes in custom format');
+$node->safe_psql('idx_src', 'DROP EVENT TRIGGER index_guard');
+
+$node->command_ok(
+	[ 'pg_restore', '--exit-on-error', '-d', 'idx_serial', "$dir/index.dump" ],
+	'restore deferred index states before event triggers');
+is($node->safe_psql('idx_serial', $check), $expected,
+	'serial restore preserves index states, event trigger and comment');
+
 $node->command_ok(
 	[ 'pg_restore', '--exit-on-error', '-j', '2', '-d', 'idx_parallel',
 	  "$dir/index.dump" ],
 	'restore through the PostgreSQL listener with parallel workers');
 is($node->safe_psql('idx_parallel', $check), $expected,
-	'parallel restore preserves data and index states');
+	'parallel restore preserves data, index states and event trigger metadata');
 
 # WITH ROWID creates an index with the new table OID in its name.  Do
 # not confuse it with a user-created index on the same system column.
