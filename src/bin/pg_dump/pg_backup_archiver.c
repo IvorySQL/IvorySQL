@@ -79,6 +79,7 @@ static RestorePass _tocEntryRestorePass(TocEntry *te);
 static bool _tocEntryIsACL(TocEntry *te);
 static void _disableTriggersIfNecessary(ArchiveHandle *AH, TocEntry *te);
 static void _enableTriggersIfNecessary(ArchiveHandle *AH, TocEntry *te);
+static bool has_unusable_index_marker(const TocEntry *te);
 static bool is_load_via_partition_root(TocEntry *te);
 static void buildTocEntryArrays(ArchiveHandle *AH);
 static void _moveBefore(TocEntry *pos, TocEntry *te);
@@ -1001,7 +1002,7 @@ restore_toc_entry(ArchiveHandle *AH, TocEntry *te, bool is_parallel)
 					/* TRUNCATE would also rebuild and reactivate disabled indexes. */
 					use_truncate = is_parallel && te->created &&
 						!is_load_via_partition_root(te) &&
-						!(te->defn && strcmp(te->defn, TABLE_DATA_UNUSABLE_INDEX) == 0);
+						!has_unusable_index_marker(te);
 
 					if (use_truncate)
 					{
@@ -1161,6 +1162,13 @@ _enableTriggersIfNecessary(ArchiveHandle *AH, TocEntry *te)
 	 */
 	ahprintf(AH, "ALTER TABLE %s ENABLE TRIGGER ALL;\n\n",
 			 fmtQualifiedId(te->namespace, te->tag));
+}
+
+/* This TABLE DATA comment prevents TRUNCATE without adding schema. */
+static bool
+has_unusable_index_marker(const TocEntry *te)
+{
+	return te->defn && strcmp(te->defn, TABLE_DATA_UNUSABLE_INDEX) == 0;
 }
 
 /*
@@ -3309,10 +3317,11 @@ _tocEntryRequired(TocEntry *te, teSection curSection, ArchiveHandle *AH)
 	}
 
 	/*
-	 * If there's no definition command, there's no schema component.  Treat
-	 * "load via partition root" comments as not schema.
+	 * TABLE DATA markers are comments, not schema commands.  Counting
+	 * either as schema would prevent an implied data-only restore.
 	 */
 	if (!te->defn || !te->defn[0] ||
+		has_unusable_index_marker(te) ||
 		strncmp(te->defn, "-- load via partition root ", 27) == 0)
 		res = res & ~REQ_SCHEMA;
 

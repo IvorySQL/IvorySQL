@@ -145,5 +145,49 @@ is($node->safe_psql('idx_plain', $rid_check, connect_to_oraport => 1),
 	$node->safe_psql('idx_src', $rid_check, connect_to_oraport => 1),
 	'only the automatic ROWID index stays unusable and both rows survive');
 
+# A comment on the items data entry must not make this a schema dump.
+# Check the effect on both the marked table and an ordinary table.
+$node->command_ok(
+	[ 'pg_dump', '-Fc', '--data-only', '-d', 'idx_src', '-t', 'public.items',
+	  '-t', 'public.sibling', '-f', "$dir/data.dump" ],
+	'dump only data, including a table with unusable indexes');
+$node->safe_psql(
+	'idx_plain',
+	q{
+		CREATE TABLE load_log (t text);
+		CREATE FUNCTION log_load() RETURNS trigger LANGUAGE plpgsql AS $$
+		BEGIN
+			INSERT INTO public.load_log VALUES (TG_TABLE_NAME);
+			RETURN NEW;
+		END;
+		$$;
+		CREATE TRIGGER log_items AFTER INSERT ON items
+			FOR EACH ROW EXECUTE FUNCTION log_load();
+		CREATE TRIGGER log_sibling AFTER INSERT ON sibling
+			FOR EACH ROW EXECUTE FUNCTION log_load();
+	});
+
+for my $jobs (1, 2)
+{
+	$node->safe_psql('idx_plain',
+		'DELETE FROM items; DELETE FROM sibling; DELETE FROM load_log;');
+	# Deliberately omit --data-only so pg_restore must infer it.
+	$node->command_ok(
+		[ 'pg_restore', '--exit-on-error', '--disable-triggers', '-j', $jobs,
+		  '-d', 'idx_plain', "$dir/data.dump" ],
+		"restore a data-only archive with $jobs job(s)");
+	is($node->safe_psql(
+			'idx_plain',
+			q{
+				SELECT count(*) FROM items;
+				SELECT count(*) FROM sibling;
+				SELECT count(*) FROM load_log;
+				SELECT count(*) FROM pg_trigger
+				WHERE tgname IN ('log_items', 'log_sibling') AND tgenabled = 'O';
+			}),
+		"2\n1\n0\n2",
+		"both triggers were disabled during load and re-enabled ($jobs job(s))");
+}
+
 $node->stop;
 done_testing();
