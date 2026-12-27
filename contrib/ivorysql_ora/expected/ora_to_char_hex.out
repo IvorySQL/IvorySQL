@@ -79,6 +79,15 @@ FROM dual;
  ##                    | ##
 (1 row)
 
+-- A wide mask exposes every digit, including the carry across trailing Fs.
+SELECT to_char((repeat('9', 32) || '.4')::pg_catalog.numeric, 'FM' || repeat('X', 27)) AS wide_down,
+       to_char((repeat('9', 32) || '.5')::pg_catalog.numeric, 'FM' || repeat('X', 27)) AS wide_up
+FROM dual;
+          wide_down          |           wide_up           
+-----------------------------+-----------------------------
+ 4EE2D6D415B85ACEF80FFFFFFFF | 4EE2D6D415B85ACEF8100000000
+(1 row)
+
 -- Binary rounding and saturation at the BINARY_DOUBLE integer boundary.
 SELECT '|' || to_char('15.499999999999998'::binary_double, 'FMX') || '|' AS below_half,
        to_char('9007199254740991'::binary_double, 'FMXXXXXXXXXXXXXX') AS max_safe_int,

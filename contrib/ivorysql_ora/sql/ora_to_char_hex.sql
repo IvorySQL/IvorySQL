@@ -56,6 +56,11 @@ SELECT to_char((repeat('9', 131072) || '.4')::pg_catalog.numeric, 'FMX') AS max_
        to_char((repeat('9', 131072) || '.5')::pg_catalog.numeric, 'FMX') AS max_weight_round_up
 FROM dual;
 
+-- A wide mask exposes every digit, including the carry across trailing Fs.
+SELECT to_char((repeat('9', 32) || '.4')::pg_catalog.numeric, 'FM' || repeat('X', 27)) AS wide_down,
+       to_char((repeat('9', 32) || '.5')::pg_catalog.numeric, 'FM' || repeat('X', 27)) AS wide_up
+FROM dual;
+
 -- Binary rounding and saturation at the BINARY_DOUBLE integer boundary.
 SELECT '|' || to_char('15.499999999999998'::binary_double, 'FMX') || '|' AS below_half,
        to_char('9007199254740991'::binary_double, 'FMXXXXXXXXXXXXXX') AS max_safe_int,
