@@ -41,11 +41,12 @@ typedef struct ReindexParams
 	uint32		options;		/* bitmask of REINDEXOPT_* */
 	Oid			tablespaceOid;	/* New tablespace to move indexes to.
 								 * InvalidOid to do nothing. */
-	int			nworkers;		/* Parallel worker override for Oracle REBUILD:
-								 *   0  = auto (plan_create_index_workers decides)
-								 *  -1  = force serial (NOPARALLEL)
-								 *  >0  = explicit background-worker count
-								 * Non-Oracle callers use {0}, getting nworkers=0. */
+	int			nworkers;		/* Parallel worker override for Oracle
+								 * REBUILD: 0  = auto
+								 * (plan_create_index_workers decides) -1  =
+								 * force serial (NOPARALLEL) >0  = explicit
+								 * background-worker count Non-Oracle callers
+								 * use {0}, getting nworkers=0. */
 } ReindexParams;
 
 /* flag bits for ReindexParams->flags */
@@ -137,6 +138,7 @@ extern IndexInfo *BuildIndexInfo(Relation index);
 
 extern IndexInfo *BuildDummyIndexInfo(Relation index);
 
+extern bool index_has_unsafe_orachar_pattern(Relation indexRelation);
 extern bool CompareIndexInfo(const IndexInfo *info1, const IndexInfo *info2,
 							 const Oid *collations1, const Oid *collations2,
 							 const Oid *opfamilies1, const Oid *opfamilies2,

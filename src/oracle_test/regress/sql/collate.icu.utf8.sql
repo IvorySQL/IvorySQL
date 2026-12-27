@@ -866,6 +866,16 @@ SELECT count(*) AS exact_byte FROM mixed_ci WHERE b COLLATE "C" = 'BLUE'::char(6
 SET LOCAL enable_nestloop = off;
 SET LOCAL enable_mergejoin = off;
 SELECT count(*) AS joined FROM mixed_ci l JOIN mixed_ci r ON l.c = r.b;
+-- The pattern B-tree comparator is bytewise even for padded keys.
+CREATE INDEX pat_c ON mixed_ci (c COLLATE "C" sys.oracharchar_pattern_ops);
+CREATE INDEX pat_b ON mixed_ci (b COLLATE "C" sys.oracharbyte_pattern_ops);
+SET LOCAL enable_seqscan = off;
+SELECT count(*) AS exact_c FROM mixed_ci WHERE c COLLATE "C" = 'BLUE'::char(8 char);
+SELECT count(*) AS exact_b FROM mixed_ci WHERE b COLLATE "C" = 'BLUE'::char(6 byte);
+SAVEPOINT before_patterns;
+CREATE INDEX bad_c ON mixed_ci (c sys.oracharchar_pattern_ops);  -- error
+ROLLBACK TO before_patterns;
+CREATE INDEX bad_b ON mixed_ci (b sys.oracharbyte_pattern_ops);  -- error
 ROLLBACK;
 
 -- bpchar
