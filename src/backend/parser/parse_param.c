@@ -891,6 +891,33 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				return true;		
 		}
 			break;
+		case T_MergeStmt:
+		{
+			MergeStmt  *stmt = (MergeStmt *) node;
+
+			if (WALK(stmt->withClause) ||
+				WALK(stmt->relation) ||
+				WALK(stmt->sourceRelation) ||
+				WALK(stmt->joinCondition) ||
+				WALK(stmt->mergeWhenClauses) ||
+				WALK(stmt->returningClause))
+				return true;
+		}
+			break;
+		case T_MergeWhenClause:
+		{
+			MergeWhenClause *clause = (MergeWhenClause *) node;
+
+			/* Oracle puts the action's WHERE after SET or VALUES. */
+			if (WALK(clause->targetList) ||
+				WALK(clause->values) ||
+				WALK(clause->condition) ||
+				WALK(clause->update_delete))
+				return true;
+		}
+			break;
+		case T_ReturningClause:
+			return WALK(((ReturningClause *) node)->exprs);
 		case T_AlterTableStmt:
 		{
 			AlterTableStmt    *stmt = (AlterTableStmt *)node;
@@ -947,7 +974,14 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				 return true;
 			 if (WALK(stmt->sortClause))
 				 return true;
-			 if (WALK(stmt->limitOffset))
+			 /* LIMIT can precede OFFSET, while FETCH normally follows it. */
+			 if (stmt->limitCount && stmt->limitOffset &&
+				 exprLocation(stmt->limitCount) < exprLocation(stmt->limitOffset))
+			 {
+				 if (WALK(stmt->limitCount) || WALK(stmt->limitOffset))
+					 return true;
+			 }
+			 else if (WALK(stmt->limitOffset) || WALK(stmt->limitCount))
 				 return true;
 			 if (WALK(stmt->lockingClause))
 				 return true;

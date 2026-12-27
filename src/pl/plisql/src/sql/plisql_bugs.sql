@@ -1,3 +1,32 @@
+-- Number bind variables in RETURNING, MERGE and the row count.
+CREATE TEMP TABLE bind_values (id int, amount int);
+DO $$
+DECLARE
+    k int;
+    v int;
+BEGIN
+    EXECUTE 'INSERT INTO bind_values VALUES (:id, :amount) RETURNING :tag'
+        INTO k USING 2, 20, 101;
+    RAISE NOTICE 'returning: %', k;
+
+    EXECUTE 'WITH src AS (SELECT :a AS x FROM dual UNION ALL SELECT :b FROM dual)
+             MERGE INTO bind_values t USING src s ON (t.id = s.x)
+             WHEN MATCHED THEN UPDATE SET amount = :v WHERE t.amount < :max_old
+             WHEN NOT MATCHED THEN INSERT (id, amount) VALUES (s.x, :new_v) WHERE s.x < :max_id'
+        USING 2, 4, 70, 30, 80, 5;
+    SELECT amount INTO k FROM bind_values WHERE id = 2;
+    SELECT amount INTO v FROM bind_values WHERE id = 4;
+    RAISE NOTICE 'merge: %, %', k, v;
+
+    EXECUTE 'SELECT id FROM bind_values ORDER BY id OFFSET :skip ROWS FETCH FIRST :n ROWS ONLY'
+        INTO k USING 1, 2;
+    EXECUTE 'SELECT id FROM bind_values ORDER BY id LIMIT :n OFFSET :skip'
+        INTO v USING 2, 1;
+    RAISE NOTICE 'offset: %, %', k, v;
+END;
+$$;
+DROP TABLE bind_values;
+
 --
 -- Test for GitHub Issue #1124: Variable Reset Bug in Nested Functions
 --
