@@ -840,3 +840,52 @@ BEGIN
     test_types(p_num => v_num, p_str => v_str, p_extra => 10);
 END;
 $$ LANGUAGE plisql;
+
+-- OUT and IN OUT arguments must be writable, including through a cast.
+DO $$
+DECLARE
+    cap CONSTANT NUMBER := 100;
+    total NUMBER := 100;
+    result NUMBER;
+
+    PROCEDURE bump(x IN OUT NUMBER) IS
+    BEGIN
+        x := x + 5;
+    END;
+
+    FUNCTION add_fee(x IN OUT NUMBER) RETURN NUMBER IS
+    BEGIN
+        x := x + 5;
+        RETURN x;
+    END;
+
+    PROCEDURE invoice(due IN NUMBER, qty IN INTEGER) IS
+    BEGIN
+        BEGIN
+            bump(due);
+        EXCEPTION WHEN SQLSTATE 'P0000' THEN
+            RAISE NOTICE 'rejected IN parameter: %', due;
+        END;
+        BEGIN
+            bump(qty);
+        EXCEPTION WHEN SQLSTATE 'P0000' THEN
+            RAISE NOTICE 'rejected implicit cast of IN parameter: %', qty;
+        END;
+        BEGIN
+            result := add_fee(due);
+        EXCEPTION WHEN SQLSTATE 'P0000' THEN
+            RAISE NOTICE 'rejected function IN target: %', due;
+        END;
+    END;
+BEGIN
+    invoice(total, 10);
+    BEGIN
+        result := add_fee(cap);
+    EXCEPTION WHEN SQLSTATE '22005' THEN
+        RAISE NOTICE 'rejected constant: %', cap;
+    END;
+    bump(total);
+    result := add_fee(total);
+    RAISE NOTICE 'writable: %, %', total, result;
+END;
+$$ LANGUAGE plisql;

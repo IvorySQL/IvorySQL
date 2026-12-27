@@ -374,6 +374,7 @@ static void exec_check_rw_parameter(PLiSQL_expr * expr, int paramid);
 static bool count_param_references(Node *node,
 								   count_param_references_context *context);
 static void exec_check_assignable(PLiSQL_execstate * estate, int dno);
+static void exec_check_out_target(PLiSQL_execstate *estate, int dno);
 static bool exec_eval_simple_expr(PLiSQL_execstate * estate,
 								  PLiSQL_expr * expr,
 								  Datum *result,
@@ -2726,7 +2727,7 @@ make_callstmt_target(PLiSQL_execstate * estate, PLiSQL_expr * expr)
 				/* paramid is offset by 1 (see make_datum_param()) */
 				dno = param->paramid - 1;
 				/* must check assignability now, because grammar can't */
-				exec_check_assignable(estate, dno);
+				exec_check_out_target(estate, dno);
 				row->varnos[nfields++] = dno;
 			}
 			else
@@ -9674,6 +9675,30 @@ count_param_references(Node *node, count_param_references_context *context)
 }
 
 /*
+ * An IN parameter is read-only, even when passed on to a subprogram
+ * through an implicit cast.  Apply the same rule to its record fields.
+ */
+static void
+exec_check_out_target(PLiSQL_execstate *estate, int dno)
+{
+	PLiSQL_datum *datum;
+
+	exec_check_assignable(estate, dno);
+	datum = estate->datums[dno];
+	if (datum->dtype == PLISQL_DTYPE_RECFIELD)
+		datum = estate->datums[((PLiSQL_recfield *) datum)->recparentno];
+
+	if ((datum->dtype == PLISQL_DTYPE_VAR &&
+		 ((PLiSQL_var *) datum)->info == PROARGMODE_IN) ||
+		(datum->dtype == PLISQL_DTYPE_REC &&
+		 ((PLiSQL_rec *) datum)->info == PROARGMODE_IN))
+		ereport(ERROR,
+				(errcode(ERRCODE_PLPGSQL_ERROR),
+				 errmsg("expression \"%s\" cannot be used as an assignment target",
+						((PLiSQL_variable *) datum)->refname)));
+}
+
+/*
  * exec_check_assignable --- is it OK to assign to the indicated datum?
  *
  * This should match pl_gram.y's check_assignable().
@@ -10278,6 +10303,16 @@ static void
 plisql_out_param_setup(void *s)
 {
 	ExprEvalStep *scratch = (ExprEvalStep *) s;
+	PLiSQL_execstate *estate = scratch->d.out_params.pestate;
+
+	/* Reject non-writable arguments before executing the function. */
+	for (int i = 0; i < scratch->d.out_params.nout; i++)
+	{
+		int			dno = scratch->d.out_params.paramids[i];
+
+		if (dno >= 0)
+			exec_check_out_target(estate, dno);
+	}
 
 	scratch->d.out_params.outparam_func = plisql_out_param;
 
