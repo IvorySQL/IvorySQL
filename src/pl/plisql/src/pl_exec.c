@@ -5481,16 +5481,16 @@ exec_stmt_fetch(PLiSQL_execstate * estate, PLiSQL_stmt_fetch * stmt)
 	{
 		PLiSQL_variable *target;
 
-		target = (PLiSQL_variable *) plisql_get_datum(estate,
-													  estate->datums[stmt->target->dno]);
-
 		/*
-		 * Check scalar targets before moving the cursor.  A caller that
-		 * catches a mismatch must be able to fetch the same row again.
+		 * The scalar list is fixed at compile time.  Check its width
+		 * before moving the cursor so a retry can read the same row.
+		 * Leave runtime target resolution, including any package
+		 * initialization, until after the fetch.
 		 */
-		if (compatible_db == ORA_PARSER && target->dtype == PLISQL_DTYPE_ROW)
+		if (compatible_db == ORA_PARSER &&
+			stmt->target->dtype == PLISQL_DTYPE_ROW)
 		{
-			PLiSQL_row *row = (PLiSQL_row *) target;
+			PLiSQL_row *row = (PLiSQL_row *) stmt->target;
 
 			if (row->rowtupdesc == NULL && portal->tupDesc != NULL &&
 				row->nfields != portal->tupDesc->natts)
@@ -5511,6 +5511,9 @@ exec_stmt_fetch(PLiSQL_execstate * estate, PLiSQL_stmt_fetch * stmt)
 		 * Set the target appropriately.
 		 * ----------
 		 */
+		target = (PLiSQL_variable *) plisql_get_datum(estate,
+													  estate->datums[stmt->target->dno]);
+
 		if (n == 0)
 			exec_move_row(estate, target, NULL, tuptab->tupdesc);
 		else
