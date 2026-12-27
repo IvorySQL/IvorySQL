@@ -1026,6 +1026,21 @@ infer_arbiter_indexes(PlannerInfo *root)
 			continue;
 
 		/*
+		 * A legacy bytewise pattern index can miss an equal key.  As in
+		 * get_relation_info(), don't rely on its uniqueness.  If it backs the
+		 * named constraint, another match must not stand in for it.
+		 */
+		if (index_has_unsafe_orachar_pattern(idxRel))
+		{
+			if (idxForm->indexrelid == indexOidFromConstraint)
+			{
+				results = NIL;
+				break;
+			}
+			continue;
+		}
+
+		/*
 		 * Ignore invalid indexes for partitioned tables.  It's possible that
 		 * some partitions don't have the index (yet), and then we would not
 		 * find a match during ExecInitPartitionInfo.

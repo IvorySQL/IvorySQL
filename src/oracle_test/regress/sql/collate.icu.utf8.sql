@@ -888,6 +888,58 @@ ROLLBACK TO renamed_patterns;
 -- Reusing the old name must not disable ordinary collation-aware indexes.
 ALTER OPERATOR FAMILY sys.orachar_ops USING btree RENAME TO orachar_pattern_ops;
 CREATE INDEX renamed_regular ON mixed_ci (c, b);
+EXPLAIN (COSTS OFF)
+SELECT * FROM mixed_ci WHERE c = 'blue'::char(8 char);
+SELECT count(*) FROM mixed_ci WHERE c = 'blue'::char(8 char);
+
+-- Model an upgraded unique index without changing system catalogs.
+-- Both functions below call internal_bpchar_pattern_compare.  Bind the
+-- extension entry point after index creation, before inserting any rows.
+CREATE FUNCTION legacy_cmp(sys.oracharchar, sys.oracharchar)
+RETURNS pg_catalog.int4 LANGUAGE internal IMMUTABLE STRICT
+AS 'btbpchar_pattern_cmp';
+/
+CREATE OPERATOR CLASS legacy_pattern FOR TYPE sys.oracharchar USING btree AS
+  OPERATOR 1 sys.~<~, OPERATOR 2 sys.~<=~, OPERATOR 3 sys.=,
+  OPERATOR 4 sys.~>=~, OPERATOR 5 sys.~>~,
+  FUNCTION 1 legacy_cmp(sys.oracharchar, sys.oracharchar);
+CREATE TABLE legacy_ci (c char(8 char) COLLATE case_insensitive);
+CREATE UNIQUE INDEX legacy_idx ON legacy_ci (c legacy_pattern);
+CREATE TABLE named_ci (c char(8 char) COLLATE case_insensitive UNIQUE,
+                       CONSTRAINT named_legacy EXCLUDE USING btree (c legacy_pattern WITH =));
+CREATE TABLE legacy_root (k int PRIMARY KEY, c char(8 char) COLLATE case_insensitive)
+  PARTITION BY LIST (k);
+CREATE TABLE legacy_leaf PARTITION OF legacy_root FOR VALUES IN (1);
+CREATE UNIQUE INDEX legacy_local ON legacy_leaf (c legacy_pattern);
+CREATE OR REPLACE FUNCTION legacy_cmp(sys.oracharchar, sys.oracharchar)
+RETURNS pg_catalog.int4 LANGUAGE C IMMUTABLE STRICT
+AS '$libdir/ivorysql_ora', 'btorachar_pattern_cmp';
+/
+INSERT INTO legacy_ci VALUES ('Blue');
+SAVEPOINT valid_peer;
+CREATE UNIQUE INDEX legacy_ok ON legacy_ci (c);
+EXPLAIN (COSTS OFF)
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT (c) DO NOTHING;
+ROLLBACK TO valid_peer;
+INSERT INTO legacy_ci VALUES ('BLUE');
+-- Neither a scan nor a uniqueness proof for join removal may use it.
+SELECT count(*) FROM legacy_ci WHERE c = 'blue'::char(8 char);
+SELECT count(*) FROM mixed_ci l LEFT JOIN legacy_ci r ON l.c = r.c;
+SAVEPOINT legacy_upsert;
+INSERT INTO legacy_ci VALUES ('blue')
+  ON CONFLICT (c) DO UPDATE SET c = excluded.c;  -- error
+ROLLBACK TO legacy_upsert;
+INSERT INTO legacy_ci VALUES ('blue') ON CONFLICT DO NOTHING;  -- error
+ROLLBACK TO legacy_upsert;
+-- The valid UNIQUE index must not replace the named exclusion constraint.
+INSERT INTO named_ci VALUES ('blue')
+  ON CONFLICT ON CONSTRAINT named_legacy DO NOTHING;  -- error
+ROLLBACK TO legacy_upsert;
+-- An explicit parent key is still usable alongside a legacy local index.
+INSERT INTO legacy_root VALUES (1, 'Blue');
+INSERT INTO legacy_root VALUES (1, 'blue') ON CONFLICT (k) DO NOTHING;
+INSERT INTO legacy_root VALUES (1, 'blue') ON CONFLICT DO NOTHING;  -- error
+ROLLBACK TO legacy_upsert;
 ROLLBACK;
 
 -- bpchar
