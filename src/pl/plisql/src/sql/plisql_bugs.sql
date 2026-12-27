@@ -182,6 +182,14 @@ BEGIN
     EXECUTE 'SELECT id FROM bind_order WHERE id < 5 ORDER BY id LIMIT :n OFFSET :skip'
         INTO v USING 2, 1;
     RAISE NOTICE 'page: %, %', k, v;
+
+    EXECUTE 'SELECT id FROM bind_order WHERE id < 5 ORDER BY id
+             OFFSET :skip LIMIT (ARRAY[:n])[1]'
+        INTO k USING 1, 2;
+    EXECUTE 'SELECT id FROM bind_order WHERE id < 5 ORDER BY id
+             LIMIT :n OFFSET (ARRAY[:skip])[1]'
+        INTO v USING 2, 1;
+    RAISE NOTICE 'array limits: %, %', k, v;
 END;
 $$;
 DROP TABLE bind_order;

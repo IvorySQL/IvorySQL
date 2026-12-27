@@ -750,6 +750,32 @@ calculate_oraparamnumbers_walker(Node *node, void *context)
 	return false;
 }
 
+/*
+ * A raw expression such as (ARRAY[:n])[1] has no location of its own.
+ * Any located bind in one row limit precedes every bind in the other
+ * when that clause comes first.  Look for one without assigning numbers.
+ */
+static bool
+find_oraparam_location(Node *node, void *context)
+{
+	if (node == NULL)
+		return false;
+
+	if (IsA(node, OraParamRef))
+	{
+		ParseLoc	loc = ((OraParamRef *) node)->location;
+
+		if (loc < 0)
+			return false;
+		*((ParseLoc *) context) = loc;
+		return true;
+	}
+
+	return raw_calculate_oraparamnumbers_walker(node,
+												find_oraparam_location,
+												context);
+}
+
 static bool
 raw_calculate_oraparamnumbers_walker(Node *node,
 					tree_walker_callback walker,
@@ -927,6 +953,8 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 		case T_SelectStmt:
 		{
 			 SelectStmt *stmt = (SelectStmt *)node;
+			 ParseLoc	countloc;
+			 ParseLoc	offsetloc;
 
 			 if (WALK(stmt->withClause))
 				 return true;
@@ -954,9 +982,16 @@ raw_calculate_oraparamnumbers_walker(Node *node,
 				 return true;
 			 if (WALK(stmt->sortClause))
 				 return true;
-			 /* LIMIT can precede OFFSET, while FETCH normally follows it. */
+			 /*
+			  * LIMIT and OFFSET can appear in either order.  Only compare
+			  * them when both contain binds.  A location search through a
+			  * subquery just needs any bind, so do not start another search.
+			  */
 			 if (stmt->limitCount && stmt->limitOffset &&
-				 exprLocation(stmt->limitCount) < exprLocation(stmt->limitOffset))
+				 walker != find_oraparam_location &&
+				 find_oraparam_location(stmt->limitCount, &countloc) &&
+				 find_oraparam_location(stmt->limitOffset, &offsetloc) &&
+				 countloc < offsetloc)
 			 {
 				 if (WALK(stmt->limitCount) || WALK(stmt->limitOffset))
 					 return true;
