@@ -8310,6 +8310,10 @@ do { \
 	 * seems little point in realloc'ing it smaller. \
 	 */								\
 	len = strlen(VARDATA(result));	\
+	/* FM can remove all the blanks produced by the Oracle B element. */ \
+	if (len == 0 && compatible_db == ORA_PARSER && enable_emptystring_to_NULL && \
+		IS_BLANK(&Num) && IS_FILLMODE(&Num)) \
+		PG_RETURN_NULL();			\
 	SET_VARSIZE(result, len + VARHDRSZ); \
 } while (0)
 
