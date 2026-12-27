@@ -505,19 +505,36 @@ select trunc(to_timestamp_tz('2020-02-29 14:40:50 + 08', 'YYYY-MM-DD HH24:MI:SS 
 /*
  * to_date
  */
-select to_date('50-11-28 17:04:55','RR-MM-dd hh24:mi:ss') from dual;
-select to_date('50-11-28 17:04:55','YY-MM-dd hh24:mi:ss') from dual;
-select to_date('50-11-28','rr-MM-dd ') from dual;
-select to_date('50-11-28 ','YY-MM-dd hh24:mi:ss') from dual;
-select to_date('50-11-28 ','RR-MM-dd hh24:mi:ss') from dual;
-select to_date('50-11-28 ','RR-MM-dd ') from dual;
+-- Keep the expected years relative to 1950..2049 for RR and 2000..2099
+-- for YY. The actual windows start at the most recent years ending in
+-- 50 and 00 respectively. Subtract the difference only for short inputs,
+-- so picking the wrong century still changes the output.
+select y - mod(y - 50, 100) - 1950 as rr_shift,
+       y - mod(y, 100) - 2000 as yy_shift
+from (select to_char(current_date, 'YYYY')::int as y from dual) yr \gset
+select to_date('50-11-28 17:04:55','RR-MM-dd hh24:mi:ss')
+     - numtoyminterval(:rr_shift, 'YEAR') as to_date from dual;
+select to_date('50-11-28 17:04:55','YY-MM-dd hh24:mi:ss')
+     - numtoyminterval(:yy_shift, 'YEAR') as to_date from dual;
+select to_date('50-11-28','rr-MM-dd ')
+     - numtoyminterval(:rr_shift, 'YEAR') as to_date from dual;
+select to_date('50-11-28 ','YY-MM-dd hh24:mi:ss')
+     - numtoyminterval(:yy_shift, 'YEAR') as to_date from dual;
+select to_date('50-11-28 ','RR-MM-dd hh24:mi:ss')
+     - numtoyminterval(:rr_shift, 'YEAR') as to_date from dual;
+select to_date('50-11-28 ','RR-MM-dd ')
+     - numtoyminterval(:rr_shift, 'YEAR') as to_date from dual;
 select to_date(2454336, 'J') from dual;
 select to_date(2454336, 'j') from dual;
-select to_date('20-11-28','YY-MM-dd hh24:mi:ss') from dual;
-select to_date('20-11-28 10:14:22','YY-MM-dd hh24:mi:ss') from dual;
+select to_date('20-11-28','YY-MM-dd hh24:mi:ss')
+     - numtoyminterval(:yy_shift, 'YEAR') as to_date from dual;
+select to_date('20-11-28 10:14:22','YY-MM-dd hh24:mi:ss')
+     - numtoyminterval(:yy_shift, 'YEAR') as to_date from dual;
 select to_date('2022-11-28 17:04:55','RRRR-MM-dd hh24:mi:ss') from dual;
-select to_date('20-11-28 17:04:55','RRRR-MM-dd hh24:mi:ss') from dual;
-select to_date('50-11-28 17:04:55','RRRR-MM-dd hh24:mi:ss') from dual;
+select to_date('20-11-28 17:04:55','RRRR-MM-dd hh24:mi:ss')
+     - numtoyminterval(:rr_shift, 'YEAR') as to_date from dual;
+select to_date('50-11-28 17:04:55','RRRR-MM-dd hh24:mi:ss')
+     - numtoyminterval(:rr_shift, 'YEAR') as to_date from dual;
 -- RR spans 50..99 followed by 00..49, regardless of the current year.
 select to_char(to_date('00-01-01', 'RR-MM-DD'), 'YYYY')::int
      - to_char(to_date('99-01-01', 'RR-MM-DD'), 'YYYY')::int as rr_gap,
@@ -595,31 +612,31 @@ select to_date('-2022-09-21','syyyy-mm-dd') from dual;
 select to_timestamp('-20220314121313222','syyyy/mm/dd hh:mi:ss:ff') from dual;
 select to_timestamp_tz('-2022-08-22 10:13:18. 1516 -08:00','SYYYY/MM/DD HH:MI:SS:ff TZH:TZM') from dual;
 alter session set NLS_TIMESTAMP_FORMAT='YY-MM-DD HH24.MI.SS.FF';
-create table ts_tb(a timestamp);
+create table ts_tb(a timestamp, year_shift int default 0);
 insert into ts_tb values('2022-08-19 11.11.11');   --succ
 insert into ts_tb values('122-08-19 11.11.11');     --err
-insert into ts_tb values('23-08-19 11.11.11');     --succ
-insert into ts_tb values('7-08-19 11.11.11');     --succ
+insert into ts_tb values('23-08-19 11.11.11', :yy_shift);     --succ
+insert into ts_tb values('7-08-19 11.11.11', :yy_shift);     --succ
 insert into ts_tb values('-08-19 11.11.11');	--err
 insert into ts_tb values('22022-08-19 11.11.11');  --err
-select * from ts_tb;
-select to_char(a, 'YYYY-MM-DD') from ts_tb;
+select a from ts_tb;
+select to_char(a - numtoyminterval(year_shift, 'YEAR'), 'YYYY-MM-DD') from ts_tb;
 alter session set NLS_TIMESTAMP_FORMAT='YYYY-MM-DD HH24.MI.SS';
-select * from ts_tb;
+select a - numtoyminterval(year_shift, 'YEAR') as a from ts_tb;
 drop table ts_tb;
 
 alter session set NLS_DATE_FORMAT='YY-MM-DD HH24.MI.SS';
-create table ts_tb(a date);
+create table ts_tb(a date, year_shift int default 0);
 insert into ts_tb values('2022-08-19 11.11.11');   --succ
 insert into ts_tb values('122-08-19 11.11.11');    --succ
-insert into ts_tb values('23-08-19 11.11.11');     --succ
-insert into ts_tb values('4-08-19 11.11.11');     --succ
+insert into ts_tb values('23-08-19 11.11.11', :yy_shift);     --succ
+insert into ts_tb values('4-08-19 11.11.11', :yy_shift);     --succ
 insert into ts_tb values('-08-19 11.11.11');	--err
 insert into ts_tb values('22022-08-19 11.11.11');  --err
-select * from ts_tb;
-select to_char(a, 'YYYY-MM-DD') from ts_tb;
+select a from ts_tb;
+select to_char(a - numtoyminterval(year_shift, 'YEAR'), 'YYYY-MM-DD') from ts_tb;
 alter session set NLS_DATE_FORMAT='YYYY-MM-DD HH24.MI.SS';
-select * from ts_tb;
+select a - numtoyminterval(year_shift, 'YEAR') as a from ts_tb;
 drop table ts_tb;
 
 reset nls_date_format;
@@ -776,53 +793,60 @@ select * from ds_tb;
 alter session set NLS_DATE_FORMAT='YYYY-MM-DD HH24.MI.SS';
 select * from ds_tb;
 drop table ds_tb;
+-- RRRR expands short inputs, but leaves four-digit years alone.
 alter session set NLS_TIMESTAMP_FORMAT='RRRR-MM-DD HH24.MI.SS.FF';
-create table timestp_tb(timestp_clo timestamp);
+create table timestp_tb(timestp_clo timestamp, year_shift int default 0);
 INSERT INTO timestp_tb VALUES('22022-08-19 11.11.11');   --err
 INSERT INTO timestp_tb VALUES('2022-08-19 11.11.11');   --succ
-INSERT INTO timestp_tb VALUES('022-08-19 11.11.11');   --succ
-INSERT INTO timestp_tb VALUES('22-08-19 11.11.11');   --succ
-INSERT INTO timestp_tb VALUES('2-08-19 11.11.11');   --succ
+INSERT INTO timestp_tb VALUES('022-08-19 11.11.11', :rr_shift);   --succ
+INSERT INTO timestp_tb VALUES('22-08-19 11.11.11', :rr_shift);   --succ
+INSERT INTO timestp_tb VALUES('2-08-19 11.11.11', :rr_shift);   --succ
 INSERT INTO timestp_tb VALUES('202208-19 11.11.11');   --succ
 INSERT INTO timestp_tb VALUES('20220819 11.11.11');   --succ
-select * from timestp_tb;
+select timestp_clo - numtoyminterval(year_shift, 'YEAR') as timestp_clo
+from timestp_tb;
 drop table timestp_tb;
 
 alter session set NLS_TIMESTAMP_TZ_FORMAT='RRRR-MM-DD HH24.MI.SS.FF TZH:TZM';
-create table timestpwtz_tb(timestp_clo timestamp with time zone);
+create table timestpwtz_tb(timestp_clo timestamp with time zone, year_shift int default 0);
 INSERT INTO timestpwtz_tb VALUES('22022-08-19 11.11.11');   --err
 INSERT INTO timestpwtz_tb VALUES('2022-08-19 11.11.11');   --succ
-INSERT INTO timestpwtz_tb VALUES('022-08-19 11.11.11');   --succ
-INSERT INTO timestpwtz_tb VALUES('22-08-19 11.11.11');   --succ
-INSERT INTO timestpwtz_tb VALUES('2-08-19 11.11.11');   --succ
+INSERT INTO timestpwtz_tb VALUES('022-08-19 11.11.11', :rr_shift);   --succ
+INSERT INTO timestpwtz_tb VALUES('22-08-19 11.11.11', :rr_shift);   --succ
+INSERT INTO timestpwtz_tb VALUES('2-08-19 11.11.11', :rr_shift);   --succ
 INSERT INTO timestpwtz_tb VALUES('202208-19 11.11.11');   --succ
 INSERT INTO timestpwtz_tb VALUES('20220819 11.11.11');   --succ
-select * from timestpwtz_tb;
+select timestp_clo - numtoyminterval(year_shift, 'YEAR') as timestp_clo
+from timestpwtz_tb;
 drop table timestpwtz_tb;
 
 alter session set NLS_TIMESTAMP_FORMAT='RRRR-MM-DD HH24.MI.SS.FF';
-create table timestpwltz_tb(timestp_clo timestamp with local time zone);
+create table timestpwltz_tb(timestp_clo timestamp with local time zone, year_shift int default 0);
 INSERT INTO timestpwltz_tb VALUES('22022-08-19 11.11.11');  --err
 INSERT INTO timestpwltz_tb VALUES('2022-08-19 11.11.11');   --succ
-INSERT INTO timestpwltz_tb VALUES('022-08-19 11.11.11');   --succ
-INSERT INTO timestpwltz_tb VALUES('22-08-19 11.11.11');   --succ
-INSERT INTO timestpwltz_tb VALUES('2-08-19 11.11.11');   --succ
+INSERT INTO timestpwltz_tb VALUES('022-08-19 11.11.11', :rr_shift);   --succ
+INSERT INTO timestpwltz_tb VALUES('22-08-19 11.11.11', :rr_shift);   --succ
+INSERT INTO timestpwltz_tb VALUES('2-08-19 11.11.11', :rr_shift);   --succ
 INSERT INTO timestpwltz_tb VALUES('202208-19 11.11.11');   --succ
 INSERT INTO timestpwltz_tb VALUES('20220819 11.11.11');   --succ
-select * from timestpwltz_tb;
+select timestp_clo - numtoyminterval(year_shift, 'YEAR') as timestp_clo
+from timestpwltz_tb;
 drop table timestpwltz_tb;
 
 alter session set NLS_DATE_FORMAT='RRRR-MM-DD HH24.MI.SS';
-create table ds_tb(timestp_clo date);
+create table ds_tb(timestp_clo date, year_shift int default 0);
 INSERT INTO ds_tb VALUES('22022-08-19 11.11.11');   --err
 INSERT INTO ds_tb VALUES('2022-08-19 11.11.11');   --succ
-INSERT INTO ds_tb VALUES('022-08-19 11.11.11');   --succ
-INSERT INTO ds_tb VALUES('22-08-19 11.11.11');   --succ
-INSERT INTO ds_tb VALUES('2-08-19 11.11.11');   --succ
+INSERT INTO ds_tb VALUES('022-08-19 11.11.11', :rr_shift);   --succ
+INSERT INTO ds_tb VALUES('22-08-19 11.11.11', :rr_shift);   --succ
+INSERT INTO ds_tb VALUES('2-08-19 11.11.11', :rr_shift);   --succ
 INSERT INTO ds_tb VALUES('202208-19 11.11.11');   --succ
 INSERT INTO ds_tb VALUES('20220819 11.11.11');   --succ
-select * from ds_tb;
+select timestp_clo - numtoyminterval(year_shift, 'YEAR') as timestp_clo
+from ds_tb;
 drop table ds_tb;
+\unset yy_shift
+\unset rr_shift
 
 reset NLS_TIMESTAMP_FORMAT;
 reset NLS_TIMESTAMP_TZ_FORMAT;
