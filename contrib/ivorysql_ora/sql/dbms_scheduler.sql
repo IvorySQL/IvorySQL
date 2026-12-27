@@ -113,6 +113,48 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=WEEKLY;BYDAY=7;BYHOUR=6;BYMINUTE=0;BYSECOND=0',
   '2026-01-05 00:00:00+00', '2026-07-01 00:00:00+00') AS byday_numeric_sunday;
 
+-- ISO year 2004 starts on 2003-12-29 and ends on 2005-01-02.
+-- Weeks in a list are a set.  Without BYDAY, include every day.
+\pset format unaligned
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=53,1,1,-1',
+  '2003-01-01 10:15:01+00', '2003-12-28 10:15:01+00') AS first_monday;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1',
+  '2003-01-01 10:15:01+00', '2003-12-29 10:15:01+00') AS next_day;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=-1;BYDAY=SUN;BYHOUR=12,9',
+  '2004-01-10 10:15:01+00', '2005-01-02 09:15:01+00') AS last_sunday;
+-- 2021 has only 52 weeks.  Week 53 must not spill into 2022.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=53;BYDAY=MON',
+  '2021-01-11 00:00:00+00', '2021-06-01 00:00:00+00') AS next_long_year;
+-- Week -53 must not move back into the preceding year either.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=-53;BYDAY=FRI',
+  '2021-01-11 00:00:00+00', '2021-06-01 00:00:00+00') AS long_year_first_friday;
+-- The probe is still in ISO 2020.  The next active ISO year is 2022.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=1',
+  '2000-02-01 08:00:00+00', '2021-01-02 00:00:00+00') AS every_other_year;
+\pset format aligned
+-- The five ISO years visited in this 400-year cycle are all short.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;INTERVAL=80;BYWEEKNO=53',
+  '2003-02-01 00:00:00+00', '2003-05-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=MONTHLY;BYWEEKNO=2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=0', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=-54', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1,', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1;BYWEEKNO=2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1;BYMONTH=12', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+
 -- calendar errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');

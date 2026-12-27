@@ -19,6 +19,8 @@
  *
  *   FREQ=YEARLY|MONTHLY|WEEKLY|DAILY|HOURLY|MINUTELY|SECONDLY   (mandatory)
  *   INTERVAL=1..99
+ *   BYWEEKNO=-53..-1 | 1..53        (ISO weeks, YEARLY only; optionally
+ *                                      filtered by unnumbered BYDAY)
  *   BYMONTH=JAN..DEC | 1..12          (comma separated)
  *   BYMONTHDAY=-31..-1 | 1..31        (negative counts from month end)
  *   BYDAY=[[-]n]MON..SUN | 1..7       (1 = Monday; ordinal prefix, which is
@@ -28,6 +30,9 @@
  *   BYHOUR=0..23
  *   BYMINUTE=0..59
  *   BYSECOND=0..59
+ *
+ * BYWEEKNO uses the ISO week-year containing start_date. It supplies
+ * complete weeks, so it does not inherit a calendar month or day.
  *
  * Evaluation follows Oracle semantics: the repeat pattern is anchored at
  * start_date and date/time components not constrained by a BY clause are
@@ -78,6 +83,9 @@ typedef struct CalendarRule
 {
 	SchedFreq	freq;
 	int			interval;
+
+	bool		byweekno[2][54];	/* [from end][number], 1..53 */
+	bool		has_byweekno;
 
 	bool		bymonth[13];	/* index 1..12 */
 	bool		has_bymonth;
@@ -238,6 +246,17 @@ parse_list(const char *calendar, const char *value, CalendarRule *rule,
 		if (*p == ',')
 			p++;
 	}
+}
+
+static void
+byweekno_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+{
+	int			week;
+
+	if (*item == '+' || !parse_int(item, len, &week) ||
+		week < -53 || week == 0 || week > 53)
+		calendar_error(calendar, "BYWEEKNO values must be -53 through -1 or 1 through 53.");
+	rule->byweekno[week < 0][abs(week)] = true;
 }
 
 static void
@@ -465,6 +484,15 @@ parse_calendar(const char *calendar, CalendarRule *rule)
 				rule->interval < 1 || rule->interval > 99)
 				calendar_error(calendar, "INTERVAL must be 1 through 99.");
 		}
+		else if (strcmp(clause, "BYWEEKNO") == 0)
+		{
+			if (rule->has_byweekno)
+				calendar_error(calendar, "duplicate BYWEEKNO clause.");
+			rule->has_byweekno = true;
+			if (*value && value[strlen(value) - 1] == ',')
+				calendar_error(calendar, "empty element in value list.");
+			parse_list(calendar, value, rule, byweekno_cb);
+		}
 		else if (strcmp(clause, "BYMONTH") == 0)
 		{
 			if (seen[2])
@@ -529,6 +557,18 @@ parse_calendar(const char *calendar, CalendarRule *rule)
 
 	if (!has_freq)
 		calendar_error(calendar, "FREQ clause is required.");
+
+	if (rule->has_byweekno)
+	{
+		if (rule->freq != FREQ_YEARLY)
+			calendar_error(calendar, "BYWEEKNO requires FREQ=YEARLY.");
+		if (rule->has_bymonth || rule->n_bymonthday || rule->n_bydate ||
+			rule->byday_has_ord)
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("invalid calendar string \"%s\"", calendar),
+					 errdetail("BYWEEKNO with BYMONTH, BYMONTHDAY, BYDATE or an ordinal BYDAY is not supported.")));
+	}
 
 	/* Ordinal BYDAY (e.g. 2FRI) only makes sense within a month window. */
 	if (rule->byday_has_ord &&
@@ -754,8 +794,7 @@ set_to_list(const bool *set, int setsize, bool has_set, int fallback,
 
 /*
  * Check the date-part filters (BYMONTH/BYMONTHDAY/BYDAY) against a concrete
- * date; used by the WEEKLY/DAILY/HOURLY/MINUTELY/SECONDLY paths where the
- * period already determines the date.
+ * date when the period already determines the date, including ISO weeks.
  */
 static bool
 date_matches(const CalendarRule *rule, int year, int mon, int mday)
@@ -885,6 +924,82 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 	}
 }
 
+/*
+ * ISO years begin on the Monday of the week containing January 4.  Use
+ * adjacent Mondays to get the length of this year: week 53 need not exist,
+ * and week -1 can name either week 52 or week 53.
+ */
+static bool
+eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
+			TimestampTz start, TimestampTz after, TimestampTz *next)
+{
+	struct pg_tm probe = *tm_start;
+	int			year;
+	int			probe_year;
+	int			first_day;
+	int			i;
+
+	if (after > start)
+	{
+		int			tz;
+		fsec_t		fsec;
+
+		if (TIMESTAMP_NOT_FINITE(after) ||
+			timestamp2tm(after, &tz, &probe, &fsec, NULL, session_timezone) != 0)
+			return false;
+	}
+
+	/* Fast-forward in local ISO years without losing the INTERVAL phase. */
+	year = date2isoyear(tm_start->tm_year, tm_start->tm_mon, tm_start->tm_mday);
+	probe_year = date2isoyear(probe.tm_year, probe.tm_mon, probe.tm_mday);
+	year += ((probe_year - year) / rule->interval) * rule->interval;
+	first_day = date2j(probe.tm_year, probe.tm_mon, probe.tm_mday);
+
+	/*
+	 * After 400 intervals the ISO calendar repeats, since the year has
+	 * advanced by a multiple of 400.  Revisit the possibly partial first year
+	 * once.  Some intervals never visit a year with week 53.
+	 */
+	for (i = 0; i <= 400; i++, year += rule->interval)
+	{
+		int			monday = isoweek2j(year, 1);
+		int			nweeks = (isoweek2j(year + 1, 1) - monday) / 7;
+		int			week;
+
+		CHECK_FOR_INTERRUPTS();
+		if (monday >= TIMESTAMP_END_JULIAN)
+			break;
+
+		/* Visit each selected week once, in order, even for 53,-1,1. */
+		for (week = 1; week <= nweeks; week++, monday += 7)
+		{
+			int			jd;
+
+			if (!rule->byweekno[0][week] &&
+				!rule->byweekno[1][nweeks + 1 - week])
+				continue;
+			for (jd = Max(monday, first_day); jd < monday + 7; jd++)
+			{
+				int			y,
+							m,
+							d;
+				bool		found = false;
+
+				if (jd >= TIMESTAMP_END_JULIAN)
+					return false;
+				j2date(jd, &y, &m, &d);
+				if (!date_matches(rule, y, m, d))
+					continue;
+				scan_times_on_date(rule, y, m, d, -1, -1, -1, tm_start,
+								   start, after, next, &found);
+				if (found)
+					return true;
+			}
+		}
+	}
+	return false;
+}
+
 static bool
 eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 			  TimestampTz *next)
@@ -902,6 +1017,9 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 		ereport(ERROR,
 				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 				 errmsg("timestamp out of range")));
+
+	if (rule->has_byweekno)
+		return eval_weekno(rule, &tm_start, start, after, next);
 
 	/*
 	 * Fast-forward: estimate the first period that could contain a candidate
