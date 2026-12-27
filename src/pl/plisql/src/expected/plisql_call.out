@@ -438,6 +438,32 @@ NOTICE:  a: 10, b: <NULL>, c: 11
 NOTICE:  _a: 10, _b: -1, _c: 7
 NOTICE:  a: 10, b: <NULL>, c: 11
 NOTICE:  _a: 10, _b: -1, _c: 7
+-- Implicit casts on OUT and IN OUT arguments must preserve the target variable.
+CREATE PROCEDURE test_proc_out_cast(p IN OUT NUMBER, old_p OUT NUMBER)
+AS
+BEGIN
+  old_p := p;
+  p := p + 5;
+END;
+/
+DO $$
+DECLARE x integer := 110; y integer;
+BEGIN
+  test_proc_out_cast(x, y);
+  RAISE NOTICE 'x = %, y = %', x, y;
+END
+$$;
+NOTICE:  x = 115, y = 110
+-- An explicit cast is still an expression, not an assignment target.
+DO $$
+DECLARE x integer := 110; y integer;
+BEGIN
+  test_proc_out_cast(CAST(x AS NUMBER), y);
+END
+$$;
+ERROR:  procedure parameter "p" is an output parameter but corresponding argument is not writable
+CONTEXT:  PL/iSQL function inline_code_block line 4 at CALL
+DROP PROCEDURE test_proc_out_cast;
 -- OUT + VARIADIC
 CREATE PROCEDURE test_proc11(a OUT int, VARIADIC b int[])
 LANGUAGE plisql
@@ -891,3 +917,56 @@ NOTICE:  test_types: num=1, str=test_value, extra=0
 NOTICE:  test_types: num=2, str=literal, extra=99
 NOTICE:  test_types: num=3, str=test_value, extra=0
 NOTICE:  test_types: num=99, str=test_value, extra=10
+-- OUT and IN OUT arguments must be writable, including through a cast.
+DO $$
+DECLARE
+    cap CONSTANT NUMBER := 100;
+    total NUMBER := 100;
+    result NUMBER;
+
+    PROCEDURE bump(x IN OUT NUMBER) IS
+    BEGIN
+        x := x + 5;
+    END;
+
+    FUNCTION add_fee(x IN OUT NUMBER) RETURN NUMBER IS
+    BEGIN
+        x := x + 5;
+        RETURN x;
+    END;
+
+    PROCEDURE invoice(due IN NUMBER, qty IN INTEGER) IS
+    BEGIN
+        BEGIN
+            bump(due);
+        EXCEPTION WHEN SQLSTATE 'P0000' THEN
+            RAISE NOTICE 'rejected IN parameter: %', due;
+        END;
+        BEGIN
+            bump(qty);
+        EXCEPTION WHEN SQLSTATE 'P0000' THEN
+            RAISE NOTICE 'rejected implicit cast of IN parameter: %', qty;
+        END;
+        BEGIN
+            result := add_fee(due);
+        EXCEPTION WHEN SQLSTATE 'P0000' THEN
+            RAISE NOTICE 'rejected function IN target: %', due;
+        END;
+    END;
+BEGIN
+    invoice(total, 10);
+    BEGIN
+        result := add_fee(cap);
+    EXCEPTION WHEN SQLSTATE '22005' THEN
+        RAISE NOTICE 'rejected constant: %', cap;
+    END;
+    bump(total);
+    result := add_fee(total);
+    RAISE NOTICE 'writable: %, %', total, result;
+END;
+$$ LANGUAGE plisql;
+NOTICE:  rejected IN parameter: 100
+NOTICE:  rejected implicit cast of IN parameter: 10
+NOTICE:  rejected function IN target: 100
+NOTICE:  rejected constant: 100
+NOTICE:  writable: 110, 110

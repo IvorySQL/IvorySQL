@@ -2058,14 +2058,16 @@ DECLARE
 	PROCEDURE proc1(number1 out NUMBER);
 	PROCEDURE proc3(number1 out NUMBER);
 
-	PROCEDURE proc2(number2 NUMBER) IS
+	PROCEDURE proc2(input_value NUMBER) IS
+		number2 NUMBER := input_value;
 	BEGIN
 		proc1(number2);
 		raise info '%', number2;
 		raise info '%','proc2';
 	END;
 
-	PROCEDURE proc4(number2 NUMBER) IS
+	PROCEDURE proc4(input_value NUMBER) IS
+		number2 NUMBER := input_value;
 	BEGIN
 		raise info '%','proc4';
 		proc3(number2);

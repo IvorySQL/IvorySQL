@@ -392,6 +392,33 @@ BEGIN
 END
 $$;
 
+-- Implicit casts on OUT and IN OUT arguments must preserve the target variable.
+CREATE PROCEDURE test_proc_out_cast(p IN OUT NUMBER, old_p OUT NUMBER)
+AS
+BEGIN
+  old_p := p;
+  p := p + 5;
+END;
+/
+
+DO $$
+DECLARE x integer := 110; y integer;
+BEGIN
+  test_proc_out_cast(x, y);
+  RAISE NOTICE 'x = %, y = %', x, y;
+END
+$$;
+
+-- An explicit cast is still an expression, not an assignment target.
+DO $$
+DECLARE x integer := 110; y integer;
+BEGIN
+  test_proc_out_cast(CAST(x AS NUMBER), y);
+END
+$$;
+
+DROP PROCEDURE test_proc_out_cast;
+
 -- OUT + VARIADIC
 
 CREATE PROCEDURE test_proc11(a OUT int, VARIADIC b int[])
@@ -811,5 +838,54 @@ BEGIN
 
     -- Case 4: All named with variables
     test_types(p_num => v_num, p_str => v_str, p_extra => 10);
+END;
+$$ LANGUAGE plisql;
+
+-- OUT and IN OUT arguments must be writable, including through a cast.
+DO $$
+DECLARE
+    cap CONSTANT NUMBER := 100;
+    total NUMBER := 100;
+    result NUMBER;
+
+    PROCEDURE bump(x IN OUT NUMBER) IS
+    BEGIN
+        x := x + 5;
+    END;
+
+    FUNCTION add_fee(x IN OUT NUMBER) RETURN NUMBER IS
+    BEGIN
+        x := x + 5;
+        RETURN x;
+    END;
+
+    PROCEDURE invoice(due IN NUMBER, qty IN INTEGER) IS
+    BEGIN
+        BEGIN
+            bump(due);
+        EXCEPTION WHEN SQLSTATE 'P0000' THEN
+            RAISE NOTICE 'rejected IN parameter: %', due;
+        END;
+        BEGIN
+            bump(qty);
+        EXCEPTION WHEN SQLSTATE 'P0000' THEN
+            RAISE NOTICE 'rejected implicit cast of IN parameter: %', qty;
+        END;
+        BEGIN
+            result := add_fee(due);
+        EXCEPTION WHEN SQLSTATE 'P0000' THEN
+            RAISE NOTICE 'rejected function IN target: %', due;
+        END;
+    END;
+BEGIN
+    invoice(total, 10);
+    BEGIN
+        result := add_fee(cap);
+    EXCEPTION WHEN SQLSTATE '22005' THEN
+        RAISE NOTICE 'rejected constant: %', cap;
+    END;
+    bump(total);
+    result := add_fee(total);
+    RAISE NOTICE 'writable: %, %', total, result;
 END;
 $$ LANGUAGE plisql;
