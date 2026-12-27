@@ -143,8 +143,7 @@ UNION ALL
 		LEFT JOIN pg_catalog.pg_proc AS p
 			ON t.tgfoid = p.oid
 	WHERE
-		t.tgparentid = 0
-		AND p.pronamespace != 'pg_catalog'::pg_catalog.regnamespace::oid
+		p.pronamespace != 'pg_catalog'::pg_catalog.regnamespace::oid
 		AND p.pronamespace != 'pg_toast'::pg_catalog.regnamespace::oid
 		AND p.pronamespace != 'information_schema'::pg_catalog.regnamespace::oid
 		AND pg_catalog.pg_get_userbyid(p.proowner) = current_user
