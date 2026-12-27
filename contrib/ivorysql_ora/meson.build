@@ -63,6 +63,12 @@ ivorysql_ora_sql_dependencies = {
   ),
 }
 
+# Track the procedure dictionary fragment alongside other SQL for this step.
+ivorysql_ora_sql_dependencies += {
+  '1.2--1.3': ivorysql_ora_sql_dependencies.get('1.2--1.3', []) +
+    files('src/sysview/procedures--1.2--1.3.sql'),
+}
+
 foreach version, dependencies : ivorysql_ora_sql_dependencies
   custom_target('ivorysql_ora--' + version + '.sql',
     output: 'ivorysql_ora--' + version + '.sql',
