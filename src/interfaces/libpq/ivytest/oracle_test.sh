@@ -169,14 +169,14 @@ pg_ctl start -l "$logdir/postmaster1.log" -o "$POSTMASTER_OPTS" -w
 if [ ! -d results ] ; then
 	mkdir results
 fi
-cat regression.txt|while read line
+tr -d '\r' < regression.txt | while IFS= read -r line
 do
  ./$line >results/$line.out
 done
 pg_ctl -m fast stop
 
 #get result
-cat regression.txt|while read line
+tr -d '\r' < regression.txt | while IFS= read -r line
 do
 if diff expected/$line.out results/$line.out >$line.diffs; then
 	echo "$line passed"
