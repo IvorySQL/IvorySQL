@@ -915,14 +915,14 @@ test_oracle_fmtid_buffer(pe_test_config *tc)
 	result = fmtId("plain");
 	ok = (result == localbuf->data && strcmp(result, "plain") == 0);
 	report_result(tc, ok,
-				  "fmtId", "Oracle identifier formatting uses getLocalPQExpBuffer()",
+				  "fmtId", "# Oracle identifier formatting uses getLocalPQExpBuffer()\n",
 				  "unquoted identifier", ok ? "ok" : "uses a separate buffer");
 
 	localbuf = getLocalPQExpBuffer();
 	result = fmtId("Mixed");
 	ok = (result == localbuf->data && strcmp(result, "\"Mixed\"") == 0);
 	report_result(tc, ok,
-				  "fmtId", "Oracle identifier formatting uses getLocalPQExpBuffer()",
+				  "fmtId", "# Oracle identifier formatting uses getLocalPQExpBuffer()\n",
 				  "quoted identifier", ok ? "ok" : "uses a separate buffer");
 
 	getLocalPQExpBuffer = old_getLocalPQExpBuffer;
