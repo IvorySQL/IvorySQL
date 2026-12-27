@@ -676,6 +676,7 @@ static const SchemaQuery Query_for_list_of_packages[] = {
 	{
 		.min_server_version = 140000,
 		.catname = "pg_catalog.pg_package p",
+		.selcondition = USER_PACKAGE_CONDITION,
 		.viscondition = "pg_catalog.pg_package_is_visible(p.oid)",
 		.namespace = "p.pkgnamespace",
 		.result = "pg_catalog.quote_ident(p.pkgname)",

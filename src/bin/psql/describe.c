@@ -4154,7 +4154,6 @@ describePackages(const char *pattern, bool verbose, bool showSystem)
 	PQExpBufferData buf;
 	PGresult   *res;
 	printQueryOpt myopt = pset.popt;
-	bool have_where = false;
 
 	initPQExpBuffer(&buf);
 
@@ -4201,15 +4200,16 @@ describePackages(const char *pattern, bool verbose, bool showSystem)
 						 "\n LEFT JOIN  pg_catalog.pg_package_body body ON p.oid = body.pkgoid ");
 	}
 
+	appendPQExpBufferStr(&buf, "\nWHERE " USER_PACKAGE_CONDITION "\n");
+
 	if (!showSystem && !pattern)
 	{
-		appendPQExpBuffer(&buf, "WHERE n.nspname <> 'pg_catalog'\n"
-							 "      AND n.nspname <> 'information_schema'\n"
-							 "      AND n.nspname <> '%s'\n", ORA_SCHEMA);
-		have_where = true;
+		appendPQExpBuffer(&buf, "  AND n.nspname <> 'pg_catalog'\n"
+						  "  AND n.nspname <> 'information_schema'\n"
+						  "  AND n.nspname <> '%s'\n", ORA_SCHEMA);
 	}
 
-	if (!validateSQLNamePattern(&buf, pattern, have_where, false,
+	if (!validateSQLNamePattern(&buf, pattern, true, false,
 								"n.nspname", "p.pkgname", NULL,
 								"pg_catalog.pg_package_is_visible(p.oid)",
 								NULL, 3))

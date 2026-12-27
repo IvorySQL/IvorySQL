@@ -529,6 +529,22 @@ alter package pkg_no1 owner to test_user;
         |         |           |          |             |               | end pkg_no1                                     | 
 (1 row)
 
+-- The method namespace of an object type is not a standalone package.
+CREATE TYPE pkg_no1_item AS OBJECT (amount integer, MEMBER FUNCTION total RETURN integer);
+\dk public.pkg_no1*
+       List of packages
+ Schema |  Name   |   Owner   
+--------+---------+-----------
+ public | pkg_no1 | test_user
+(1 row)
+
+\dkS+ public.pkg_no1_item
+                                       List of packages
+ Schema | Name | Owner | Security | Editionable | Use Collation | Specification | Package Body 
+--------+------+-------+----------+-------------+---------------+---------------+--------------
+(0 rows)
+
+DROP TYPE pkg_no1_item;
 --test ok
 create or replace package pkg_no1 authid definer accessible by (function kds, package mds)
 is
