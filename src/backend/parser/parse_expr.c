@@ -21,6 +21,7 @@
 #include "catalog/pg_aggregate.h"
 #include "catalog/pg_class.h"
 #include "catalog/pg_type.h"
+#include "mb/pg_wchar.h"
 #include "miscadmin.h"
 #include "nodes/makefuncs.h"
 #include "nodes/nodeFuncs.h"
@@ -3550,6 +3551,17 @@ transformXmlExpr(ParseState *pstate, XmlExpr *x)
 				break;
 			/* Begin - ReqID:SRS-SQL-XML */
 			case IS_UPDATEXML:
+
+				/*
+				 * Coercion through xml_out strips the encoding declaration.
+				 * With SQL_ASCII the XML parser needs it to interpret the
+				 * original document and XMLType replacement bytes.
+				 */
+				if (i % 2 == 0 && GetDatabaseEncoding() == PG_SQL_ASCII &&
+					exprType(newe) == GetSysCacheOid2(TYPENAMENSP, Anum_pg_type_oid,
+													  CStringGetDatum("xmltype"),
+													  ObjectIdGetDatum(get_namespace_oid("sys", true))))
+					break;
 				newe = coerce_to_specific_type(pstate, newe, TEXTOID,
 												"UPDATEXML");
 				break;
