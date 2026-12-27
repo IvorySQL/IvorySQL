@@ -294,6 +294,36 @@ LANGUAGE plpgsql;
 
 CALL test_plpgsq_returning(1);
 
+-- Join USING merges invisible keys without re-exposing them in SELECT *.
+-- A COALESCE, coercion or relabel must keep the inputs' common visibility.
+\pset format unaligned
+CREATE TABLE bill_l (k integer INVISIBLE, amount integer);
+CREATE TABLE bill_r (k integer INVISIBLE, tax integer);
+INSERT INTO bill_l(k, amount) VALUES (1, 40), (2, 70);
+INSERT INTO bill_r(k, tax) VALUES (1, 4), (3, 9);
+SELECT * FROM bill_l FULL JOIN bill_r USING (k) ORDER BY 1;
+SELECT k, amount, tax FROM bill_l FULL JOIN bill_r USING (k) ORDER BY k;
+SELECT * FROM bill_l NATURAL FULL JOIN bill_r ORDER BY 1;
+CREATE TABLE bill_result (amount integer, tax integer, batch integer DEFAULT 99);
+INSERT INTO bill_result SELECT * FROM bill_l FULL JOIN bill_r USING (k);
+SELECT amount, tax, batch FROM bill_result ORDER BY amount NULLS LAST;
+CREATE TABLE bill_two (amount integer, tax integer);
+INSERT INTO bill_two SELECT * FROM bill_l FULL JOIN bill_r USING (k);
+SELECT * FROM bill_two ORDER BY 1;
+CREATE VIEW bill_view AS SELECT * FROM bill_l FULL JOIN bill_r USING (k);
+SELECT * FROM bill_view ORDER BY 1;
+DROP VIEW bill_view;
+CREATE TABLE bill_r_big (k bigint INVISIBLE, tax integer);
+INSERT INTO bill_r_big(k, tax) VALUES (1, 4), (3, 9);
+SELECT * FROM bill_l LEFT JOIN bill_r_big USING (k) ORDER BY 1;
+CREATE TABLE bill_num_l (k numeric(8,0) INVISIBLE, amount integer);
+CREATE TABLE bill_num_r (k numeric(12,0) INVISIBLE, tax integer);
+INSERT INTO bill_num_l(k, amount) VALUES (1, 40), (2, 70);
+INSERT INTO bill_num_r(k, tax) VALUES (1, 4), (3, 9);
+SELECT * FROM bill_num_l JOIN bill_num_r USING (k) ORDER BY 1;
+DROP TABLE bill_l, bill_r, bill_result, bill_two, bill_r_big, bill_num_l, bill_num_r;
+\pset format aligned
+
 -- Cleanup
 DROP TABLE htest0, htest1 CASCADE;
 

@@ -1670,6 +1670,17 @@ transformFromClauseItem(ParseState *pstate, Node *n,
 					res_nscolumn->p_varcollid = exprCollation(u_colvar);
 					res_nscolumn->p_varnosyn = j->rtindex;
 					res_nscolumn->p_varattnosyn = res_colindex;
+
+					/*
+					 * Preserve the inputs' common star-expansion flag. A FULL
+					 * JOIN (COALESCE) or a coerced or relabeled USING column
+					 * does not reuse either input's namespace entry, so
+					 * without this an invisible column would become visible
+					 * to SELECT *.
+					 */
+					res_nscolumn->p_dontexpand =
+						l_nscolumns[l_index].p_dontexpand &&
+						r_nscolumns[r_index].p_dontexpand;
 				}
 			}
 		}
