@@ -77,8 +77,8 @@ static Node *transformArrayExpr(ParseState *pstate, A_ArrayExpr *a,
 static Node *transformRowExpr(ParseState *pstate, RowExpr *r, bool allowDefault);
 static Node *transformCoalesceExpr(ParseState *pstate, CoalesceExpr *c);
 static Node *transformMinMaxExpr(ParseState *pstate, MinMaxExpr *m);
-static Oid oracleMinMaxNumericType(Oid type);
-static Oid selectOracleMinMaxType(ParseState *pstate, List *args,
+static Oid	oracleNumericType(Oid type);
+static Oid	selectOracleResultType(ParseState *pstate, List *args,
 								 const char *funcname);
 static Node *coerceOracleMinMaxArg(ParseState *pstate, Node *arg,
 								  Oid target, const char *funcname);
@@ -2224,6 +2224,16 @@ transformCaseExpr(ParseState *pstate, CaseExpr *c)
 	ListCell   *l;
 	Node	   *defresult;
 	Oid			ptype;
+	A_Const    *nvl2_test = NULL;
+
+	if (c->is_nvl2)
+	{
+		CaseWhen   *arm = linitial_node(CaseWhen, c->args);
+		NullTest   *test = castNode(NullTest, arm->expr);
+
+		if (IsA(test->arg, A_Const))
+			nvl2_test = (A_Const *) test->arg;
+	}
 
 	/* transform the test expression, if any */
 	arg = transformExprRecurse(pstate, (Node *) c->arg);
@@ -2312,7 +2322,31 @@ transformCaseExpr(ParseState *pstate, CaseExpr *c)
 	 */
 	resultexprs = lcons(newc->defresult, resultexprs);
 
-	ptype = select_common_type(pstate, resultexprs, "CASE", NULL);
+	ptype = InvalidOid;
+	if (c->is_nvl2)
+	{
+		Oid			first = getBaseType(exprType(linitial(resultexprs)));
+		Oid			second = getBaseType(exprType(lsecond(resultexprs)));
+
+		/*
+		 * NVL2 puts expr2 in ELSE, so it comes first in resultexprs. Oracle
+		 * numeric precedence is independent of the selected arm. Leave pairs
+		 * of native PostgreSQL types to CASE resolution.
+		 */
+		if ((first == NUMBEROID || first == BINARY_FLOATOID ||
+			 first == BINARY_DOUBLEOID || second == NUMBEROID ||
+			 second == BINARY_FLOATOID || second == BINARY_DOUBLEOID) &&
+			OidIsValid(oracleNumericType(first)) &&
+			OidIsValid(oracleNumericType(second)))
+			ptype = selectOracleResultType(pstate, resultexprs, "NVL2");
+		else if (nvl2_test)
+		{
+			/* Preserve literal NVL2 with otherwise unrelated result types. */
+			return nvl2_test->isnull ? lsecond(resultexprs) : linitial(resultexprs);
+		}
+	}
+	if (!OidIsValid(ptype))
+		ptype = select_common_type(pstate, resultexprs, "CASE", NULL);
 	Assert(OidIsValid(ptype));
 	newc->casetype = ptype;
 	/* casecollid will be set by parse_collate.c */
@@ -3226,7 +3260,7 @@ transformCoalesceExpr(ParseState *pstate, CoalesceExpr *c)
 
 /* Normalize the native numeric types accepted by the Oracle parser. */
 static Oid
-oracleMinMaxNumericType(Oid type)
+oracleNumericType(Oid type)
 {
 	switch (getBaseType(type))
 	{
@@ -3248,10 +3282,10 @@ oracleMinMaxNumericType(Oid type)
 }
 
 static Oid
-selectOracleMinMaxType(ParseState *pstate, List *args, const char *funcname)
+selectOracleResultType(ParseState *pstate, List *args, const char *funcname)
 {
 	Oid			first = getBaseType(exprType(linitial(args)));
-	Oid			result = oracleMinMaxNumericType(first);
+	Oid			result = oracleNumericType(first);
 	ListCell   *lc;
 
 	if (OidIsValid(result))
@@ -3259,7 +3293,7 @@ selectOracleMinMaxType(ParseState *pstate, List *args, const char *funcname)
 		/* Only numeric arguments affect NUMBER < BINARY_FLOAT < BINARY_DOUBLE. */
 		foreach(lc, args)
 		{
-			Oid type = oracleMinMaxNumericType(exprType(lfirst(lc)));
+			Oid			type = oracleNumericType(exprType(lfirst(lc)));
 
 			if (type == BINARY_DOUBLEOID ||
 				(type == BINARY_FLOATOID && result == NUMBEROID))
@@ -3311,7 +3345,7 @@ coerceOracleMinMaxArg(ParseState *pstate, Node *arg,
 									   exprCollation(arg), COERCE_IMPLICIT_CAST);
 	}
 
-	if (OidIsValid(oracleMinMaxNumericType(target)) &&
+	if (OidIsValid(oracleNumericType(target)) &&
 		(source == UNKNOWNOID || TypeCategory(source) == TYPCATEGORY_STRING))
 	{
 		/*
@@ -3352,7 +3386,7 @@ transformMinMaxExpr(ParseState *pstate, MinMaxExpr *m)
 	}
 
 	newm->minmaxtype = is_oracle ?
-		selectOracleMinMaxType(pstate, newargs, funcname) :
+		selectOracleResultType(pstate, newargs, funcname) :
 		select_common_type(pstate, newargs, funcname, NULL);
 	/* minmaxcollid and inputcollid will be set by parse_collate.c */
 

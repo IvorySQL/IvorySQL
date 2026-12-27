@@ -1353,6 +1353,8 @@ typedef struct CaseExpr
 	Expr	   *defresult;		/* the default result (ELSE clause) */
 	ParseLoc	location;		/* token location, or -1 if unknown */
 	bool		is_decode;
+	/* Only needed during parse analysis.  Stored NVL2 is a plain CASE. */
+	bool		is_nvl2 pg_node_attr(query_jumble_ignore, read_write_ignore, read_as(false));
 } CaseExpr;
 
 /*
