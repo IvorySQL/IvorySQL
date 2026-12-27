@@ -33,6 +33,15 @@ for my $unit (qw(byte char))
 		CREATE EXTENSION ivorysql_ora VERSION '1.0';
 		ALTER EXTENSION ivorysql_ora UPDATE TO '1.1';
 	});
+	# Exercise both locally configured and default view options.
+	if ($unit eq 'byte')
+	{
+		ora_sql(q{ALTER VIEW sys.v$session SET
+			(security_invoker = true, security_barrier = true)});
+	}
+	my $options = q{SELECT reloptions FROM pg_class
+		WHERE oid = 'sys.v$session'::regclass};
+	my $old_options = ora_sql($options);
 	my $signature = q{
 		SELECT oid, proargtypes, prorettype FROM pg_proc
 		WHERE pronamespace = 'sys'::regnamespace AND proname = 'sys_context'
@@ -60,6 +69,8 @@ for my $unit (qw(byte char))
 		SELECT sys.sys_context('USERENV'::$type, 'CURRENT_USERID'::$type)::text
 			= oid::text FROM pg_roles WHERE rolname = current_user;
 	}), 't', "$unit: numeric role resolves to its actual OID");
+	is(ora_sql($options), $old_options,
+		"$unit: preserve session view options across the upgrade");
 	ora_sql('DROP EXTENSION ivorysql_ora CASCADE');
 }
 

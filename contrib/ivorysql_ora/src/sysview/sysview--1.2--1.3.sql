@@ -1,6 +1,7 @@
 DO $$
 DECLARE
 	varchar2_type text;
+	view_options text;
 BEGIN
 	/* Replace the view in place, preserving its original BYTE/CHAR types. */
 	SELECT pg_catalog.format('%I.%I', n.nspname, t.typname) INTO STRICT varchar2_type
@@ -10,8 +11,20 @@ BEGIN
 	WHERE a.attrelid = 'sys.v$session'::pg_catalog.regclass
 	  AND a.attname = 'sql_id';
 
+	/* CREATE OR REPLACE clears omitted options, including security_invoker. */
+	SELECT pg_catalog.string_agg(
+			pg_catalog.format('%I = %L', o.option_name, o.option_value), ', ')
+	INTO view_options
+	FROM pg_catalog.pg_class c
+	CROSS JOIN LATERAL pg_catalog.pg_options_to_table(c.reloptions) o
+	WHERE c.oid = 'sys.v$session'::pg_catalog.regclass;
+
+	IF view_options IS NOT NULL THEN
+		view_options := ' WITH (' || view_options || ')';
+	END IF;
+
 	EXECUTE pg_catalog.format($view$
-CREATE OR REPLACE VIEW sys.v$session AS
+CREATE OR REPLACE VIEW sys.v$session%2$s AS
 SELECT
 	pid::sys.number AS sid,
 	usename::%1$s(128) AS username,
@@ -32,6 +45,6 @@ SELECT
 	xact_start AS transaction_start,
 	client_port::sys.number AS port
 FROM pg_catalog.pg_stat_activity
-	$view$, varchar2_type);
+	$view$, varchar2_type, view_options);
 END
 $$ LANGUAGE plpgsql;
