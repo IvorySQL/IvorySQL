@@ -60,6 +60,9 @@ typedef enum _teSection
 	SECTION_POST_DATA,			/* stuff to be processed after data */
 } teSection;
 
+/* TABLE DATA marker shared by pg_dump and parallel pg_restore. */
+#define TABLE_DATA_UNUSABLE_INDEX "-- table has an unusable index"
+
 /* We need one enum entry per prepared query in pg_dump */
 enum _dumpPreparedQueries
 {

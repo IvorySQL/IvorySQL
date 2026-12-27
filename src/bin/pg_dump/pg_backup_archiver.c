@@ -1012,8 +1012,10 @@ restore_toc_entry(ArchiveHandle *AH, TocEntry *te, bool is_parallel)
 					 * loaded data.  (We assume that all partitions of a
 					 * partitioned table will be treated the same way.)
 					 */
+					/* TRUNCATE would also rebuild and reactivate disabled indexes. */
 					use_truncate = is_parallel && te->created &&
-						!is_load_via_partition_root(te);
+						!is_load_via_partition_root(te) &&
+						!(te->defn && strcmp(te->defn, TABLE_DATA_UNUSABLE_INDEX) == 0);
 
 					if (use_truncate)
 					{
@@ -3250,8 +3252,17 @@ _tocEntryRequired(TocEntry *te, teSection curSection, ArchiveHandle *AH)
 					!simple_string_list_member(&ropt->tableNames, te->tag))
 					return 0;
 			}
-			else if (strcmp(te->desc, "INDEX") == 0)
+			else if (strcmp(te->desc, "INDEX") == 0 ||
+					 strcmp(te->desc, "INDEX UNUSABLE") == 0)
 			{
+				if (strcmp(te->desc, "INDEX UNUSABLE") == 0)
+				{
+					TocEntry   *parent = te->nDeps > 0 ?
+						getTocEntryByDumpId(AH, te->dependencies[0]) : NULL;
+
+					if (!parent || strcmp(parent->desc, "INDEX") != 0)
+						return 0;
+				}
 				if (!ropt->selIndex)
 					return 0;
 				if (ropt->indexNames.head != NULL &&
@@ -3371,7 +3382,8 @@ _tocEntryRestorePass(TocEntry *te)
 		strcmp(te->desc, "DEFAULT ACL") == 0)
 		return RESTORE_PASS_ACL;
 	if (strcmp(te->desc, "EVENT TRIGGER") == 0 ||
-		strcmp(te->desc, "MATERIALIZED VIEW DATA") == 0)
+		strcmp(te->desc, "MATERIALIZED VIEW DATA") == 0 ||
+		strcmp(te->desc, "INDEX UNUSABLE") == 0)
 		return RESTORE_PASS_POST_ACL;
 
 	/*
