@@ -670,4 +670,15 @@ on true limit 1;
 -- Test handling of Vars with varno 0 in estimate_array_length
 explain (verbose, costs off)
 select null::int[] union all select null::int[] union all select null::bigint[];
+
+-- Oracle set operations use numeric precedence in either input order.
+-- 16777217 is distinct from 16777216 in BINARY_DOUBLE but not BINARY_FLOAT.
+SELECT COUNT(*) FROM (SELECT 16777216f FROM dual UNION SELECT 16777217d FROM dual) s;
+SELECT COUNT(*) FROM (SELECT 16777217d FROM dual UNION SELECT 16777216f FROM dual) s;
+SELECT COUNT(*) FROM (SELECT 16777216f FROM dual INTERSECT SELECT 16777217d FROM dual) s;
+SELECT COUNT(*) FROM (SELECT 16777216f FROM dual EXCEPT SELECT 16777217d FROM dual) s;
+SELECT pg_typeof(n), COUNT(DISTINCT n)
+FROM (SELECT 16777216f AS n FROM dual UNION ALL SELECT 16777217d FROM dual) s
+GROUP BY 1;
+
 reset ivorysql.enable_emptystring_to_null;
