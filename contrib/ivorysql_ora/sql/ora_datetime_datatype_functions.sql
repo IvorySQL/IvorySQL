@@ -518,6 +518,13 @@ select to_date('20-11-28 10:14:22','YY-MM-dd hh24:mi:ss') from dual;
 select to_date('2022-11-28 17:04:55','RRRR-MM-dd hh24:mi:ss') from dual;
 select to_date('20-11-28 17:04:55','RRRR-MM-dd hh24:mi:ss') from dual;
 select to_date('50-11-28 17:04:55','RRRR-MM-dd hh24:mi:ss') from dual;
+-- RR spans 50..99 followed by 00..49, regardless of the current year.
+select to_char(to_date('00-01-01', 'RR-MM-DD'), 'YYYY')::int
+     - to_char(to_date('99-01-01', 'RR-MM-DD'), 'YYYY')::int as rr_gap,
+       to_char(to_timestamp('49-01-01', 'RRRR-MM-DD'), 'YYYY')::int
+     - to_char(to_timestamp('50-01-01', 'RRRR-MM-DD'), 'YYYY')::int as rrrr_span,
+       to_char(to_date('0049-01-01', 'RRRR-MM-DD'), 'YYYY') as full_year
+from dual;
 alter session set NLS_DATE_FORMAT='YYYY/MM/DD HH24:MI:SS';
 select to_date('2019/11/22') from dual;
 select to_date('2019/11/27 10:14:22') from dual;
