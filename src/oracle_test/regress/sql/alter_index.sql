@@ -503,5 +503,31 @@ SELECT indexrelid <> :old_index_oid AS storage_was_rebuilt, indisunusable
   FROM pg_index WHERE indrelid = 'unusable_altertype'::regclass;
 DROP TABLE unusable_altertype;
 
+-- U23: marking an index created in this transaction UNUSABLE must
+-- refresh the existing relcache entry before the next scan or insert.
+BEGIN;
+CREATE TABLE unusable_new (k int, v int);
+CREATE UNIQUE INDEX unusable_new_idx ON unusable_new (k);
+INSERT INTO unusable_new VALUES (1, 10);
+ALTER INDEX unusable_new_idx UNUSABLE;
+SET LOCAL enable_seqscan = off;
+EXPLAIN (COSTS OFF) SELECT v FROM unusable_new WHERE k = 1;
+INSERT INTO unusable_new VALUES (1, 20);
+SELECT sum(v) FROM unusable_new WHERE k = 1;
+DELETE FROM unusable_new WHERE v = 20;
+ALTER INDEX unusable_new_idx REBUILD;
+INSERT INTO unusable_new VALUES (1, 40) ON CONFLICT (k) DO NOTHING;
+SELECT sum(v) FROM unusable_new WHERE k = 1;
+ROLLBACK;
+
+-- U24: a previously unusable index must work as a conflict arbiter
+-- immediately after REBUILD, before the rebuilding transaction commits.
+ALTER INDEX idx_unusable_val UNUSABLE;
+BEGIN;
+ALTER INDEX idx_unusable_val REBUILD;
+INSERT INTO unusable_t VALUES (202, 'val100')
+  ON CONFLICT (val) DO NOTHING RETURNING id;
+ROLLBACK;
+
 -- Cleanup GROUP 9
 DROP TABLE unusable_t CASCADE;

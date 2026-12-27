@@ -584,5 +584,50 @@ SELECT indexrelid <> :old_index_oid AS storage_was_rebuilt, indisunusable
 (1 row)
 
 DROP TABLE unusable_altertype;
+-- U23: marking an index created in this transaction UNUSABLE must
+-- refresh the existing relcache entry before the next scan or insert.
+BEGIN;
+CREATE TABLE unusable_new (k int, v int);
+CREATE UNIQUE INDEX unusable_new_idx ON unusable_new (k);
+INSERT INTO unusable_new VALUES (1, 10);
+ALTER INDEX unusable_new_idx UNUSABLE;
+SET LOCAL enable_seqscan = off;
+EXPLAIN (COSTS OFF) SELECT v FROM unusable_new WHERE k = 1;
+        QUERY PLAN        
+--------------------------
+ Seq Scan on unusable_new
+   Disabled: true
+   Filter: (k = 1)
+(3 rows)
+
+INSERT INTO unusable_new VALUES (1, 20);
+SELECT sum(v) FROM unusable_new WHERE k = 1;
+ sum 
+-----
+  30
+(1 row)
+
+DELETE FROM unusable_new WHERE v = 20;
+ALTER INDEX unusable_new_idx REBUILD;
+INSERT INTO unusable_new VALUES (1, 40) ON CONFLICT (k) DO NOTHING;
+SELECT sum(v) FROM unusable_new WHERE k = 1;
+ sum 
+-----
+  10
+(1 row)
+
+ROLLBACK;
+-- U24: a previously unusable index must work as a conflict arbiter
+-- immediately after REBUILD, before the rebuilding transaction commits.
+ALTER INDEX idx_unusable_val UNUSABLE;
+BEGIN;
+ALTER INDEX idx_unusable_val REBUILD;
+INSERT INTO unusable_t VALUES (202, 'val100')
+  ON CONFLICT (val) DO NOTHING RETURNING id;
+ id 
+----
+(0 rows)
+
+ROLLBACK;
 -- Cleanup GROUP 9
 DROP TABLE unusable_t CASCADE;
