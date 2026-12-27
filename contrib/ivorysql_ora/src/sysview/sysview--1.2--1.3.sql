@@ -3,6 +3,12 @@ DECLARE
 	varchar2_type text;
 	view_options text;
 BEGIN
+	/*
+	 * ALTER VIEW SET/RESET takes AccessExclusiveLock.  Wait before reading
+	 * the options without blocking readers of pg_stat_activity.
+	 */
+	LOCK TABLE sys.v$session IN ACCESS SHARE MODE;
+
 	/* Replace the view in place, preserving its original BYTE/CHAR types. */
 	SELECT pg_catalog.format('%I.%I', n.nspname, t.typname) INTO STRICT varchar2_type
 	FROM pg_catalog.pg_attribute a
@@ -11,13 +17,18 @@ BEGIN
 	WHERE a.attrelid = 'sys.v$session'::pg_catalog.regclass
 	  AND a.attname = 'sql_id';
 
-	/* CREATE OR REPLACE clears omitted options, including security_invoker. */
+	/*
+	 * CREATE OR REPLACE clears omitted options, including security_invoker.
+	 * FOR SHARE rejects a stale catalog row under a fixed snapshot.
+	 */
 	SELECT pg_catalog.string_agg(
 			pg_catalog.format('%I = %L', o.option_name, o.option_value), ', ')
 	INTO view_options
-	FROM pg_catalog.pg_class c
-	CROSS JOIN LATERAL pg_catalog.pg_options_to_table(c.reloptions) o
-	WHERE c.oid = 'sys.v$session'::pg_catalog.regclass;
+	FROM (SELECT reloptions
+		  FROM pg_catalog.pg_class
+		  WHERE oid = 'sys.v$session'::pg_catalog.regclass
+		  FOR SHARE) c
+	CROSS JOIN LATERAL pg_catalog.pg_options_to_table(c.reloptions) o;
 
 	IF view_options IS NOT NULL THEN
 		view_options := ' WITH (' || view_options || ')';

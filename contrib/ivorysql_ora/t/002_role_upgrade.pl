@@ -25,6 +25,27 @@ ora_sql(q{
 		LANGUAGE sql AS 'SELECT $1';
 });
 
+# The upgrade must read the options after a concurrent ALTER VIEW commits.
+ora_sql(q{CREATE EXTENSION ivorysql_ora VERSION '1.2'});
+my $admin = $node->background_psql('postgres');
+my $upgrade = $node->background_psql('postgres');
+$admin->query_safe(q{BEGIN; ALTER VIEW sys.v$session SET (security_invoker = true)});
+my $pid = $upgrade->query_safe('SELECT pg_backend_pid()');
+$upgrade->query_until(qr/starting upgrade/,
+	"\\echo starting upgrade\nALTER EXTENSION ivorysql_ora UPDATE;\n");
+ok($node->poll_query_until('postgres',
+		qq{SELECT EXISTS (SELECT FROM pg_locks
+			WHERE pid = $pid AND relation = 'sys.v\$session'::regclass
+			AND NOT granted)}),
+	'upgrade waits for the pending session view change');
+$admin->query_safe('COMMIT');
+$admin->quit;
+is($upgrade->query_safe(q{SELECT reloptions FROM pg_class
+	WHERE oid = 'sys.v$session'::regclass}), '{security_invoker=true}',
+	'upgrade keeps the concurrently committed option');
+$upgrade->quit;
+ora_sql('DROP EXTENSION ivorysql_ora CASCADE');
+
 for my $unit (qw(byte char))
 {
 	my $other = $unit eq 'byte' ? 'char' : 'byte';
