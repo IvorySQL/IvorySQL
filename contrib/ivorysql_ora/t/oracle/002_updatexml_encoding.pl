@@ -75,5 +75,11 @@ is($node->safe_psql('postgres',
 		connect_to_oraport => 1),
 	'<s/>', 'install a new root after removing the previous one');
 
+is($node->safe_psql('postgres',
+		q{SELECT updatexml(XMLType('<r><x/></r>'), '/ | /r', '<s/>',
+			'/s', '<done/>')::text},
+		connect_to_oraport => 1),
+	'<done/>', 'skip the old root when XPath selects both document and root');
+
 $node->stop;
 done_testing();

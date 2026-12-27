@@ -909,6 +909,9 @@ ivy_xml_replacenode(xpath_ws * ws, text *value, PgXmlErrorContext *errcxt)
 				cur = xpathobj->nodesetval->nodeTab[i];
 				if (cur->type == XML_NAMESPACE_DECL)
 					continue;
+				/* A preceding document match can displace this root. */
+				if (cur->type == XML_ELEMENT_NODE && cur->parent == NULL)
+					continue;
 
 				/* No match means no conversion, even for raw SQL_ASCII bytes. */
 				if (new_node == NULL)
@@ -1003,6 +1006,9 @@ ivy_xml_replacenode(xpath_ws * ws, text *value, PgXmlErrorContext *errcxt)
 					xmlNodePtr	root;
 					xmlNodePtr	old;
 
+					/* Reserve cleanup space before acquiring any libxml nodes. */
+					ws->detached = lappend(ws->detached, NULL);
+
 					/*
 					 * Moved nodes outlive the temporary document, so their
 					 * names must not depend on its string dictionary.
@@ -1029,7 +1035,7 @@ ivy_xml_replacenode(xpath_ws * ws, text *value, PgXmlErrorContext *errcxt)
 					 * subtree.
 					 */
 					if (old != NULL && old->parent == NULL)
-						ws->detached = lappend(ws->detached, old);
+						llast(ws->detached) = old;
 					/* Installing a root after removing it returns no old node. */
 					if (pg_xml_error_occurred(errcxt) ||
 						(cur->type == XML_DOCUMENT_NODE ?
