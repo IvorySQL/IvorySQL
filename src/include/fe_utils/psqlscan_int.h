@@ -155,6 +155,7 @@ typedef struct print_list
 {
 	print_item	**items;	/* array of print_item* */
 	int			length;		/* # of items */
+	int			capacity;	/* allocated size of items */
 } print_list;
 
 /*
