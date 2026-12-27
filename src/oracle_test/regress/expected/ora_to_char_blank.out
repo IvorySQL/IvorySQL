@@ -43,6 +43,34 @@ SELECT '[' || TO_CHAR(0, 'FMB9999') || ']' AS fill_mode;
  []
 (1 row)
 
+-- FM with B can yield a zero-length value.  Concatenation hides NULLs.
+SET ivorysql.enable_emptystring_to_null = on;
+SELECT COUNT(TO_CHAR(i, 'FMB9999')) AS filled,
+       COUNT(TO_CHAR(i, 'B9999')) AS padded,
+       COUNT(TO_CHAR(i, 'FM9999')) AS ordinary
+FROM (VALUES (0), (7)) t(i);
+ filled | padded | ordinary 
+--------+--------+----------
+      1 |      2 |        2
+(1 row)
+
+SELECT TO_CHAR(0::int8, 'FMB9999') IS NULL AS int8_zero,
+       TO_CHAR(0::numeric, 'FMB9999') IS NULL AS numeric_zero,
+       TO_CHAR(0::float4, 'FMB9999') IS NULL AS float4_zero,
+       TO_CHAR(0::float8, 'FMB9999') IS NULL AS float8_zero;
+ int8_zero | numeric_zero | float4_zero | float8_zero 
+-----------+--------------+-------------+-------------
+ t         | t            | t           | t
+(1 row)
+
+SET ivorysql.enable_emptystring_to_null = off;
+SELECT LENGTH(TO_CHAR(0, 'FMB9999')) AS empty_length;
+ empty_length 
+--------------
+            0
+(1 row)
+
+RESET ivorysql.enable_emptystring_to_null;
 -- The element behaves the same for every numeric input type
 SELECT '[' || TO_CHAR(0::int8, 'B9999') || ']' AS zero_int8,
        '[' || TO_CHAR(0::numeric, 'B9999') || ']' AS zero_numeric,
