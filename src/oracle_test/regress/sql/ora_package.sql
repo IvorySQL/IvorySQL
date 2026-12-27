@@ -4540,26 +4540,26 @@ drop package test_pkg;
 drop package test_reference;
 
 --create user
-create user test;
-create user test1;
-CREATE SCHEMA test1;
-CREATE SCHEMA test;
+create user regress_pkg_owner;
+create user regress_pkg_peer;
+CREATE SCHEMA regress_pkg_peer;
+CREATE SCHEMA regress_pkg_owner;
 
-ALTER SCHEMA test1 owner TO test1;
-ALTER SCHEMA test owner TO test;
+ALTER SCHEMA regress_pkg_peer owner TO regress_pkg_peer;
+ALTER SCHEMA regress_pkg_owner owner TO regress_pkg_owner;
 
 --set session
-set session authorization test;
+set session authorization regress_pkg_owner;
 
 --create package
-create or replace package test.test_pkg is
+create or replace package regress_pkg_owner.test_pkg is
   var1 integer;
   function test_f(id integer) return integer;
 end;
 /
 
 --create package body
-create or replace package body test.test_pkg is
+create or replace package body regress_pkg_owner.test_pkg is
   function test_f(id integer) return integer is
      var1 integer;
   begin
@@ -4569,17 +4569,17 @@ end;
 /
 
 --set session
-set session authorization test1;
+set session authorization regress_pkg_peer;
 
 --set session super user
 reset session authorization;
 
 --ok
-drop package test.test_pkg;
-DROP SCHEMA test;
-drop user test;
-DROP SCHEMA test1;
-drop user test1;
+drop package regress_pkg_owner.test_pkg;
+DROP SCHEMA regress_pkg_owner;
+drop user regress_pkg_owner;
+DROP SCHEMA regress_pkg_peer;
+drop user regress_pkg_peer;
 
 
 --empty package
