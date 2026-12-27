@@ -5481,6 +5481,24 @@ exec_stmt_fetch(PLiSQL_execstate * estate, PLiSQL_stmt_fetch * stmt)
 	{
 		PLiSQL_variable *target;
 
+		/*
+		 * The scalar list is fixed at compile time.  Check its width
+		 * before moving the cursor so a retry can read the same row.
+		 * Leave runtime target resolution, including any package
+		 * initialization, until after the fetch.
+		 */
+		if (compatible_db == ORA_PARSER &&
+			stmt->target->dtype == PLISQL_DTYPE_ROW)
+		{
+			PLiSQL_row *row = (PLiSQL_row *) stmt->target;
+
+			if (row->rowtupdesc == NULL && portal->tupDesc != NULL &&
+				row->nfields != portal->tupDesc->natts)
+				ereport(ERROR,
+						(errcode(ERRCODE_DATATYPE_MISMATCH),
+						 errmsg("number of source and target fields in assignment does not match")));
+		}
+
 		/* ----------
 		 * Fetch 1 tuple from the cursor
 		 * ----------
