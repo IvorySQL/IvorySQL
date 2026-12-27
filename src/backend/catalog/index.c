@@ -1593,6 +1593,7 @@ index_concurrently_swap(Oid newIndexId, Oid oldIndexId, const char *oldName)
 	Form_pg_index oldIndexForm,
 				newIndexForm;
 	bool		isPartition;
+	bool		revalidate;
 	Oid			indexConstraintOid;
 	List	   *constraintOids = NIL;
 	ListCell   *lc;
@@ -1647,6 +1648,7 @@ index_concurrently_swap(Oid newIndexId, Oid oldIndexId, const char *oldName)
 
 	oldIndexForm = (Form_pg_index) GETSTRUCT(oldIndexTuple);
 	newIndexForm = (Form_pg_index) GETSTRUCT(newIndexTuple);
+	revalidate = oldIndexForm->indisunusable && oldClassRel->rd_rel->relispartition;
 
 	/*
 	 * Copy constraint flags from the old index. This is safe because the old
@@ -1836,6 +1838,13 @@ index_concurrently_swap(Oid newIndexId, Oid oldIndexId, const char *oldName)
 	/* The lock taken previously is not released until the end of transaction */
 	relation_close(oldClassRel, NoLock);
 	relation_close(newClassRel, NoLock);
+
+	/*
+	 * Only now can we advance the command counter to see the replacement
+	 * partition.  Doing so during the dependency swap would be unsafe.
+	 */
+	if (revalidate)
+		RevalidateIndexParents(newIndexId);
 }
 
 /*
@@ -3623,9 +3632,8 @@ index_set_state_flags(Oid indexId, IndexStateFlagsAction action)
  * CREATE/DROP INDEX CONCURRENTLY state machine, so no transition
  * invariants need to be asserted here.
  *
- * Called both from ExecOraAlterIndexUnusable() (to set the flag) and from
- * ExecOraAlterIndexRebuild()/reindex_index() (to clear it once a rebuild
- * succeeds).
+ * ExecOraAlterIndexUnusable() sets the flag here.  A successful reindex
+ * clears it in the catalog update or swaps in a new, usable index.
  *
  * When setting the flag on a leaf that is itself a partition of some
  * partitioned index, every ancestor partitioned index up the chain is
@@ -3636,10 +3644,8 @@ index_set_state_flags(Oid indexId, IndexStateFlagsAction action)
  * indisvalid = true on an ancestor is not just cosmetic: get_relation_info()
  * builds a real IndexOptInfo for it that relation_has_unique_index_for()
  * and rel_supports_distinctness() consult for planner correctness proofs.
- * There is no equivalent revalidation on the way back to usable: clearing
- * indisunusable only ever happens via a rebuild, and the existing
- * detach/reattach-partition-index flow is how a rebuilt leaf gets counted
- * again by validatePartitionedIndex().
+ * On rebuild, RevalidateIndexParents() counts the attached partitions
+ * again and stops at the first incomplete or still-unusable level.
  */
 void
 index_set_unusable(Oid indexId, bool unusable)
@@ -3677,9 +3683,7 @@ index_set_unusable(Oid indexId, bool unusable)
 
 		/*
 		 * Propagate invalidation up the partitioned-index ancestor chain;
-		 * see the file comment above for why.  There is no equivalent
-		 * revalidation step for the other direction, so this only runs
-		 * when setting the flag.
+		 * revalidation is the responsibility of the rebuild paths.
 		 */
 		if (unusable)
 		{
@@ -3765,6 +3769,7 @@ reindex_index(const ReindexStmt *stmt, Oid indexId,
 	bool		progress = ((params->options & REINDEXOPT_REPORT_PROGRESS) != 0);
 	bool		set_tablespace = false;
 	bool		use_parallel;
+	bool		revalidate = false;
 
 	pg_rusage_init(&ru0);
 
@@ -4050,6 +4055,7 @@ reindex_index(const ReindexStmt *stmt, Oid indexId,
 			indexForm->indisvalid = true;
 			indexForm->indisready = true;
 			indexForm->indislive = true;
+			revalidate = indexForm->indisunusable && iRel->rd_rel->relispartition;
 			/* a completed non-concurrent rebuild always clears UNUSABLE */
 			indexForm->indisunusable = false;
 			CatalogTupleUpdate(pg_index, &indexTuple->t_self, indexTuple);
@@ -4080,6 +4086,9 @@ reindex_index(const ReindexStmt *stmt, Oid indexId,
 
 	/* Restore userid and security context */
 	SetUserIdAndSecContext(save_userid, save_sec_context);
+
+	if (revalidate)
+		RevalidateIndexParents(indexId);
 
 	/* Close rels, but keep locks */
 	index_close(iRel, NoLock);

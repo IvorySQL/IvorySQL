@@ -23153,10 +23153,12 @@ refuseDupeIndexAttach(Relation parentIdx, Relation partIdx, Relation partitionTb
  * Verify whether the set of attached partition indexes to a parent index on
  * a partitioned table is complete.  If it is, mark the parent index valid.
  *
- * This should be called each time a partition index is attached.
+ * Both ATTACH PARTITION and a rebuild of an UNUSABLE index need the
+ * same check.  Return true if the parent has been marked valid.
  */
-static void
-validatePartitionedIndex(Relation partedIdx, Relation partedTbl)
+static bool
+tryValidatePartitionedIndex(Relation partedIdx, Relation partedTbl,
+							bool omit_detached)
 {
 	Relation	inheritsRel;
 	SysScanDesc scan;
@@ -23217,7 +23219,7 @@ validatePartitionedIndex(Relation partedIdx, Relation partedTbl)
 	 * If we found as many inherited indexes as the partitioned table has
 	 * partitions, we're good; update pg_index to set indisvalid.
 	 */
-	if (tuples == RelationGetPartitionDesc(partedTbl, true)->nparts)
+	if (tuples == RelationGetPartitionDesc(partedTbl, omit_detached)->nparts)
 	{
 		Relation	idxRel;
 		HeapTuple	indTup;
@@ -23240,11 +23242,58 @@ validatePartitionedIndex(Relation partedIdx, Relation partedTbl)
 		heap_freetuple(indTup);
 	}
 
-	/*
-	 * If this index is in turn a partition of a larger index, validating it
-	 * might cause the parent to become valid also.  Try that.
-	 */
-	if (updated && partedIdx->rd_rel->relispartition)
+	return updated;
+}
+
+/*
+ * Rebuilding an UNUSABLE index can restore uniqueness at several levels.
+ * The caller still holds locks on the rebuilt leaf.  Keep the parent locks
+ * through commit to serialize sibling rebuilds with each other and with
+ * index_set_unusable().  Ordinary queries need not be blocked by an ONLINE
+ * rebuild.  As in ATTACH PARTITION, check all siblings before moving up.
+ */
+void
+RevalidateIndexParents(Oid indexId)
+{
+	for (;;)
+	{
+		Oid			parentId;
+		Relation	parentTbl;
+		Relation	parentIdx;
+		bool		recurse = false;
+
+		/* See the rebuilt leaf (or the parent just validated). */
+		CommandCounterIncrement();
+		parentId = get_partition_parent(indexId, false);
+		parentTbl = table_open(IndexGetRelation(parentId, false),
+							   ShareUpdateExclusiveLock);
+		parentIdx = index_open(parentId, ShareUpdateExclusiveLock);
+
+		/*
+		 * A pending detach still has an attached index.  Include its table
+		 * too, or its index could mask a missing or unusable sibling.
+		 */
+		if (!parentIdx->rd_index->indisvalid &&
+			tryValidatePartitionedIndex(parentIdx, parentTbl, false))
+		{
+			CacheInvalidateRelcache(parentTbl);
+			recurse = parentIdx->rd_rel->relispartition;
+		}
+
+		index_close(parentIdx, NoLock);
+		table_close(parentTbl, NoLock);
+		if (!recurse)
+			break;
+		indexId = parentId;
+	}
+}
+
+/* Validate the index and its ancestors after ATTACH PARTITION. */
+static void
+validatePartitionedIndex(Relation partedIdx, Relation partedTbl)
+{
+	if (tryValidatePartitionedIndex(partedIdx, partedTbl, true) &&
+		partedIdx->rd_rel->relispartition)
 	{
 		Oid			parentIdxId,
 					parentTblId;

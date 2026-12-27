@@ -803,5 +803,58 @@ show ivorysql.compatible_mode;
 select name from test group by id;
 select id,name from test group by id;
 select id,name from test group by id,name;
+
+-- Losing primary key enforcement also invalidates stored grouping proofs.
+\set EXECUTE_RUN_PREPARE on
+\pset format unaligned
+create temp view fd_grouped as select id, name from test group by id;
+prepare fd_query as select id, name from test group by id order by id;
+execute fd_query;
+set ivorysql.compatible_mode to oracle;
+alter index test_pkey unusable;
+insert into test values (1,'c');
+set ivorysql.compatible_mode to pg;
+select id, name from test group by id;  -- fail
+select id, name from test group by id, name order by id, name;
+execute fd_query;  -- fail
+select * from fd_grouped;  -- fail
+select pg_get_viewdef('fd_grouped'::regclass) is not null as can_inspect;
+set ivorysql.compatible_mode to oracle;
+delete from test where name = 'c';
+alter index test_pkey rebuild;
+set ivorysql.compatible_mode to pg;
+execute fd_query;
+select * from fd_grouped order by id;
+deallocate fd_query;
+drop view fd_grouped;
+\unset EXECUTE_RUN_PREPARE
+
+-- An UNUSABLE leaf invalidates its partitioned parent index.
+set ivorysql.compatible_mode to oracle;
+create temp table fd_parent (id int primary key, v int) partition by range (id);
+create temp table fd_child partition of fd_parent for values from (0) to (10);
+create temp table fd_sibling partition of fd_parent for values from (10) to (20);
+set ivorysql.compatible_mode to pg;
+create temp view fd_tree as select id, v from fd_parent group by id;
+set ivorysql.compatible_mode to oracle;
+alter index fd_child_pkey unusable;
+insert into fd_parent values (1,10), (1,20);
+set ivorysql.compatible_mode to pg;
+select id, v from fd_parent group by id;  -- fail
+select id, v from fd_parent group by id, v order by v;
+-- One rebuilt leaf cannot restore the proof while another is disabled.
+set ivorysql.compatible_mode to oracle;
+alter index fd_sibling_pkey unusable;
+delete from fd_parent where v = 20;
+alter index fd_child_pkey rebuild;
+set ivorysql.compatible_mode to pg;
+select * from fd_tree;  -- fail
+-- The final rebuild must restore the proof, including for stored queries.
+reindex index fd_sibling_pkey;
+select id, v from fd_parent group by id;
+select * from fd_tree;
+drop view fd_tree;
+drop table fd_parent;
+\pset format aligned
 drop table test;
 set ivorysql.compatible_mode to default;
