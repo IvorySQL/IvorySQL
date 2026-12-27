@@ -78,6 +78,17 @@ typedef enum PLSQL_endSymbolState
   END_SYMBOL_SLASH
 } PLSQL_endSymbolState;
 
+/* Distinguish SQL routine bodies from slash-terminated PL/SQL blocks. */
+typedef enum OraRoutineState
+{
+	ORA_ROUTINE_NONE,
+	ORA_ROUTINE_SIGNATURE,
+	ORA_ROUTINE_OPTIONS,
+	ORA_ROUTINE_AS,
+	ORA_ROUTINE_BEGIN,
+	ORA_ROUTINE_SQL
+} OraRoutineState;
+
 /*
  * Oracle SQL*Plus Client Command Types
  */
@@ -232,6 +243,7 @@ typedef struct PsqlScanStateData
 	 */
 	int			begin_depth;	/* depth of begin/end pairs */
 	bool		cancel_semicolon_terminator; /* not send command when semicolon found */
+	OraRoutineState ora_routine;	/* SQL vs. PL/SQL routine boundaries */
 
 	/*
 	 * State to track boundaries of Oracle ANONYMOUS BLOCK.

@@ -62,6 +62,56 @@ typedef int YYSTYPE;
 #define YY_EXTRA_TYPE PsqlScanState
 
 
+/*
+ * Oracle psql also reads PostgreSQL-style routines, for example from
+ * pg_restore -f.  Only follow standalone CREATE FUNCTION and PROCEDURE,
+ * not declarations nested inside PACKAGE, TYPE BODY or WITH.  Wait for
+ * the argument list to end before looking for a SQL body.  A PL/SQL
+ * function uses RETURN, not RETURNS, and a procedure can have unquoted
+ * declarations (and their semicolons) immediately after AS or IS.
+ */
+static void
+track_routine_word(PsqlScanState state, const char *word)
+{
+	if (state->paren_depth != 0)
+		return;
+
+	if (state->init_idents[0] == 'c' &&
+		(state->init_idents_count == 2 ||
+		 (state->init_idents_count == 4 &&
+		  state->init_idents[1] == 'o' && state->init_idents[2] == 'r')) &&
+		(pg_strcasecmp(word, "function") == 0 ||
+		 pg_strcasecmp(word, "procedure") == 0))
+		state->ora_routine = ORA_ROUTINE_SIGNATURE;
+	else if (state->ora_routine == ORA_ROUTINE_OPTIONS)
+	{
+		if (pg_strcasecmp(word, "returns") == 0)
+			state->ora_routine = ORA_ROUTINE_SQL;
+		else if (pg_strcasecmp(word, "as") == 0 ||
+				 pg_strcasecmp(word, "is") == 0)
+			state->ora_routine = ORA_ROUTINE_AS;
+		else if (pg_strcasecmp(word, "begin") == 0)
+			state->ora_routine = ORA_ROUTINE_BEGIN;
+		else if (pg_strcasecmp(word, "return") == 0)
+			state->ora_routine = ORA_ROUTINE_NONE;
+	}
+	else if (state->ora_routine == ORA_ROUTINE_BEGIN)
+		state->ora_routine = pg_strcasecmp(word, "atomic") == 0 ?
+			ORA_ROUTINE_SQL : ORA_ROUTINE_NONE;
+	else if (state->ora_routine == ORA_ROUTINE_AS ||
+			 (state->ora_routine == ORA_ROUTINE_SIGNATURE &&
+			  (pg_strcasecmp(word, "as") == 0 || pg_strcasecmp(word, "is") == 0)))
+		state->ora_routine = ORA_ROUTINE_NONE;
+}
+
+/* A quoted body after AS or IS needs no PL/SQL declaration handling. */
+static void
+note_body_string(PsqlScanState state)
+{
+	if (state->ora_routine == ORA_ROUTINE_AS)
+		state->ora_routine = ORA_ROUTINE_SQL;
+}
+
 /* Return values from yylex() */
 #define LEXRES_EOL			0	/* end of input */
 #define LEXRES_SEMI			1	/* command-terminating semicolon found */
@@ -485,6 +535,7 @@ other			.
 				}
 
 {xqstart}		{
+					note_body_string(cur_state);
 					if (cur_state->std_strings)
 						BEGIN(xq);
 					else
@@ -492,10 +543,12 @@ other			.
 					ECHO;
 				}
 {xestart}		{
+					note_body_string(cur_state);
 					BEGIN(xe);
 					ECHO;
 				}
 {xusstart}		{
+					note_body_string(cur_state);
 					BEGIN(xus);
 					ECHO;
 				}
@@ -563,6 +616,7 @@ other			.
 					ECHO;
 				}
 {dosymstart} 	{
+					note_body_string(cur_state);
 					cur_state->postion_len = cur_state->output_buf->len + 2;
 					BEGIN(xdq);
 					ECHO;
@@ -654,6 +708,7 @@ other			.
 				}
 
 {dolqdelim}		{
+					note_body_string(cur_state);
 					cur_state->dolqstart = pg_strdup(yytext);
 					BEGIN(xdolq);
 					ECHO;
@@ -693,10 +748,14 @@ other			.
 				}
 
 {xdstart}		{
+					if (cur_state->ora_routine == ORA_ROUTINE_AS)
+						cur_state->ora_routine = ORA_ROUTINE_NONE;
 					BEGIN(xd);
 					ECHO;
 				}
 {xuistart}		{
+					if (cur_state->ora_routine == ORA_ROUTINE_AS)
+						cur_state->ora_routine = ORA_ROUTINE_NONE;
 					BEGIN(xui);
 					ECHO;
 				}
@@ -766,7 +825,12 @@ other			.
 
 ")"				{
 					if (cur_state->paren_depth > 0)
+					{
 						cur_state->paren_depth--;
+						if (cur_state->paren_depth == 0 &&
+							cur_state->ora_routine == ORA_ROUTINE_SIGNATURE)
+							cur_state->ora_routine = ORA_ROUTINE_OPTIONS;
+					}
 					ECHO;
 				}
 
@@ -790,6 +854,7 @@ other			.
 						cur_state->token_cursor_idx = 0;
 						cur_state->init_idents_count = 0;
 						cur_state->begin_depth = 0;
+						cur_state->ora_routine = ORA_ROUTINE_NONE;
 						cur_state->ora_plsql_expect_end_symbol = END_SYMBOL_INVALID;
 						return LEXRES_SEMI;
 					}
@@ -860,9 +925,10 @@ other			.
 					if (!skip_this_semi &&
 							cur_state->paren_depth == 0 &&
 							cur_state->begin_depth == 0 &&
-							!cur_state->cancel_semicolon_terminator)
+							(!cur_state->cancel_semicolon_terminator ||
+							 cur_state->ora_routine == ORA_ROUTINE_SQL))
 					{
-						/* Terminate lexing temporarily */
+						/* Reset statement tracking at the outer semicolon. */
 						/* Paranoid */
 						cur_state->maybe_anonymous_declare_start = false;
 						cur_state->maybe_anonymous_begin_start = false;
@@ -874,8 +940,23 @@ other			.
 						cur_state->token_count = 0;
 						cur_state->start_state = YY_START;
 						cur_state->init_idents_count = 0;
-						cur_state->ora_plsql_expect_end_symbol = END_SYMBOL_INVALID;
-						return LEXRES_SEMI;
+
+						/*
+						 * A SQL routine can end here.  Keep it buffered for
+						 * an optional slash (including END;/), but scan the
+						 * next statement normally, so that COPY FROM stdin
+						 * reaches the server before psql reads the rows.
+						 */
+						if (cur_state->ora_routine == ORA_ROUTINE_SQL)
+						{
+							cur_state->ora_routine = ORA_ROUTINE_NONE;
+							cur_state->cancel_semicolon_terminator = false;
+						}
+						else
+						{
+							cur_state->ora_plsql_expect_end_symbol = END_SYMBOL_INVALID;
+							return LEXRES_SEMI;
+						}
 					}
 				}
 
@@ -1134,7 +1215,10 @@ other			.
 					 */
 
 					if (cur_state->init_idents_count == 0)
+					{
 						memset(cur_state->init_idents, 0, sizeof(cur_state->init_idents));
+						cur_state->ora_routine = ORA_ROUTINE_NONE;
+					}
 
 					if (pg_strcasecmp(yytext, "create") == 0 ||
 						pg_strcasecmp(yytext, "explain") == 0 ||
@@ -1186,6 +1270,7 @@ other			.
 						pg_strcasecmp(yytext, "noneditionable") != 0 &&
 						cur_state->paren_depth == 0)
 						cur_state->init_idents_count++;
+					track_routine_word(cur_state, yytext);
 
 					if (((cur_state->init_idents[0] == 'c' &&
 							  (cur_state->init_idents[1] == 'f' ||
@@ -1563,6 +1648,7 @@ ora_psql_scan_reset(PsqlScanState state)
 	state->token_count = 0;
 	state->token_cursor_idx = 0;
 	state->ora_plsql_expect_end_symbol = END_SYMBOL_INVALID;
+	state->ora_routine = ORA_ROUTINE_NONE;
 	state->psqlpluscmd = NULL;
 	state->literalbuf = NULL;
 	state->literallen= 0;
