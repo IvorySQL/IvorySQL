@@ -5481,6 +5481,24 @@ exec_stmt_fetch(PLiSQL_execstate * estate, PLiSQL_stmt_fetch * stmt)
 	{
 		PLiSQL_variable *target;
 
+		target = (PLiSQL_variable *) plisql_get_datum(estate,
+													  estate->datums[stmt->target->dno]);
+
+		/*
+		 * Check scalar targets before moving the cursor.  A caller that
+		 * catches a mismatch must be able to fetch the same row again.
+		 */
+		if (compatible_db == ORA_PARSER && target->dtype == PLISQL_DTYPE_ROW)
+		{
+			PLiSQL_row *row = (PLiSQL_row *) target;
+
+			if (row->rowtupdesc == NULL && portal->tupDesc != NULL &&
+				row->nfields != portal->tupDesc->natts)
+				ereport(ERROR,
+						(errcode(ERRCODE_DATATYPE_MISMATCH),
+						 errmsg("number of source and target fields in assignment does not match")));
+		}
+
 		/* ----------
 		 * Fetch 1 tuple from the cursor
 		 * ----------
@@ -5493,9 +5511,6 @@ exec_stmt_fetch(PLiSQL_execstate * estate, PLiSQL_stmt_fetch * stmt)
 		 * Set the target appropriately.
 		 * ----------
 		 */
-		target = (PLiSQL_variable *) plisql_get_datum(estate,
-													  estate->datums[stmt->target->dno]);
-
 		if (n == 0)
 			exec_move_row(estate, target, NULL, tuptab->tupdesc);
 		else

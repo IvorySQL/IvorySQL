@@ -517,3 +517,40 @@ $$ language plisql immutable;
 /
 
 select case_comment(1);
+
+-- A mismatched FETCH must not overwrite targets or advance the cursor.
+DO $$
+DECLARE
+    c refcursor;
+    k int := -1;
+    v int := -2;
+BEGIN
+    OPEN c FOR SELECT 1, 120 FROM dual UNION ALL SELECT 2, 315 FROM dual ORDER BY 1;
+    BEGIN
+        FETCH c INTO k;
+    EXCEPTION WHEN datatype_mismatch THEN
+        RAISE NOTICE 'too few targets: %', k;
+    END;
+    FETCH c INTO k, v;
+    RAISE NOTICE 'retry: %, %', k, v;
+    CLOSE c;
+
+    OPEN c FOR SELECT 42 FROM dual;
+    BEGIN
+        FETCH c INTO k, v;
+    EXCEPTION WHEN datatype_mismatch THEN
+        RAISE NOTICE 'too many targets: %, %', k, v;
+    END;
+    FETCH c INTO k;
+    RAISE NOTICE 'retry: %', k;
+    CLOSE c;
+
+    OPEN c FOR SELECT 1, 2 FROM dual WHERE 1 = 0;
+    BEGIN
+        FETCH c INTO k;
+    EXCEPTION WHEN datatype_mismatch THEN
+        RAISE NOTICE 'empty: %', k;
+    END;
+    CLOSE c;
+END;
+$$;
