@@ -751,6 +751,26 @@ print
 ------
  3.14
 
+-- Keep the order and repeated names as the PRINT list grows.
+print v1 "v2" v1 'v2' v2
+  V1  
+------
+ 3.14
+
+       V2       
+----------------
+ 3.1400001E+000
+
+  V1  
+------
+ 3.14
+
+invalid host/bind variable name.
+
+       V2       
+----------------
+ 3.1400001E+000
+
 -- SP2-0552: Bind variable "NOEXIST" not declared.
 -- v1 and v2 was successfully printed.
 print v1 noexist v2

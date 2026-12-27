@@ -29,8 +29,7 @@ static psqlplus_cmd_execute *make_exec_node(void);
 static BindVarType *make_bindvartype(int32 oid, int32 typmod, const char *typname);
 static char *get_guc_settings(const char *gucname);
 static print_item *make_print_item(char *name, bool valid);
-static print_list *make_print_list1(print_item *item);
-static print_list *merge_print_list(print_list *list1, print_list *list2);
+static print_list *append_print_item(print_list *list, print_item *item);
 
 %}
 
@@ -49,6 +48,7 @@ static print_list *merge_print_list(print_list *list1, print_list *list2);
 	const char			*keyword;
 	psqlplus_cmd		*psqlplus_cmd;
 	BindVarType			*bindvartype;
+	print_item			*print_entry;
 	print_list			*print_item_list;
 }
 
@@ -56,7 +56,8 @@ static print_list *merge_print_list(print_list *list1, print_list *list2);
 %type <psqlplus_cmd> colinvisible_stmt colinvisible_prefix
 %type <ival> colinvisible_value
 %type <bindvartype> bind_vartype
-%type <print_item_list> print_items_list print_items
+%type <print_item_list> print_items_list
+%type <print_entry> print_arg
 %type <keyword> unreserved_keyword
 %type <keyword> variable_keyword exec_keyword
 %type <str> opt_varname bind_varname bind_varvalue
@@ -409,24 +410,24 @@ print_stmt:
 	;
 
 print_items_list:
-	print_items
+	print_arg
 		{
-			$$ = $1;
+			$$ = append_print_item(NULL, $1);
 		}
-	| print_items_list print_items
+	| print_items_list print_arg
 		{
-			$$ = merge_print_list($1, $2);
+			$$ = append_print_item($1, $2);
 		}
 	;
 
-print_items:
+print_arg:
 	IDENT
 		{
-			$$ = make_print_list1(make_print_item($1, true));
+			$$ = make_print_item($1, true);
 		}
 	| unreserved_keyword
 		{
-			$$ = make_print_list1(make_print_item(pg_strdup($1), true));
+			$$ = make_print_item(pg_strdup($1), true);
 		}
 	| DQCONST
 		{
@@ -435,11 +436,11 @@ print_items:
 			 * it can be surrounded by double quotes but
 			 * not single quotes.
 			 */
-			$$ = make_print_list1(make_print_item($1, true));
+			$$ = make_print_item($1, true);
 		}
 	| SQCONST
 		{
-			$$ = make_print_list1(make_print_item($1, false));
+			$$ = make_print_item($1, false);
 		}
 	;
 
@@ -602,38 +603,21 @@ make_print_item(char *name, bool valid)
 	return item;
 }
 
+/* Start with one slot and double the array at each power of two. */
 static print_list *
-make_print_list1(print_item *item)
+append_print_item(print_list *list, print_item *item)
 {
-	print_list	*pl = pg_malloc0(sizeof(print_list));
-	pl->items = (print_item **) pg_malloc0(sizeof(print_item *) * 1);
-	pl->items[0] = item;
-	pl->length = 1;
-
-	return pl;
-}
-
-static print_list *
-merge_print_list(print_list *list1, print_list *list2)
-{
-	int	newlen;
-	int i;
-
-	if (list1 == NULL)
-		return list2;
-	if (list2 == NULL)
-		return list1;
-
-	newlen = list1->length + list2->length;
-	list1->items = (print_item **) pg_realloc(list1->items, sizeof(print_item *) * newlen);
-
-	for (i = 0; i < list2->length; i++)
+	if (list == NULL)
 	{
-		list1->items[list1->length] = list2->items[i];
-		list1->length++;
+		list = pg_malloc0_object(print_list);
+		list->items = pg_malloc_array(print_item *, 1);
 	}
+	else if ((list->length & (list->length - 1)) == 0)
+		list->items = pg_realloc_array(list->items, print_item *,
+									   (size_t) list->length * 2);
 
-	return list1;
+	list->items[list->length++] = item;
+	return list;
 }
 
 int
