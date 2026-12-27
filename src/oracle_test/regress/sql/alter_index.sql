@@ -457,6 +457,12 @@ CREATE INDEX idx_unusable_part2_p2_id ON unusable_part2_p2 (id);
 ALTER INDEX idx_unusable_part2_id ATTACH PARTITION idx_unusable_part2_p2_id;
 -- must still be f: p1's leaf is unusable, so it must not count toward completeness
 SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_unusable_part2_id'::regclass;
+\pset format unaligned
+\d unusable_part2
+\d idx_unusable_part2_id
+\d unusable_part2_p1
+\d idx_unusable_part2_p1_id
+\pset format aligned
 DROP TABLE unusable_part2;
 
 -- U18: a new foreign key cannot be backed by an unusable primary key

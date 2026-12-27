@@ -541,6 +541,37 @@ SELECT indisvalid FROM pg_index WHERE indexrelid = 'idx_unusable_part2_id'::regc
  f
 (1 row)
 
+\pset format unaligned
+\d unusable_part2
+Partitioned table "public.unusable_part2"
+Column|Type|Collation|Nullable|Default
+id|integer|||
+region|text|||
+Partition key: RANGE (id)
+Indexes:
+    "idx_unusable_part2_id" btree (id) INVALID
+Number of partitions: 2 (Use \d+ to list them.)
+\d idx_unusable_part2_id
+Partitioned index "public.idx_unusable_part2_id"
+Column|Type|Key?|Definition
+id|integer|yes|id
+btree, for table "public.unusable_part2", invalid
+Number of partitions: 2 (Use \d+ to list them.)
+\d unusable_part2_p1
+Table "public.unusable_part2_p1"
+Column|Type|Collation|Nullable|Default
+id|integer|||
+region|text|||
+Partition of: unusable_part2 FOR VALUES FROM (1) TO (1001)
+Indexes:
+    "idx_unusable_part2_p1_id" btree (id) UNUSABLE
+\d idx_unusable_part2_p1_id
+Index "public.idx_unusable_part2_p1_id"
+Column|Type|Key?|Definition
+id|integer|yes|id
+Partition of: idx_unusable_part2_id 
+btree, for table "public.unusable_part2_p1", unusable
+\pset format aligned
 DROP TABLE unusable_part2;
 -- U18: a new foreign key cannot be backed by an unusable primary key
 -- (transformFkeyGetPrimaryKey) -- uniqueness is no longer enforced
