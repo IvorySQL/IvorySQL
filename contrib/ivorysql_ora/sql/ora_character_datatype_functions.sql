@@ -127,6 +127,8 @@ select sp.* from
 	where sp1.id = sp2.id
 ) sp where sp.tch is null;
 
+drop table null_special, null_specialbk;
+
 -- other types
 SET nls_date_format = 'DD-MON-YY';
 SET nls_timestamp_format = 'DD-MON-YY HH24:MI:SS.US';
