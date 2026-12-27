@@ -85,7 +85,6 @@
 #include "utils/ora_compatible.h"
 #include "utils/pg_locale.h"
 #include "varatt.h"
-#include <time.h>
 
 /*
  * Routines flags
@@ -1142,7 +1141,6 @@ static DCHCacheEntry *DCH_cache_fetch(const char *str, bool std);
 static NUMCacheEntry *NUM_cache_getnew(const char *str);
 static NUMCacheEntry *NUM_cache_search(const char *str);
 static NUMCacheEntry *NUM_cache_fetch(const char *str);
-static int adjust_partial_year_to_2020RR(int year);
 static bool ivy_getsep(const char *in);
 static int ivy_getnumlength(const char *in);
 
@@ -2150,53 +2148,14 @@ adjust_partial_year_to_2020(int year)
 		return year;
 }
 
-static int
-adjust_partial_year_to_2020RR(int year)
-{
-	time_t		timep;
-	int32		curyear;
-	char		year1[4 + 1];
-	struct tm  *p;
-	int			sufnum,prenum;
-
-	memset(year1, 0x00, sizeof(year1));
-	time(&timep);
-	p = gmtime(&timep);
-	curyear = 1900 + p->tm_year;
-
-	/*last two digits of year*/
-	sufnum = curyear % 100;
-
-	/*first two digits of year*/
-	prenum = curyear / 100;
-
-	/*first two digits of the specified year*/
-	if (year >= 100)
-		sprintf(year1, "%04d", year);
-	else
-	{
-		if ( ((sufnum >= 0 && sufnum <= 49) && (year >= 0 && year <=49))||\
-			((sufnum >= 50 && sufnum <= 99) && (year >= 50 && year <=99)))
-		{
-			sprintf(year1, "%d%02d", prenum, year);
-		}
-		else
-		{
-			sprintf(year1, "%d%02d", prenum - 1, year);
-		}
-	}
-	return atoi(year1);
-}
-
-/* 
- *
- * Adjust all dates toward the current century
+/*
+ * Expand partial years relative to the current year in the session time zone.
  */
 static int
 ora_adjust_partial_year(int year, int id)
 {
 	struct pg_tm tt;
-	int		curr_year;
+	int			curr_year;
 
 	GetCurrentDateTime(&tt);
 
@@ -2211,6 +2170,22 @@ ora_adjust_partial_year(int year, int id)
 		case DCH_IY:
 			if (year <= 99)
 				year += curr_year / 100 * 100;
+			break;
+		case DCH_RR:
+		case DCH_RRRR:
+
+			/*
+			 * RR and short RRRR inputs span 50..99 followed by 00..49. Map 00
+			 * to the nearest multiple of 100, rounding ties up.
+			 */
+			if (year >= 0 && year < 100)
+			{
+				int			base_year = (curr_year + 50) / 100 * 100;
+
+				if (year >= 50)
+					base_year -= 100;
+				year += base_year;
+			}
 			break;
 		case DCH_YYY:
 		case DCH_IYY:
@@ -4208,7 +4183,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				if (len < 0)
 					return;
 				if (len < 4)
-					out->year = adjust_partial_year_to_2020RR(out->year);
+					out->year = ora_adjust_partial_year(out->year, n->key->id);
 				out->yysz = 2;
 				SKIP_THth(s, n->suffix);
 				break;
@@ -4257,7 +4232,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				if (len < 0)
 					return;
 				if (len < 4)
-					out->year = adjust_partial_year_to_2020RR(out->year);
+					out->year = ora_adjust_partial_year(out->year, n->key->id);
 				out->yysz = 4;
 				SKIP_THth(s, n->suffix);
 				break;
