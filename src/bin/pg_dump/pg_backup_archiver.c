@@ -79,6 +79,7 @@ static RestorePass _tocEntryRestorePass(TocEntry *te);
 static bool _tocEntryIsACL(TocEntry *te);
 static void _disableTriggersIfNecessary(ArchiveHandle *AH, TocEntry *te);
 static void _enableTriggersIfNecessary(ArchiveHandle *AH, TocEntry *te);
+static bool has_unusable_index_marker(const TocEntry *te);
 static bool is_load_via_partition_root(TocEntry *te);
 static void buildTocEntryArrays(ArchiveHandle *AH);
 static void _moveBefore(TocEntry *pos, TocEntry *te);
@@ -750,48 +751,34 @@ RestoreArchive(Archive *AHX)
 	else
 	{
 		/*
-		 * In serial mode, process everything in three phases: normal items,
-		 * then ACLs, then post-ACL items.  We might be able to skip one or
-		 * both extra phases in some cases, eg data-only restores.
+		 * Process main items immediately.  Remember which later passes
+		 * have work so that, for example, a data-only restore need not
+		 * scan the TOC again.
 		 */
-		bool		haveACL = false;
-		bool		havePostACL = false;
+		bool		havePass[RESTORE_PASS_LAST + 1] = {false};
+		RestorePass pass;
 
 		for (te = AH->toc->next; te != AH->toc; te = te->next)
 		{
 			if ((te->reqs & (REQ_SCHEMA | REQ_DATA | REQ_STATS)) == 0)
 				continue;		/* ignore if not to be dumped at all */
 
-			switch (_tocEntryRestorePass(te))
-			{
-				case RESTORE_PASS_MAIN:
-					(void) restore_toc_entry(AH, te, false);
-					break;
-				case RESTORE_PASS_ACL:
-					haveACL = true;
-					break;
-				case RESTORE_PASS_POST_ACL:
-					havePostACL = true;
-					break;
-			}
+			pass = _tocEntryRestorePass(te);
+			if (pass == RESTORE_PASS_MAIN)
+				(void) restore_toc_entry(AH, te, false);
+			else
+				havePass[pass] = true;
 		}
 
-		if (haveACL)
+		for (pass = RESTORE_PASS_ACL; pass <= RESTORE_PASS_LAST; pass++)
 		{
+			if (!havePass[pass])
+				continue;
+
 			for (te = AH->toc->next; te != AH->toc; te = te->next)
 			{
 				if ((te->reqs & (REQ_SCHEMA | REQ_DATA | REQ_STATS)) != 0 &&
-					_tocEntryRestorePass(te) == RESTORE_PASS_ACL)
-					(void) restore_toc_entry(AH, te, false);
-			}
-		}
-
-		if (havePostACL)
-		{
-			for (te = AH->toc->next; te != AH->toc; te = te->next)
-			{
-				if ((te->reqs & (REQ_SCHEMA | REQ_DATA | REQ_STATS)) != 0 &&
-					_tocEntryRestorePass(te) == RESTORE_PASS_POST_ACL)
+					_tocEntryRestorePass(te) == pass)
 					(void) restore_toc_entry(AH, te, false);
 			}
 		}
@@ -1012,8 +999,10 @@ restore_toc_entry(ArchiveHandle *AH, TocEntry *te, bool is_parallel)
 					 * loaded data.  (We assume that all partitions of a
 					 * partitioned table will be treated the same way.)
 					 */
+					/* TRUNCATE would also rebuild and reactivate disabled indexes. */
 					use_truncate = is_parallel && te->created &&
-						!is_load_via_partition_root(te);
+						!is_load_via_partition_root(te) &&
+						!has_unusable_index_marker(te);
 
 					if (use_truncate)
 					{
@@ -1173,6 +1162,13 @@ _enableTriggersIfNecessary(ArchiveHandle *AH, TocEntry *te)
 	 */
 	ahprintf(AH, "ALTER TABLE %s ENABLE TRIGGER ALL;\n\n",
 			 fmtQualifiedId(te->namespace, te->tag));
+}
+
+/* This TABLE DATA comment prevents TRUNCATE without adding schema. */
+static bool
+has_unusable_index_marker(const TocEntry *te)
+{
+	return te->defn && strcmp(te->defn, TABLE_DATA_UNUSABLE_INDEX) == 0;
 }
 
 /*
@@ -3250,8 +3246,17 @@ _tocEntryRequired(TocEntry *te, teSection curSection, ArchiveHandle *AH)
 					!simple_string_list_member(&ropt->tableNames, te->tag))
 					return 0;
 			}
-			else if (strcmp(te->desc, "INDEX") == 0)
+			else if (strcmp(te->desc, "INDEX") == 0 ||
+					 strcmp(te->desc, "INDEX UNUSABLE") == 0)
 			{
+				if (strcmp(te->desc, "INDEX UNUSABLE") == 0)
+				{
+					TocEntry   *parent = te->nDeps > 0 ?
+						getTocEntryByDumpId(AH, te->dependencies[0]) : NULL;
+
+					if (!parent || strcmp(parent->desc, "INDEX") != 0)
+						return 0;
+				}
 				if (!ropt->selIndex)
 					return 0;
 				if (ropt->indexNames.head != NULL &&
@@ -3312,10 +3317,11 @@ _tocEntryRequired(TocEntry *te, teSection curSection, ArchiveHandle *AH)
 	}
 
 	/*
-	 * If there's no definition command, there's no schema component.  Treat
-	 * "load via partition root" comments as not schema.
+	 * TABLE DATA markers are comments, not schema commands.  Counting
+	 * either as schema would prevent an implied data-only restore.
 	 */
 	if (!te->defn || !te->defn[0] ||
+		has_unusable_index_marker(te) ||
 		strncmp(te->defn, "-- load via partition root ", 27) == 0)
 		res = res & ~REQ_SCHEMA;
 
@@ -3370,9 +3376,12 @@ _tocEntryRestorePass(TocEntry *te)
 		strcmp(te->desc, "ACL LANGUAGE") == 0 ||
 		strcmp(te->desc, "DEFAULT ACL") == 0)
 		return RESTORE_PASS_ACL;
-	if (strcmp(te->desc, "EVENT TRIGGER") == 0 ||
-		strcmp(te->desc, "MATERIALIZED VIEW DATA") == 0)
+	if (strcmp(te->desc, "MATERIALIZED VIEW DATA") == 0 ||
+		strcmp(te->desc, "INDEX UNUSABLE") == 0)
 		return RESTORE_PASS_POST_ACL;
+
+	if (strcmp(te->desc, "EVENT TRIGGER") == 0)
+		return RESTORE_PASS_EVENT_TRIGGER;
 
 	/*
 	 * Comments and security labels need to be emitted in the same pass as
@@ -3384,7 +3393,7 @@ _tocEntryRestorePass(TocEntry *te)
 	if ((strcmp(te->desc, "COMMENT") == 0 ||
 		 strcmp(te->desc, "SECURITY LABEL") == 0) &&
 		strncmp(te->tag, "EVENT TRIGGER ", 14) == 0)
-		return RESTORE_PASS_POST_ACL;
+		return RESTORE_PASS_EVENT_TRIGGER;
 
 	/*
 	 * If statistics data is dependent on materialized view data, it must be

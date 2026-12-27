@@ -332,6 +332,9 @@ static void collectSequences(Archive *fout);
 static void dumpSequence(Archive *fout, const TableInfo *tbinfo);
 static void dumpSequenceData(Archive *fout, const TableDataInfo *tdinfo);
 static void dumpIndex(Archive *fout, const IndxInfo *indxinfo);
+static void dumpDeferredUnusable(Archive *fout, const IndxInfo *idx);
+static void appendIndexUnusable(Archive *fout, PQExpBuffer q,
+								const char *qname, bool rowid);
 static void dumpIndexAttach(Archive *fout, const IndexAttachInfo *attachinfo);
 static void dumpStatisticsExt(Archive *fout, const StatsExtInfo *statsextinfo);
 static void dumpStatisticsExtStats(Archive *fout, const StatsExtInfo *statsextinfo);
@@ -362,7 +365,7 @@ static DumpableObject *createBoundaryObjects(void);
 static void addBoundaryDependencies(DumpableObject **dobjs, int numObjs,
 									DumpableObject *boundaryObjs);
 
-static void addConstrChildIdxDeps(DumpableObject *dobj, const IndxInfo *refidx);
+static void addConstrChildIdxDeps(DumpableObject *dobj, IndxInfo *refidx);
 static void getDomainConstraints(Archive *fout, TypeInfo *tyinfo);
 static void getTableData(DumpOptions *dopt, TableInfo *tblinfo, int numTables, char relkind);
 static void makeTableDataInfo(DumpOptions *dopt, TableInfo *tbinfo);
@@ -1249,6 +1252,16 @@ main(int argc, char **argv)
 	/* Now the rearrangeable objects. */
 	for (i = 0; i < numObjs; i++)
 		dumpDumpableObject(fout, dobjs[i]);
+
+	/* Queue late index state changes after all FKs and matview refreshes. */
+	if (dopt.dumpSchema)
+	{
+		for (i = 0; i < numObjs; i++)
+			if (dobjs[i]->objType == DO_INDEX &&
+				(dobjs[i]->dump & DUMP_COMPONENT_DEFINITION) &&
+				((IndxInfo *) dobjs[i])->deferUnusable)
+				dumpDeferredUnusable(fout, (IndxInfo *) dobjs[i]);
+	}
 
 	/*
 	 * Set up options info to ensure we dump what we want.
@@ -2966,7 +2979,22 @@ dumpTableData(Archive *fout, const TableDataInfo *tdinfo)
 		tdDefn = pg_strdup(copyBuf->data);
 	}
 	else
+	{
+		bool		disabled = tbinfo->unusableRowidIndex;
+
 		copyFrom = fmtQualifiedDumpable(tbinfo);
+
+		/*
+		 * Like load-via-partition-root, this table must not be truncated
+		 * before loading.  Mark its data entry, including when only the
+		 * implicit ROWID index is disabled.
+		 */
+		for (int i = 0; !disabled && i < tbinfo->numIndexes; i++)
+			disabled = tbinfo->indexes[i].indisunusable &&
+				!tbinfo->indexes[i].deferUnusable;
+		if (disabled)
+			tdDefn = pg_strdup(TABLE_DATA_UNUSABLE_INDEX);
+	}
 
 	if (dopt->dump_inserts == 0 && !tbinfo->relhasrowid)
 	{
@@ -6354,6 +6382,24 @@ cleanup:
 	return extinfo;
 }
 
+/* Check the source catalog, including when upgrading from PostgreSQL. */
+static bool
+hasUnusableIndexCatalog(Archive *fout)
+{
+	static int	result = -1;
+	PGresult   *res;
+
+	if (result >= 0)
+		return result != 0;
+	res = ExecuteSqlQueryForSingleRow(fout,
+		"SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_attribute "
+		"WHERE attrelid = 'pg_catalog.pg_index'::pg_catalog.regclass "
+		"AND attname = 'indisunusable' AND NOT attisdropped)");
+	result = PQgetvalue(res, 0, 0)[0] == 't';
+	PQclear(res);
+	return result != 0;
+}
+
 /* Probe the catalog, since a same-version PostgreSQL server lacks this field. */
 static bool
 hasOracleRefTypeCatalog(Archive *fout)
@@ -7512,6 +7558,7 @@ getTables(Archive *fout, int *numTables)
 	int			i_reltablespace;
 	int			i_relhasoids;
 	int			i_relhasrowid;
+	int			i_unusablerowid;
 	int			i_forceview_case;
 	int			i_relhastriggers;
 	int			i_relpersistence;
@@ -7607,6 +7654,26 @@ getTables(Archive *fout, int *numTables)
 			appendPQExpBufferStr(query, "c.relhasrowid, ");
 		else
 			appendPQExpBufferStr(query, "false AS relhasrowid, ");
+
+		/*
+		 * getIndexes omits the default ROWID index.  Its whole-table
+		 * dependency distinguishes it from a user-created ROWID index.
+		 */
+		if (relhasrowid_exists && !fout->dopt->binary_upgrade &&
+			hasUnusableIndexCatalog(fout))
+			appendPQExpBufferStr(query,
+				"CASE WHEN c.relhasrowid THEN EXISTS ("
+				"SELECT 1 FROM pg_catalog.pg_index ri "
+				"JOIN pg_catalog.pg_depend rd ON "
+				"(rd.classid = c.tableoid AND rd.objid = ri.indexrelid "
+				"AND rd.objsubid = 0 AND rd.refclassid = c.tableoid "
+				"AND rd.refobjid = c.oid AND rd.refobjsubid = 0 "
+				"AND rd.deptype = 'a') "
+				"WHERE ri.indrelid = c.oid AND ri.indisunusable "
+				"AND ri.indnatts = 1 AND ri.indkey[0] = " CppAsString2(RowIdAttributeNumber)
+				") ELSE false END AS unusablerowid, ");
+		else
+			appendPQExpBufferStr(query, "false AS unusablerowid, ");
 	}
 
 	/* Older IvorySQL and PostgreSQL servers may not have this catalog. */
@@ -7791,6 +7858,7 @@ getTables(Archive *fout, int *numTables)
 	i_reltablespace = PQfnumber(res, "reltablespace");
 	i_relhasoids = PQfnumber(res, "relhasoids");
 	i_relhasrowid = PQfnumber(res, "relhasrowid");
+	i_unusablerowid = PQfnumber(res, "unusablerowid");
 	i_forceview_case = PQfnumber(res, "forceview_case");
 	i_relhastriggers = PQfnumber(res, "relhastriggers");
 	i_relpersistence = PQfnumber(res, "relpersistence");
@@ -7854,6 +7922,7 @@ getTables(Archive *fout, int *numTables)
 		tblinfo[i].ncheck = atoi(PQgetvalue(res, i, i_relchecks));
 		tblinfo[i].hasindex = (strcmp(PQgetvalue(res, i, i_relhasindex), "t") == 0);
 		tblinfo[i].relhasrowid = (strcmp(PQgetvalue(res, i, i_relhasrowid), "t") == 0);
+		tblinfo[i].unusableRowidIndex = (strcmp(PQgetvalue(res, i, i_unusablerowid), "t") == 0);
 		tblinfo[i].forceview_case = *PQgetvalue(res, i, i_forceview_case);
 		tblinfo[i].hasrules = (strcmp(PQgetvalue(res, i, i_relhasrules), "t") == 0);
 		tblinfo[i].relpages = atoi(PQgetvalue(res, i, i_relpages));
@@ -8227,6 +8296,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 				i_indkey,
 				i_indisclustered,
 				i_indisreplident,
+				i_indisunusable,
 				i_indnullsnotdistinct,
 				i_contype,
 				i_conname,
@@ -8297,6 +8367,10 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 						 "(SELECT spcname FROM pg_catalog.pg_tablespace s WHERE s.oid = t.reltablespace) AS tablespace, "
 						 "t.reloptions AS indreloptions, ");
 
+	if (hasUnusableIndexCatalog(fout))
+		appendPQExpBufferStr(query, "i.indisunusable, ");
+	else
+		appendPQExpBufferStr(query, "false AS indisunusable, ");
 
 	if (fout->remoteVersion >= 90400)
 		appendPQExpBufferStr(query,
@@ -8443,6 +8517,7 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 	i_indkey = PQfnumber(res, "indkey");
 	i_indisclustered = PQfnumber(res, "indisclustered");
 	i_indisreplident = PQfnumber(res, "indisreplident");
+	i_indisunusable = PQfnumber(res, "indisunusable");
 	i_indnullsnotdistinct = PQfnumber(res, "indnullsnotdistinct");
 	i_contype = PQfnumber(res, "contype");
 	i_conname = PQfnumber(res, "conname");
@@ -8529,6 +8604,9 @@ getIndexes(Archive *fout, TableInfo tblinfo[], int numTables)
 						  indxinfo[j].indkeys, indxinfo[j].indnattrs);
 			indxinfo[j].indisclustered = (PQgetvalue(res, j, i_indisclustered)[0] == 't');
 			indxinfo[j].indisreplident = (PQgetvalue(res, j, i_indisreplident)[0] == 't');
+			indxinfo[j].indisunusable = (PQgetvalue(res, j, i_indisunusable)[0] == 't');
+			indxinfo[j].deferUnusable = indxinfo[j].indisunusable &&
+				tbinfo->relkind == RELKIND_MATVIEW;
 			indxinfo[j].indnullsnotdistinct = (PQgetvalue(res, j, i_indnullsnotdistinct)[0] == 't');
 			indxinfo[j].parentidx = atooid(PQgetvalue(res, j, i_parentidx));
 			indxinfo[j].partattaches = (SimplePtrList)
@@ -8770,7 +8848,7 @@ getConstraints(Archive *fout, TableInfo tblinfo[], int numTables)
 	for (int j = 0; j < ntups; j++)
 	{
 		Oid			conrelid = atooid(PQgetvalue(res, j, i_conrelid));
-		TableInfo  *reftable;
+		Oid			indexOid = atooid(PQgetvalue(res, j, i_conindid));
 
 		/*
 		 * Locate the associated TableInfo; we rely on tblinfo[] being in OID
@@ -8805,32 +8883,13 @@ getConstraints(Archive *fout, TableInfo tblinfo[], int numTables)
 		constrinfo[j].conislocal = true;
 		constrinfo[j].separate = true;
 
-		/*
-		 * Restoring an FK that points to a partitioned table requires that
-		 * all partition indexes have been attached beforehand. Ensure that
-		 * happens by making the constraint depend on each index partition
-		 * attach object.
-		 */
-		reftable = findTableByOid(constrinfo[j].confrelid);
-		if (reftable && reftable->relkind == RELKIND_PARTITIONED_TABLE)
+		/* An FK needs a usable referenced index and all its partitions. */
+		if (OidIsValid(indexOid))
 		{
-			Oid			indexOid = atooid(PQgetvalue(res, j, i_conindid));
+			IndxInfo   *refidx = findIndexByOid(indexOid);
 
-			if (indexOid != InvalidOid)
-			{
-				for (int k = 0; k < reftable->numIndexes; k++)
-				{
-					IndxInfo   *refidx;
-
-					/* not our index? */
-					if (reftable->indexes[k].dobj.catId.oid != indexOid)
-						continue;
-
-					refidx = &reftable->indexes[k];
-					addConstrChildIdxDeps(&constrinfo[j].dobj, refidx);
-					break;
-				}
-			}
+			if (refidx)
+				addConstrChildIdxDeps(&constrinfo[j].dobj, refidx);
 		}
 	}
 
@@ -8852,11 +8911,15 @@ getConstraints(Archive *fout, TableInfo tblinfo[], int numTables)
  * restored until the index is fully marked valid.
  */
 static void
-addConstrChildIdxDeps(DumpableObject *dobj, const IndxInfo *refidx)
+addConstrChildIdxDeps(DumpableObject *dobj, IndxInfo *refidx)
 {
 	SimplePtrListCell *cell;
 
 	Assert(dobj->objType == DO_FK_CONSTRAINT);
+
+	/* An existing FK may predate ALTER INDEX ... UNUSABLE. */
+	if (refidx->indisunusable)
+		refidx->deferUnusable = true;
 
 	for (cell = refidx->partattaches.head; cell; cell = cell->next)
 	{
@@ -8864,8 +8927,7 @@ addConstrChildIdxDeps(DumpableObject *dobj, const IndxInfo *refidx)
 
 		addObjectDependency(dobj, attach->dobj.dumpId);
 
-		if (attach->partitionIdx->partattaches.head != NULL)
-			addConstrChildIdxDeps(dobj, attach->partitionIdx);
+		addConstrChildIdxDeps(dobj, attach->partitionIdx);
 	}
 }
 
@@ -18492,6 +18554,9 @@ dumpTableSchema(Archive *fout, const TableInfo *tbinfo)
 		else
 			appendPQExpBufferStr(q, ";\n");
 
+		if (tbinfo->unusableRowidIndex)
+			appendIndexUnusable(fout, q, qualrelname, true);
+
 		/* Materialized views can depend on extensions */
 		if (tbinfo->relkind == RELKIND_MATVIEW)
 			append_depends_on_extension(fout, q, &tbinfo->dobj,
@@ -19240,6 +19305,109 @@ getAttrName(int attrnum, const TableInfo *tblInfo)
 }
 
 /*
+ * Rows written while an index was unusable can violate uniqueness or even
+ * make an index expression fail.  Build and disable it on the empty table.
+ * Its partitioned ancestors must come first too, since the leaf can depend
+ * on them.  Usable siblings and ATTACH operations stay in post-data.
+ */
+static teSection
+getIndexSection(const IndxInfo *indxinfo)
+{
+	SimplePtrListCell *cell;
+
+	if (indxinfo->indisunusable && !indxinfo->deferUnusable)
+		return SECTION_PRE_DATA;
+
+	for (cell = indxinfo->partattaches.head; cell; cell = cell->next)
+	{
+		IndexAttachInfo *attach = (IndexAttachInfo *) cell->ptr;
+
+		if (getIndexSection(attach->partitionIdx) == SECTION_PRE_DATA)
+			return SECTION_PRE_DATA;
+	}
+	return SECTION_POST_DATA;
+}
+
+/*
+ * Restore UNUSABLE only after CLUSTER and REPLICA IDENTITY have been set.
+ * The dump might be replayed through the PostgreSQL listener, so parse
+ * this Oracle-only command in Oracle mode without changing the caller's
+ * setting.  Quote the command and the DO body separately.
+ */
+static void
+appendIndexUnusable(Archive *fout, PQExpBuffer q, const char *qname, bool rowid)
+{
+	PQExpBuffer body = createPQExpBuffer();
+
+	appendPQExpBufferStr(body,
+		"DECLARE\n"
+		"    saved_mode text := pg_catalog.current_setting('ivorysql.compatible_mode');\n"
+		"BEGIN\n"
+		"    PERFORM pg_catalog.set_config('ivorysql.compatible_mode', 'oracle', true);\n"
+		"    EXECUTE ");
+	if (rowid)
+	{
+		/*
+		 * Its generated name contains the new table OID.  At this point
+		 * no separate indexes have been created on the table yet.
+		 */
+		appendPQExpBufferStr(body,
+			"(SELECT pg_catalog.format('ALTER INDEX %s UNUSABLE', "
+			"indexrelid::pg_catalog.regclass) FROM pg_catalog.pg_index "
+			"WHERE indrelid = ");
+		appendStringLiteralAH(body, qname, fout);
+		appendPQExpBufferStr(body, "::pg_catalog.regclass AND indkey[0] = "
+							 CppAsString2(RowIdAttributeNumber) ")");
+	}
+	else
+	{
+		char	   *cmd = psprintf("ALTER INDEX %s UNUSABLE", qname);
+
+		appendStringLiteralAH(body, cmd, fout);
+		free(cmd);
+	}
+	appendPQExpBufferStr(body, ";\n"
+		"    PERFORM pg_catalog.set_config('ivorysql.compatible_mode', saved_mode, true);\n"
+		"END;");
+	appendPQExpBufferStr(q, "DO ");
+	appendStringLiteralAH(q, body->data, fout);
+	appendPQExpBufferStr(q, " LANGUAGE plpgsql;\n");
+
+	destroyPQExpBuffer(body);
+}
+
+/*
+ * An FK cannot be installed against an unusable index, and REFRESH
+ * MATERIALIZED VIEW rebuilds its indexes.  Restore these flags after both
+ * operations.  The post-ACL pass follows all FK creation; an explicit
+ * dependency orders a parallel restore against a matview refresh.
+ */
+static void
+dumpDeferredUnusable(Archive *fout, const IndxInfo *idx)
+{
+	const TableInfo *tb = idx->indextable;
+	PQExpBuffer q = createPQExpBuffer();
+	DumpId		deps[2];
+	int			ndeps = 0;
+
+	deps[ndeps++] = idx->indexconstraint ? idx->indexconstraint : idx->dobj.dumpId;
+	if (tb->relkind == RELKIND_MATVIEW && tb->dataObj && tb->relispopulated)
+		deps[ndeps++] = tb->dataObj->dobj.dumpId;
+
+	appendIndexUnusable(fout, q, fmtQualifiedDumpable(idx), false);
+	ArchiveEntry(fout, nilCatalogId, createDumpId(),
+				 ARCHIVE_OPTS(.tag = idx->dobj.name,
+							  .namespace = tb->dobj.namespace->dobj.name,
+							  .owner = tb->rolname,
+							  .description = "INDEX UNUSABLE",
+							  .section = SECTION_POST_DATA,
+							  .createStmt = q->data,
+							  .deps = deps,
+							  .nDeps = ndeps));
+	destroyPQExpBuffer(q);
+}
+
+/*
  * dumpIndex
  *	  write out to fout a user-defined index
  */
@@ -19348,6 +19516,9 @@ dumpIndex(Archive *fout, const IndxInfo *indxinfo)
 							  qindxname);
 		}
 
+		if (indxinfo->indisunusable && !indxinfo->deferUnusable)
+			appendIndexUnusable(fout, q, fmtQualifiedDumpable(indxinfo), false);
+
 		/*
 		 * If this index is a member of a partitioned index, the backend will
 		 * not allow us to drop it separately, so don't try.  It will go away
@@ -19367,7 +19538,7 @@ dumpIndex(Archive *fout, const IndxInfo *indxinfo)
 									  .tablespace = indxinfo->tablespace,
 									  .owner = tbinfo->rolname,
 									  .description = "INDEX",
-									  .section = SECTION_POST_DATA,
+									  .section = getIndexSection(indxinfo),
 									  .createStmt = q->data,
 									  .dropStmt = delq->data));
 
@@ -19932,6 +20103,9 @@ dumpConstraint(Archive *fout, const ConstraintInfo *coninfo)
 							  fmtId(indxinfo->dobj.name));
 		}
 
+		if (indxinfo->indisunusable && !indxinfo->deferUnusable)
+			appendIndexUnusable(fout, q, fmtQualifiedDumpable(indxinfo), false);
+
 		/* Indexes can depend on extensions */
 		append_depends_on_extension(fout, q, &indxinfo->dobj,
 									"pg_catalog.pg_class", "INDEX",
@@ -19951,7 +20125,7 @@ dumpConstraint(Archive *fout, const ConstraintInfo *coninfo)
 									  .tablespace = indxinfo->tablespace,
 									  .owner = tbinfo->rolname,
 									  .description = "CONSTRAINT",
-									  .section = SECTION_POST_DATA,
+									  .section = getIndexSection(indxinfo),
 									  .createStmt = q->data,
 									  .dropStmt = delq->data));
 	}
@@ -21551,6 +21725,11 @@ addBoundaryDependencies(DumpableObject **dobjs, int numObjs,
 				addObjectDependency(postDataBound, dobj->dumpId);
 				break;
 			case DO_INDEX:
+				if (getIndexSection((IndxInfo *) dobj) == SECTION_PRE_DATA)
+					addObjectDependency(preDataBound, dobj->dumpId);
+				else
+					addObjectDependency(dobj, postDataBound->dumpId);
+				break;
 			case DO_INDEX_ATTACH:
 			case DO_STATSEXT:
 			case DO_REFRESH_MATVIEW:
@@ -21573,9 +21752,18 @@ addBoundaryDependencies(DumpableObject **dobjs, int numObjs,
 				break;
 			case DO_CONSTRAINT:
 			case DO_FK_CONSTRAINT:
-				/* Constraints are post-data, but only if dumped separately */
-				if (((ConstraintInfo *) dobj)->separate)
-					addObjectDependency(dobj, postDataBound->dumpId);
+				{
+					ConstraintInfo *con = (ConstraintInfo *) dobj;
+					IndxInfo   *idx = NULL;
+
+					/* Index-backed constraints follow their index section. */
+					if (con->conindex)
+						idx = (IndxInfo *) findObjectByDumpId(con->conindex);
+					if (idx && getIndexSection(idx) == SECTION_PRE_DATA)
+						addObjectDependency(preDataBound, dobj->dumpId);
+					else if (con->separate)
+						addObjectDependency(dobj, postDataBound->dumpId);
+				}
 				break;
 			case DO_PRE_DATA_BOUNDARY:
 				/* nothing to do */

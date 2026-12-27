@@ -187,10 +187,10 @@ typedef enum
  * data restore failures.  On the other hand, matview REFRESH commands should
  * come out after ACLs, as otherwise non-superuser-owned matviews might not
  * be able to execute.  (If the permissions at the time of dumping would not
- * allow a REFRESH, too bad; we won't fix that for you.)  We also want event
- * triggers to be restored after ACLs, so that they can't mess those up.
+ * allow a REFRESH, too bad; we won't fix that for you.)  Restore event triggers
+ * last so they cannot interfere with ACLs or deferred ALTER INDEX commands.
  *
- * These considerations force us to make three passes over the TOC,
+ * These considerations force us to make multiple passes over the TOC,
  * restoring the appropriate subset of items in each pass.  We assume that
  * the dependency sort resulted in an appropriate ordering of items within
  * each subset.
@@ -202,9 +202,10 @@ typedef enum
 {
 	RESTORE_PASS_MAIN = 0,		/* Main pass (most TOC item types) */
 	RESTORE_PASS_ACL,			/* ACL item types */
-	RESTORE_PASS_POST_ACL,		/* Event trigger and matview refresh items */
+	RESTORE_PASS_POST_ACL,		/* Matview refresh and deferred index items */
+	RESTORE_PASS_EVENT_TRIGGER,	/* Event triggers and their metadata */
 
-#define RESTORE_PASS_LAST RESTORE_PASS_POST_ACL
+#define RESTORE_PASS_LAST RESTORE_PASS_EVENT_TRIGGER
 } RestorePass;
 
 #define REQ_SCHEMA	0x01		/* want schema */

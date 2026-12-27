@@ -339,6 +339,7 @@ typedef struct _tableInfo
 	bool		forcerowsec;	/* is row security forced? */
 	bool		hasoids;		/* does it have OIDs? */
 	bool		relhasrowid;
+	bool		unusableRowidIndex; /* implicitly created by WITH ROWID */
 	char		forceview_case; /* identifier case of invalid FORCE VIEW, or zero */
 	uint32		frozenxid;		/* table's relfrozenxid */
 	uint32		minmxid;		/* table's relminmxid */
@@ -450,6 +451,8 @@ typedef struct _indxInfo
 	bool		indisclustered;
 	bool		indisreplident;
 	bool		indnullsnotdistinct;
+	bool		indisunusable;
+	bool		deferUnusable;	/* disable after FK creation or matview refresh */
 	Oid			parentidx;		/* if a partition, parent index OID */
 	SimplePtrList partattaches; /* if partitioned, partition attach objects */
 
@@ -788,6 +791,7 @@ extern void addObjectDependency(DumpableObject *dobj, DumpId refId);
 extern void removeObjectDependency(DumpableObject *dobj, DumpId refId);
 
 extern TableInfo *findTableByOid(Oid oid);
+extern IndxInfo *findIndexByOid(Oid oid);
 extern TypeInfo *findTypeByOid(Oid oid);
 extern FuncInfo *findFuncByOid(Oid oid);
 extern OprInfo *findOprByOid(Oid oid);
