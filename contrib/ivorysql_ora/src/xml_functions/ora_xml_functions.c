@@ -1017,7 +1017,11 @@ ivy_xml_replacenode(xpath_ws * ws, text *value, PgXmlErrorContext *errcxt)
 						xml_ereport(errcxt, ERROR, ERRCODE_INVALID_XML_DOCUMENT,
 									"could not parse XML new node");
 					}
-					old = xmlReplaceNode(cur, root);
+					/* A document has no parent.  Replace its element instead. */
+					if (cur->type == XML_DOCUMENT_NODE)
+						old = xmlDocSetRootElement((xmlDocPtr) cur, root);
+					else
+						old = xmlReplaceNode(cur, root);
 					xmlFreeDoc(n_node);
 
 					/*
@@ -1026,7 +1030,10 @@ ivy_xml_replacenode(xpath_ws * ws, text *value, PgXmlErrorContext *errcxt)
 					 */
 					if (old != NULL && old->parent == NULL)
 						ws->detached = lappend(ws->detached, old);
-					if (old == NULL || pg_xml_error_occurred(errcxt))
+					/* Installing a root after removing it returns no old node. */
+					if (pg_xml_error_occurred(errcxt) ||
+						(cur->type == XML_DOCUMENT_NODE ?
+						 xmlDocGetRootElement((xmlDocPtr) cur) != root : old == NULL))
 						xml_ereport(errcxt, ERROR, ERRCODE_INVALID_XML_DOCUMENT,
 									"could not replace XML node");
 				}
@@ -2473,7 +2480,9 @@ updatexml_result(xmlDocPtr doc, PgXmlErrorContext *errcxt)
 		doc->encoding = NULL;
 		xmlDocDumpFormatMemoryEnc(doc, &buf, &len, NULL, 1);
 		doc->encoding = saved;
-		if (!rootless && buf != NULL && !pg_xml_error_occurred(errcxt) &&
+		/* A surviving DTD can need character references in defaults. */
+		if ((!rootless || doc->intSubset != NULL) &&
+			buf != NULL && !pg_xml_error_occurred(errcxt) &&
 			!pg_is_ascii((const char *) buf))
 		{
 			xmlFree(buf);
@@ -2492,14 +2501,15 @@ updatexml_result(xmlDocPtr doc, PgXmlErrorContext *errcxt)
 						"could not serialize XML in database encoding");
 
 		/* A rootless result may still contain non-ASCII comments. */
-		if ((!use_encoding || pg_is_ascii(start)) && strncmp(start, "<?xml ", 6) == 0)
+		if ((rootless || !use_encoding || pg_is_ascii(start)) &&
+			strncmp(start, "<?xml ", 6) == 0)
 		{
 			const char *body = strchr(start, '\n');
 
 			if (body != NULL)
 				start = body + 1;
 		}
-		if (rootless)
+		if (rootless && !use_encoding)
 			start = pg_any_to_server(start, strlen(start), PG_UTF8);
 		result = (xmltype *) cstring_to_text(start);
 	}

@@ -58,5 +58,22 @@ is($node->safe_psql('latin1',
 		connect_to_oraport => 1),
 	'0', 'removing the only element leaves no XML declaration');
 
+is($node->safe_psql('latin1',
+		q{SELECT updatexml(XMLType('<!DOCTYPE r [<!ATTLIST r a CDATA "&#x4e2d;">]><r/>'),
+			'/', '')::text LIKE '%&#20013;%'},
+		connect_to_oraport => 1),
+	't', 'root removal keeps a DTD default outside the LATIN1 repertoire');
+
+is($node->safe_psql('postgres',
+		q{SELECT updatexml(XMLType('<r><x/></r>'), '/ | /r/x', '<s/>',
+			'/s', '<done/>')::text},
+		connect_to_oraport => 1),
+	'<done/>', 'replace the document element while retaining later XPath targets');
+
+is($node->safe_psql('postgres',
+		q{SELECT updatexml(XMLType('<r/>'), '/', '', '/', '<s/>')::text},
+		connect_to_oraport => 1),
+	'<s/>', 'install a new root after removing the previous one');
+
 $node->stop;
 done_testing();
