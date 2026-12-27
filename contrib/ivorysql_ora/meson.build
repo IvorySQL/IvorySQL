@@ -51,7 +51,9 @@ if host_system == 'windows'
 endif
 
 ivorysql_ora_sql_dependencies = {
-  '1.0': [],
+  '1.0': files(
+    'src/sysview/sysview--1.0.sql',
+  ),
   '1.0--1.1': files(
     'src/builtin_functions/builtin_functions--1.0--1.1.sql',
     'src/sysview/sysview--1.0--1.1.sql',
