@@ -25,6 +25,7 @@
 #include "access/sysattr.h"
 #include "access/table.h"
 #include "catalog/dependency.h"
+#include "catalog/pg_constraint.h"
 #include "commands/view.h"
 #include "commands/trigger.h"
 #include "executor/executor.h"
@@ -288,6 +289,26 @@ AcquireRewriteLocks(Query *parsetree,
 			default:
 				/* ignore other types of RTEs */
 				break;
+		}
+	}
+
+	/*
+	 * A stored query can outlive the uniqueness guarantee that allowed it
+	 * to omit columns from GROUP BY.  Recheck its primary keys after taking
+	 * the relation locks.  Still allow inspection of the stored definition.
+	 */
+	if (forExecute)
+	{
+		foreach(l, parsetree->constraintDeps)
+		{
+			Oid			constraintOid = lfirst_oid(l);
+
+			if (!grouping_constraint_is_usable(constraintOid))
+				ereport(ERROR,
+						(errcode(ERRCODE_GROUPING_ERROR),
+						 errmsg("cannot use primary key \"%s\" for grouping",
+								get_constraint_name(constraintOid)),
+						 errdetail("The primary key index is invalid or marked UNUSABLE.")));
 		}
 	}
 

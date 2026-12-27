@@ -25,6 +25,7 @@
 #include "catalog/indexing.h"
 #include "catalog/objectaccess.h"
 #include "catalog/pg_constraint.h"
+#include "catalog/pg_index.h"
 #include "catalog/pg_operator.h"
 #include "catalog/pg_type.h"
 #include "commands/defrem.h"
@@ -1724,6 +1725,30 @@ FindFKPeriodOpers(Oid opclass,
 }
 
 /*
+ * A primary key proves a functional dependency only while its index
+ * enforces uniqueness.  An UNUSABLE leaf keeps indisvalid set, while its
+ * partitioned ancestors lose indisvalid without being marked UNUSABLE.
+ */
+bool
+grouping_constraint_is_usable(Oid constraintOid)
+{
+	Oid			indexOid = get_constraint_index(constraintOid);
+	HeapTuple	tuple;
+	Form_pg_index index;
+	bool		usable;
+
+	tuple = SearchSysCache1(INDEXRELID, ObjectIdGetDatum(indexOid));
+	if (!HeapTupleIsValid(tuple))
+		elog(ERROR, "cache lookup failed for index %u", indexOid);
+
+	index = (Form_pg_index) GETSTRUCT(tuple);
+	usable = index->indisvalid && !index->indisunusable;
+	ReleaseSysCache(tuple);
+
+	return usable;
+}
+
+/*
  * Determine whether a relation can be proven functionally dependent on
  * a set of grouping columns.  If so, return true and add the pg_constraint
  * OIDs of the constraints needed for the proof to the *constraintDeps list.
@@ -1767,7 +1792,8 @@ check_functional_grouping(Oid relid,
 										   gvar->varattno - FirstLowInvalidHeapAttributeNumber);
 	}
 
-	if (bms_is_subset(pkattnos, groupbyattnos))
+	if (bms_is_subset(pkattnos, groupbyattnos) &&
+		grouping_constraint_is_usable(constraintOid))
 	{
 		/* The PK is a subset of grouping_columns, so we win */
 		*constraintDeps = lappend_oid(*constraintDeps, constraintOid);

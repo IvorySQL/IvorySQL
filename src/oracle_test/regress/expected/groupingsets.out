@@ -2723,5 +2723,73 @@ select id,name from test group by id,name;
   1 | a
 (2 rows)
 
+-- Losing primary key enforcement also invalidates stored grouping proofs.
+\set EXECUTE_RUN_PREPARE on
+\pset format unaligned
+create temp view fd_grouped as select id, name from test group by id;
+prepare fd_query as select id, name from test group by id order by id;
+execute fd_query;
+id|name
+1|a
+2|b
+(2 rows)
+set ivorysql.compatible_mode to oracle;
+alter index test_pkey unusable;
+insert into test values (1,'c');
+set ivorysql.compatible_mode to pg;
+select id, name from test group by id;  -- fail
+ERROR:  column "test.name" must appear in the GROUP BY clause or be used in an aggregate function
+LINE 1: select id, name from test group by id;
+                   ^
+select id, name from test group by id, name order by id, name;
+id|name
+1|a
+1|c
+2|b
+(3 rows)
+execute fd_query;  -- fail
+ERROR:  column "test.name" must appear in the GROUP BY clause or be used in an aggregate function
+select * from fd_grouped;  -- fail
+ERROR:  cannot use primary key "test_pkey" for grouping
+DETAIL:  The primary key index is invalid or marked UNUSABLE.
+select pg_get_viewdef('fd_grouped'::regclass) is not null as can_inspect;
+can_inspect
+t
+(1 row)
+set ivorysql.compatible_mode to oracle;
+delete from test where name = 'c';
+alter index test_pkey rebuild;
+set ivorysql.compatible_mode to pg;
+execute fd_query;
+id|name
+1|a
+2|b
+(2 rows)
+select * from fd_grouped order by id;
+id|name
+1|a
+2|b
+(2 rows)
+deallocate fd_query;
+drop view fd_grouped;
+\unset EXECUTE_RUN_PREPARE
+-- An UNUSABLE leaf invalidates its partitioned parent index.
+set ivorysql.compatible_mode to oracle;
+create temp table fd_parent (id int primary key, v int) partition by range (id);
+create temp table fd_child partition of fd_parent for values from (0) to (10);
+alter index fd_child_pkey unusable;
+insert into fd_parent values (1,10), (1,20);
+set ivorysql.compatible_mode to pg;
+select id, v from fd_parent group by id;  -- fail
+ERROR:  column "fd_parent.v" must appear in the GROUP BY clause or be used in an aggregate function
+LINE 1: select id, v from fd_parent group by id;
+                   ^
+select id, v from fd_parent group by id, v order by v;
+id|v
+1|10
+1|20
+(2 rows)
+drop table fd_parent;
+\pset format aligned
 drop table test;
 set ivorysql.compatible_mode to default;
