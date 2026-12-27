@@ -1295,10 +1295,14 @@ SELECT
     WHEN c.reltuples < 0 THEN NULL
     ELSE c.reltuples::pg_catalog.float8::numeric
   END AS num_rows,
-  GREATEST(
-    pg_catalog.pg_stat_get_last_analyze_time(c.oid),
-    pg_catalog.pg_stat_get_last_autoanalyze_time(c.oid)
-  ) AS last_analyzed,
+  -- not GREATEST, which is NULL in Oracle mode if either time is NULL
+  CASE
+    WHEN pg_catalog.pg_stat_get_last_autoanalyze_time(c.oid) IS NULL
+      OR pg_catalog.pg_stat_get_last_analyze_time(c.oid) >=
+         pg_catalog.pg_stat_get_last_autoanalyze_time(c.oid)
+    THEN pg_catalog.pg_stat_get_last_analyze_time(c.oid)
+    ELSE pg_catalog.pg_stat_get_last_autoanalyze_time(c.oid)
+  END AS last_analyzed,
   CASE
     WHEN c.relpersistence = 't' THEN 'Y'
     ELSE 'N'
@@ -1310,7 +1314,7 @@ SELECT
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON c.relnamespace = n.oid
 WHERE
-  c.relowner::regrole = current_user::regrole
+  pg_catalog.pg_get_userbyid(c.relowner) = current_user
   AND c.relkind IN ('r', 'p')
   AND n.nspname NOT IN ('pg_catalog', 'pg_toast', 'information_schema')
   AND NOT pg_catalog.pg_is_other_temp_schema(n.oid)
