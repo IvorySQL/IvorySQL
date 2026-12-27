@@ -296,6 +296,9 @@ print v1
 print v3 v5
 print
 
+-- Keep the order and repeated names as the PRINT list grows.
+print v1 "v2" v1 'v2' v2
+
 -- SP2-0552: Bind variable "NOEXIST" not declared.
 -- v1 and v2 was successfully printed.
 print v1 noexist v2
