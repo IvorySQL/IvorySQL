@@ -54,6 +54,8 @@ install: install-data
 clean: cleansql
 
 # SQL(s) merge using perl
+ivorysql_ora--1.0.sql: src/sysview/sysview--1.0.sql
+
 ivorysql_ora--1.1--1.2.sql: src/builtin_functions/builtin_functions--1.1--1.2.sql \
 	src/sysview/sysview--1.1--1.2.sql
 

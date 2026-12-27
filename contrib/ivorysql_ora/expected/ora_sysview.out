@@ -251,7 +251,7 @@ DROP FUNCTION IF EXISTS FUNC_WITH_DEFAULT;
  type              | varchar2(30)           |           |          | 
  logon_time        | pg_catalog.timestamptz |           |          | 
  sql_exec_start    | pg_catalog.timestamptz |           |          | 
- sql_id            | varchar2(19)           |           |          | 
+ sql_id            | varchar2(20)           |           |          | 
  sql_text          | varchar2(4000)         |           |          | 
  blocking_session  | number                 |           |          | 
  event             | varchar2(64)           |           |          | 
