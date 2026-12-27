@@ -675,7 +675,7 @@ SELECT amount, tax, batch FROM bill_result ORDER BY amount NULLS LAST;
 amount|tax|batch
 40|4|99
 70||99
-||9|99
+|9|99
 (3 rows)
 CREATE TABLE bill_two (amount integer, tax integer);
 INSERT INTO bill_two SELECT * FROM bill_l FULL JOIN bill_r USING (k);
