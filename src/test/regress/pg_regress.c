@@ -1604,8 +1604,16 @@ results_differ(const char *testname, const char *resultsfile, const char *defaul
 			nlines++;
 		}
 
-		if (nlines >= max_diff_lines)
+		/*
+		 * Reaching the limit doesn't mean we omitted any output.  Check
+		 * for more data, and count the notice itself so we only emit it
+		 * once across all failing tests.
+		 */
+		if (nlines == max_diff_lines && fgetc(difffile) != EOF)
+		{
 			diag("(diff output truncated and silencing output for further failing tests...)");
+			nlines++;
+		}
 
 		fclose(difffile);
 	}
