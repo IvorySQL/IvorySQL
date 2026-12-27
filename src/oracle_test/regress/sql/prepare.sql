@@ -83,3 +83,15 @@ SELECT name, statement, parameter_types, result_types FROM pg_prepared_statement
 DEALLOCATE ALL;
 SELECT name, statement, parameter_types FROM pg_prepared_statements
     ORDER BY name;
+
+-- Oracle binary floating-point literals must survive raw expression copies.
+\pset format unaligned
+PREPARE binary_literals(int) AS
+  SELECT $1 AS id, 1.25f::float8 AS f, 16777217D::float8 AS d,
+         pg_typeof(1.25F) AS f_type, pg_typeof(16777217d) AS d_type;
+EXECUTE binary_literals(1);
+EXECUTE binary_literals(2);
+DEALLOCATE binary_literals;
+-- BETWEEN and DECODE also copy their input expressions.
+SELECT 1F BETWEEN 0f AND 2f AS in_range, DECODE(1d, 1D, 'Y', 'N') AS matched;
+\pset format aligned
