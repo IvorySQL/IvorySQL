@@ -876,6 +876,18 @@ SAVEPOINT before_patterns;
 CREATE INDEX bad_c ON mixed_ci (c sys.oracharchar_pattern_ops);  -- error
 ROLLBACK TO before_patterns;
 CREATE INDEX bad_b ON mixed_ci (b sys.oracharbyte_pattern_ops);  -- error
+ROLLBACK TO before_patterns;
+-- The comparison function determines compatibility, even after a rename.
+ALTER OPERATOR FAMILY sys.orachar_pattern_ops USING btree RENAME TO renamed_char_pattern;
+CREATE INDEX renamed_det ON mixed_ci (c COLLATE "C" sys.oracharchar_pattern_ops);
+SAVEPOINT renamed_patterns;
+CREATE INDEX renamed_c ON mixed_ci (c sys.oracharchar_pattern_ops);  -- error
+ROLLBACK TO renamed_patterns;
+CREATE INDEX renamed_b ON mixed_ci (b sys.oracharbyte_pattern_ops);  -- error
+ROLLBACK TO renamed_patterns;
+-- Reusing the old name must not disable ordinary collation-aware indexes.
+ALTER OPERATOR FAMILY sys.orachar_ops USING btree RENAME TO orachar_pattern_ops;
+CREATE INDEX renamed_regular ON mixed_ci (c, b);
 ROLLBACK;
 
 -- bpchar

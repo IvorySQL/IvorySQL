@@ -27,6 +27,7 @@
 #include "access/attmap.h"
 #include "access/heapam.h"
 #include "access/multixact.h"
+#include "access/nbtree.h"
 #include "access/relscan.h"
 #include "access/tableam.h"
 #include "access/toast_compression.h"
@@ -46,10 +47,10 @@
 #include "catalog/pg_constraint.h"
 #include "catalog/pg_description.h"
 #include "catalog/pg_inherits.h"
-#include "catalog/pg_namespace.h"
+#include "catalog/pg_language.h"
 #include "catalog/pg_opclass.h"
-#include "catalog/pg_opfamily.h"
 #include "catalog/pg_operator.h"
+#include "catalog/pg_proc.h"
 #include "catalog/pg_tablespace.h"
 #include "catalog/pg_trigger.h"
 #include "catalog/pg_type.h"
@@ -688,18 +689,55 @@ UpdateIndexRelation(Oid indexoid,
 
 
 /*
- * Oracle's two CHAR pattern classes share a B-tree family with no fixed
- * OID.  Lookup must not depend on search_path, the session compatibility
- * mode, or the identically named hash family.
+ * The extension's operator family, classes and functions can be renamed.
+ * Follow the same-type B-tree ordering support function to its C entry
+ * point.  A family that takes over the old name need not be bytewise.
  */
 static bool
-is_orachar_pattern_family(Oid opfamily)
+is_orachar_pattern_cmp(Oid opfamily, Oid opcintype)
 {
-	return opfamily == GetSysCacheOid3(OPFAMILYAMNAMENSP,
-									   Anum_pg_opfamily_oid,
-									   ObjectIdGetDatum(BTREE_AM_OID),
-									   CStringGetDatum("orachar_pattern_ops"),
-									   ObjectIdGetDatum(PG_SYS_NAMESPACE));
+	Oid			procid;
+	HeapTuple	tup;
+	bool		result = false;
+
+	if (opcintype != ORACHARCHAROID && opcintype != ORACHARBYTEOID)
+		return false;
+
+	procid = get_opfamily_proc(opfamily, opcintype, opcintype, BTORDER_PROC);
+	if (!OidIsValid(procid))
+		return false;
+
+	tup = SearchSysCache1(PROCOID, ObjectIdGetDatum(procid));
+	if (!HeapTupleIsValid(tup))
+		elog(ERROR, "cache lookup failed for function %u", procid);
+	if (((Form_pg_proc) GETSTRUCT(tup))->prolang == ClanguageId)
+	{
+		char	   *prosrc;
+		char	   *probin;
+
+		prosrc = TextDatumGetCString(SysCacheGetAttrNotNull(PROCOID, tup,
+															Anum_pg_proc_prosrc));
+		probin = TextDatumGetCString(SysCacheGetAttrNotNull(PROCOID, tup,
+															Anum_pg_proc_probin));
+		result = strcmp(prosrc, "btorachar_pattern_cmp") == 0 &&
+			strcmp(probin, "$libdir/ivorysql_ora") == 0;
+		pfree(prosrc);
+		pfree(probin);
+	}
+	ReleaseSysCache(tup);
+
+	return result;
+}
+
+static bool
+is_orachar_pattern_opclass(Oid opclass)
+{
+	Oid			opfamily;
+	Oid			opcintype;
+
+	if (!get_opclass_opfamily_and_input_type(opclass, &opfamily, &opcintype))
+		elog(ERROR, "cache lookup failed for operator class %u", opclass);
+	return is_orachar_pattern_cmp(opfamily, opcintype);
 }
 
 /*
@@ -722,7 +760,7 @@ index_has_unsafe_orachar_pattern(Relation indexRelation)
 
 		if ((typid == ORACHARCHAROID || typid == ORACHARBYTEOID) &&
 			OidIsValid(collid) && !get_collation_isdeterministic(collid) &&
-			is_orachar_pattern_family(indexRelation->rd_opfamily[i]))
+			is_orachar_pattern_cmp(indexRelation->rd_opfamily[i], typid))
 			return true;
 	}
 	return false;
@@ -886,7 +924,7 @@ index_create(Relation heapRelation,
 				(opclass == TEXT_BTREE_PATTERN_OPS_OID ||
 				 opclass == VARCHAR_BTREE_PATTERN_OPS_OID ||
 				 opclass == BPCHAR_BTREE_PATTERN_OPS_OID ||
-				 is_orachar_pattern_family(get_opclass_family(opclass))))
+				 is_orachar_pattern_opclass(opclass)))
 			{
 				HeapTuple	classtup;
 
