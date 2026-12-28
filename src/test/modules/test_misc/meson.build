@@ -22,6 +22,7 @@ tests += {
       't/011_lock_stats.pl',
       't/012_ddlutils.pl',
       't/013_temp_obj_multisession.pl',
+      't/014_pg_regress_schedule.pl',
     ],
     # The injection points are cluster-wide, so disable installcheck
     'runningcheck': false,
