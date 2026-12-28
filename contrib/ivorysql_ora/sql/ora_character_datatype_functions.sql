@@ -1003,6 +1003,10 @@ SELECT sys.regexp_replace('7d' || chr(92) || '5', '[\d]', '_') AS "replaced",
        sys.regexp_instr('32d', '[\d]') AS "pos",
        sys.regexp_substr('3bw', '[\w]') AS "first_hit"
 FROM dual;
+SELECT regexp_count('AB_w', '[\w]') AS "literal_count",
+       regexp_count('AB_w'::text, '[\w]'::text) AS "text_count",
+       pg_catalog.regexp_count('AB_w', '[\w]') AS "pg_count"
+FROM dual;
 SELECT sys.regexp_like('7', '[^\d]') AS "negated",
        sys.regexp_like('7', '[[:digit:]]') AS "posix_digit",
        sys.regexp_like('X', '[\w]', 'x') AS "expanded"

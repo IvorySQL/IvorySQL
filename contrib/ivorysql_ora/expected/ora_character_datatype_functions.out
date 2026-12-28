@@ -2176,6 +2176,13 @@ FROM dual;
 replaced|cnt|pos|first_hit
 7__5|1|3|w
 (1 row)
+SELECT regexp_count('AB_w', '[\w]') AS "literal_count",
+       regexp_count('AB_w'::text, '[\w]'::text) AS "text_count",
+       pg_catalog.regexp_count('AB_w', '[\w]') AS "pg_count"
+FROM dual;
+literal_count|text_count|pg_count
+1|1|4
+(1 row)
 SELECT sys.regexp_like('7', '[^\d]') AS "negated",
        sys.regexp_like('7', '[[:digit:]]') AS "posix_digit",
        sys.regexp_like('X', '[\w]', 'x') AS "expanded"
