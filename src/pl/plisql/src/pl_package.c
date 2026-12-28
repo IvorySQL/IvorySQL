@@ -643,7 +643,7 @@ plisql_free_packagelist(List *pkglist)
 			dfunc = (PLiSQL_function *) lfirst(llc);
 
 			Assert(dfunc->item == NULL);
-			dfunclist = list_append_unique(dfunclist, dfunc);
+			dfunclist = list_append_unique_ptr(dfunclist, dfunc);
 		}
 		list_free(funclist);
 		funclist = NIL;
@@ -745,19 +745,19 @@ plisql_package_sort(List *pkglist)
 			if (llc == NULL)
 			{
 				add = true;
-				result = list_append_unique(result, item);
-				delete_list = list_append_unique(delete_list, item);
+				result = list_append_unique_ptr(result, item);
+				delete_list = list_append_unique_ptr(delete_list, item);
 			}
 			lc = lnext(pkglist, lc);
 		}
 		if (delete_list != NIL)
 		{
-			pkglist = list_difference(pkglist, delete_list);
+			pkglist = list_difference_ptr(pkglist, delete_list);
 			list_free(delete_list);
 		}
 		if (!add)
 		{
-			result = list_union(result, pkglist);
+			result = list_union_ptr(result, pkglist);
 			break;
 		}
 	}
@@ -859,12 +859,12 @@ plisql_get_package_depends(PLiSQL_function *func, List **funclist,
 		{
 			if (!list_member_ptr(*itemlist, (void *) funcs->item))
 			{
-				*itemlist = list_append_unique(*itemlist, funcs->item);
+				*itemlist = list_append_unique_ptr(*itemlist, funcs->item);
 				plisql_get_package_depends(funcs, funclist, itemlist);
 			}
 			continue;
 		}
-		*funclist = list_append_unique(*funclist, funcs);
+		*funclist = list_append_unique_ptr(*funclist, funcs);
 	}
 	return;
 }
@@ -1985,7 +1985,7 @@ plisql_addpackage_references(PLiSQL_function *func,
 	old = MemoryContextSwitchTo(func->fn_cxt);
 
 	/* append it */
-	pkgcachelist = list_append_unique(pkgcachelist, item);
+	pkgcachelist = list_append_unique_ptr(pkgcachelist, item);
 	plisql_addfunction_references(func, item);
 
 	/* recover memory context */
@@ -2906,7 +2906,7 @@ plisql_addfunction_references(PLiSQL_function *func, PackageCacheItem *item)
 	old = MemoryContextSwitchTo(psource->source.fn_cxt);
 
 	presize = list_length(psource->source.funclist);
-	psource->source.funclist = list_append_unique(psource->source.funclist, func);
+	psource->source.funclist = list_append_unique_ptr(psource->source.funclist, func);
 	if (presize != list_length(psource->source.funclist))
 		psource->source.use_count++;
 
