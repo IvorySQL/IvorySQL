@@ -167,6 +167,25 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   '2026-01-01 00:00:00+00'::pg_catalog.timestamptz,
   '2026-03-08 00:00:00+00'::pg_catalog.timestamptz)::pg_catalog.timestamptz
   = '2026-03-10 02:10:00+00'::pg_catalog.timestamptz AS wide_offset_gap;
+-- West of UTC, the first valid UTC day still includes the previous Sunday.
+SET timezone TO 'UTC+12';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=47;BYDAY=SUN;BYHOUR=20;BYMINUTE=30;BYSECOND=0',
+  '4714-11-24 00:00:00+00 BC'::pg_catalog.timestamptz,
+  '4714-11-24 00:00:00+00 BC'::pg_catalog.timestamptz)::pg_catalog.timestamptz
+  = '4714-11-24 08:30:00+00 BC'::pg_catalog.timestamptz AS first_utc_day;
+-- Twelve hours east of UTC, the next ISO year starts before the timestamp limit.
+SET timezone TO 'UTC-12';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1;BYDAY=MON;BYHOUR=0;BYMINUTE=30;BYSECOND=0',
+  '294276-06-01 00:00:00+00'::pg_catalog.timestamptz,
+  '294276-12-31 12:00:00+00'::pg_catalog.timestamptz)::pg_catalog.timestamptz
+  = '294276-12-31 12:30:00+00'::pg_catalog.timestamptz AS last_iso_year;
+-- Local noon is exactly the exclusive UTC limit.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1;BYDAY=MON;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  '294276-06-01 00:00:00+00'::pg_catalog.timestamptz,
+  '294276-12-31 12:30:00+00'::pg_catalog.timestamptz);
 SET timezone TO 'UTC';
 \pset format aligned
 -- The five ISO years visited in this 400-year cycle are all short.

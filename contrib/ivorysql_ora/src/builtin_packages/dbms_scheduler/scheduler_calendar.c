@@ -629,6 +629,14 @@ local_time_to_timestamptz(int year, int mon, int mday,
 	tm.tm_isdst = -1;
 
 	tz = DetermineTimeZoneOffset(&tm, session_timezone);
+
+	/*
+	 * West of UTC, a local date past the limit can only move farther out of
+	 * range.  Avoid overflowing the timezone adjustment in tm2timestamp
+	 * before it can check the resulting instant.
+	 */
+	if (tz > 0 && date2j(year, mon, mday) >= TIMESTAMP_END_JULIAN)
+		return false;
 	if (tm2timestamp(&tm, 0, &tz, &ts) != 0)
 		return false;
 	*result = ts;
@@ -977,12 +985,28 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
  */
 #define WEEKNO_OFFSET_DAYS (DAYS_PER_WEEK + 1)
 
+/* East of UTC, the last valid instant can fall on a later local date. */
+#define WEEKNO_END_JULIAN (TIMESTAMP_END_JULIAN + WEEKNO_OFFSET_DAYS)
+
 /* Floor, rather than truncate, instants before the PostgreSQL epoch. */
 static int
 utc_julian_day(TimestampTz t)
 {
 	return POSTGRES_EPOCH_JDATE + (int) (t / USECS_PER_DAY) -
 		(t % USECS_PER_DAY < 0);
+}
+
+/*
+ * West of UTC, a valid instant can have a local date before Julian
+ * day zero (November 24).  The offset window stays in November, so adjust
+ * the day of month without passing a negative argument to j2date().
+ */
+static void
+weekno_local_date(int jd, int *year, int *mon, int *mday)
+{
+	j2date(Max(jd, DATETIME_MIN_JULIAN), year, mon, mday);
+	if (jd < DATETIME_MIN_JULIAN)
+		*mday -= DATETIME_MIN_JULIAN - jd;
 }
 
 /*
@@ -1010,8 +1034,8 @@ eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 	 * for the full offset in both directions and compare instants across
 	 * dates, including week and ISO year boundaries.
 	 */
-	first_day = Max(0, utc_julian_day(Max(start, after)) - WEEKNO_OFFSET_DAYS);
-	j2date(first_day, &probe_year, &probe_month, &probe_day);
+	first_day = utc_julian_day(Max(start, after)) - WEEKNO_OFFSET_DAYS;
+	weekno_local_date(first_day, &probe_year, &probe_month, &probe_day);
 	probe_year = date2isoyear(probe_year, probe_month, probe_day);
 
 	/* Fast-forward without changing the phase set by start's ISO year. */
@@ -1031,7 +1055,7 @@ eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 		int			week;
 
 		CHECK_FOR_INTERRUPTS();
-		if (monday >= TIMESTAMP_END_JULIAN)
+		if (monday >= WEEKNO_END_JULIAN)
 			break;
 
 		/* Visit each selected week once, in order, even for 53,-1,1. */
@@ -1048,10 +1072,10 @@ eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 							m,
 							d;
 
-				if (jd >= TIMESTAMP_END_JULIAN ||
+				if (jd >= WEEKNO_END_JULIAN ||
 					(found && jd > utc_julian_day(*next) + WEEKNO_OFFSET_DAYS))
 					return found;
-				j2date(jd, &y, &m, &d);
+				weekno_local_date(jd, &y, &m, &d);
 				if (!date_matches(rule, y, m, d))
 					continue;
 				scan_times_on_date(rule, y, m, d, -1, -1, -1, tm_start,
