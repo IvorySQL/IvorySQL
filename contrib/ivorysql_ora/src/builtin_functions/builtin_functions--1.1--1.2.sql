@@ -72,6 +72,12 @@ RETURNS sys.number
 AS 'MODULE_PATHNAME', 'ora_regexp_instr_number'
 LANGUAGE C PARALLEL SAFE STABLE;
 
+/* Resolve two-argument text and literal calls to Oracle REGEXP_COUNT. */
+CREATE FUNCTION sys.regexp_count(pg_catalog.text, pg_catalog.text)
+RETURNS pg_catalog.int4
+LANGUAGE SQL PARALLEL SAFE STABLE
+RETURN sys.regexp_count($1, $2, 1);
+
 /*
  * SYS_CONTEXT: look up the session and current user by role name.  Casting
  * the name to regrole re-parses it as an identifier, so it fails for role

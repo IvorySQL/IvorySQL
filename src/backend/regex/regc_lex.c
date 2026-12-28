@@ -332,7 +332,7 @@ next_restart:					/* loop here after eating a comment */
 					break;
 				case CHR('\\'):
 					NOTE(REG_UBBS);
-					if (!(v->cflags & REG_ADVF))
+					if (!(v->cflags & REG_ADVF) || (v->cflags & REG_ORABRACKET))
 						RETV(PLAIN, c);
 					NOTE(REG_UNONPOSIX);
 					if (ATEOS())
