@@ -29,6 +29,7 @@
 
 #include "common/logging.h"
 #include "common/restricted_token.h"
+#include "common/string.h"
 #include "common/username.h"
 #include "getopt_long.h"
 #include "lib/stringinfo.h"
@@ -1725,7 +1726,7 @@ run_schedule(const char *schedule, test_start_function startfunc,
 	instr_time	starttimes[MAX_PARALLEL_TESTS];
 	instr_time	stoptimes[MAX_PARALLEL_TESTS];
 	int			statuses[MAX_PARALLEL_TESTS];
-	char		scbuf[1024];
+	StringInfoData linebuf;
 	FILE	   *scf;
 	int			line_num = 0;
 
@@ -1738,8 +1739,11 @@ run_schedule(const char *schedule, test_start_function startfunc,
 	if (!scf)
 		bail("could not open file \"%s\" for reading: %m", schedule);
 
-	while (fgets(scbuf, sizeof(scbuf), scf))
+	/* Keep each parallel group and comment on a single logical line. */
+	initStringInfo(&linebuf);
+	while (pg_get_line_buf(scf, &linebuf))
 	{
+		char	   *scbuf = linebuf.data;
 		char	   *test = NULL;
 		char	   *c;
 		int			num_tests;
@@ -1912,6 +1916,9 @@ run_schedule(const char *schedule, test_start_function startfunc,
 		}
 	}
 
+	if (ferror(scf))
+		bail("could not read schedule file \"%s\": %m", schedule);
+	pfree(linebuf.data);
 	fclose(scf);
 }
 
