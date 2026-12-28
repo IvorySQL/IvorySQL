@@ -19,6 +19,8 @@
  *
  *   FREQ=YEARLY|MONTHLY|WEEKLY|DAILY|HOURLY|MINUTELY|SECONDLY   (mandatory)
  *   INTERVAL=1..99
+ *   BYWEEKNO=-53..-1 | 1..53        (ISO weeks, YEARLY only; optionally
+ *                                      filtered by unnumbered BYDAY)
  *   BYMONTH=JAN..DEC | 1..12          (comma separated)
  *   BYMONTHDAY=-31..-1 | 1..31        (negative counts from month end)
  *   BYDAY=[[-]n]MON..SUN | 1..7       (1 = Monday; ordinal prefix, which is
@@ -28,6 +30,9 @@
  *   BYHOUR=0..23
  *   BYMINUTE=0..59
  *   BYSECOND=0..59
+ *
+ * BYWEEKNO uses the ISO week-year containing start_date. It supplies
+ * complete weeks, so it does not inherit a calendar month or day.
  *
  * Evaluation follows Oracle semantics: the repeat pattern is anchored at
  * start_date and date/time components not constrained by a BY clause are
@@ -78,6 +83,9 @@ typedef struct CalendarRule
 {
 	SchedFreq	freq;
 	int			interval;
+
+	bool		byweekno[2][54];	/* [from end][number], 1..53 */
+	bool		has_byweekno;
 
 	bool		bymonth[13];	/* index 1..12 */
 	bool		has_bymonth;
@@ -238,6 +246,17 @@ parse_list(const char *calendar, const char *value, CalendarRule *rule,
 		if (*p == ',')
 			p++;
 	}
+}
+
+static void
+byweekno_cb(const char *calendar, const char *item, int len, CalendarRule *rule)
+{
+	int			week;
+
+	if (*item == '+' || !parse_int(item, len, &week) ||
+		week < -53 || week == 0 || week > 53)
+		calendar_error(calendar, "BYWEEKNO values must be -53 through -1 or 1 through 53.");
+	rule->byweekno[week < 0][abs(week)] = true;
 }
 
 static void
@@ -465,6 +484,15 @@ parse_calendar(const char *calendar, CalendarRule *rule)
 				rule->interval < 1 || rule->interval > 99)
 				calendar_error(calendar, "INTERVAL must be 1 through 99.");
 		}
+		else if (strcmp(clause, "BYWEEKNO") == 0)
+		{
+			if (rule->has_byweekno)
+				calendar_error(calendar, "duplicate BYWEEKNO clause.");
+			rule->has_byweekno = true;
+			if (*value && value[strlen(value) - 1] == ',')
+				calendar_error(calendar, "empty element in value list.");
+			parse_list(calendar, value, rule, byweekno_cb);
+		}
 		else if (strcmp(clause, "BYMONTH") == 0)
 		{
 			if (seen[2])
@@ -530,6 +558,18 @@ parse_calendar(const char *calendar, CalendarRule *rule)
 	if (!has_freq)
 		calendar_error(calendar, "FREQ clause is required.");
 
+	if (rule->has_byweekno)
+	{
+		if (rule->freq != FREQ_YEARLY)
+			calendar_error(calendar, "BYWEEKNO requires FREQ=YEARLY.");
+		if (rule->has_bymonth || rule->n_bymonthday || rule->n_bydate ||
+			rule->byday_has_ord)
+			ereport(ERROR,
+					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
+					 errmsg("invalid calendar string \"%s\"", calendar),
+					 errdetail("BYWEEKNO with BYMONTH, BYMONTHDAY, BYDATE or an ordinal BYDAY is not supported.")));
+	}
+
 	/* Ordinal BYDAY (e.g. 2FRI) only makes sense within a month window. */
 	if (rule->byday_has_ord &&
 		rule->freq != FREQ_YEARLY && rule->freq != FREQ_MONTHLY)
@@ -589,6 +629,14 @@ local_time_to_timestamptz(int year, int mon, int mday,
 	tm.tm_isdst = -1;
 
 	tz = DetermineTimeZoneOffset(&tm, session_timezone);
+
+	/*
+	 * West of UTC, a local date past the limit can only move farther out of
+	 * range.  Avoid overflowing the timezone adjustment in tm2timestamp
+	 * before it can check the resulting instant.
+	 */
+	if (tz > 0 && date2j(year, mon, mday) >= TIMESTAMP_END_JULIAN)
+		return false;
 	if (tm2timestamp(&tm, 0, &tz, &ts) != 0)
 		return false;
 	*result = ts;
@@ -754,8 +802,7 @@ set_to_list(const bool *set, int setsize, bool has_set, int fallback,
 
 /*
  * Check the date-part filters (BYMONTH/BYMONTHDAY/BYDAY) against a concrete
- * date; used by the WEEKLY/DAILY/HOURLY/MINUTELY/SECONDLY paths where the
- * period already determines the date.
+ * date when the period already determines the date, including ISO weeks.
  */
 static bool
 date_matches(const CalendarRule *rule, int year, int mon, int mday)
@@ -820,6 +867,37 @@ consider_candidate(TimestampTz cand, TimestampTz start, TimestampTz after,
 }
 
 /*
+ * A forward clock change can map a nonexistent time past a later, valid
+ * time.  Only rely on the order of the lists if the UTC offset is stable.
+ * Start one day before midnight, as DetermineTimeZoneOffsetInternal does
+ * for the first wall time of the date.
+ */
+static bool
+date_has_stable_offset(int year, int mon, int mday)
+{
+	pg_time_t	midnight = (pg_time_t) (date2j(year, mon, mday) - UNIX_EPOCH_JDATE) * SECS_PER_DAY;
+	pg_time_t	from = midnight - SECS_PER_DAY;
+	pg_time_t	boundary;
+	long int	before,
+				after;
+	int			before_dst,
+				after_dst;
+	int			rc;
+
+	rc = pg_next_dst_boundary(&from, &before, &before_dst, &boundary,
+							  &after, &after_dst, session_timezone);
+	if (rc <= 0)
+		return rc == 0;
+
+	/*
+	 * All wall times must use this same boundary and fall before it under
+	 * both offsets.  A POSIX zone west of UTC can put the last instant of the
+	 * date several days after its nominal midnight.
+	 */
+	return boundary >= midnight + SECS_PER_DAY - Min(0L, Min(before, after));
+}
+
+/*
  * Enumerate candidates on one calendar date, honoring the time-of-day rules,
  * and fold them into best/found.  hour_fixed/min_fixed of -1 mean "use the
  * BYHOUR/BYMINUTE lists (or the start_date component)".
@@ -840,6 +918,7 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 	int			hi,
 				mi,
 				si;
+	bool		ordered;
 
 	if (hour_fixed >= 0)
 	{
@@ -865,8 +944,22 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 	else
 		ns = set_to_list(rule->bysecond, 60, rule->has_bysecond, tm_start->tm_sec, seconds);
 
+	ordered = nh * nm * ns <= 1 || date_has_stable_offset(year, mon, mday);
+	if (ordered && nh * nm * ns > 1)
+	{
+		TimestampTz last;
+
+		/* Skip a whole earlier date without enumerating a dense time list. */
+		if (local_time_to_timestamptz(year, mon, mday,
+									  hours[nh - 1], minutes[nm - 1], seconds[ns - 1],
+									  &last) &&
+			(last < start || last <= after))
+			return;
+	}
+
 	for (hi = 0; hi < nh; hi++)
 	{
+		CHECK_FOR_INTERRUPTS();
 		for (mi = 0; mi < nm; mi++)
 		{
 			for (si = 0; si < ns; si++)
@@ -877,12 +970,175 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 											  hours[hi], minutes[mi], seconds[si],
 											  &cand))
 				{
-					if (consider_candidate(cand, start, after, best, found))
-						return; /* lists ascend; first hit in this date wins */
+					if (consider_candidate(cand, start, after, best, found) && ordered)
+						return;
 				}
 			}
 		}
 	}
+}
+
+/*
+ * getsecs() in localtime.c accepts POSIX offsets through 167:59:60,
+ * and an implicit DST offset can add another hour.  Round outwards in
+ * whole days when bounding the local dates for a UTC instant.
+ */
+#define WEEKNO_OFFSET_DAYS (DAYS_PER_WEEK + 1)
+
+/* East of UTC, the last valid instant can fall on a later local date. */
+#define WEEKNO_END_JULIAN (TIMESTAMP_END_JULIAN + WEEKNO_OFFSET_DAYS)
+
+/* Floor, rather than truncate, instants before the PostgreSQL epoch. */
+static int
+utc_julian_day(TimestampTz t)
+{
+	return POSTGRES_EPOCH_JDATE + (int) (t / USECS_PER_DAY) -
+		(t % USECS_PER_DAY < 0);
+}
+
+/*
+ * West of UTC, a valid instant can have a local date before Julian
+ * day zero (November 24).  The offset window stays in November, so adjust
+ * the day of month without passing a negative argument to j2date().
+ */
+static void
+weekno_local_date(int jd, int *year, int *mon, int *mday)
+{
+	j2date(Max(jd, DATETIME_MIN_JULIAN), year, mon, mday);
+	if (jd < DATETIME_MIN_JULIAN)
+		*mday -= DATETIME_MIN_JULIAN - jd;
+}
+
+/*
+ * In Oracle mode date2j() treats a zero year as missing and fills in
+ * the current year.  Here year zero is a concrete date in 1 BC.  The
+ * Gregorian calendar, including weekdays, repeats every 400 years.
+ */
+#define WEEKNO_CYCLE_DAYS 146097
+
+static int
+weekno_iso_year(int year, int mon, int mday)
+{
+	/* date2isoyear() can also consult either adjacent year. */
+	if (year >= -1 && year <= 1)
+		return date2isoyear(year - 400, mon, mday) + 400;
+	return date2isoyear(year, mon, mday);
+}
+
+static int
+weekno_first_monday(int year)
+{
+	if (year == 0)
+		return isoweek2j(-400, 1) + WEEKNO_CYCLE_DAYS;
+	return isoweek2j(year, 1);
+}
+
+/*
+ * Use the same earlier cycle for weekday filtering and time conversion.
+ * Both years precede historical zone transitions.  Shift the cutoffs with
+ * the date and put the candidate back on the original timeline.
+ */
+static bool
+weekno_match_day(const CalendarRule *rule, int jd, const struct pg_tm *tm_start,
+				 TimestampTz start, TimestampTz after, TimestampTz *match)
+{
+	int			year,
+				mon,
+				mday;
+	int64		shift = 0;
+	bool		found = false;
+
+	weekno_local_date(jd, &year, &mon, &mday);
+	if (year == 0)
+	{
+		year = -400;
+		shift = WEEKNO_CYCLE_DAYS * USECS_PER_DAY;
+		if (!TIMESTAMP_NOT_FINITE(start))
+			start -= shift;
+		if (!TIMESTAMP_NOT_FINITE(after))
+			after -= shift;
+	}
+	if (!date_matches(rule, year, mon, mday))
+		return false;
+	scan_times_on_date(rule, year, mon, mday, -1, -1, -1, tm_start,
+					   start, after, match, &found);
+	if (found)
+		*match += shift;
+	return found;
+}
+
+/*
+ * ISO years begin on the Monday of the week containing January 4.  Use
+ * adjacent Mondays to get the length of this year: week 53 need not exist,
+ * and week -1 can name either week 52 or week 53.
+ */
+static bool
+eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
+			TimestampTz start, TimestampTz after, TimestampTz *next)
+{
+	int			year;
+	int			probe_year,
+				probe_month,
+				probe_day;
+	int			first_day;
+	bool		found = false;
+	int			i;
+
+	if (TIMESTAMP_IS_NOEND(after))
+		return false;
+
+	/*
+	 * A clock change can repeat part of yesterday or skip a whole date. Allow
+	 * for the full offset in both directions and compare instants across
+	 * dates, including week and ISO year boundaries.
+	 */
+	first_day = utc_julian_day(Max(start, after)) - WEEKNO_OFFSET_DAYS;
+	weekno_local_date(first_day, &probe_year, &probe_month, &probe_day);
+	probe_year = weekno_iso_year(probe_year, probe_month, probe_day);
+
+	/* Fast-forward without changing the phase set by start's ISO year. */
+	year = weekno_iso_year(tm_start->tm_year, tm_start->tm_mon, tm_start->tm_mday);
+	if (probe_year > year)
+		year += ((probe_year - year) / rule->interval) * rule->interval;
+
+	/*
+	 * After 400 intervals the ISO calendar repeats, since the year has
+	 * advanced by a multiple of 400.  Revisit the possibly partial first year
+	 * once.  Some intervals never visit a year with week 53.
+	 */
+	for (i = 0; i <= 400; i++, year += rule->interval)
+	{
+		int			monday = weekno_first_monday(year);
+		int			nweeks = (weekno_first_monday(year + 1) - monday) / 7;
+		int			week;
+
+		CHECK_FOR_INTERRUPTS();
+		if (monday >= WEEKNO_END_JULIAN)
+			break;
+		if (nweeks != 52 && nweeks != 53)
+			elog(ERROR, "invalid number of weeks in ISO year %d", year);
+
+		/* Visit each selected week once, in order, even for 53,-1,1. */
+		for (week = 1; week <= nweeks; week++, monday += 7)
+		{
+			int			jd;
+
+			if (!rule->byweekno[0][week] &&
+				!rule->byweekno[1][nweeks + 1 - week])
+				continue;
+			for (jd = Max(monday, first_day); jd < monday + 7; jd++)
+			{
+				TimestampTz match;
+
+				if (jd >= WEEKNO_END_JULIAN ||
+					(found && jd > utc_julian_day(*next) + WEEKNO_OFFSET_DAYS))
+					return found;
+				if (weekno_match_day(rule, jd, tm_start, start, after, &match))
+					consider_candidate(match, start, after, next, &found);
+			}
+		}
+	}
+	return found;
 }
 
 static bool
@@ -902,6 +1158,9 @@ eval_calendar(const CalendarRule *rule, TimestampTz start, TimestampTz after,
 		ereport(ERROR,
 				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 				 errmsg("timestamp out of range")));
+
+	if (rule->has_byweekno)
+		return eval_weekno(rule, &tm_start, start, after, next);
 
 	/*
 	 * Fast-forward: estimate the first period that could contain a candidate

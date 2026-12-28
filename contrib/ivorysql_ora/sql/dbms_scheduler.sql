@@ -113,6 +113,124 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=WEEKLY;BYDAY=7;BYHOUR=6;BYMINUTE=0;BYSECOND=0',
   '2026-01-05 00:00:00+00', '2026-07-01 00:00:00+00') AS byday_numeric_sunday;
 
+-- ISO year 2004 starts on 2003-12-29 and ends on 2005-01-02.
+-- Weeks in a list are a set.  Without BYDAY, include every day.
+\pset format unaligned
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=53,1,1,-1',
+  '2003-01-01 10:15:01+00', '2003-12-28 10:15:01+00') AS first_monday;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1',
+  '2003-01-01 10:15:01+00', '2003-12-29 10:15:01+00') AS next_day;
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=-1;BYDAY=SUN;BYHOUR=12,9',
+  '2004-01-10 10:15:01+00', '2005-01-02 09:15:01+00') AS last_sunday;
+-- 2021 has only 52 weeks.  Week 53 must not spill into 2022.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=53;BYDAY=MON',
+  '2021-01-11 00:00:00+00', '2021-06-01 00:00:00+00') AS next_long_year;
+-- Week -53 must not move back into the preceding year either.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=-53;BYDAY=FRI',
+  '2021-01-11 00:00:00+00', '2021-06-01 00:00:00+00') AS long_year_first_friday;
+-- The probe is still in ISO 2020.  The next active ISO year is 2022.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=1',
+  '2000-02-01 08:00:00+00', '2021-01-02 00:00:00+00') AS every_other_year;
+-- January 2, 2021 is in ISO year 2020.  A Gregorian anchor would pick 2021.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=1',
+  '2021-01-02 08:00:00+00', '2021-01-02 00:00:00+00') AS iso_anchor;
+-- The rollback at 00:01 repeats part of Saturday after Sunday's midnight.
+SET timezone TO 'America/Goose_Bay';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=44;BYDAY=SAT;BYHOUR=23;BYMINUTE=30;BYSECOND=0',
+  '2010-02-01 04:00:00+00'::pg_catalog.timestamptz,
+  '2010-11-07 03:00:30+00'::pg_catalog.timestamptz) AS previous_date;
+-- The clock jumps from 02:00 to 02:30.  02:20 maps to 02:50, after 02:40.
+SET timezone TO 'Australia/Lord_Howe';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=40;BYDAY=SUN;BYHOUR=2;BYMINUTE=20,40;BYSECOND=0',
+  '2026-02-01 00:00:00+00'::pg_catalog.timestamptz,
+  '2026-10-03 15:35:00+00'::pg_catalog.timestamptz) AS earliest_time;
+-- A local Monday is still ahead on Wednesday UTC.
+SET timezone TO 'UTC+48';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=2;BYDAY=MON;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  '2026-01-01 00:00:00+00'::pg_catalog.timestamptz,
+  '2026-01-07 00:00:00+00'::pg_catalog.timestamptz)::pg_catalog.timestamptz
+  = '2026-01-07 12:00:00+00'::pg_catalog.timestamptz AS wide_offset;
+-- The gap at 02:00 local time occurs two UTC dates later.  02:40 wins.
+SET timezone TO 'UTC+48DST47:30,M3.2.0,M11.1.0';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=10;BYDAY=SUN;BYHOUR=2;BYMINUTE=20,40;BYSECOND=0',
+  '2026-01-01 00:00:00+00'::pg_catalog.timestamptz,
+  '2026-03-08 00:00:00+00'::pg_catalog.timestamptz)::pg_catalog.timestamptz
+  = '2026-03-10 02:10:00+00'::pg_catalog.timestamptz AS wide_offset_gap;
+-- West of UTC, the first valid UTC day still includes the previous Sunday.
+SET timezone TO 'UTC+12';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=47;BYDAY=SUN;BYHOUR=20;BYMINUTE=30;BYSECOND=0',
+  '4714-11-24 00:00:00+00 BC'::pg_catalog.timestamptz,
+  '4714-11-24 00:00:00+00 BC'::pg_catalog.timestamptz)::pg_catalog.timestamptz
+  = '4714-11-24 08:30:00+00 BC'::pg_catalog.timestamptz AS first_utc_day;
+-- Twelve hours east of UTC, the next ISO year starts before the timestamp limit.
+SET timezone TO 'UTC-12';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1;BYDAY=MON;BYHOUR=0;BYMINUTE=30;BYSECOND=0',
+  '294276-06-01 00:00:00+00'::pg_catalog.timestamptz,
+  '294276-12-31 12:00:00+00'::pg_catalog.timestamptz)::pg_catalog.timestamptz
+  = '294276-12-31 12:30:00+00'::pg_catalog.timestamptz AS last_iso_year;
+-- Local noon is exactly the exclusive UTC limit.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1;BYDAY=MON;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  '294276-06-01 00:00:00+00'::pg_catalog.timestamptz,
+  '294276-12-31 12:30:00+00'::pg_catalog.timestamptz);
+-- Use absolute instants so 1 BC is not parsed as an unspecified year.
+SET timezone TO 'UTC';
+-- Noon on Tuesday July 4, 1 BC.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=27;BYDAY=TUE;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  pg_catalog.to_timestamp(-62151195600),
+  pg_catalog.to_timestamp(-62151195600))::pg_catalog.timestamptz
+  = pg_catalog.to_timestamp(-62151192000) AS first_bc_summer;
+-- 1 BC is a leap year. The next Tuesday falls on February 29.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=9;BYDAY=TUE;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  pg_catalog.to_timestamp(-62162168400),
+  pg_catalog.to_timestamp(-62162168400))::pg_catalog.timestamptz
+  = pg_catalog.to_timestamp(-62162078400) AS first_bc_leap_day;
+-- The final Sunday of ISO year 2 BC is January 2, 1 BC.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=-1;BYDAY=SUN;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  pg_catalog.to_timestamp(-62167352400),
+  pg_catalog.to_timestamp(-62167352400))::pg_catalog.timestamptz
+  = pg_catalog.to_timestamp(-62167089600) AS last_bc_iso_week;
+-- A two-year interval from 2 BC reaches January 3, 1 AD.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=WED;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  pg_catalog.to_timestamp(-62185669200),
+  pg_catalog.to_timestamp(-62135510400))::pg_catalog.timestamptz
+  = pg_catalog.to_timestamp(-62135380800) AS across_eras;
+SET timezone TO 'UTC';
+\pset format aligned
+-- The five ISO years visited in this 400-year cycle are all short.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;INTERVAL=80;BYWEEKNO=53',
+  '2003-02-01 00:00:00+00', '2003-05-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=MONTHLY;BYWEEKNO=2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=0', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=-54', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1,', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1;BYWEEKNO=2', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=1;BYMONTH=12', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
+
 -- calendar errors
 SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'BYHOUR=9', '2026-01-01 00:00:00+00', '2026-07-01 00:00:00+00');
