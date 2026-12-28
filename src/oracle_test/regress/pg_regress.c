@@ -39,6 +39,7 @@
 #include "libpq/pqcomm.h"		/* needed for UNIXSOCK_PATH() */
 #include "pg_config_paths.h"
 #include "pg_regress.h"
+#include "../../test/regress/pg_regress_limits.h"
 #include "portability/instr_time.h"
 
 /* for resultmap we need a list of pairs of strings */
@@ -2243,7 +2244,8 @@ regression_main(int argc, char *argv[],
 				inputdir = pg_strdup(optarg);
 				break;
 			case 5:
-				max_connections = atoi(optarg);
+				max_connections =
+					parse_concurrency_limit(optarg, "--max-connections");
 				break;
 			case 6:
 				encoding = pg_strdup(optarg);
@@ -2299,7 +2301,8 @@ regression_main(int argc, char *argv[],
 				config_auth_datadir = pg_strdup(optarg);
 				break;
 			case 25:
-				max_concurrent_tests = atoi(optarg);
+				max_concurrent_tests =
+					parse_concurrency_limit(optarg, "--max-concurrent-tests");
 				break;
 			case 26:
 				expecteddir = pg_strdup(optarg);
