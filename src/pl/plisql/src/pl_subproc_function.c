@@ -3114,6 +3114,9 @@ plisql_dynamic_compile_subproc(FunctionCallInfo fcinfo,
 		plisql_compile_packageitem = NULL;
 	function->namelabel = pstrdup(subprocfunc->func_name);
 
+	check_referenced_objects = false;
+	plisql_referenced_objects = NIL;
+
 	/* Initialize subproc compile state */
 	plisql_init_subprocfunc_compile(subprocfunc);
 	plisql_DumpExecTree = false;
