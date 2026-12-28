@@ -2189,8 +2189,10 @@ plisql_pop_compile_global_proper(void)
 	int i;
 	int neste_level;
 
-	if (plisql_curr_global_proper_level-- < 0)
+	if (plisql_curr_global_proper_level <= 0)
 		elog(ERROR, "compile proper stack wrong");
+
+	plisql_curr_global_proper_level--;
 
 	/* come from plisql.h */
 	plisql_IdentifierLookup = plisql_saved_compile_proper[plisql_curr_global_proper_level].plisql_IdentifierLookup;
