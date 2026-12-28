@@ -153,6 +153,20 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;BYWEEKNO=40;BYDAY=SUN;BYHOUR=2;BYMINUTE=20,40;BYSECOND=0',
   '2026-02-01 00:00:00+00'::pg_catalog.timestamptz,
   '2026-10-03 15:35:00+00'::pg_catalog.timestamptz) AS earliest_time;
+-- A local Monday is still ahead on Wednesday UTC.
+SET timezone TO 'UTC+48';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=2;BYDAY=MON;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  '2026-01-01 00:00:00+00'::pg_catalog.timestamptz,
+  '2026-01-07 00:00:00+00'::pg_catalog.timestamptz)::pg_catalog.timestamptz
+  = '2026-01-07 12:00:00+00'::pg_catalog.timestamptz AS wide_offset;
+-- The gap at 02:00 local time occurs two UTC dates later.  02:40 wins.
+SET timezone TO 'UTC+48DST47:30,M3.2.0,M11.1.0';
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=10;BYDAY=SUN;BYHOUR=2;BYMINUTE=20,40;BYSECOND=0',
+  '2026-01-01 00:00:00+00'::pg_catalog.timestamptz,
+  '2026-03-08 00:00:00+00'::pg_catalog.timestamptz)::pg_catalog.timestamptz
+  = '2026-03-10 02:10:00+00'::pg_catalog.timestamptz AS wide_offset_gap;
 SET timezone TO 'UTC';
 \pset format aligned
 -- The five ISO years visited in this 400-year cycle are all short.

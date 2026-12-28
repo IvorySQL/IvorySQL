@@ -861,8 +861,8 @@ consider_candidate(TimestampTz cand, TimestampTz start, TimestampTz after,
 /*
  * A forward clock change can map a nonexistent time past a later, valid
  * time.  Only rely on the order of the lists if the UTC offset is stable.
- * As in DetermineTimeZoneOffsetInternal, offsets are less than a day, so
- * check the UTC day on either side of the local date as well.
+ * Start one day before midnight, as DetermineTimeZoneOffsetInternal does
+ * for the first wall time of the date.
  */
 static bool
 date_has_stable_offset(int year, int mon, int mday)
@@ -878,7 +878,15 @@ date_has_stable_offset(int year, int mon, int mday)
 
 	rc = pg_next_dst_boundary(&from, &before, &before_dst, &boundary,
 							  &after, &after_dst, session_timezone);
-	return rc == 0 || (rc > 0 && boundary >= midnight + 2 * SECS_PER_DAY);
+	if (rc <= 0)
+		return rc == 0;
+
+	/*
+	 * All wall times must use this same boundary and fall before it under
+	 * both offsets.  A POSIX zone west of UTC can put the last instant of the
+	 * date several days after its nominal midnight.
+	 */
+	return boundary >= midnight + SECS_PER_DAY - Min(0L, Min(before, after));
 }
 
 /*
@@ -962,6 +970,13 @@ scan_times_on_date(const CalendarRule *rule, int year, int mon, int mday,
 	}
 }
 
+/*
+ * getsecs() in localtime.c accepts POSIX offsets through 167:59:60,
+ * and an implicit DST offset can add another hour.  Round outwards in
+ * whole days when bounding the local dates for a UTC instant.
+ */
+#define WEEKNO_OFFSET_DAYS (DAYS_PER_WEEK + 1)
+
 /* Floor, rather than truncate, instants before the PostgreSQL epoch. */
 static int
 utc_julian_day(TimestampTz t)
@@ -991,11 +1006,11 @@ eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 		return false;
 
 	/*
-	 * A clock change can repeat part of yesterday or skip a whole date. Bound
-	 * the local search by the adjacent days in UTC.  Compare actual instants
-	 * across dates, including week and ISO year boundaries.
+	 * A clock change can repeat part of yesterday or skip a whole date. Allow
+	 * for the full offset in both directions and compare instants across
+	 * dates, including week and ISO year boundaries.
 	 */
-	first_day = Max(0, utc_julian_day(Max(start, after)) - 1);
+	first_day = Max(0, utc_julian_day(Max(start, after)) - WEEKNO_OFFSET_DAYS);
 	j2date(first_day, &probe_year, &probe_month, &probe_day);
 	probe_year = date2isoyear(probe_year, probe_month, probe_day);
 
@@ -1034,7 +1049,7 @@ eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 							d;
 
 				if (jd >= TIMESTAMP_END_JULIAN ||
-					(found && jd > utc_julian_day(*next) + 1))
+					(found && jd > utc_julian_day(*next) + WEEKNO_OFFSET_DAYS))
 					return found;
 				j2date(jd, &y, &m, &d);
 				if (!date_matches(rule, y, m, d))
