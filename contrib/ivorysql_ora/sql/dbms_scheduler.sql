@@ -186,6 +186,32 @@ SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
   'FREQ=YEARLY;BYWEEKNO=1;BYDAY=MON;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
   '294276-06-01 00:00:00+00'::pg_catalog.timestamptz,
   '294276-12-31 12:30:00+00'::pg_catalog.timestamptz);
+-- Use absolute instants so 1 BC is not parsed as an unspecified year.
+SET timezone TO 'UTC';
+-- Noon on Tuesday July 4, 1 BC.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=27;BYDAY=TUE;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  pg_catalog.to_timestamp(-62151195600),
+  pg_catalog.to_timestamp(-62151195600))::pg_catalog.timestamptz
+  = pg_catalog.to_timestamp(-62151192000) AS first_bc_summer;
+-- 1 BC is a leap year. The next Tuesday falls on February 29.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=9;BYDAY=TUE;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  pg_catalog.to_timestamp(-62162168400),
+  pg_catalog.to_timestamp(-62162168400))::pg_catalog.timestamptz
+  = pg_catalog.to_timestamp(-62162078400) AS first_bc_leap_day;
+-- The final Sunday of ISO year 2 BC is January 2, 1 BC.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;BYWEEKNO=-1;BYDAY=SUN;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  pg_catalog.to_timestamp(-62167352400),
+  pg_catalog.to_timestamp(-62167352400))::pg_catalog.timestamptz
+  = pg_catalog.to_timestamp(-62167089600) AS last_bc_iso_week;
+-- A two-year interval from 2 BC reaches January 3, 1 AD.
+SELECT sys.ora_dbms_scheduler_evaluate_calendar_string(
+  'FREQ=YEARLY;INTERVAL=2;BYWEEKNO=1;BYDAY=WED;BYHOUR=12;BYMINUTE=0;BYSECOND=0',
+  pg_catalog.to_timestamp(-62185669200),
+  pg_catalog.to_timestamp(-62135510400))::pg_catalog.timestamptz
+  = pg_catalog.to_timestamp(-62135380800) AS across_eras;
 SET timezone TO 'UTC';
 \pset format aligned
 -- The five ISO years visited in this 400-year cycle are all short.

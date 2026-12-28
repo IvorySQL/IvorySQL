@@ -1010,6 +1010,64 @@ weekno_local_date(int jd, int *year, int *mon, int *mday)
 }
 
 /*
+ * In Oracle mode date2j() treats a zero year as missing and fills in
+ * the current year.  Here year zero is a concrete date in 1 BC.  The
+ * Gregorian calendar, including weekdays, repeats every 400 years.
+ */
+#define WEEKNO_CYCLE_DAYS 146097
+
+static int
+weekno_iso_year(int year, int mon, int mday)
+{
+	/* date2isoyear() can also consult either adjacent year. */
+	if (year >= -1 && year <= 1)
+		return date2isoyear(year - 400, mon, mday) + 400;
+	return date2isoyear(year, mon, mday);
+}
+
+static int
+weekno_first_monday(int year)
+{
+	if (year == 0)
+		return isoweek2j(-400, 1) + WEEKNO_CYCLE_DAYS;
+	return isoweek2j(year, 1);
+}
+
+/*
+ * Use the same earlier cycle for weekday filtering and time conversion.
+ * Both years precede historical zone transitions.  Shift the cutoffs with
+ * the date and put the candidate back on the original timeline.
+ */
+static bool
+weekno_match_day(const CalendarRule *rule, int jd, const struct pg_tm *tm_start,
+				 TimestampTz start, TimestampTz after, TimestampTz *match)
+{
+	int			year,
+				mon,
+				mday;
+	int64		shift = 0;
+	bool		found = false;
+
+	weekno_local_date(jd, &year, &mon, &mday);
+	if (year == 0)
+	{
+		year = -400;
+		shift = WEEKNO_CYCLE_DAYS * USECS_PER_DAY;
+		if (!TIMESTAMP_NOT_FINITE(start))
+			start -= shift;
+		if (!TIMESTAMP_NOT_FINITE(after))
+			after -= shift;
+	}
+	if (!date_matches(rule, year, mon, mday))
+		return false;
+	scan_times_on_date(rule, year, mon, mday, -1, -1, -1, tm_start,
+					   start, after, match, &found);
+	if (found)
+		*match += shift;
+	return found;
+}
+
+/*
  * ISO years begin on the Monday of the week containing January 4.  Use
  * adjacent Mondays to get the length of this year: week 53 need not exist,
  * and week -1 can name either week 52 or week 53.
@@ -1036,10 +1094,10 @@ eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 	 */
 	first_day = utc_julian_day(Max(start, after)) - WEEKNO_OFFSET_DAYS;
 	weekno_local_date(first_day, &probe_year, &probe_month, &probe_day);
-	probe_year = date2isoyear(probe_year, probe_month, probe_day);
+	probe_year = weekno_iso_year(probe_year, probe_month, probe_day);
 
 	/* Fast-forward without changing the phase set by start's ISO year. */
-	year = date2isoyear(tm_start->tm_year, tm_start->tm_mon, tm_start->tm_mday);
+	year = weekno_iso_year(tm_start->tm_year, tm_start->tm_mon, tm_start->tm_mday);
 	if (probe_year > year)
 		year += ((probe_year - year) / rule->interval) * rule->interval;
 
@@ -1050,13 +1108,15 @@ eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 	 */
 	for (i = 0; i <= 400; i++, year += rule->interval)
 	{
-		int			monday = isoweek2j(year, 1);
-		int			nweeks = (isoweek2j(year + 1, 1) - monday) / 7;
+		int			monday = weekno_first_monday(year);
+		int			nweeks = (weekno_first_monday(year + 1) - monday) / 7;
 		int			week;
 
 		CHECK_FOR_INTERRUPTS();
 		if (monday >= WEEKNO_END_JULIAN)
 			break;
+		if (nweeks != 52 && nweeks != 53)
+			elog(ERROR, "invalid number of weeks in ISO year %d", year);
 
 		/* Visit each selected week once, in order, even for 53,-1,1. */
 		for (week = 1; week <= nweeks; week++, monday += 7)
@@ -1068,18 +1128,13 @@ eval_weekno(const CalendarRule *rule, const struct pg_tm *tm_start,
 				continue;
 			for (jd = Max(monday, first_day); jd < monday + 7; jd++)
 			{
-				int			y,
-							m,
-							d;
+				TimestampTz match;
 
 				if (jd >= WEEKNO_END_JULIAN ||
 					(found && jd > utc_julian_day(*next) + WEEKNO_OFFSET_DAYS))
 					return found;
-				weekno_local_date(jd, &y, &m, &d);
-				if (!date_matches(rule, y, m, d))
-					continue;
-				scan_times_on_date(rule, y, m, d, -1, -1, -1, tm_start,
-								   start, after, next, &found);
+				if (weekno_match_day(rule, jd, tm_start, start, after, &match))
+					consider_candidate(match, start, after, next, &found);
 			}
 		}
 	}
