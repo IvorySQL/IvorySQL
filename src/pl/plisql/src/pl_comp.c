@@ -419,7 +419,7 @@ do_compile(FunctionCallInfo fcinfo,
 
 	function->namelabel = pstrdup(NameStr(procStruct->proname));
 
-	check_referenced_objects = true;
+	check_referenced_objects = false;
 	plisql_referenced_objects = NIL;
 
 	/*
@@ -1025,6 +1025,7 @@ do_compile(FunctionCallInfo fcinfo,
 					 true);
 	function->found_varno = var->dno;
 
+	check_referenced_objects = true;
 	PG_TRY();
 	{
 		/*
@@ -1033,202 +1034,203 @@ do_compile(FunctionCallInfo fcinfo,
 		parse_rc = plisql_yyparse(&function->action, scanner);
 		if (parse_rc != 0)
 			elog(ERROR, "plisql parser returned %d", parse_rc);
-	}
-	PG_CATCH();
-	{
-		list_free(plisql_referenced_objects);
-		PG_RE_THROW();
-	}
-	PG_END_TRY();
 
-	if (num_out_args > 0 &&
-		is_plisql_function &&
-		procStruct->prorettype != VOIDOID &&
-		((PLiSQL_stmt *) llast(function->action->body))->cmd_type != PLISQL_STMT_RETURN)
-	{
-		function->fn_no_return = true;
-	}
+		if (num_out_args > 0 &&
+			is_plisql_function &&
+			procStruct->prorettype != VOIDOID &&
+			((PLiSQL_stmt *) llast(function->action->body))->cmd_type != PLISQL_STMT_RETURN)
+		{
+			function->fn_no_return = true;
+		}
 
-	/*
-	 * If it has OUT parameters or returns VOID or returns a set, we allow
-	 * control to fall off the end without an explicit RETURN statement. The
-	 * easiest way to implement this is to add a RETURN statement to the end
-	 * of the statement list during parsing.
-	 */
-	if (num_out_args > 0 || function->fn_rettype == VOIDOID ||
-		function->fn_retset)
-		add_dummy_return(function);
-
-	/*
-	 * Complete the function's info
-	 */
-	function->fn_nargs = procStruct->pronargs;
-
-	if (is_plisql_function)
-	{
-		for (i = 0; i < function->fn_nargs; i++)
-			function->fn_argvarnos[i] = all_arg_varnos[i];
-	}
-	else
-	{
-		for (i = 0; i < function->fn_nargs; i++)
-			function->fn_argvarnos[i] = in_arg_varnos[i];
-	}
-
-	plisql_finish_datums(function);
-	if (function->has_exception_block)
-		plisql_mark_local_assignment_targets(function);
-	plisql_finish_subproc_func(function);
-
-	plisql_check_subproc_define(function, scanner);
-
-	/*
-	 * run after plisql_check_subproc_define for nice error message
-	 */
-	plisql_scanner_finish(scanner);
-	pfree(proc_source);
-
-	/* Debug dump for completed functions */
-	if (plisql_DumpExecTree)
-		plisql_dumptree(function, 0, 0);
-
-	if (check_referenced_objects)
-	{
 		/*
-		 * we have built a global list plisql_referenced_objects
-		 * to store the objects referenced by %TYPE and %ROWTYPE
-		 * in function body. Consider whether there are
-		 * referenced objects in the function arguments datatype
-		 * and the function returned datatype.
-		 *
+		 * If it has OUT parameters or returns VOID or returns a set, we allow
+		 * control to fall off the end without an explicit RETURN statement. The
+		 * easiest way to implement this is to add a RETURN statement to the end
+		 * of the statement list during parsing.
 		 */
-		argtypenames = NULL;
-		rettypename = NULL;
+		if (num_out_args > 0 || function->fn_rettype == VOIDOID ||
+			function->fn_retset)
+			add_dummy_return(function);
 
-		get_func_typename_info(procTup, &argtypenames, &rettypename);
-		if (argtypenames != NULL)
+		/*
+		 * Complete the function's info
+		 */
+		function->fn_nargs = procStruct->pronargs;
+
+		if (is_plisql_function)
 		{
-			int			j = 0;
-
-			for (j = 0; j < procStruct->pronargs; j++)
-			{
-				if (strcmp(argtypenames[j], "") != 0)
-				{
-					TypeName   *typeName;
-
-					typeName = (TypeName *) stringToNode(argtypenames[j]);
-					plisql_add_type_referenced_objects(typeName);
-				}
-			}
-			pfree(argtypenames);
+			for (i = 0; i < function->fn_nargs; i++)
+				function->fn_argvarnos[i] = all_arg_varnos[i];
 		}
-		if (rettypename != NULL && strcmp(rettypename, "") != 0)
+		else
 		{
-			TypeName   *typeName;
-
-			typeName = (TypeName *) stringToNode(rettypename);
-			plisql_add_type_referenced_objects(typeName);
-			pfree(rettypename);
+			for (i = 0; i < function->fn_nargs; i++)
+				function->fn_argvarnos[i] = in_arg_varnos[i];
 		}
 
-		/* All the referenced objects are in plisql_referenced_objects list */
-		if (plisql_referenced_objects != NIL)
+		plisql_finish_datums(function);
+		if (function->has_exception_block)
+			plisql_mark_local_assignment_targets(function);
+		plisql_finish_subproc_func(function);
+
+		plisql_check_subproc_define(function, scanner);
+
+		/*
+		 * run after plisql_check_subproc_define for nice error message
+		 */
+		plisql_scanner_finish(scanner);
+		pfree(proc_source);
+
+		/* Debug dump for completed functions */
+		if (plisql_DumpExecTree)
+			plisql_dumptree(function, 0, 0);
+
+		if (check_referenced_objects)
 		{
-			ListCell   *x;
-			ObjectAddresses *addrs;
-			ObjectAddress myself;
-			Relation	depRel;
-
 			/*
-			 * If the parameters datatype or return type of a
-			 * function(procedure) or the function body reference
-			 * tablename.column%TYPE, schemaname.tablename.column%TYPE,
-			 * tablename%ROWTYPE, schemaname.tablename%ROWTYPE, record the
-			 * dependencies between relation and function(procedure or
-			 * package).
+			 * we have built a global list plisql_referenced_objects
+			 * to store the objects referenced by %TYPE and %ROWTYPE
+			 * in function body. Consider whether there are
+			 * referenced objects in the function arguments datatype
+			 * and the function returned datatype.
+			 *
 			 */
-			addrs = new_object_addresses();
-			ObjectAddressSet(myself, ProcedureRelationId, function->fn_oid);
-			depRel = table_open(DependRelationId, RowExclusiveLock);
+			argtypenames = NULL;
+			rettypename = NULL;
 
-			/*
-			 * Scan the parameters list and check if it references table name
-			 * or tablename.columnname
-			 */
-			foreach(x, plisql_referenced_objects)
+			get_func_typename_info(procTup, &argtypenames, &rettypename);
+			if (argtypenames != NULL)
 			{
-				ObjectAddress *obj = (ObjectAddress *) lfirst(x);
-				ObjectAddress referenced;
-				ScanKeyData key[3];
-				int			nkeys;
-				SysScanDesc scan;
-				HeapTuple	tup;
-				bool		isduplicate = false;
+				int			j = 0;
 
-				/*
-				 * Check duplicate dependencies that already been built in
-				 * CREATE FUNCTION/PROCEDURE statement
-				 */
-				ScanKeyInit(&key[0],
-							Anum_pg_depend_refclassid,
-							BTEqualStrategyNumber, F_OIDEQ,
-							ObjectIdGetDatum(obj->classId));
-				ScanKeyInit(&key[1],
-							Anum_pg_depend_refobjid,
-							BTEqualStrategyNumber, F_OIDEQ,
-							ObjectIdGetDatum(obj->objectId));
-
-				if (obj->objectSubId != 0)
+				for (j = 0; j < procStruct->pronargs; j++)
 				{
-					/* Consider dependencies of only this sub-object */
-					ScanKeyInit(&key[2],
-								Anum_pg_depend_refobjsubid,
-								BTEqualStrategyNumber, F_INT4EQ,
-								Int32GetDatum(obj->objectSubId));
-					nkeys = 3;
-				}
-				else
-				{
-					/*
-					 * Consider dependencies of this object and any
-					 * sub-objects
-					 */
-					nkeys = 2;
-				}
-
-				scan = systable_beginscan(depRel, DependReferenceIndexId, true,
-										  NULL, nkeys, key);
-
-				while (HeapTupleIsValid(tup = systable_getnext(scan)))
-				{
-					Form_pg_depend foundDep = (Form_pg_depend) GETSTRUCT(tup);
-
-					if (foundDep->objid == function->fn_oid)
+					if (strcmp(argtypenames[j], "") != 0)
 					{
-						isduplicate = true;
-						break;
+						TypeName   *typeName;
+
+						typeName = (TypeName *) stringToNode(argtypenames[j]);
+						plisql_add_type_referenced_objects(typeName);
 					}
 				}
+				pfree(argtypenames);
+			}
+			if (rettypename != NULL && strcmp(rettypename, "") != 0)
+			{
+				TypeName   *typeName;
 
-				systable_endscan(scan);
-				if (isduplicate)
-					continue;
-
-				/*
-				 * Record the dependencies between relation and
-				 * function(procedure, or package).
-				 */
-				ObjectAddressSet(referenced, obj->classId, obj->objectId);
-				referenced.objectSubId = obj->objectSubId;
-				add_exact_object_address(&referenced, addrs);
+				typeName = (TypeName *) stringToNode(rettypename);
+				plisql_add_type_referenced_objects(typeName);
+				pfree(rettypename);
 			}
 
-			table_close(depRel, RowExclusiveLock);
-			record_object_address_dependencies(&myself, addrs, DEPENDENCY_TYPE);
+			/* All the referenced objects are in plisql_referenced_objects list */
+			if (plisql_referenced_objects != NIL)
+			{
+				ListCell   *x;
+				ObjectAddresses *addrs;
+				ObjectAddress myself;
+				Relation	depRel;
 
-			free_object_addresses(addrs);
+				/*
+				 * If the parameters datatype or return type of a
+				 * function(procedure) or the function body reference
+				 * tablename.column%TYPE, schemaname.tablename.column%TYPE,
+				 * tablename%ROWTYPE, schemaname.tablename%ROWTYPE, record the
+				 * dependencies between relation and function(procedure or
+				 * package).
+				 */
+				addrs = new_object_addresses();
+				ObjectAddressSet(myself, ProcedureRelationId, function->fn_oid);
+				depRel = table_open(DependRelationId, RowExclusiveLock);
+
+				/*
+				 * Scan the parameters list and check if it references table name
+				 * or tablename.columnname
+				 */
+				foreach(x, plisql_referenced_objects)
+				{
+					ObjectAddress *obj = (ObjectAddress *) lfirst(x);
+					ObjectAddress referenced;
+					ScanKeyData key[3];
+					int			nkeys;
+					SysScanDesc scan;
+					HeapTuple	tup;
+					bool		isduplicate = false;
+
+					/*
+					 * Check duplicate dependencies that already been built in
+					 * CREATE FUNCTION/PROCEDURE statement
+					 */
+					ScanKeyInit(&key[0],
+								Anum_pg_depend_refclassid,
+								BTEqualStrategyNumber, F_OIDEQ,
+								ObjectIdGetDatum(obj->classId));
+					ScanKeyInit(&key[1],
+								Anum_pg_depend_refobjid,
+								BTEqualStrategyNumber, F_OIDEQ,
+								ObjectIdGetDatum(obj->objectId));
+
+					if (obj->objectSubId != 0)
+					{
+						/* Consider dependencies of only this sub-object */
+						ScanKeyInit(&key[2],
+									Anum_pg_depend_refobjsubid,
+									BTEqualStrategyNumber, F_INT4EQ,
+									Int32GetDatum(obj->objectSubId));
+						nkeys = 3;
+					}
+					else
+					{
+						/*
+						 * Consider dependencies of this object and any
+						 * sub-objects
+						 */
+						nkeys = 2;
+					}
+
+					scan = systable_beginscan(depRel, DependReferenceIndexId, true,
+											  NULL, nkeys, key);
+
+					while (HeapTupleIsValid(tup = systable_getnext(scan)))
+					{
+						Form_pg_depend foundDep = (Form_pg_depend) GETSTRUCT(tup);
+
+						if (foundDep->objid == function->fn_oid)
+						{
+							isduplicate = true;
+							break;
+						}
+					}
+
+					systable_endscan(scan);
+					if (isduplicate)
+						continue;
+
+					/*
+					 * Record the dependencies between relation and
+					 * function(procedure, or package).
+					 */
+					ObjectAddressSet(referenced, obj->classId, obj->objectId);
+					referenced.objectSubId = obj->objectSubId;
+					add_exact_object_address(&referenced, addrs);
+				}
+
+				table_close(depRel, RowExclusiveLock);
+				record_object_address_dependencies(&myself, addrs, DEPENDENCY_TYPE);
+
+				free_object_addresses(addrs);
+			}
 		}
 	}
+	PG_FINALLY();
+	{
+		check_referenced_objects = false;
+		list_free(plisql_referenced_objects);
+		plisql_referenced_objects = NIL;
+	}
+	PG_END_TRY();
 
 	/*
 	 * add it to the hash table
@@ -1242,9 +1244,6 @@ do_compile(FunctionCallInfo fcinfo,
 	plisql_error_funcname = NULL;
 
 	plisql_check_syntax = false;
-
-	check_referenced_objects = false;
-	list_free(plisql_referenced_objects);
 
 	MemoryContextSwitchTo(plisql_compile_tmp_cxt);
 	plisql_compile_tmp_cxt = NULL;
@@ -3983,6 +3982,9 @@ plisql_compile_inline_internal(char *proc_source)
 	function->fn_ret_vardno = -1;
 	function->fn_no_return = false;
 	function->requires_procedure_resowner = false;
+
+	check_referenced_objects = false;
+	plisql_referenced_objects = NIL;
 
 	plisql_ns_init();
 	plisql_ns_push(func_name, PLISQL_LABEL_BLOCK);
