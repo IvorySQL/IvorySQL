@@ -17,6 +17,7 @@ for my $settings (
 	[ 'ci-runner', 'interchange' ],
 	[ 'ci-runner', 'normal' ],
 	[ 'ci-runner', 'lowercase' ],
+	[ 'ci-@extschema@', 'interchange' ],
 	[ 'john.doe', 'interchange' ])
 {
 	my ($user, $casemode) = @$settings;
@@ -48,8 +49,13 @@ for my $settings (
 }
 
 # Use both spellings so that choosing the wrong owner can succeed silently.
+# The operating system user may itself be named ci-runner.
 my $node = PostgreSQL::Test::Cluster->new('owner_probe');
-$node->init(extra => [ '-m', 'oracle', '-C', 'interchange' ]);
+my $admin = 'owner_admin';
+my $connstr = "dbname=postgres user=$admin";
+$node->init(
+	extra => [ '-m', 'oracle', '-C', 'interchange', '-U', $admin ],
+	auth_extra => [ '--create-role', $admin ]);
 $node->start;
 my $dir = PostgreSQL::Test::Utils::tempdir();
 mkdir "$dir/extension" or die "mkdir: $!";
@@ -85,7 +91,7 @@ append_to_file("$dir/extension/owner_nested--1.0--1.1.sql", q{
 	CREATE TABLE local_result AS SELECT read_local() AS val;
 });
 $dir =~ s!\\!/!g if $windows_os;
-my $port = $node->safe_psql('postgres', 'SHOW ivorysql.port', connstr => 'postgres');
+my $port = $node->safe_psql('postgres', 'SHOW ivorysql.port', connstr => $connstr);
 $port =~ s/\r\z// if $windows_os;
 my $result = $node->safe_psql(
 	'postgres', q{
@@ -117,7 +123,7 @@ my $result = $node->safe_psql(
 		SELECT attname FROM pg_attribute
 		WHERE attrelid = 'joined_name'::regclass AND attnum = 1;
 	},
-	connstr => 'postgres',
+	connstr => $connstr,
 	extra_params => [ '-p', $port, '--set', "dir=$dir" ]);
 $result =~ s/\r\z// if $windows_os;
 my @checks = split /\r?\n/, $result;
@@ -136,7 +142,7 @@ $result = $node->safe_psql(
 		ALTER EXTENSION owner_nested UPDATE TO '1.1';
 		SELECT val FROM local_result;
 	},
-	connstr => 'postgres',
+	connstr => $connstr,
 	extra_params => [ '-p', $port, '--set', "dir=$dir" ]);
 $result =~ s/\r\z// if $windows_os;
 is($result, 'upper', 'a matching comment cannot affect a function body');

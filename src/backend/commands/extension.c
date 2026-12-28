@@ -1300,71 +1300,77 @@ extension_is_trusted(ExtensionControlFile *control)
 }
 
 /*
- * Record the byte ranges of quoted owner expansions, never their spelling.
- * Later substitutions shift only the ranges in the unchanged chunks.
- * Follow replace_text's non-overlapping C-locale matches at character
- * boundaries.  In GB18030, even '@' can be part of a multibyte character.
+ * Record quoted owner expansions as we emit them.  Later substitutions
+ * operate between these spans: a role name may itself contain @extschema@
+ * or MODULE_PATHNAME.  Only the surrounding script is template text.
  */
 static Datum
 replace_script_text(Datum sql, const char *token, const char *value,
 					ScriptOwners *owners, bool record)
 {
-	Datum		result;
+	StringInfoData out = {0};
 	text	   *input;
 	const char *src;
 	const char *end;
+	const char *chunk;
 	const char *p;
 	int			fromlen = strlen(token);
 	int			tolen = strlen(value);
-	int			shift = 0;
-	int			chunk = 0;
 	ListCell   *lc = list_head(owners->spans);
 
-	result = DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, sql,
-									 CStringGetTextDatum(token),
-									 CStringGetTextDatum(value));
-	if (result == sql || (!record && !lc))
-		return result;
+	if (!record && !lc)
+		return DirectFunctionCall3Coll(replace_text, C_COLLATION_OID, sql,
+									   CStringGetTextDatum(token),
+									   CStringGetTextDatum(value));
 
 	input = DatumGetTextPP(sql);
 	src = VARDATA_ANY(input);
 	end = src + VARSIZE_ANY_EXHDR(input);
-	p = src;
-	while (record || lc)
+	if (record)
+		owners->length = tolen;
+	chunk = p = src;
+	for (;;)
 	{
-		CHECK_FOR_INTERRUPTS();
-		while (p < end && (end - p < fromlen || memcmp(p, token, fromlen)))
-			p += pg_mblen_range(p, end);
+		OwnerSpan  *span = lc ? lfirst(lc) : NULL;
+		const char *limit = span ? src + span->dest : end;
 
-		/* Move the spans in the bytes preceding this replacement. */
-		while (lc)
+		/* Even '@' can be part of a multibyte character in GB18030. */
+		while (p < limit)
 		{
-			OwnerSpan  *span = lfirst(lc);
+			if (limit - p < fromlen || memcmp(p, token, fromlen) != 0)
+			{
+				p += pg_mblen_range(p, limit);
+				continue;
+			}
+			CHECK_FOR_INTERRUPTS();
+			if (!out.data)
+				initStringInfo(&out);
+			appendBinaryStringInfo(&out, chunk, p - chunk);
+			if (record)
+			{
+				OwnerSpan  *site = palloc_object(OwnerSpan);
 
-			if (span->dest >= p - src)
-				break;
-			if (span->dest < chunk || span->dest + owners->length > p - src)
-				span->dest = -1;	/* overwritten by another substitution */
-			else
-				span->dest += shift;
-			lc = lnext(owners->spans, lc);
+				site->source = p - src;
+				site->dest = out.len;
+				owners->spans = lappend(owners->spans, site);
+			}
+			appendBinaryStringInfo(&out, value, tolen);
+			p += fromlen;
+			chunk = p;
 		}
-		if (p == end)
+		if (!span)
 			break;
-		if (record)
-		{
-			OwnerSpan  *span = palloc_object(OwnerSpan);
 
-			span->source = p - src;
-			span->dest = span->source + shift;
-			owners->length = tolen;
-			owners->spans = lappend(owners->spans, span);
-		}
-		shift += tolen - fromlen;
-		p += fromlen;
-		chunk = p - src;
+		span->dest = out.len + (p - chunk);
+		p += owners->length;
+		lc = lnext(owners->spans, lc);
 	}
-	return result;
+	if (!out.data)
+		return sql;
+	appendBinaryStringInfo(&out, chunk, end - chunk);
+	input = cstring_to_text_with_len(out.data, out.len);
+	pfree(out.data);
+	return PointerGetDatum(input);
 }
 
 /* Only the original input of this raw parse can have owner spans. */
@@ -1586,6 +1592,7 @@ execute_extension_script(Oid extensionOid, ExtensionControlFile *control,
 			const char *userName = GetUserNameFromId(uid, false);
 			const char *qUserName = quote_identifier(userName);
 
+			/* Oracle initdb installs plpgsql before switching parsers. */
 			t_sql = replace_script_text(t_sql, "@extowner@", qUserName,
 										&owners, DB_ORACLE == database_mode &&
 										qUserName[0] == '"');
