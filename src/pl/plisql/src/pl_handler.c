@@ -866,23 +866,6 @@ plisql_inline_handler(PG_FUNCTION_ARGS)
 	}
 	PG_CATCH();
 	{
-		if (codeblock->do_from_call && oldcontext != ErrorContext)
-		{
-			ErrorData  *edata;
-
-			/* Save error info */
-			MemoryContextSwitchTo(oldcontext);
-			edata = CopyErrorData();
-			FlushErrorState();
-			
-			/* For CALL statements expect only primary error message */
-			if (edata->message)
-				elog(ERROR, "%s", edata->message);
-			else
-				ThrowErrorData(edata);
-			FreeErrorData(edata);
-		}
-
 		pop_oraparam_stack(oraparam_top_level - 1, oraparam_cur_level);
 		if (ora_forward)
 			backward_oraparam_stack();
@@ -917,6 +900,24 @@ plisql_inline_handler(PG_FUNCTION_ARGS)
 
 		/* ... so we can free subsidiary storage */
 		plisql_free_function_memory(func, 0, 0);
+
+		if (codeblock->do_from_call && oldcontext != ErrorContext)
+		{
+			ErrorData  *edata;
+
+			/* Save error info */
+			MemoryContextSwitchTo(oldcontext);
+			edata = CopyErrorData();
+			FlushErrorState();
+
+			/* For CALL statements expect only primary error message */
+			if (edata->message)
+				ereport(ERROR,
+						(errcode(edata->sqlerrcode),
+						 errmsg_internal("%s", edata->message)));
+			else
+				ThrowErrorData(edata);
+		}
 
 		/* And propagate the error */
 		PG_RE_THROW();
