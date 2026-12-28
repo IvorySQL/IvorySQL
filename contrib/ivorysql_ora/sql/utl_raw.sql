@@ -33,3 +33,19 @@ SELECT pg_catalog.encode(
     'hex');
 \c :original_db
 DROP DATABASE utl_raw_latin1;
+
+-- LENGTH(RAW) uses the hexadecimal VARCHAR2 representation (two characters
+-- per RAW byte), while NULL and empty RAW return NULL.
+SELECT LENGTH(UTL_RAW.CAST_TO_RAW('abc')) AS ascii_len,
+       LENGTH(UTL_RAW.CAST_TO_RAW('中文测试')) AS utf8_len,
+       LENGTH(HEXTORAW('616263')::sys.raw) AS hex_len,
+       LENGTH(HEXTORAW('00')::sys.raw) AS zero_byte_len,
+       sys.length(HEXTORAW('616263')::sys.raw) AS qualified_len
+FROM dual;
+SELECT LENGTH(CAST('abc' AS sys.raw)) AS cast_len,
+       LENGTH(CAST(NULL AS RAW(10))) IS NULL AS null_len,
+       LENGTH(CAST(pg_catalog.decode('', 'hex') AS sys.raw)) IS NULL AS empty_len
+FROM dual;
+-- Ordinary BYTEA values keep the PostgreSQL byte length.
+SELECT LENGTH('abc'::pg_catalog.bytea) AS bytea_len,
+       sys.length(HEXTORAW('616263')) AS bytea_qualified_len;

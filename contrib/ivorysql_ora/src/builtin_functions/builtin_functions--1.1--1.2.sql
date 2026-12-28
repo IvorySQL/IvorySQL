@@ -261,3 +261,27 @@ $$ LANGUAGE plisql SECURITY INVOKER
 	$fn$, arg_a, arg_b, result_type);
 END
 $do$ LANGUAGE plpgsql;
+
+/*
+ * Oracle's LENGTH(RAW) implicitly converts RAW to VARCHAR2, where each byte
+ * is represented by two hexadecimal characters.
+ */
+CREATE OR REPLACE FUNCTION sys.length(sys.raw)
+RETURNS integer
+AS 'MODULE_PATHNAME', 'orarawlen'
+LANGUAGE C
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
+
+/*
+ * Keep sys.length(bytea) unambiguous alongside the new RAW overload and
+ * preserve PostgreSQL's byte length semantics for BYTEA values.
+ */
+CREATE OR REPLACE FUNCTION sys.length(pg_catalog.bytea)
+RETURNS integer
+AS 'MODULE_PATHNAME', 'oravarcharoctetlen'
+LANGUAGE C
+STRICT
+PARALLEL SAFE
+IMMUTABLE;
