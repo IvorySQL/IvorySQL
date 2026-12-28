@@ -1283,7 +1283,7 @@ from (values ('abc'), (''), (' '), ('今天'),
 -- likewise yields \x616263).  We agree on the mechanism but not on the
 -- number: PG's bytea output carries the "\x" prefix, so each answer below is
 -- Oracle's plus two.  That is the cast's semantics, not lengthc's.
--- length()/lengthb() sit this out because they have exact bytea matches.
+-- length() now uses the RAW overload (two hex chars per stored byte); lengthb() keeps the byte count.
 --
 -- BLOB is a different matter: it is a LOB, so Oracle rejects it and so do
 -- we -- see (7).

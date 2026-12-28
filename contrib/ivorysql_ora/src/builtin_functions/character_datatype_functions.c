@@ -55,6 +55,7 @@ PG_FUNCTION_INFO_V1(oracharlen);
 PG_FUNCTION_INFO_V1(oracharoctetlen);
 PG_FUNCTION_INFO_V1(oravarcharlen);
 PG_FUNCTION_INFO_V1(oravarcharoctetlen);
+PG_FUNCTION_INFO_V1(orarawlen);
 PG_FUNCTION_INFO_V1(ora_lengthc);
 PG_FUNCTION_INFO_V1(ora_lengthc_unsupported);
 PG_FUNCTION_INFO_V1(rtrim1);
@@ -226,6 +227,33 @@ oravarcharoctetlen(PG_FUNCTION_ARGS)
 
 	/* We need not detoast the input at all */
 	PG_RETURN_INT32(toast_raw_datum_size(str) - VARHDRSZ);
+}
+
+/*
+ * length() for RAW values.
+ *
+ * Oracle's LENGTH(RAW) applies the implicit VARCHAR2 conversion first, which
+ * represents each RAW byte as two hexadecimal characters.  An empty RAW value
+ * is NULL in Oracle.
+ */
+Datum
+orarawlen(PG_FUNCTION_ARGS)
+{
+	Datum		raw = PG_GETARG_DATUM(0);
+	int			len;
+
+	/* We need not detoast the input at all */
+	len = (int) (toast_raw_datum_size(raw) - VARHDRSZ);
+
+	if (len == 0)
+		PG_RETURN_NULL();
+
+	if (len > PG_INT32_MAX / 2)
+		ereport(ERROR,
+				(errcode(ERRCODE_NUMERIC_VALUE_OUT_OF_RANGE),
+				 errmsg("integer out of range")));
+
+	PG_RETURN_INT32(len * 2);
 }
 
 /*
