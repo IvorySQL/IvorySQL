@@ -225,6 +225,18 @@ BEGIN
 END;
 $$;
 
+-- A lone matching byte at the last in-window position and one step beyond.
+-- Exercise sparse flags in both arrays without a large allocation in CI.
+WITH inputs AS (
+    SELECT repeat('b', 4095) || 'ab' || repeat('b', 4095) AS in_range,
+           repeat('b', 4095) || 'ba' || repeat('b', 4095) AS out_of_range
+)
+SELECT sys.ora_utl_match_jaro_winkler_similarity('a', in_range) AS forward_score,
+       sys.ora_utl_match_jaro_winkler_similarity(in_range, 'a') AS reverse_score,
+       sys.ora_utl_match_jaro_winkler('a', out_of_range) AS forward_miss,
+       sys.ora_utl_match_jaro_winkler(out_of_range, 'a') AS reverse_miss
+FROM inputs;
+
 -- Large equal values exercise the exact-match path without changing the
 -- bytewise semantics of any of the four public calculations.
 CREATE TEMP TABLE utl_match_equal_input AS

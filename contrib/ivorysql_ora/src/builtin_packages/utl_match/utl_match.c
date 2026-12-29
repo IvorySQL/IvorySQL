@@ -198,7 +198,7 @@ jaro(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 	int			window;
 	int			i,
 				j;
-	int		   *s1match,
+	bool	   *s1match,
 			   *s2match;
 	long		m = 0,
 				t = 0,
@@ -218,8 +218,9 @@ jaro(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 	if (window > 0)
 		window--;
 
-	s1match = (int *) palloc0(n1 * sizeof(int));
-	s2match = (int *) palloc0(n2 * sizeof(int));
+	/* Keep each flag array no larger than the corresponding input. */
+	s1match = palloc0_array(bool, n1);
+	s2match = palloc0_array(bool, n2);
 
 	/*
 	 * Count matching bytes: each byte of s1 can match a not yet used byte
@@ -245,8 +246,8 @@ jaro(const unsigned char *s1, int n1, const unsigned char *s2, int n2)
 			}
 			if (!s2match[j] && s1[i] == s2[j])
 			{
-				s1match[i] = 1;
-				s2match[j] = 1;
+				s1match[i] = true;
+				s2match[j] = true;
 				m++;
 				break;
 			}
