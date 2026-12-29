@@ -52,6 +52,7 @@
 #define int2size(v)			v
 #define size2int(v)			v
 
+#define CHARSETMISMATCH			"CHARSETMISMATCH"
 #define INVALID_FILEHANDLE		"INVALID_FILEHANDLE"
 #define INVALID_MAXLINESIZE		"INVALID_MAXLINESIZE"
 #define INVALID_MODE			"INVALID_MODE"
@@ -64,6 +65,8 @@
 
 /* ora_utl_file functions */
 PG_FUNCTION_INFO_V1(ora_utl_file_fopen);
+PG_FUNCTION_INFO_V1(ora_utl_file_fopen_nchar);
+PG_FUNCTION_INFO_V1(ora_utl_file_check_charset);
 PG_FUNCTION_INFO_V1(ora_utl_file_is_open);
 PG_FUNCTION_INFO_V1(ora_utl_file_fclose);
 PG_FUNCTION_INFO_V1(ora_utl_file_fclose_all);
@@ -117,8 +120,9 @@ resource_cleanup_callback(ResourceReleasePhase phase,
                          bool isCommit,
                          bool isTopLevel,
                          void *arg);
+static uint32 do_fopen(PG_FUNCTION_ARGS, bool is_nchar);
 static FILE *free_slot(uint32 sid);
-static uint32 reserve_slot(FILE *fd, int max_linesize, int encoding);
+static uint32 reserve_slot(FILE *fd, int max_linesize, int encoding, bool is_nchar);
 
 /* Helper macros */
 #define IS_VALID_PTR(d) ((d) != (NULL))
@@ -141,6 +145,7 @@ static uint32 reserve_slot(FILE *fd, int max_linesize, int encoding);
 #define STRERROR_WARNING(msg) \
 	do { char *strerr = strerror(errno); CUSTOM_WARNING(msg, strerr); } while(0);
 
+#define CHARSETMISMATCH_EXCEPTION()		CUSTOM_EXCEPTION(CHARSETMISMATCH, "File was opened with a different character set mode.")
 #define INVALID_FILEHANDLE_EXCEPTION()	CUSTOM_EXCEPTION(INVALID_FILEHANDLE, "File handle is invalid.")
 #define INVALID_FILEHANDLE_WARNING()	CUSTOM_WARNING(INVALID_FILEHANDLE, "File handle is invalid.")
 
@@ -192,6 +197,7 @@ typedef struct FileSlot
 	int		max_linesize;
 	int		encoding;
 	uint32	id;
+	bool	is_nchar;
 } FileSlot;
 
 #define MAX_SLOTS		50			/* Oracle 10g supports 50 files */
@@ -216,15 +222,17 @@ next_slotid(void)
  * Returns slot ID or INVALID_SLOTID if no free slot found
  */
 static uint32
-reserve_slot(FILE *fd, int max_linesize, int encoding)
+reserve_slot(FILE *fd, int max_linesize, int encoding, bool is_nchar)
 {
+	int			i;
+
 	if(fd == NULL)
 	{
 		INVALID_FILEHANDLE_WARNING();
 		return INVALID_SLOTID;
 	}
 
-	for (int i = 0; i < MAX_SLOTS; i++)
+	for (i = 0; i < MAX_SLOTS; i++)
 	{
 		if (slots[i].id != INVALID_SLOTID)
 			continue;
@@ -233,6 +241,7 @@ reserve_slot(FILE *fd, int max_linesize, int encoding)
 		slots[i].fd = fd;
 		slots[i].max_linesize = max_linesize;
 		slots[i].encoding = encoding;
+		slots[i].is_nchar = is_nchar;
 
 		return slots[i].id;
 	}
@@ -249,8 +258,9 @@ static FILE *
 free_slot(uint32 sid)
 {
 	FILE *fd = NULL;
+	int			i;
 
-	for (int i = 0; i < MAX_SLOTS; i++)
+	for (i = 0; i < MAX_SLOTS; i++)
 	{
 		if (slots[i].id == sid)
 		{
@@ -260,6 +270,7 @@ free_slot(uint32 sid)
 			slots[i].fd = NULL;
 			slots[i].max_linesize = 0;
 			slots[i].encoding = 0;
+			slots[i].is_nchar = false;
 
 			return fd;
 		}
@@ -300,8 +311,8 @@ IO_EXCEPTION(void)
  * Exceptions:
  *  INVALID_MODE, INVALID_OPERATION, INVALID_PATH, INVALID_MAXLINESIZE
  */
-Datum
-ora_utl_file_fopen(PG_FUNCTION_ARGS)
+static uint32
+do_fopen(PG_FUNCTION_ARGS, bool is_nchar)
 {
 	text			*open_mode;
 	int				max_linesize;
@@ -325,7 +336,9 @@ ora_utl_file_fopen(PG_FUNCTION_ARGS)
 	max_linesize = PG_GETARG_INT32(3);
 	CHECK_LINESIZE(max_linesize);
 
-	if (PG_NARGS() > 4 && !PG_ARGISNULL(4))
+	if (is_nchar)
+		encoding = PG_UTF8;
+	else if (PG_NARGS() > 4 && !PG_ARGISNULL(4))
 	{
 		const char *encname = NameStr(*PG_GETARG_NAME(4));
 		encoding = pg_char_to_encoding(encname);
@@ -377,7 +390,7 @@ ora_utl_file_fopen(PG_FUNCTION_ARGS)
 	if (fd == NULL)
 		IO_EXCEPTION();
 
-	sid = reserve_slot(fd, max_linesize, encoding);
+	sid = reserve_slot(fd, max_linesize, encoding, is_nchar);
 	if (sid == INVALID_SLOTID)
 	{
 		fclose(fd);
@@ -402,7 +415,54 @@ ora_utl_file_fopen(PG_FUNCTION_ARGS)
 		callback_registered = true;
 	}
 
-	PG_RETURN_UINT32(sid);
+	return sid;
+}
+
+Datum
+ora_utl_file_fopen(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_UINT32(do_fopen(fcinfo, false));
+}
+
+Datum
+ora_utl_file_fopen_nchar(PG_FUNCTION_ARGS)
+{
+	PG_RETURN_UINT32(do_fopen(fcinfo, true));
+}
+
+/*
+ * Verify that an open file handle matches the caller's NCHAR / non-NCHAR mode.
+ * Raises INVALID_FILEHANDLE if the handle is NULL or not open, and
+ * CHARSETMISMATCH if an NCHAR handle is passed to a non-NCHAR routine or
+ * vice versa.
+ */
+Datum
+ora_utl_file_check_charset(PG_FUNCTION_ARGS)
+{
+	uint32		sid;
+	bool		expect_nchar;
+	int			i;
+
+	CHECK_FILE_HANDLE();
+	NOT_NULL_ARG(1);
+	sid = PG_GETARG_UINT32(0);
+	expect_nchar = PG_GETARG_BOOL(1);
+
+	if (sid == INVALID_SLOTID)
+		INVALID_FILEHANDLE_EXCEPTION();
+
+	for (i = 0; i < MAX_SLOTS; i++)
+	{
+		if (slots[i].id == sid && slots[i].fd != NULL)
+		{
+			if (slots[i].is_nchar != expect_nchar)
+				CHARSETMISMATCH_EXCEPTION();
+			PG_RETURN_VOID();
+		}
+	}
+
+	INVALID_FILEHANDLE_EXCEPTION();
+	pg_unreachable();
 }
 
 Datum
@@ -1143,6 +1203,7 @@ close_all_files(void)
 			slots[i].fd = NULL;
 			slots[i].max_linesize = 0;
 			slots[i].encoding = 0;
+			slots[i].is_nchar = false;
 
 			/* 
 			 * Oracle documentation says: FCLOSE_ALL does not alter the state of the 

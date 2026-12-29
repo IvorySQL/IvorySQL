@@ -343,6 +343,81 @@ begin
 end;
 /
 
+-- mixing NCHAR and non-NCHAR handles must raise CHARSETMISMATCH
+declare
+    fn UTL_FILE.FILE_TYPE;
+    fc UTL_FILE.FILE_TYPE;
+    line text;
+begin
+    fn := utl_file.fopen_nchar('data_directory', 'regress-mix-nchar.txt', 'w');
+    begin
+        utl_file.put_line(fn, 'ordinary write on nchar handle');
+    exception
+        when others then
+            raise notice 'nchar handle + put_line: %', sqlerrm;
+    end;
+    begin
+        utl_file.put(fn, 'ordinary put on nchar handle');
+    exception
+        when others then
+            raise notice 'nchar handle + put: %', sqlerrm;
+    end;
+    begin
+        utl_file.putf(fn, 'ordinary putf %s', 'x');
+    exception
+        when others then
+            raise notice 'nchar handle + putf: %', sqlerrm;
+    end;
+    utl_file.put_line_nchar(fn, 'valid nchar line');
+    utl_file.new_line(fn);
+    utl_file.fflush(fn);
+    utl_file.fclose(fn);
+
+    fn := utl_file.fopen_nchar('data_directory', 'regress-mix-nchar.txt', 'r');
+    begin
+        utl_file.get_line(fn, line);
+    exception
+        when others then
+            raise notice 'nchar handle + get_line: %', sqlerrm;
+    end;
+    utl_file.get_line_nchar(fn, line);
+    raise notice 'nchar handle + get_line_nchar: >>%<<', line;
+    utl_file.fclose(fn);
+
+    -- closed handle still reports INVALID_FILEHANDLE before charset check
+    begin
+        utl_file.put_line(fn, 'closed handle');
+    exception
+        when others then
+            raise notice 'closed nchar handle + put_line: %', sqlerrm;
+    end;
+
+    fc := utl_file.fopen('data_directory', 'regress-mix-char.txt', 'w');
+    begin
+        utl_file.put_line_nchar(fc, 'nchar write on ordinary handle');
+    exception
+        when others then
+            raise notice 'char handle + put_line_nchar: %', sqlerrm;
+    end;
+    utl_file.put_line(fc, 'valid char line');
+    utl_file.fclose(fc);
+
+    fc := utl_file.fopen('data_directory', 'regress-mix-char.txt', 'r');
+    begin
+        utl_file.get_line_nchar(fc, line);
+    exception
+        when others then
+            raise notice 'char handle + get_line_nchar: %', sqlerrm;
+    end;
+    utl_file.get_line(fc, line);
+    raise notice 'char handle + get_line: >>%<<', line;
+    utl_file.fclose(fc);
+
+    utl_file.fremove('data_directory', 'regress-mix-nchar.txt');
+    utl_file.fremove('data_directory', 'regress-mix-char.txt');
+end;
+/
+
 -- clean up
 delete from sys.utl_file_directory where dirname = 'data_directory';
 /
