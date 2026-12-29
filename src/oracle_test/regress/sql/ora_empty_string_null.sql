@@ -116,12 +116,51 @@ SHOW ivorysql.enable_emptystring_to_NULL;
 SELECT '' IS NULL AS is_null, LENGTH('') AS len, '' = '' AS eq_eq;
 -- conversion disabled: f | 0 | t, i.e. plain PostgreSQL
 
-CREATE TABLE t_es_off (v VARCHAR2(10));
-INSERT INTO t_es_off VALUES ('');
-SELECT v IS NULL AS v_null, LENGTH(v) AS v_len FROM t_es_off;
-SELECT COUNT(*) AS cnt FROM t_es_off WHERE v = '';
--- conversion disabled: the empty string is stored and matched: f | 0, then 1
-DROP TABLE t_es_off;
+-- With conversion disabled, the empty string is an ordinary non-NULL value
+SELECT COALESCE('', 'x') AS coalesce_v, NVL('', 'x') AS nvl_v,
+       DECODE('', '', 'empty', 'other') AS decode_v;
+SELECT 'a' || '' AS concat_v, LENGTH('a' || '') AS concat_len,
+       '' = NULL AS eq_null, '' IS DISTINCT FROM NULL AS distinct_null;
+SELECT TO_CHAR('') AS to_char_v, TO_CHAR('') IS NULL AS to_char_null;
+SELECT CAST('' AS NUMBER);
+
+-- VARCHAR2, CHAR and TEXT keep the empty string and CHAR is blank-padded
+CREATE TABLE t_es_off (id INT, v VARCHAR2(10), c CHAR(5), x TEXT);
+INSERT INTO t_es_off VALUES (1, '', '', '');
+INSERT INTO t_es_off VALUES (2, 'abc', 'abc', 'abc');
+SELECT id, v IS NULL AS v_null, LENGTH(v) AS v_len,
+       c IS NULL AS c_null, LENGTH(c) AS c_len,
+       x IS NULL AS x_null, LENGTH(x) AS x_len
+  FROM t_es_off ORDER BY id;
+SELECT id, c = '     ' AS c_eq_spaces, c = '' AS c_eq_empty,
+       v = '' AS v_eq_empty
+  FROM t_es_off ORDER BY id;
+SELECT id FROM t_es_off WHERE v = '' ORDER BY id;
+SELECT COUNT(DISTINCT v) AS cnt FROM t_es_off;
+SELECT v, COUNT(*) AS cnt FROM t_es_off GROUP BY v ORDER BY v;
+
+-- Constraints treat '' as a normal non-NULL value in this mode
+CREATE TABLE t_es_off_pk (v VARCHAR2(10) PRIMARY KEY);
+INSERT INTO t_es_off_pk VALUES ('');
+INSERT INTO t_es_off_pk VALUES ('');
+SELECT COUNT(*) AS rows, COUNT(v) AS non_null FROM t_es_off_pk;
+
+CREATE TABLE t_es_off_u (v VARCHAR2(10));
+CREATE UNIQUE INDEX t_es_off_u_idx ON t_es_off_u (v);
+INSERT INTO t_es_off_u VALUES ('');
+INSERT INTO t_es_off_u VALUES ('');
+SELECT COUNT(*) AS rows FROM t_es_off_u;
+
+CREATE TABLE t_es_off_nn (v VARCHAR2(10) NOT NULL);
+INSERT INTO t_es_off_nn VALUES ('');
+SELECT COUNT(*) AS rows, COUNT(v) AS non_null FROM t_es_off_nn;
+
+-- Character functions still return NULL when the result is empty
+SELECT SUBSTR('abc', 1, 0) AS sub0, SUBSTR('abc', 1, 0) IS NULL AS sub0_null,
+       SUBSTR('abc', 4) IS NULL AS past_end_null;
+SELECT COALESCE(SUBSTR('abc', 1, 0), '<NULL>') AS coalesce_sub;
+
+DROP TABLE t_es_off, t_es_off_pk, t_es_off_u, t_es_off_nn;
 
 SET ivorysql.enable_emptystring_to_NULL = on;
 SELECT '' IS NULL AS is_null;

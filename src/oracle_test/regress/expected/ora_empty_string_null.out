@@ -190,22 +190,120 @@ SELECT '' IS NULL AS is_null, LENGTH('') AS len, '' = '' AS eq_eq;
 (1 row)
 
 -- conversion disabled: f | 0 | t, i.e. plain PostgreSQL
-CREATE TABLE t_es_off (v VARCHAR2(10));
-INSERT INTO t_es_off VALUES ('');
-SELECT v IS NULL AS v_null, LENGTH(v) AS v_len FROM t_es_off;
- v_null | v_len 
---------+-------
- f      |     0
+-- With conversion disabled, the empty string is an ordinary non-NULL value
+SELECT COALESCE('', 'x') AS coalesce_v, NVL('', 'x') AS nvl_v,
+       DECODE('', '', 'empty', 'other') AS decode_v;
+ coalesce_v | nvl_v | decode_v 
+------------+-------+----------
+            |       | empty
 (1 row)
 
-SELECT COUNT(*) AS cnt FROM t_es_off WHERE v = '';
+SELECT 'a' || '' AS concat_v, LENGTH('a' || '') AS concat_len,
+       '' = NULL AS eq_null, '' IS DISTINCT FROM NULL AS distinct_null;
+ concat_v | concat_len | eq_null | distinct_null 
+----------+------------+---------+---------------
+ a        |          1 |         | t
+(1 row)
+
+SELECT TO_CHAR('') AS to_char_v, TO_CHAR('') IS NULL AS to_char_null;
+ to_char_v | to_char_null 
+-----------+--------------
+           | f
+(1 row)
+
+SELECT CAST('' AS NUMBER);
+ERROR:  invalid input syntax for type numeric: ""
+LINE 1: SELECT CAST('' AS NUMBER);
+                    ^
+-- VARCHAR2, CHAR and TEXT keep the empty string and CHAR is blank-padded
+CREATE TABLE t_es_off (id INT, v VARCHAR2(10), c CHAR(5), x TEXT);
+INSERT INTO t_es_off VALUES (1, '', '', '');
+INSERT INTO t_es_off VALUES (2, 'abc', 'abc', 'abc');
+SELECT id, v IS NULL AS v_null, LENGTH(v) AS v_len,
+       c IS NULL AS c_null, LENGTH(c) AS c_len,
+       x IS NULL AS x_null, LENGTH(x) AS x_len
+  FROM t_es_off ORDER BY id;
+ id | v_null | v_len | c_null | c_len | x_null | x_len 
+----+--------+-------+--------+-------+--------+-------
+  1 | f      |     0 | f      |     5 | f      |     0
+  2 | f      |     3 | f      |     5 | f      |     3
+(2 rows)
+
+SELECT id, c = '     ' AS c_eq_spaces, c = '' AS c_eq_empty,
+       v = '' AS v_eq_empty
+  FROM t_es_off ORDER BY id;
+ id | c_eq_spaces | c_eq_empty | v_eq_empty 
+----+-------------+------------+------------
+  1 | t           | t          | t
+  2 | f           | f          | f
+(2 rows)
+
+SELECT id FROM t_es_off WHERE v = '' ORDER BY id;
+ id 
+----
+  1
+(1 row)
+
+SELECT COUNT(DISTINCT v) AS cnt FROM t_es_off;
  cnt 
 -----
-   1
+   2
 (1 row)
 
--- conversion disabled: the empty string is stored and matched: f | 0, then 1
-DROP TABLE t_es_off;
+SELECT v, COUNT(*) AS cnt FROM t_es_off GROUP BY v ORDER BY v;
+  v  | cnt 
+-----+-----
+     |   1
+ abc |   1
+(2 rows)
+
+-- Constraints treat '' as a normal non-NULL value in this mode
+CREATE TABLE t_es_off_pk (v VARCHAR2(10) PRIMARY KEY);
+INSERT INTO t_es_off_pk VALUES ('');
+INSERT INTO t_es_off_pk VALUES ('');
+ERROR:  duplicate key value violates unique constraint "t_es_off_pk_pkey"
+DETAIL:  Key (v)=() already exists.
+SELECT COUNT(*) AS rows, COUNT(v) AS non_null FROM t_es_off_pk;
+ rows | non_null 
+------+----------
+    1 |        1
+(1 row)
+
+CREATE TABLE t_es_off_u (v VARCHAR2(10));
+CREATE UNIQUE INDEX t_es_off_u_idx ON t_es_off_u (v);
+INSERT INTO t_es_off_u VALUES ('');
+INSERT INTO t_es_off_u VALUES ('');
+ERROR:  duplicate key value violates unique constraint "t_es_off_u_idx"
+DETAIL:  Key (v)=() already exists.
+SELECT COUNT(*) AS rows FROM t_es_off_u;
+ rows 
+------
+    1
+(1 row)
+
+CREATE TABLE t_es_off_nn (v VARCHAR2(10) NOT NULL);
+INSERT INTO t_es_off_nn VALUES ('');
+SELECT COUNT(*) AS rows, COUNT(v) AS non_null FROM t_es_off_nn;
+ rows | non_null 
+------+----------
+    1 |        1
+(1 row)
+
+-- Character functions still return NULL when the result is empty
+SELECT SUBSTR('abc', 1, 0) AS sub0, SUBSTR('abc', 1, 0) IS NULL AS sub0_null,
+       SUBSTR('abc', 4) IS NULL AS past_end_null;
+ sub0 | sub0_null | past_end_null 
+------+-----------+---------------
+      | t         | t
+(1 row)
+
+SELECT COALESCE(SUBSTR('abc', 1, 0), '<NULL>') AS coalesce_sub;
+ coalesce_sub 
+--------------
+ <NULL>
+(1 row)
+
+DROP TABLE t_es_off, t_es_off_pk, t_es_off_u, t_es_off_nn;
 SET ivorysql.enable_emptystring_to_NULL = on;
 SELECT '' IS NULL AS is_null;
  is_null 
