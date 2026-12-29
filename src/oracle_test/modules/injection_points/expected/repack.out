@@ -1,6 +1,6 @@
 Parsed test spec with 2 sessions
 
-starting permutation: wait_before_lock change_existing change_new change_subxact1 change_subxact2 check2 wakeup_before_lock check1
+starting permutation: wait_before_lock change_existing change_new change_subxact1 change_subxact2 save_rowids check2 wakeup_before_lock check1
 injection_points_attach
 -----------------------
                        
@@ -39,6 +39,10 @@ step change_subxact2:
 	INSERT INTO repack_test(i, j) VALUES (110, 111);
 	COMMIT;
 
+step save_rowids: 
+	INSERT INTO expected_rowids
+	SELECT i, (rowid).rowno FROM repack_test;
+
 step check2: 
 	INSERT INTO relfilenodes(node)
 	SELECT relfilenode FROM pg_class WHERE relname='repack_test';
@@ -47,6 +51,10 @@ step check2:
 
 	INSERT INTO data_s2(i, j)
 	SELECT i, j FROM repack_test;
+
+	SELECT count(*)
+	FROM repack_test r FULL JOIN expected_rowids e USING (i)
+	WHERE r.i IS NULL OR e.i IS NULL OR (r.rowid).rowno <> e.rowno;
 
   i|  j
 ---+---
@@ -59,6 +67,11 @@ step check2:
 102|100
 110|111
 (8 rows)
+
+count
+-----
+    0
+(1 row)
 
 step wakeup_before_lock: 
 	SELECT injection_points_wakeup('repack-concurrently-before-lock');
@@ -84,6 +97,10 @@ step check1:
 	FROM data_s1 d1 FULL JOIN data_s2 d2 USING (i, j)
 	WHERE d1.i ISNULL OR d2.i ISNULL;
 
+	SELECT count(*)
+	FROM repack_test r FULL JOIN expected_rowids e USING (i)
+	WHERE r.i IS NULL OR e.i IS NULL OR (r.rowid).rowno <> e.rowno;
+
 count
 -----
     2
@@ -100,6 +117,11 @@ count
 102|100
 110|111
 (8 rows)
+
+count
+-----
+    0
+(1 row)
 
 count
 -----

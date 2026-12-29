@@ -34,6 +34,7 @@
 
 #include "access/amapi.h"
 #include "access/heapam.h"
+#include "access/htup_details.h"
 #include "access/multixact.h"
 #include "access/relscan.h"
 #include "access/tableam.h"
@@ -175,13 +176,15 @@ static bool repack_is_permitted_for_relation(RepackCommand cmd,
 
 static void apply_concurrent_changes(BufFile *file, ChangeContext *chgcxt);
 static void apply_concurrent_insert(Relation rel, TupleTableSlot *slot,
-									ChangeContext *chgcxt);
+									ChangeContext *chgcxt, uint32 options);
 static void apply_concurrent_update(Relation rel, TupleTableSlot *spilled_tuple,
 									TupleTableSlot *ondisk_tuple,
 									ChangeContext *chgcxt);
 static void apply_concurrent_delete(Relation rel, TupleTableSlot *slot);
-static void restore_tuple(BufFile *file, Relation relation,
-						  TupleTableSlot *slot);
+static void materialize_rowid_tuple(Relation rel, TupleTableSlot *srcslot,
+									TupleTableSlot *dstslot, int64 rowid);
+static bool restore_tuple(BufFile *file, Relation relation,
+						  TupleTableSlot *slot, int64 *rowid);
 static void adjust_toast_pointers(Relation relation, TupleTableSlot *dest,
 								  TupleTableSlot *src);
 static bool find_target_tuple(Relation rel, ChangeContext *chgcxt,
@@ -2549,6 +2552,7 @@ apply_concurrent_changes(BufFile *file, ChangeContext *chgcxt)
 	TupleTableSlot *spilled_tuple;
 	TupleTableSlot *old_update_tuple;
 	TupleTableSlot *ondisk_tuple;
+	TupleTableSlot *rowid_slot = NULL;
 	bool		have_old_tuple = false;
 	MemoryContext oldcxt;
 
@@ -2559,12 +2563,23 @@ apply_concurrent_changes(BufFile *file, ChangeContext *chgcxt)
 	old_update_tuple = MakeSingleTupleTableSlot(RelationGetDescr(rel),
 												&TTSOpsVirtual);
 
+	/*
+	 * Virtual slots do not retain the tuple header's ROWID.  Keep a
+	 * heap-tuple slot for concurrent inserts and updates so the original
+	 * value can be restored before replaying the change on the new heap.
+	 */
+	if (rel->rd_rel->relhasrowid)
+		rowid_slot = MakeSingleTupleTableSlot(RelationGetDescr(rel),
+											  &TTSOpsHeapTuple);
+
 	oldcxt = MemoryContextSwitchTo(GetPerTupleMemoryContext(chgcxt->cc_estate));
 
 	while (true)
 	{
 		size_t		nread;
 		ConcurrentChangeKind prevkind = kind;
+		int64		rowid = 0;
+		bool		has_rowid;
 
 		CHECK_FOR_INTERRUPTS();
 
@@ -2579,7 +2594,7 @@ apply_concurrent_changes(BufFile *file, ChangeContext *chgcxt)
 		 */
 		if (kind == CHANGE_UPDATE_OLD)
 		{
-			restore_tuple(file, rel, old_update_tuple);
+			(void) restore_tuple(file, rel, old_update_tuple, NULL);
 			have_old_tuple = true;
 			continue;
 		}
@@ -2604,11 +2619,20 @@ apply_concurrent_changes(BufFile *file, ChangeContext *chgcxt)
 		/*
 		 * Now restore the tuple into the slot and execute the change.
 		 */
-		restore_tuple(file, rel, spilled_tuple);
+		has_rowid = restore_tuple(file, rel, spilled_tuple, &rowid);
 
 		if (kind == CHANGE_INSERT)
 		{
-			apply_concurrent_insert(rel, spilled_tuple, chgcxt);
+			if (has_rowid && rowid_slot != NULL)
+			{
+				materialize_rowid_tuple(rel, spilled_tuple, rowid_slot, rowid);
+				apply_concurrent_insert(rel, rowid_slot, chgcxt,
+										TABLE_INSERT_NO_LOGICAL |
+										TABLE_INSERT_KEEP_ROWID);
+			}
+			else
+				apply_concurrent_insert(rel, spilled_tuple, chgcxt,
+										TABLE_INSERT_NO_LOGICAL);
 		}
 		else if (kind == CHANGE_DELETE)
 		{
@@ -2644,7 +2668,13 @@ apply_concurrent_changes(BufFile *file, ChangeContext *chgcxt)
 			 */
 			adjust_toast_pointers(rel, spilled_tuple, ondisk_tuple);
 
-			apply_concurrent_update(rel, spilled_tuple, ondisk_tuple, chgcxt);
+			if (has_rowid && rowid_slot != NULL)
+			{
+				materialize_rowid_tuple(rel, spilled_tuple, rowid_slot, rowid);
+				apply_concurrent_update(rel, rowid_slot, ondisk_tuple, chgcxt);
+			}
+			else
+				apply_concurrent_update(rel, spilled_tuple, ondisk_tuple, chgcxt);
 
 			ExecClearTuple(old_update_tuple);
 			have_old_tuple = false;
@@ -2659,8 +2689,33 @@ apply_concurrent_changes(BufFile *file, ChangeContext *chgcxt)
 	ExecDropSingleTupleTableSlot(spilled_tuple);
 	ExecDropSingleTupleTableSlot(ondisk_tuple);
 	ExecDropSingleTupleTableSlot(old_update_tuple);
+	if (rowid_slot != NULL)
+		ExecDropSingleTupleTableSlot(rowid_slot);
 
 	MemoryContextSwitchTo(oldcxt);
+}
+
+/*
+ * A virtual slot does not carry the tuple header's ROWID.  Rebuild the tuple
+ * in the destination heap-tuple slot's memory context and restore the
+ * original ROWID before inserting or updating the new heap.  The tuple must
+ * outlive the per-tuple context reset in apply_concurrent_changes().
+ */
+static void
+materialize_rowid_tuple(Relation rel, TupleTableSlot *srcslot,
+						TupleTableSlot *dstslot, int64 rowid)
+{
+	HeapTuple	newtuple;
+	MemoryContext oldcontext;
+
+	slot_getallattrs(srcslot);
+	oldcontext = MemoryContextSwitchTo(dstslot->tts_mcxt);
+	newtuple = heap_form_tuple(RelationGetDescr(rel),
+							   srcslot->tts_values,
+							   srcslot->tts_isnull);
+	HeapTupleSetRowId(newtuple, rowid);
+	MemoryContextSwitchTo(oldcontext);
+	ExecStoreHeapTuple(newtuple, dstslot, true);
 }
 
 /*
@@ -2669,11 +2724,10 @@ apply_concurrent_changes(BufFile *file, ChangeContext *chgcxt)
  */
 static void
 apply_concurrent_insert(Relation rel, TupleTableSlot *slot,
-						ChangeContext *chgcxt)
+						ChangeContext *chgcxt, uint32 options)
 {
 	/* Put the tuple in the table, but make sure it won't be decoded */
-	table_tuple_insert(rel, slot, GetCurrentCommandId(true),
-					   TABLE_INSERT_NO_LOGICAL, NULL);
+	table_tuple_insert(rel, slot, GetCurrentCommandId(true), options, NULL);
 
 	/* Update indexes with this new tuple. */
 	ExecInsertIndexTuples(chgcxt->cc_rri,
@@ -2758,18 +2812,22 @@ apply_concurrent_delete(Relation rel, TupleTableSlot *slot)
 /*
  * Read tuple from file and put it in the input slot.  All memory is allocated
  * in the current memory context; caller is responsible for freeing it as
- * appropriate.
+ * appropriate.  Return whether the stored tuple had a ROWID; if so and rowid
+ * is non-NULL, also return its value before the tuple is deformed into the
+ * slot.
  *
  * External attributes are stored in separate memory chunks, in order to avoid
  * exceeding MaxAllocSize - that could happen if the individual attributes are
  * smaller than MaxAllocSize but the whole tuple is bigger.
  */
-static void
-restore_tuple(BufFile *file, Relation relation, TupleTableSlot *slot)
+static bool
+restore_tuple(BufFile *file, Relation relation, TupleTableSlot *slot,
+			  int64 *rowid)
 {
 	uint32		t_len;
 	HeapTuple	tup;
 	int			natt_ext;
+	bool		has_rowid;
 
 	/* Read the tuple. */
 	BufFileReadExact(file, &t_len, sizeof(t_len));
@@ -2779,6 +2837,10 @@ restore_tuple(BufFile *file, Relation relation, TupleTableSlot *slot)
 	tup->t_len = t_len;
 	ItemPointerSetInvalid(&tup->t_self);
 	tup->t_tableOid = RelationGetRelid(relation);
+
+	has_rowid = (tup->t_data->t_infomask & HEAP_HASROWID) != 0;
+	if (has_rowid && rowid != NULL)
+		*rowid = HeapTupleHeaderGetRowId(tup->t_data);
 
 	/*
 	 * Put the tuple we read in a slot. This deforms it, so that we can hack
@@ -2831,6 +2893,8 @@ restore_tuple(BufFile *file, Relation relation, TupleTableSlot *slot)
 				 "unexpected number of attributes stored separately (%d remaining)",
 				 natt_ext);
 	}
+
+	return has_rowid;
 }
 
 /*

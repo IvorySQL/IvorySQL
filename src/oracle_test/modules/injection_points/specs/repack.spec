@@ -3,10 +3,11 @@ setup
 {
 	CREATE EXTENSION injection_points;
 
-	CREATE TABLE repack_test(i int PRIMARY KEY, j int);
+	CREATE TABLE repack_test(i int PRIMARY KEY, j int) WITH ROWID;
 	INSERT INTO repack_test(i, j) VALUES (1, 1), (2, 2), (3, 3), (4, 4);
 
 	CREATE TABLE relfilenodes(node oid);
+	CREATE TABLE expected_rowids(i int PRIMARY KEY, rowno bigint);
 
 	CREATE TABLE data_s1(i int, j int);
 	CREATE TABLE data_s2(i int, j int);
@@ -18,6 +19,7 @@ teardown
 	DROP EXTENSION injection_points;
 
 	DROP TABLE relfilenodes;
+	DROP TABLE expected_rowids;
 	DROP TABLE data_s1;
 	DROP TABLE data_s2;
 }
@@ -54,6 +56,10 @@ step check1
 	SELECT count(*)
 	FROM data_s1 d1 FULL JOIN data_s2 d2 USING (i, j)
 	WHERE d1.i ISNULL OR d2.i ISNULL;
+
+	SELECT count(*)
+	FROM repack_test r FULL JOIN expected_rowids e USING (i)
+	WHERE r.i IS NULL OR e.i IS NULL OR (r.rowid).rowno <> e.rowno;
 }
 teardown
 {
@@ -113,6 +119,14 @@ step change_subxact2
 	COMMIT;
 }
 
+# Capture the ROWIDs assigned to concurrent inserts and updates so the checks
+# below verify that replaying those changes does not assign new ROWIDs.
+step save_rowids
+{
+	INSERT INTO expected_rowids
+	SELECT i, (rowid).rowno FROM repack_test;
+}
+
 # Check the table from the perspective of s2.
 step check2
 {
@@ -123,6 +137,10 @@ step check2
 
 	INSERT INTO data_s2(i, j)
 	SELECT i, j FROM repack_test;
+
+	SELECT count(*)
+	FROM repack_test r FULL JOIN expected_rowids e USING (i)
+	WHERE r.i IS NULL OR e.i IS NULL OR (r.rowid).rowno <> e.rowno;
 }
 step wakeup_before_lock
 {
@@ -137,6 +155,7 @@ permutation
 	change_new
 	change_subxact1
 	change_subxact2
+	save_rowids
 	check2
 	wakeup_before_lock
 	check1
