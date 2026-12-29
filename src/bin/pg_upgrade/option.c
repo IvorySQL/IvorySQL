@@ -10,6 +10,8 @@
 
 #include "postgres_fe.h"
 
+#include <limits.h>
+
 #ifdef WIN32
 #include <io.h>
 #endif
@@ -19,6 +21,13 @@
 #include "getopt_long.h"
 #include "pg_upgrade.h"
 #include "utils/pidfile.h"
+
+/* Parallel workers are waited on as a single group on Windows. */
+#ifdef WIN32
+#define MAX_UPGRADE_JOBS MAXIMUM_WAIT_OBJECTS
+#else
+#define MAX_UPGRADE_JOBS INT_MAX
+#endif
 
 static void usage(void);
 static void check_required_directory(char **dirpath,
@@ -144,7 +153,9 @@ parseCommandLine(int argc, char *argv[])
 				pg_cluster_within_oracle_mode = true;
 				break;
 			case 'j':
-				user_opts.jobs = atoi(optarg);
+				if (!option_parse_int(optarg, "-j/--jobs", 1,
+									  MAX_UPGRADE_JOBS, &user_opts.jobs))
+					exit(1);
 				break;
 
 			case 'k':
