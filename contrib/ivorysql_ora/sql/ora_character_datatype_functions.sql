@@ -291,6 +291,15 @@ select pg_typeof(ltrim('  a')), pg_typeof(rtrim('a  '::text)), ltrim(null) is nu
 -- other argument types keep their previous resolution
 select ltrim(100::number), rtrim(12::int4), pg_typeof(ltrim(1.5::number)), pg_typeof(rtrim(to_date('2024-01-02', 'YYYY-MM-DD')));
 select ltrim(c), rtrim(c, 'a'), pg_typeof(ltrim(c)) from test_ltrim_byte;
+-- one-argument calls on CHAR(n) and bpchar resolve to the text version
+create table test_trim_char(c char(6), b pg_catalog.bpchar);
+insert into test_trim_char values ('  ab', '  cd  ');
+select '[' || ltrim(c) || ']' as l_char, '[' || rtrim(c) || ']' as r_char,
+       '[' || ltrim(b) || ']' as l_bpchar, '[' || rtrim(b) || ']' as r_bpchar
+  from test_trim_char;
+select pg_typeof(ltrim(c)), pg_typeof(rtrim(c)), pg_typeof(ltrim(b)), pg_typeof(rtrim(b))
+  from test_trim_char;
+drop table test_trim_char;
 -- wrappers whose conversion depends on session settings are not IMMUTABLE,
 -- so they cannot be used in an index on a date column
 create table test_ltrim_date(d date);
