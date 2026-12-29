@@ -261,3 +261,9 @@ $$ LANGUAGE plisql SECURITY INVOKER
 	$fn$, arg_a, arg_b, result_type);
 END
 $do$ LANGUAGE plpgsql;
+
+/*
+ * TZ_OFFSET depends on statement time and session/database timezone
+ * settings (including SESSIONTIMEZONE and DBTIMEZONE), so mark it STABLE.
+ */
+ALTER FUNCTION sys.tz_offset(pg_catalog.text) STABLE;

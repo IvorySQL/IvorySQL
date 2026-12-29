@@ -322,6 +322,7 @@ insert into datetest values (tz_offset('Asia/Shanghai'));
 insert into datetest values (tz_offset('GMT'));
 select tz_offset('-12:59') from dual; /* BUG:0000444 */
 select tz_offset('-00:30') from dual;
+select tz_offset(' -00:30') from dual;
 select tz_offset('+14:05') from dual; /* BUG:0000444 */
 	
 select * from datetest;
@@ -355,6 +356,12 @@ set timezone = 'Pacific/Honolulu';
 select tz_offset('SESSIONTIMEZONE') from dual;
 set timezone = 'Asia/Kolkata';
 select tz_offset('SESSIONTIMEZONE') from dual;
+PREPARE tz_offset_session_plan AS SELECT tz_offset('SESSIONTIMEZONE') FROM dual;
+SET timezone = 'UTC';
+SELECT 'EXECUTE tz_offset_session_plan' \gexec
+SET timezone = 'Asia/Kolkata';
+SELECT 'EXECUTE tz_offset_session_plan' \gexec
+DEALLOCATE tz_offset_session_plan;
 set timezone = 'Asia/Hong_Kong';
 set ivorysql.dbtimezone = '+08:00'; /* rejected: only ALTER DATABASE ... SET may change it */
 alter database :cur_db set ivorysql.dbtimezone = '+08:00';
