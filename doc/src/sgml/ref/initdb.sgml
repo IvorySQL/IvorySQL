@@ -202,7 +202,8 @@ PostgreSQL documentation
         in Oracle compatibility mode.  The default, <literal>interchange</literal>,
         converts all-uppercase names to lowercase and all-lowercase names
         to uppercase.  The <literal>lowercase</literal> mode converts only
-        all-uppercase names to lowercase.  Both preserve mixed-case names.
+        all-uppercase names to lowercase.  Both preserve names containing
+        both uppercase and lowercase ASCII letters.
         The <literal>normal</literal> mode preserves the original case.
        </para>
       </listitem>
@@ -382,7 +383,11 @@ PostgreSQL documentation
        </para>
        <para>
         Choose <literal>oracle</literal> if any session will need Oracle
-        compatibility.  In a cluster initialized with <option>--dbmode=pg</option>,
+        compatibility.  A session connected through the PostgreSQL port
+        starts in PostgreSQL mode.  To switch that session to Oracle mode,
+        run <command>SET ivorysql.compatible_mode = oracle;</command>.
+        Sessions connected through the Oracle port start in Oracle mode.
+        In a cluster initialized with <option>--dbmode=pg</option>,
         a session cannot switch <varname>ivorysql.compatible_mode</varname>
         to <literal>oracle</literal>.
        </para>
