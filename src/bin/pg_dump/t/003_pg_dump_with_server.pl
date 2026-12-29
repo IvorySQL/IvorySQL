@@ -47,4 +47,19 @@ command_ok(
 	],
 	"dump foreign server with no tables");
 
+# A globals-only dump never invokes pg_dump to report a failed write.
+SKIP:
+{
+	skip 'requires a writable /dev/full', 1
+	  unless $^O eq 'linux' && -c '/dev/full' && -w '/dev/full';
+
+	command_fails_like(
+		[
+			'pg_dumpall', '--port' => $port,
+			'--globals-only', '--no-sync', '--file' => '/dev/full'
+		],
+		qr/could not (?:write to|close) output file/,
+		'pg_dumpall reports failed output even without a child dump');
+}
+
 done_testing();

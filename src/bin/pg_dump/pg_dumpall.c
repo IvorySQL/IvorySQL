@@ -68,6 +68,7 @@ static void dumpTablespaces(PGconn *conn);
 static void dropDBs(PGconn *conn);
 static void dumpUserConfig(PGconn *conn, const char *username);
 static void dumpDatabases(PGconn *conn);
+static void finish_output(void);
 static void dumpTimestamp(const char *msg);
 static int	runPgDump(const char *dbname, const char *create_opts);
 static void buildShSecLabels(PGconn *conn,
@@ -691,16 +692,30 @@ main(int argc, char *argv[])
 		dumpTimestamp("Completed on");
 	fprintf(OPF, "--\n-- PostgreSQL database cluster dump complete\n--\n\n");
 
-	if (filename)
-	{
-		fclose(OPF);
+	finish_output();
 
-		/* sync the resulting file, errors are not fatal */
-		if (dosync)
-			(void) fsync_fname(filename, false);
-	}
+	/* sync the resulting file, errors are not fatal */
+	if (filename && dosync)
+		(void) fsync_fname(filename, false);
 
 	exit_nicely(0);
+}
+
+
+/*
+ * Check earlier writes as well as errors deferred by stdio.  Before pg_dump
+ * appends its output, the parent must have published its own SQL first.
+ * Keep stdout open across database dumps.
+ */
+static void
+finish_output(void)
+{
+	if (ferror(OPF))
+		pg_fatal("could not write to output file");
+	if (fflush(OPF) != 0)
+		pg_fatal("could not write to output file: %m");
+	if (filename && fclose(OPF) != 0)
+		pg_fatal("could not close output file: %m");
 }
 
 
@@ -1710,8 +1725,7 @@ dumpDatabases(PGconn *conn)
 		else
 			create_opts = "--create";
 
-		if (filename)
-			fclose(OPF);
+		finish_output();
 
 		ret = runPgDump(dbname, create_opts);
 		if (ret != 0)
