@@ -13,6 +13,20 @@ program_help_ok('pg_createsubscriber');
 program_version_ok('pg_createsubscriber');
 program_options_handling_ok('pg_createsubscriber');
 
+# A malformed timeout must not silently disable the recovery deadline.
+for my $timeout ('', '  ', '-1', 'abc', '2s', '2147483648')
+{
+	command_fails_like(
+		['pg_createsubscriber', '--recovery-timeout', $timeout],
+		qr/recovery-timeout/,
+		"reject invalid recovery timeout $timeout");
+}
+
+command_fails_like(
+	[ 'pg_createsubscriber', '-t', '0' ],
+	qr/no subscriber data directory specified/,
+	'accept an explicit zero recovery timeout');
+
 my $datadir = PostgreSQL::Test::Utils::tempdir;
 my $logdir = PostgreSQL::Test::Utils::tempdir;
 
