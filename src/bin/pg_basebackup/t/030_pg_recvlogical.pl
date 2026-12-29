@@ -12,6 +12,24 @@ program_help_ok('pg_recvlogical');
 program_version_ok('pg_recvlogical');
 program_options_handling_ok('pg_recvlogical');
 
+# A blank interval must not silently disable fsync or status updates.
+for my $option (qw(fsync-interval status-interval))
+{
+	for my $value ('', " \t ")
+	{
+		command_fails_like(
+			[ 'pg_recvlogical', "--$option=$value" ],
+			qr/invalid value .* for option .*--$option/,
+			"reject blank --$option argument of length " . length($value));
+	}
+
+	# Explicit zero is valid and reaches the required slot check.
+	command_fails_like(
+		[ 'pg_recvlogical', "--$option=0" ],
+		qr/no slot specified/,
+		"accept explicit zero for --$option");
+}
+
 my $node = PostgreSQL::Test::Cluster->new('main');
 
 # Initialize node without replication settings
