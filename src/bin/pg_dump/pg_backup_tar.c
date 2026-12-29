@@ -845,9 +845,21 @@ _CloseArchive(ArchiveHandle *AH)
 				WRITE_ERROR_EXIT;
 		}
 
-		/* Sync the output file if one is defined */
-		if (AH->dosync && AH->fSpec)
-			(void) fsync_fname(AH->fSpec, false);
+		/* Flush the tar trailer before syncing, even with buffered stdio. */
+		if (ctx->tarFH == stdout)
+		{
+			if (fflush(ctx->tarFH) != 0)
+				WRITE_ERROR_EXIT;
+		}
+		else
+		{
+			if (fclose(ctx->tarFH) != 0)
+				pg_fatal("could not close archive file: %m");
+
+			if (AH->dosync)
+				(void) fsync_fname(AH->fSpec, false);
+		}
+		ctx->tarFH = NULL;
 	}
 
 	AH->FH = NULL;
