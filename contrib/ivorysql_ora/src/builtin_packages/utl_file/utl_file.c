@@ -29,6 +29,10 @@
 #include "postgres.h"
 
 #include <errno.h>
+#include <fcntl.h>
+#if defined(WIN32) && !defined(__CYGWIN__)
+#include <io.h>
+#endif
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -95,6 +99,9 @@ static char *get_safe_path(text *location, text *filename);
 static void close_all_files(void);
 static int copy_text_file(FILE *srcfile, FILE *dstfile,
 						  int start_line, int end_line);
+#if defined(WIN32) && !defined(__CYGWIN__)
+static int same_file_windows(FILE *srcfile, int dstfd);
+#endif
 static void put_lines(FILE *fd, int lines);
 static FILE *do_put(PG_FUNCTION_ARGS);
 static size_t
@@ -466,6 +473,44 @@ ora_utl_file_fclose_all(PG_FUNCTION_ARGS)
 	PG_RETURN_VOID();
 }
 
+#if defined(WIN32) && !defined(__CYGWIN__)
+/*
+ * fstat() does not report usable inode numbers on Windows.  Compare the
+ * handles' volume serial and file index instead so hard-link and symlink
+ * aliases are still rejected.  Returns 1 for the same file, 0 for distinct
+ * files, and -1 on error.
+ */
+static int
+same_file_windows(FILE *srcfile, int dstfd)
+{
+	BY_HANDLE_FILE_INFORMATION srcinfo;
+	BY_HANDLE_FILE_INFORMATION dstinfo;
+	HANDLE		srchandle;
+	HANDLE		dsthandle;
+
+	srchandle = (HANDLE) _get_osfhandle(fileno(srcfile));
+	dsthandle = (HANDLE) _get_osfhandle(dstfd);
+
+	if (srchandle == INVALID_HANDLE_VALUE ||
+		dsthandle == INVALID_HANDLE_VALUE)
+	{
+		errno = EBADF;
+		return -1;
+	}
+
+	if (!GetFileInformationByHandle(srchandle, &srcinfo) ||
+		!GetFileInformationByHandle(dsthandle, &dstinfo))
+	{
+		_dosmaperr(GetLastError());
+		return -1;
+	}
+
+	return srcinfo.dwVolumeSerialNumber == dstinfo.dwVolumeSerialNumber &&
+		srcinfo.nFileIndexHigh == dstinfo.nFileIndexHigh &&
+		srcinfo.nFileIndexLow == dstinfo.nFileIndexLow;
+}
+#endif
+
 /*
  * CREATE FUNCTION utl_file.fcopy(
  *     src_location		text,
@@ -482,7 +527,9 @@ ora_utl_file_fcopy(PG_FUNCTION_ARGS)
 	char	   *dstpath;
 	int			start_line;
 	int			end_line;
-	int 		copy_result;
+	int			copy_result;
+	int			dstfd;
+	int			same_file;
 	FILE	   *srcfile;
 	FILE	   *dstfile;
 	struct stat srcstat;
@@ -516,7 +563,14 @@ ora_utl_file_fcopy(PG_FUNCTION_ARGS)
 		IO_EXCEPTION();
 	}
 
-	/* Compare file identities before the destination can be truncated. */
+	if (strcmp(srcpath, dstpath) == 0)
+	{
+		fclose(srcfile);
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("source and destination must be different files")));
+	}
+
 	if (fstat(fileno(srcfile), &srcstat) != 0)
 	{
 		int			save_errno = errno;
@@ -525,22 +579,77 @@ ora_utl_file_fcopy(PG_FUNCTION_ARGS)
 		errno = save_errno;
 		IO_EXCEPTION();
 	}
-	if (strcmp(srcpath, dstpath) == 0 ||
-		(stat(dstpath, &dststat) == 0 && srcstat.st_ino != 0 &&
-		 srcstat.st_dev == dststat.st_dev && srcstat.st_ino == dststat.st_ino))
+
+	/*
+	 * Open without truncation and compare the opened descriptors.  Checking
+	 * the path with stat() before fopen("w") would leave a window in which
+	 * the destination could be replaced by an alias of the source.
+	 */
+	dstfd = open(dstpath, O_WRONLY | O_CREAT, 0666);
+	if (dstfd < 0)
 	{
+		int			save_errno = errno;
+
+		fclose(srcfile);
+		errno = save_errno;
+		IO_EXCEPTION();
+	}
+
+	if (fstat(dstfd, &dststat) != 0)
+	{
+		int			save_errno = errno;
+
+		close(dstfd);
+		fclose(srcfile);
+		errno = save_errno;
+		IO_EXCEPTION();
+	}
+
+#if defined(WIN32) && !defined(__CYGWIN__)
+	same_file = same_file_windows(srcfile, dstfd);
+	if (same_file < 0)
+	{
+		int			save_errno = errno;
+
+		close(dstfd);
+		fclose(srcfile);
+		errno = save_errno;
+		IO_EXCEPTION();
+	}
+#else
+	same_file = (srcstat.st_ino != 0 &&
+				 srcstat.st_dev == dststat.st_dev &&
+				 srcstat.st_ino == dststat.st_ino);
+#endif
+
+	if (same_file)
+	{
+		close(dstfd);
 		fclose(srcfile);
 		ereport(ERROR,
 				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
 				 errmsg("source and destination must be different files")));
 	}
 
-	dstfile = fopen(dstpath, "wt");
+	/* Truncate only after the opened destination is known to be distinct. */
+	if (ftruncate(dstfd, 0) != 0)
+	{
+		int			save_errno = errno;
 
+		close(dstfd);
+		fclose(srcfile);
+		errno = save_errno;
+		IO_EXCEPTION();
+	}
+
+	dstfile = fdopen(dstfd, "w");
 	if (dstfile == NULL)
 	{
-		/* failed to open dst file. */
+		int			save_errno = errno;
+
+		close(dstfd);
 		fclose(srcfile);
+		errno = save_errno;
 		IO_EXCEPTION();
 	}
 

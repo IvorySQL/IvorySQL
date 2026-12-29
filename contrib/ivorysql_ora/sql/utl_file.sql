@@ -128,10 +128,15 @@ begin
     end if;
     srcpath := current_setting('data_directory') || '/regress_fcopy_same.txt';
     aliaspath := current_setting('data_directory') || '/regress_fcopy_alias.txt';
-    -- COPY PROGRAM invokes a shell, so quote paths before creating the hard link.
-    execute format('COPY (SELECT 1) TO PROGRAM %L',
-                   'ln ' || chr(39) || replace(srcpath, chr(39), chr(39) || chr(92) || chr(39) || chr(39)) || chr(39) ||
-                   ' ' || chr(39) || replace(aliaspath, chr(39), chr(39) || chr(92) || chr(39) || chr(39)) || chr(39));
+    -- COPY PROGRAM invokes a shell, so use its native hard-link command and quote paths.
+    if version() ~ '(Visual C\+\+|mingw32|windows)' then
+        execute format('COPY (SELECT 1) TO PROGRAM %L',
+                       'mklink /H "' || aliaspath || '" "' || srcpath || '" >nul');
+    else
+        execute format('COPY (SELECT 1) TO PROGRAM %L',
+                       'ln ' || chr(39) || replace(srcpath, chr(39), chr(39) || chr(92) || chr(39) || chr(39)) || chr(39) ||
+                       ' ' || chr(39) || replace(aliaspath, chr(39), chr(39) || chr(92) || chr(39) || chr(39)) || chr(39));
+    end if;
     begin
         utl_file.fcopy('data_directory', 'regress_fcopy_same.txt',
                         'data_directory', 'regress_fcopy_alias.txt');
