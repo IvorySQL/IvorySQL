@@ -2305,13 +2305,21 @@ heap_prepare_insert(Relation relation, HeapTuple tup, TransactionId xid,
 			/* Set the HeapTupleHeader */
 			HeapTupleSetRowId(tup, seqnum);
 		}
-		else if (!(options & HEAP_INSERT_KEEP_ROWID) ||
-				 !(tup->t_data->t_infomask & HEAP_HASROWID))
+		else if (!(options & HEAP_INSERT_KEEP_ROWID))
 		{
 			/* Get the sequence next value */
 			seqnum = nextval_internal(relation->rd_rowdSeqid, true);
 			/* Set the HeapTupleHeader */
 			HeapTupleSetRowId(tup, seqnum);
+		}
+		else
+		{
+			/*
+			 * KEEP_ROWID requires the caller to have populated the ROWID
+			 * field. HeapTupleSetRowId() would assert on a missing field and
+			 * write past the tuple header in non-assert builds.
+			 */
+			Assert(tup->t_data->t_infomask & HEAP_HASROWID);
 		}
 	}
 

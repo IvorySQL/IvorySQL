@@ -1453,6 +1453,10 @@ table_index_delete_tuples(Relation rel, TM_IndexDeleteOp *delstate)
  * where RelationIsLogicallyLogged(relation) is not yet accurate for the new
  * relation.
  *
+ * TABLE_INSERT_KEEP_ROWID tells an access method that supports ROWIDs that the
+ * tuple already carries the ROWID to store.  The access method must not assign
+ * a new ROWID.  This is used by table rewrites to keep cached ROWIDs valid.
+ *
  * Note that most of these options will be applied when inserting into the
  * heap's TOAST table, too, if the tuple requires any out-of-line data.
  *
