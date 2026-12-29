@@ -1422,7 +1422,7 @@ where o.ten = 0;
                                                                                          QUERY PLAN                                                                                          
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Aggregate
-   Output: sum((((ANY (i.ten = (hashed SubPlan any_1).col1))))::pg_catalog.int4)
+   Output: sum((((ANY (i.ten = (hashed SubPlan any_1).col1))))::integer)
    ->  Nested Loop
          Output: ((ANY (i.ten = (hashed SubPlan any_1).col1)))
          ->  Seq Scan on public.onek o
@@ -1667,7 +1667,7 @@ select * from int4_tbl where
 ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
  Nested Loop Semi Join
    Output: int4_tbl.f1
-   Join Filter: (CASE WHEN (ANY (int4_tbl.f1 = (hashed SubPlan any_1).col1)) THEN int4_tbl.f1 ELSE NULL::pg_catalog.int4 END = b.ten)
+   Join Filter: (CASE WHEN (ANY (int4_tbl.f1 = (hashed SubPlan any_1).col1)) THEN int4_tbl.f1 ELSE NULL::integer END = b.ten)
    ->  Seq Scan on public.int4_tbl
          Output: int4_tbl.f1
    ->  Seq Scan on public.tenk1 b
@@ -1836,13 +1836,13 @@ explain (verbose, costs off)
 select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
   where tattle(x, 8);
-                            QUERY PLAN                            
-------------------------------------------------------------------
+                        QUERY PLAN                        
+----------------------------------------------------------
  Subquery Scan on ss
    Output: ss.x, ss.u
    Filter: tattle(ss.x, 8)
    ->  ProjectSet
-         Output: 9, unnest('{1,2,3,11,12,13}'::pg_catalog.int4[])
+         Output: 9, unnest('{1,2,3,11,12,13}'::integer[])
          ->  Result
 (6 rows)
 
@@ -1871,10 +1871,10 @@ explain (verbose, costs off)
 select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
   where tattle(x, 8);
-                         QUERY PLAN                         
-------------------------------------------------------------
+                     QUERY PLAN                     
+----------------------------------------------------
  ProjectSet
-   Output: 9, unnest('{1,2,3,11,12,13}'::pg_catalog.int4[])
+   Output: 9, unnest('{1,2,3,11,12,13}'::integer[])
    ->  Result
          One-Time Filter: tattle(9, 8)
 (4 rows)
@@ -1898,13 +1898,13 @@ explain (verbose, costs off)
 select * from
   (select 9 as x, unnest(array[1,2,3,11,12,13]) as u) ss
   where tattle(x, u);
-                            QUERY PLAN                            
-------------------------------------------------------------------
+                        QUERY PLAN                        
+----------------------------------------------------------
  Subquery Scan on ss
    Output: ss.x, ss.u
    Filter: tattle(ss.x, ss.u)
    ->  ProjectSet
-         Output: 9, unnest('{1,2,3,11,12,13}'::pg_catalog.int4[])
+         Output: 9, unnest('{1,2,3,11,12,13}'::integer[])
          ->  Result
 (6 rows)
 
@@ -3052,25 +3052,25 @@ EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES(10000), (2), (389), (1000), (2000), (10029))
     ORDER BY unique1;
-                                           QUERY PLAN                                           
-------------------------------------------------------------------------------------------------
+                                       QUERY PLAN                                       
+----------------------------------------------------------------------------------------
  Sort
    Sort Key: unique1
    ->  Bitmap Heap Scan on onek
-         Recheck Cond: (unique1 = ANY ('{10000,2,389,1000,2000,10029}'::pg_catalog.int4[]))
+         Recheck Cond: (unique1 = ANY ('{10000,2,389,1000,2000,10029}'::integer[]))
          ->  Bitmap Index Scan on onek_unique1
-               Index Cond: (unique1 = ANY ('{10000,2,389,1000,2000,10029}'::pg_catalog.int4[]))
+               Index Cond: (unique1 = ANY ('{10000,2,389,1000,2000,10029}'::integer[]))
 (6 rows)
 
 EXPLAIN (COSTS OFF)
 SELECT * FROM onek
     WHERE unique1 IN (VALUES(1200), (1));
-                             QUERY PLAN                              
----------------------------------------------------------------------
+                         QUERY PLAN                          
+-------------------------------------------------------------
  Bitmap Heap Scan on onek
-   Recheck Cond: (unique1 = ANY ('{1200,1}'::pg_catalog.int4[]))
+   Recheck Cond: (unique1 = ANY ('{1200,1}'::integer[]))
    ->  Bitmap Index Scan on onek_unique1
-         Index Cond: (unique1 = ANY ('{1200,1}'::pg_catalog.int4[]))
+         Index Cond: (unique1 = ANY ('{1200,1}'::integer[]))
 (4 rows)
 
 -- Recursive evaluation of constant queries is not yet supported
@@ -3120,12 +3120,12 @@ SELECT * from onek WHERE unique1 in (VALUES(1200::bigint), (1));
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
 WHERE a.ten IN (VALUES (1), (2));
-                        QUERY PLAN                        
-----------------------------------------------------------
+                    QUERY PLAN                    
+--------------------------------------------------
  Hash Join
    Hash Cond: (a.ten = c.ten)
    ->  Seq Scan on onek a
-         Filter: (ten = ANY ('{1,2}'::pg_catalog.int4[]))
+         Filter: (ten = ANY ('{1,2}'::integer[]))
    ->  Hash
          ->  Seq Scan on tenk1 c
 (6 rows)
@@ -3133,12 +3133,12 @@ WHERE a.ten IN (VALUES (1), (2));
 EXPLAIN (COSTS OFF)
 SELECT c.unique1,c.ten FROM tenk1 c JOIN onek a USING (ten)
 WHERE c.ten IN (VALUES (1), (2));
-                        QUERY PLAN                        
-----------------------------------------------------------
+                    QUERY PLAN                    
+--------------------------------------------------
  Hash Join
    Hash Cond: (c.ten = a.ten)
    ->  Seq Scan on tenk1 c
-         Filter: (ten = ANY ('{1,2}'::pg_catalog.int4[]))
+         Filter: (ten = ANY ('{1,2}'::integer[]))
    ->  Hash
          ->  Seq Scan on onek a
 (6 rows)

@@ -20,11 +20,11 @@ step s1b: BEGIN ISOLATION LEVEL SERIALIZABLE;
 step s1w: INSERT INTO do_write DEFAULT VALUES;
 step s1c: COMMIT;
 step s2start: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'include-xids', 'false');
-data                                                
-----------------------------------------------------
-BEGIN                                               
-table public.do_write: INSERT: id[pg_catalog.int4]:2
-COMMIT                                              
+data                                        
+--------------------------------------------
+BEGIN                                       
+table public.do_write: INSERT: id[integer]:2
+COMMIT                                      
 (3 rows)
 
 step s1b: BEGIN ISOLATION LEVEL SERIALIZABLE;
@@ -36,11 +36,11 @@ data
 
 step s1c: COMMIT;
 step s2start: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'include-xids', 'false');
-data                                                
-----------------------------------------------------
-BEGIN                                               
-table public.do_write: INSERT: id[pg_catalog.int4]:3
-COMMIT                                              
+data                                        
+--------------------------------------------
+BEGIN                                       
+table public.do_write: INSERT: id[integer]:3
+COMMIT                                      
 (3 rows)
 
 ?column?

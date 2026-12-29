@@ -54,7 +54,7 @@ ERROR:  cannot use non-string types with WITH UNIQUE KEYS clause
 LINE 1: SELECT JSON('   1   '::json WITH UNIQUE KEYS);
                ^
 SELECT JSON(123);
-ERROR:  cannot cast type pg_catalog.int4 to json
+ERROR:  cannot cast type integer to json
 LINE 1: SELECT JSON(123);
                     ^
 SELECT JSON('{"a": 1, "a": 2}');
@@ -1144,7 +1144,7 @@ SELECT JSON_ARRAY(SELECT i FROM (VALUES (1), (2), (NULL), (4)) foo(i) RETURNING 
 \sv json_array_subquery_view
 CREATE OR REPLACE VIEW public.json_array_subquery_view AS
  SELECT JSON_ARRAY( SELECT foo.i
-           FROM ( VALUES (1), (2), (NULL::pg_catalog.int4), (4)) foo(i) RETURNING jsonb) AS "json_array"
+           FROM ( VALUES (1), (2), (NULL::integer), (4)) foo(i) RETURNING jsonb) AS "json_array"
 EXPLAIN (VERBOSE, COSTS OFF)
 SELECT JSON_ARRAY(SELECT i FROM (VALUES (1), (2), (NULL), (4)) foo(i) ORDER BY i LIMIT 3 RETURNING jsonb);
                              QUERY PLAN                              
@@ -1168,7 +1168,7 @@ SELECT JSON_ARRAY(SELECT i FROM (VALUES (1), (2), (NULL), (4)) foo(i) ORDER BY i
 \sv json_array_subquery_view
 CREATE OR REPLACE VIEW public.json_array_subquery_view AS
  SELECT JSON_ARRAY( SELECT foo.i
-           FROM ( VALUES (1), (2), (NULL::pg_catalog.int4), (4)) foo(i)
+           FROM ( VALUES (1), (2), (NULL::integer), (4)) foo(i)
           ORDER BY foo.i
          LIMIT 3 RETURNING jsonb) AS "json_array"
 DROP VIEW json_array_subquery_view;
@@ -1200,7 +1200,7 @@ WHERE JSON_ARRAY(
 \sv json_array_subquery_view
 CREATE OR REPLACE VIEW public.json_array_subquery_view AS
  SELECT a
-   FROM ( VALUES (1), (2), (NULL::pg_catalog.int4), (4)) t1(a)
+   FROM ( VALUES (1), (2), (NULL::integer), (4)) t1(a)
   WHERE JSON_ARRAY( SELECT t2.b
            FROM ( VALUES (1), (2), (3)) t2(b)
           WHERE t2.b = t1.a RETURNING jsonb) = '[]'::jsonb
@@ -1224,7 +1224,7 @@ SELECT JSON_ARRAY(SELECT i FROM (VALUES (1), (2), (NULL), (4)) foo(i) RETURNING 
 \sv json_array_subquery_view
 CREATE OR REPLACE VIEW public.json_array_subquery_view AS
  SELECT JSON_ARRAY( SELECT foo.i
-           FROM ( VALUES (1), (2), (NULL::pg_catalog.int4), (4)) foo(i) RETURNING text) AS "json_array"
+           FROM ( VALUES (1), (2), (NULL::integer), (4)) foo(i) RETURNING text) AS "json_array"
 DROP VIEW json_array_subquery_view;
 -- Test mutability of JSON_OBJECTAGG, JSON_ARRAYAGG, JSON_ARRAY, JSON_OBJECT
 create type comp1 as (a int, b date);
@@ -1429,7 +1429,7 @@ SELECT NULL::bytea IS JSON;
 (1 row)
 
 SELECT NULL::int IS JSON;
-ERROR:  cannot use type pg_catalog.int4 in IS JSON predicate
+ERROR:  cannot use type integer in IS JSON predicate
 LINE 1: SELECT NULL::int IS JSON;
                ^
 -- IS JSON with domain types

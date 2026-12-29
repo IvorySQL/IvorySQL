@@ -47,7 +47,7 @@ SELECT pg_column_compression(f1) FROM cmmove1;
 
 -- try setting compression for incompressible data type
 CREATE TABLE cmdata2 (f1 int COMPRESSION pglz);
-ERROR:  column data type pg_catalog.int4 does not support compression
+ERROR:  column data type integer does not support compression
 -- test externally stored compressed data
 CREATE OR REPLACE FUNCTION large_val() RETURNS TEXT LANGUAGE SQL AS
 'select array_agg(fipshash(g::text))::text from generate_series(1, 256) g';
@@ -70,10 +70,10 @@ DROP TABLE cmdata2;
 --test column type update varlena/non-varlena
 CREATE TABLE cmdata2 (f1 int);
 \d+ cmdata2
-                                                    Table "pglz.cmdata2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Compression | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+-------------+--------------+-------------
- f1     | pg_catalog.int4 |           |          |         |           | plain   |             |              | 
+                                                Table "pglz.cmdata2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Compression | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+-------------+--------------+-------------
+ f1     | integer |           |          |         |           | plain   |             |              | 
 
 ALTER TABLE cmdata2 ALTER COLUMN f1 TYPE varchar;
 \d+ cmdata2
@@ -84,10 +84,10 @@ ALTER TABLE cmdata2 ALTER COLUMN f1 TYPE varchar;
 
 ALTER TABLE cmdata2 ALTER COLUMN f1 TYPE int USING f1::integer;
 \d+ cmdata2
-                                                    Table "pglz.cmdata2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Compression | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+-------------+--------------+-------------
- f1     | pg_catalog.int4 |           |          |         |           | plain   |             |              | 
+                                                Table "pglz.cmdata2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Compression | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+-------------+--------------+-------------
+ f1     | integer |           |          |         |           | plain   |             |              | 
 
 --changing column storage should not impact the compression method
 --but the data should not be compressed

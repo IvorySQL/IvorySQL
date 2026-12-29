@@ -787,20 +787,20 @@ select pc.relname, pgc.conname, pgc.contype, pgc.conislocal, pgc.coninhcount, pg
 -- Test that child does not inherit NO INHERIT constraints
 create table c1 () inherits (p1);
 \d p1
-                     Table "public.p1"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- ff1    | pg_catalog.int4 |           |          | 
+                 Table "public.p1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ ff1    | integer |           |          | 
 Check constraints:
     "p1chk" CHECK (ff1 > 0) NO INHERIT
     "p2chk" CHECK (ff1 > 10)
 Number of child tables: 1 (Use \d+ to list them.)
 
 \d c1
-                     Table "public.c1"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- ff1    | pg_catalog.int4 |           |          | 
+                 Table "public.c1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ ff1    | integer |           |          | 
 Check constraints:
     "p2chk" CHECK (ff1 > 10)
 Inherits:
@@ -992,12 +992,12 @@ ERROR:  new row for relation "c1" violates check constraint "p2_f2_check"
 DETAIL:  Failing row contains (1, -1, 2).
 create table c2(f3 int) inherits(p1,p2);
 \d c2
-                     Table "public.c2"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- f1     | pg_catalog.int4 |           |          | 
- f2     | pg_catalog.int4 |           |          | 
- f3     | pg_catalog.int4 |           |          | 
+                 Table "public.c2"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ f1     | integer |           |          | 
+ f2     | integer |           |          | 
+ f3     | integer |           |          | 
 Check constraints:
     "p2_f2_check" CHECK (f2 > 0)
 Inherits:
@@ -1009,13 +1009,13 @@ NOTICE:  merging multiple inherited definitions of column "f1"
 NOTICE:  merging multiple inherited definitions of column "f2"
 NOTICE:  merging multiple inherited definitions of column "f3"
 \d c3
-                     Table "public.c3"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- f1     | pg_catalog.int4 |           |          | 
- f2     | pg_catalog.int4 |           |          | 
- f3     | pg_catalog.int4 |           |          | 
- f4     | pg_catalog.int4 |           |          | 
+                 Table "public.c3"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ f1     | integer |           |          | 
+ f2     | integer |           |          | 
+ f3     | integer |           |          | 
+ f4     | integer |           |          | 
 Check constraints:
     "p2_f2_check" CHECK (f2 > 0)
 Inherits:
@@ -1032,13 +1032,13 @@ create table pp1 (f1 int);
 create table cc1 (f2 text, f3 int) inherits (pp1);
 alter table pp1 add column a1 int check (a1 > 0);
 \d cc1
-                    Table "public.cc1"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- f1     | pg_catalog.int4 |           |          | 
- f2     | text            |           |          | 
- f3     | pg_catalog.int4 |           |          | 
- a1     | pg_catalog.int4 |           |          | 
+                Table "public.cc1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ f1     | integer |           |          | 
+ f2     | text    |           |          | 
+ f3     | integer |           |          | 
+ a1     | integer |           |          | 
 Check constraints:
     "pp1_a1_check" CHECK (a1 > 0)
 Inherits:
@@ -1051,10 +1051,10 @@ NOTICE:  merging multiple inherited definitions of column "a1"
                      Table "public.cc2"
  Column |       Type        | Collation | Nullable | Default 
 --------+-------------------+-----------+----------+---------
- f1     | pg_catalog.int4   |           |          | 
- a1     | pg_catalog.int4   |           |          | 
+ f1     | integer           |           |          | 
+ a1     | integer           |           |          | 
  f2     | text              |           |          | 
- f3     | pg_catalog.int4   |           |          | 
+ f3     | integer           |           |          | 
  f4     | pg_catalog.float8 |           |          | 
 Check constraints:
     "pp1_a1_check" CHECK (a1 > 0)
@@ -1069,12 +1069,12 @@ NOTICE:  merging constraint "pp1_a2_check" with inherited definition
                      Table "public.cc2"
  Column |       Type        | Collation | Nullable | Default 
 --------+-------------------+-----------+----------+---------
- f1     | pg_catalog.int4   |           |          | 
- a1     | pg_catalog.int4   |           |          | 
+ f1     | integer           |           |          | 
+ a1     | integer           |           |          | 
  f2     | text              |           |          | 
- f3     | pg_catalog.int4   |           |          | 
+ f3     | integer           |           |          | 
  f4     | pg_catalog.float8 |           |          | 
- a2     | pg_catalog.int4   |           |          | 
+ a2     | integer           |           |          | 
 Check constraints:
     "pp1_a1_check" CHECK (a1 > 0)
     "pp1_a2_check" CHECK (a2 > 0)
@@ -1098,13 +1098,13 @@ ALTER TABLE inhts RENAME aa TO aaa;      -- to be failed
 ERROR:  cannot rename inherited column "aa"
 ALTER TABLE inhts RENAME d TO dd;
 \d+ inhts
-                                             Table "public.inhts"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- aa     | pg_catalog.int4 |           |          |         |           | plain   |              | 
- b      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- c      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- dd     | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                                         Table "public.inhts"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ aa     | integer |           |          |         |           | plain   |              | 
+ b      | integer |           |          |         |           | plain   |              | 
+ c      | integer |           |          |         |           | plain   |              | 
+ dd     | integer |           |          |         |           | plain   |              | 
 Inherits:
     inht1
     inhs1
@@ -1124,7 +1124,7 @@ NOTICE:  merging definition of column "j" for child "inhtd"
                                              Table "public.inhta"
  Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
 --------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- i      | pg_catalog.int4 |           |          |         |           | plain   |              | 
+ i      | integer         |           |          |         |           | plain   |              | 
  j      | pg_catalog.int8 |           |          | 1       |           | plain   |              | 
 Child tables:
     inhtb
@@ -1134,7 +1134,7 @@ Child tables:
                                              Table "public.inhtd"
  Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
 --------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- i      | pg_catalog.int4 |           |          |         |           | plain   |              | 
+ i      | integer         |           |          |         |           | plain   |              | 
  j      | pg_catalog.int8 |           |          | 1       |           | plain   |              | 
 Inherits:
     inhta
@@ -1150,14 +1150,14 @@ NOTICE:  merging multiple inherited definitions of column "aa"
 NOTICE:  merging multiple inherited definitions of column "b"
 ALTER TABLE inht1 RENAME aa TO aaa;
 \d+ inht4
-                                             Table "public.inht4"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- aaa    | pg_catalog.int4 |           |          |         |           | plain   |              | 
- b      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- x      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- y      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- z      | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                                         Table "public.inht4"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ aaa    | integer |           |          |         |           | plain   |              | 
+ b      | integer |           |          |         |           | plain   |              | 
+ x      | integer |           |          |         |           | plain   |              | 
+ y      | integer |           |          |         |           | plain   |              | 
+ z      | integer |           |          |         |           | plain   |              | 
 Inherits:
     inht2
     inht3
@@ -1168,14 +1168,14 @@ ALTER TABLE inht1 RENAME aaa TO aaaa;
 ALTER TABLE inht1 RENAME b TO bb;                -- to be failed
 ERROR:  cannot rename inherited column "b"
 \d+ inhts
-                                             Table "public.inhts"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- aaaa   | pg_catalog.int4 |           |          |         |           | plain   |              | 
- b      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- x      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- c      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- d      | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                                         Table "public.inhts"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ aaaa   | integer |           |          |         |           | plain   |              | 
+ b      | integer |           |          |         |           | plain   |              | 
+ x      | integer |           |          |         |           | plain   |              | 
+ c      | integer |           |          |         |           | plain   |              | 
+ d      | integer |           |          |         |           | plain   |              | 
 Inherits:
     inht2
     inhs1
@@ -1216,12 +1216,12 @@ drop cascades to table inht4
 CREATE TABLE test_constraints (id int, val1 varchar, val2 int, UNIQUE(val1, val2));
 CREATE TABLE test_constraints_inh () INHERITS (test_constraints);
 \d+ test_constraints
-                                        Table "public.test_constraints"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- id     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- val1   | varchar2(4000)  |           |          |         |           | extended |              | 
- val2   | pg_catalog.int4 |           |          |         |           | plain    |              | 
+                                       Table "public.test_constraints"
+ Column |      Type      | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+----------------+-----------+----------+---------+-----------+----------+--------------+-------------
+ id     | integer        |           |          |         |           | plain    |              | 
+ val1   | varchar2(4000) |           |          |         |           | extended |              | 
+ val2   | integer        |           |          |         |           | plain    |              | 
 Indexes:
     "test_constraints_val1_val2_key" UNIQUE CONSTRAINT, btree (val1, val2)
 Child tables:
@@ -1229,22 +1229,22 @@ Child tables:
 
 ALTER TABLE ONLY test_constraints DROP CONSTRAINT test_constraints_val1_val2_key;
 \d+ test_constraints
-                                        Table "public.test_constraints"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- id     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- val1   | varchar2(4000)  |           |          |         |           | extended |              | 
- val2   | pg_catalog.int4 |           |          |         |           | plain    |              | 
+                                       Table "public.test_constraints"
+ Column |      Type      | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+----------------+-----------+----------+---------+-----------+----------+--------------+-------------
+ id     | integer        |           |          |         |           | plain    |              | 
+ val1   | varchar2(4000) |           |          |         |           | extended |              | 
+ val2   | integer        |           |          |         |           | plain    |              | 
 Child tables:
     test_constraints_inh
 
 \d+ test_constraints_inh
-                                      Table "public.test_constraints_inh"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- id     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- val1   | varchar2(4000)  |           |          |         |           | extended |              | 
- val2   | pg_catalog.int4 |           |          |         |           | plain    |              | 
+                                     Table "public.test_constraints_inh"
+ Column |      Type      | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+----------------+-----------+----------+---------+-----------+----------+--------------+-------------
+ id     | integer        |           |          |         |           | plain    |              | 
+ val1   | varchar2(4000) |           |          |         |           | extended |              | 
+ val2   | integer        |           |          |         |           | plain    |              | 
 Inherits:
     test_constraints
 
@@ -1289,10 +1289,10 @@ CREATE TABLE test_primary_constraints(id int PRIMARY KEY);
 CREATE TABLE test_foreign_constraints(id1 int REFERENCES test_primary_constraints(id));
 CREATE TABLE test_foreign_constraints_inh () INHERITS (test_foreign_constraints);
 \d+ test_primary_constraints
-                                   Table "public.test_primary_constraints"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- id     | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                               Table "public.test_primary_constraints"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ id     | integer |           | not null |         |           | plain   |              | 
 Indexes:
     "test_primary_constraints_pkey" PRIMARY KEY, btree (id)
 Referenced by:
@@ -1301,10 +1301,10 @@ Not-null constraints:
     "test_primary_constraints_id_not_null" NOT NULL "id"
 
 \d+ test_foreign_constraints
-                                   Table "public.test_foreign_constraints"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- id1    | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                               Table "public.test_foreign_constraints"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ id1    | integer |           |          |         |           | plain   |              | 
 Foreign-key constraints:
     "test_foreign_constraints_id1_fkey" FOREIGN KEY (id1) REFERENCES test_primary_constraints(id)
 Child tables:
@@ -1312,18 +1312,18 @@ Child tables:
 
 ALTER TABLE test_foreign_constraints DROP CONSTRAINT test_foreign_constraints_id1_fkey;
 \d+ test_foreign_constraints
-                                   Table "public.test_foreign_constraints"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- id1    | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                               Table "public.test_foreign_constraints"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ id1    | integer |           |          |         |           | plain   |              | 
 Child tables:
     test_foreign_constraints_inh
 
 \d+ test_foreign_constraints_inh
-                                 Table "public.test_foreign_constraints_inh"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- id1    | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                             Table "public.test_foreign_constraints_inh"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ id1    | integer |           |          |         |           | plain   |              | 
 Inherits:
     test_foreign_constraints
 
@@ -1635,10 +1635,10 @@ alter table p1_c1 drop constraint f1_pos;
 ERROR:  cannot drop inherited constraint "f1_pos" of relation "p1_c1"
 alter table p1 drop constraint f1_pos;
 \d p1_c1
-                   Table "public.p1_c1"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- f1     | pg_catalog.int4 |           |          | 
+               Table "public.p1_c1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ f1     | integer |           |          | 
 Check constraints:
     "f1_pos" CHECK (f1 > 0)
 Inherits:
@@ -1658,18 +1658,18 @@ NOTICE:  merging constraint "f1_pos" with inherited definition
 alter table p2 drop constraint f1_pos;
 alter table p1 drop constraint f1_pos;
 \d p1p2_c*
-                  Table "public.p1p2_c1"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- f1     | pg_catalog.int4 |           |          | 
+              Table "public.p1p2_c1"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ f1     | integer |           |          | 
 Inherits:
     p1
     p2
 
-                  Table "public.p1p2_c2"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- f1     | pg_catalog.int4 |           |          | 
+              Table "public.p1p2_c2"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ f1     | integer |           |          | 
 Check constraints:
     "f1_pos" CHECK (f1 > 0)
 Inherits:
@@ -1686,10 +1686,10 @@ create table p1_c2() inherits (p1);
 create table p1_c1c2() inherits (p1_c1, p1_c2);
 NOTICE:  merging multiple inherited definitions of column "f1"
 \d p1_c1c2
-                  Table "public.p1_c1c2"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- f1     | pg_catalog.int4 |           |          | 
+              Table "public.p1_c1c2"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ f1     | integer |           |          | 
 Check constraints:
     "f1_pos" CHECK (f1 > 0)
 Inherits:
@@ -1698,10 +1698,10 @@ Inherits:
 
 alter table p1 drop constraint f1_pos;
 \d p1_c1c2
-                  Table "public.p1_c1c2"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- f1     | pg_catalog.int4 |           |          | 
+              Table "public.p1_c1c2"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ f1     | integer |           |          | 
 Inherits:
     p1_c1
     p1_c2
@@ -1725,10 +1725,10 @@ alter table p1_c1c2 drop constraint f1_pos;
 ERROR:  cannot drop inherited constraint "f1_pos" of relation "p1_c1c2"
 alter table p1_c2 drop constraint f1_pos;
 \d p1_c1c2
-                  Table "public.p1_c1c2"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- f1     | pg_catalog.int4 |           |          | 
+              Table "public.p1_c1c2"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ f1     | integer |           |          | 
 Inherits:
     p1_c1
     p1_c2
@@ -2123,7 +2123,7 @@ ORDER BY thousand, tenthous;
    Sort Key: tenk1.thousand, tenk1.tenthous
    ->  Index Only Scan using tenk1_thous_tenthous on tenk1
    ->  Sort
-         Sort Key: tenk1_1.thousand, ((random())::pg_catalog.int4)
+         Sort Key: tenk1_1.thousand, ((random())::integer)
          ->  Index Only Scan using tenk1_thous_tenthous on tenk1 tenk1_1
 (6 rows)
 
@@ -2378,9 +2378,9 @@ alter table pp1 alter f1 set not null;
                                                Table "public.cc3"
  Column |       Type        | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
 --------+-------------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4   |           | not null |         |           | plain    |              | 
+ f1     | integer           |           | not null |         |           | plain    |              | 
  f2     | text              |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4   |           |          |         |           | plain    |              | 
+ f3     | integer           |           |          |         |           | plain    |              | 
  f4     | pg_catalog.float8 |           |          |         |           | plain    |              | 
 Not-null constraints:
     "pp1_f1_not_null" NOT NULL "f1" (inherited)
@@ -2396,9 +2396,9 @@ alter table cc3 no inherit cc2;
                                                Table "public.cc3"
  Column |       Type        | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
 --------+-------------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4   |           | not null |         |           | plain    |              | 
+ f1     | integer           |           | not null |         |           | plain    |              | 
  f2     | text              |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4   |           |          |         |           | plain    |              | 
+ f3     | integer           |           |          |         |           | plain    |              | 
  f4     | pg_catalog.float8 |           |          |         |           | plain    |              | 
 Not-null constraints:
     "pp1_f1_not_null" NOT NULL "f1"
@@ -2407,13 +2407,13 @@ drop table cc3;
 -- named NOT NULL constraint
 alter table cc1 add column a2 int constraint nn not null;
 \d+ cc1
-                                              Table "public.cc1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- f2     | text            |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- a2     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
+                                          Table "public.cc1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain    |              | 
+ f2     | text    |           |          |         |           | extended |              | 
+ f3     | integer |           |          |         |           | plain    |              | 
+ a2     | integer |           | not null |         |           | plain    |              | 
 Not-null constraints:
     "pp1_f1_not_null" NOT NULL "f1" (inherited)
     "nn" NOT NULL "a2"
@@ -2426,11 +2426,11 @@ Child tables:
                                                Table "public.cc2"
  Column |       Type        | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
 --------+-------------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4   |           | not null |         |           | plain    |              | 
+ f1     | integer           |           | not null |         |           | plain    |              | 
  f2     | text              |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4   |           |          |         |           | plain    |              | 
+ f3     | integer           |           |          |         |           | plain    |              | 
  f4     | pg_catalog.float8 |           |          |         |           | plain    |              | 
- a2     | pg_catalog.int4   |           | not null |         |           | plain    |              | 
+ a2     | integer           |           | not null |         |           | plain    |              | 
 Not-null constraints:
     "pp1_f1_not_null" NOT NULL "f1" (inherited)
     "nn" NOT NULL "a2" (inherited)
@@ -2440,10 +2440,10 @@ Inherits:
 
 alter table pp1 alter column f1 set not null;
 \d+ pp1
-                                              Table "public.pp1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                          Table "public.pp1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "pp1_f1_not_null" NOT NULL "f1"
 Child tables:
@@ -2451,13 +2451,13 @@ Child tables:
     cc2
 
 \d+ cc1
-                                              Table "public.cc1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- f2     | text            |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- a2     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
+                                          Table "public.cc1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain    |              | 
+ f2     | text    |           |          |         |           | extended |              | 
+ f3     | integer |           |          |         |           | plain    |              | 
+ a2     | integer |           | not null |         |           | plain    |              | 
 Not-null constraints:
     "pp1_f1_not_null" NOT NULL "f1" (inherited)
     "nn" NOT NULL "a2"
@@ -2470,11 +2470,11 @@ Child tables:
                                                Table "public.cc2"
  Column |       Type        | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
 --------+-------------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4   |           | not null |         |           | plain    |              | 
+ f1     | integer           |           | not null |         |           | plain    |              | 
  f2     | text              |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4   |           |          |         |           | plain    |              | 
+ f3     | integer           |           |          |         |           | plain    |              | 
  f4     | pg_catalog.float8 |           |          |         |           | plain    |              | 
- a2     | pg_catalog.int4   |           | not null |         |           | plain    |              | 
+ a2     | integer           |           | not null |         |           | plain    |              | 
 Not-null constraints:
     "pp1_f1_not_null" NOT NULL "f1" (inherited)
     "nn" NOT NULL "a2" (inherited)
@@ -2498,13 +2498,13 @@ ERROR:  cannot drop inherited constraint "nn" of relation "cc2"
 -- remove constraint from cc1, should succeed
 alter table cc1 alter column a2 drop not null;
 \d+ cc1
-                                              Table "public.cc1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- f2     | text            |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- a2     | pg_catalog.int4 |           |          |         |           | plain    |              | 
+                                          Table "public.cc1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain    |              | 
+ f2     | text    |           |          |         |           | extended |              | 
+ f3     | integer |           |          |         |           | plain    |              | 
+ a2     | integer |           |          |         |           | plain    |              | 
 Not-null constraints:
     "pp1_f1_not_null" NOT NULL "f1" (inherited)
 Inherits:
@@ -2519,11 +2519,11 @@ ERROR:  cannot drop inherited constraint "pp1_f1_not_null" of relation "cc2"
                                                Table "public.cc2"
  Column |       Type        | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
 --------+-------------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4   |           | not null |         |           | plain    |              | 
+ f1     | integer           |           | not null |         |           | plain    |              | 
  f2     | text              |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4   |           |          |         |           | plain    |              | 
+ f3     | integer           |           |          |         |           | plain    |              | 
  f4     | pg_catalog.float8 |           |          |         |           | plain    |              | 
- a2     | pg_catalog.int4   |           |          |         |           | plain    |              | 
+ a2     | integer           |           |          |         |           | plain    |              | 
 Not-null constraints:
     "pp1_f1_not_null" NOT NULL "f1" (inherited)
 Inherits:
@@ -2536,10 +2536,10 @@ ERROR:  cannot drop inherited constraint "pp1_f1_not_null" of relation "cc1"
 -- remove from pp1, should succeed
 alter table pp1 alter column f1 drop not null;
 \d+ pp1
-                                              Table "public.pp1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- f1     | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                                          Table "public.pp1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ f1     | integer |           |          |         |           | plain   |              | 
 Child tables:
     cc1
     cc2
@@ -2552,11 +2552,11 @@ create table inh_child (f1 int not null no inherit, f2 int);
 alter table inh_child inherit inh_parent;
 alter table inh_child no inherit inh_parent;
 \d+ inh_child
-                                           Table "public.inh_child"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain   |              | 
- f2     | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                                       Table "public.inh_child"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain   |              | 
+ f2     | integer |           |          |         |           | plain   |              | 
 Not-null constraints:
     "inh_child_f1_not_null" NOT NULL "f1" NO INHERIT
 
@@ -2573,9 +2573,9 @@ alter table inh_cc2 no inherit inh_cc1;
                                              Table "public.inh_cc2"
  Column |       Type        | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
 --------+-------------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4   |           | not null |         |           | plain    |              | 
+ f1     | integer           |           | not null |         |           | plain    |              | 
  f2     | text              |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4   |           |          |         |           | plain    |              | 
+ f3     | integer           |           |          |         |           | plain    |              | 
  f4     | pg_catalog.float8 |           |          |         |           | plain    |              | 
 Not-null constraints:
     "inh_pp1_f1_not_null" NOT NULL "f1"
@@ -2590,9 +2590,9 @@ alter table inh_pp1 alter column f1 drop not null;
                                              Table "public.inh_cc2"
  Column |       Type        | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
 --------+-------------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4   |           |          |         |           | plain    |              | 
+ f1     | integer           |           |          |         |           | plain    |              | 
  f2     | text              |           |          |         |           | extended |              | 
- f3     | pg_catalog.int4   |           |          |         |           | plain    |              | 
+ f3     | integer           |           |          |         |           | plain    |              | 
  f4     | pg_catalog.float8 |           |          |         |           | plain    |              | 
 Inherits:
     inh_pp1
@@ -2612,11 +2612,11 @@ create table inh_parent1(a int constraint nn not null);
 create table inh_parent2(b int constraint nn not null);
 create table inh_child1 () inherits (inh_parent1, inh_parent2);
 \d+ inh_child1
-                                          Table "public.inh_child1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
- b      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                      Table "public.inh_child1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ a      | integer |           | not null |         |           | plain   |              | 
+ b      | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "nn" NOT NULL "a" (inherited)
     "inh_child1_b_not_null" NOT NULL "b" (inherited)
@@ -2627,11 +2627,11 @@ Inherits:
 create table inh_child2 (constraint foo not null a) inherits (inh_parent1, inh_parent2);
 alter table inh_child2 no inherit inh_parent2;
 \d+ inh_child2
-                                          Table "public.inh_child2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
- b      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                      Table "public.inh_child2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ a      | integer |           | not null |         |           | plain   |              | 
+ b      | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "foo" NOT NULL "a" (local, inherited)
     "nn" NOT NULL "b"
@@ -2663,14 +2663,14 @@ select conrelid::regclass, conname, contype, conkey,
 (9 rows)
 
 \d+ inh_child
-                                           Table "public.inh_child"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
- b      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
- c      | pg_catalog.int4 |           |          |         |           | plain   |              | 
- d      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
- e      | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                                       Table "public.inh_child"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ a      | integer |           | not null |         |           | plain   |              | 
+ b      | integer |           | not null |         |           | plain   |              | 
+ c      | integer |           |          |         |           | plain   |              | 
+ d      | integer |           | not null |         |           | plain   |              | 
+ e      | integer |           |          |         |           | plain   |              | 
 Not-null constraints:
     "inh_parent1_a_not_null" NOT NULL "a" (inherited)
     "inh_parent1_b_not_null" NOT NULL "b" (inherited)
@@ -2697,24 +2697,24 @@ select conrelid::regclass, conname, contype, conkey,
 (1 row)
 
 \d+ inh_nn*
-                                         Table "public.inh_nn_child"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                                     Table "public.inh_nn_child"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ a      | integer |           |          |         |           | plain   |              | 
 Inherits:
     inh_nn_parent
 
-                                         Table "public.inh_nn_child2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           |          |         |           | plain   |              | 
+                                     Table "public.inh_nn_child2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ a      | integer |           |          |         |           | plain   |              | 
 Inherits:
     inh_nn_parent
 
-                                         Table "public.inh_nn_parent"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                     Table "public.inh_nn_parent"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ a      | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "inh_nn_parent_a_not_null" NOT NULL "a" NO INHERIT
 Child tables:
@@ -2772,20 +2772,20 @@ alter table inh_child2 inherit inh_child1;
 -- add NOT NULL constraint recursively
 alter table inh_parent alter column f1 set not null;
 \d+ inh_parent
-                                          Table "public.inh_parent"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                      Table "public.inh_parent"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "inh_parent_f1_not_null" NOT NULL "f1"
 Child tables:
     inh_child1
 
 \d+ inh_child1
-                                          Table "public.inh_child1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                      Table "public.inh_child1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "inh_child1_f1_not_null" NOT NULL "f1" (local, inherited)
 Inherits:
@@ -2794,10 +2794,10 @@ Child tables:
     inh_child2
 
 \d+ inh_child2
-                                          Table "public.inh_child2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                      Table "public.inh_child2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "inh_child2_f1_not_null" NOT NULL "f1" (local, inherited)
 Inherits:
@@ -2821,18 +2821,18 @@ select conrelid::regclass, conname, contype, coninhcount, conislocal
 create table inh_child3 () inherits (inh_child1);
 alter table inh_child1 no inherit inh_parent;
 \d+ inh_parent
-                                          Table "public.inh_parent"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                      Table "public.inh_parent"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "inh_parent_f1_not_null" NOT NULL "f1"
 
 \d+ inh_child1
-                                          Table "public.inh_child1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                      Table "public.inh_child1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "inh_child1_f1_not_null" NOT NULL "f1"
 Child tables:
@@ -2840,10 +2840,10 @@ Child tables:
     inh_child3
 
 \d+ inh_child2
-                                          Table "public.inh_child2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain   |              | 
+                                      Table "public.inh_child2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain   |              | 
 Not-null constraints:
     "inh_child2_f1_not_null" NOT NULL "f1" (local, inherited)
 Inherits:
@@ -3427,19 +3427,19 @@ explain (costs off) select * from mcrparted where a > -1;	-- scans all partition
 ---------------------------------------------
  Append
    ->  Seq Scan on mcrparted0 mcrparted_1
-         Filter: (a > '-1'::pg_catalog.int4)
+         Filter: (a > '-1'::integer)
    ->  Seq Scan on mcrparted1 mcrparted_2
-         Filter: (a > '-1'::pg_catalog.int4)
+         Filter: (a > '-1'::integer)
    ->  Seq Scan on mcrparted2 mcrparted_3
-         Filter: (a > '-1'::pg_catalog.int4)
+         Filter: (a > '-1'::integer)
    ->  Seq Scan on mcrparted3 mcrparted_4
-         Filter: (a > '-1'::pg_catalog.int4)
+         Filter: (a > '-1'::integer)
    ->  Seq Scan on mcrparted4 mcrparted_5
-         Filter: (a > '-1'::pg_catalog.int4)
+         Filter: (a > '-1'::integer)
    ->  Seq Scan on mcrparted5 mcrparted_6
-         Filter: (a > '-1'::pg_catalog.int4)
+         Filter: (a > '-1'::integer)
    ->  Seq Scan on mcrparted_def mcrparted_7
-         Filter: (a > '-1'::pg_catalog.int4)
+         Filter: (a > '-1'::integer)
 (15 rows)
 
 explain (costs off) select * from mcrparted where a = 20 and abs(b) = 10 and c > 10;	-- scans mcrparted4
@@ -3626,9 +3626,9 @@ explain (costs off) select * from mclparted where a in(3,4,5) order by a;
  Merge Append
    Sort Key: mclparted.a
    ->  Index Only Scan using mclparted3_5_a_idx on mclparted3_5 mclparted_1
-         Index Cond: (a = ANY ('{3,4,5}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{3,4,5}'::integer[]))
    ->  Index Only Scan using mclparted4_a_idx on mclparted4 mclparted_2
-         Index Cond: (a = ANY ('{3,4,5}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{3,4,5}'::integer[]))
 (6 rows)
 
 -- Introduce a NULL and DEFAULT partition so we can test more complex cases
@@ -3640,11 +3640,11 @@ explain (costs off) select * from mclparted where a in(1,2,4) order by a;
 ------------------------------------------------------------------------
  Append
    ->  Index Only Scan using mclparted1_a_idx on mclparted1 mclparted_1
-         Index Cond: (a = ANY ('{1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4}'::integer[]))
    ->  Index Only Scan using mclparted2_a_idx on mclparted2 mclparted_2
-         Index Cond: (a = ANY ('{1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4}'::integer[]))
    ->  Index Only Scan using mclparted4_a_idx on mclparted4 mclparted_3
-         Index Cond: (a = ANY ('{1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4}'::integer[]))
 (7 rows)
 
 explain (costs off) select * from mclparted where a in(1,2,4) or a is null order by a;
@@ -3652,13 +3652,13 @@ explain (costs off) select * from mclparted where a in(1,2,4) or a is null order
 --------------------------------------------------------------------------------
  Append
    ->  Index Only Scan using mclparted1_a_idx on mclparted1 mclparted_1
-         Filter: ((a = ANY ('{1,2,4}'::pg_catalog.int4[])) OR (a IS NULL))
+         Filter: ((a = ANY ('{1,2,4}'::integer[])) OR (a IS NULL))
    ->  Index Only Scan using mclparted2_a_idx on mclparted2 mclparted_2
-         Filter: ((a = ANY ('{1,2,4}'::pg_catalog.int4[])) OR (a IS NULL))
+         Filter: ((a = ANY ('{1,2,4}'::integer[])) OR (a IS NULL))
    ->  Index Only Scan using mclparted4_a_idx on mclparted4 mclparted_3
-         Filter: ((a = ANY ('{1,2,4}'::pg_catalog.int4[])) OR (a IS NULL))
+         Filter: ((a = ANY ('{1,2,4}'::integer[])) OR (a IS NULL))
    ->  Index Only Scan using mclparted_null_a_idx on mclparted_null mclparted_4
-         Filter: ((a = ANY ('{1,2,4}'::pg_catalog.int4[])) OR (a IS NULL))
+         Filter: ((a = ANY ('{1,2,4}'::integer[])) OR (a IS NULL))
 (9 rows)
 
 -- Test a more complex case where the NULL partition allows some other value
@@ -3671,13 +3671,13 @@ explain (costs off) select * from mclparted where a in(1,2,4) or a is null order
  Merge Append
    Sort Key: mclparted.a
    ->  Index Only Scan using mclparted_0_null_a_idx on mclparted_0_null mclparted_1
-         Filter: ((a = ANY ('{1,2,4}'::pg_catalog.int4[])) OR (a IS NULL))
+         Filter: ((a = ANY ('{1,2,4}'::integer[])) OR (a IS NULL))
    ->  Index Only Scan using mclparted1_a_idx on mclparted1 mclparted_2
-         Filter: ((a = ANY ('{1,2,4}'::pg_catalog.int4[])) OR (a IS NULL))
+         Filter: ((a = ANY ('{1,2,4}'::integer[])) OR (a IS NULL))
    ->  Index Only Scan using mclparted2_a_idx on mclparted2 mclparted_3
-         Filter: ((a = ANY ('{1,2,4}'::pg_catalog.int4[])) OR (a IS NULL))
+         Filter: ((a = ANY ('{1,2,4}'::integer[])) OR (a IS NULL))
    ->  Index Only Scan using mclparted4_a_idx on mclparted4 mclparted_4
-         Filter: ((a = ANY ('{1,2,4}'::pg_catalog.int4[])) OR (a IS NULL))
+         Filter: ((a = ANY ('{1,2,4}'::integer[])) OR (a IS NULL))
 (10 rows)
 
 explain (costs off) select * from mclparted where a in(0,1,2,4) order by a;
@@ -3686,13 +3686,13 @@ explain (costs off) select * from mclparted where a in(0,1,2,4) order by a;
  Merge Append
    Sort Key: mclparted.a
    ->  Index Only Scan using mclparted_0_null_a_idx on mclparted_0_null mclparted_1
-         Index Cond: (a = ANY ('{0,1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{0,1,2,4}'::integer[]))
    ->  Index Only Scan using mclparted1_a_idx on mclparted1 mclparted_2
-         Index Cond: (a = ANY ('{0,1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{0,1,2,4}'::integer[]))
    ->  Index Only Scan using mclparted2_a_idx on mclparted2 mclparted_3
-         Index Cond: (a = ANY ('{0,1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{0,1,2,4}'::integer[]))
    ->  Index Only Scan using mclparted4_a_idx on mclparted4 mclparted_4
-         Index Cond: (a = ANY ('{0,1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{0,1,2,4}'::integer[]))
 (10 rows)
 
 -- Ensure Append is used when the null partition is pruned
@@ -3701,11 +3701,11 @@ explain (costs off) select * from mclparted where a in(1,2,4) order by a;
 ------------------------------------------------------------------------
  Append
    ->  Index Only Scan using mclparted1_a_idx on mclparted1 mclparted_1
-         Index Cond: (a = ANY ('{1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4}'::integer[]))
    ->  Index Only Scan using mclparted2_a_idx on mclparted2 mclparted_2
-         Index Cond: (a = ANY ('{1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4}'::integer[]))
    ->  Index Only Scan using mclparted4_a_idx on mclparted4 mclparted_3
-         Index Cond: (a = ANY ('{1,2,4}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4}'::integer[]))
 (7 rows)
 
 -- Ensure MergeAppend is used when the default partition is not pruned
@@ -3715,13 +3715,13 @@ explain (costs off) select * from mclparted where a in(1,2,4,100) order by a;
  Merge Append
    Sort Key: mclparted.a
    ->  Index Only Scan using mclparted1_a_idx on mclparted1 mclparted_1
-         Index Cond: (a = ANY ('{1,2,4,100}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4,100}'::integer[]))
    ->  Index Only Scan using mclparted2_a_idx on mclparted2 mclparted_2
-         Index Cond: (a = ANY ('{1,2,4,100}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4,100}'::integer[]))
    ->  Index Only Scan using mclparted4_a_idx on mclparted4 mclparted_3
-         Index Cond: (a = ANY ('{1,2,4,100}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4,100}'::integer[]))
    ->  Index Only Scan using mclparted_def_a_idx on mclparted_def mclparted_4
-         Index Cond: (a = ANY ('{1,2,4,100}'::pg_catalog.int4[]))
+         Index Cond: (a = ANY ('{1,2,4,100}'::integer[]))
 (10 rows)
 
 drop table mclparted;

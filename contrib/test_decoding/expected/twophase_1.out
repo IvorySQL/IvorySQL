@@ -23,11 +23,11 @@ SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'inc
 PREPARE TRANSACTION 'test_prepared#1';
 -- should show both the above inserts and the PREPARE TRANSACTION.
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                            data                            
-------------------------------------------------------------
+                        data                        
+----------------------------------------------------
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:1
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:2
+ table public.test_prepared1: INSERT: id[integer]:1
+ table public.test_prepared1: INSERT: id[integer]:2
  PREPARE TRANSACTION 'test_prepared#1'
 (4 rows)
 
@@ -43,10 +43,10 @@ BEGIN;
 INSERT INTO test_prepared1 VALUES (3);
 PREPARE TRANSACTION 'test_prepared#2';
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                            data                            
-------------------------------------------------------------
+                        data                        
+----------------------------------------------------
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:3
+ table public.test_prepared1: INSERT: id[integer]:3
  PREPARE TRANSACTION 'test_prepared#2'
 (3 rows)
 
@@ -75,10 +75,10 @@ WHERE locktype = 'relation'
 
 -- The insert should show the newly altered column but not the DDL.
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                                      data                                       
----------------------------------------------------------------------------------
+                                  data                                   
+-------------------------------------------------------------------------
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:4 data[text]:'frakbar'
+ table public.test_prepared1: INSERT: id[integer]:4 data[text]:'frakbar'
  PREPARE TRANSACTION 'test_prepared#3'
 (3 rows)
 
@@ -90,10 +90,10 @@ SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'inc
 --
 INSERT INTO test_prepared2 VALUES (5);
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                            data                            
-------------------------------------------------------------
+                        data                        
+----------------------------------------------------
  BEGIN
- table public.test_prepared2: INSERT: id[pg_catalog.int4]:5
+ table public.test_prepared2: INSERT: id[integer]:5
  COMMIT
 (3 rows)
 
@@ -108,13 +108,13 @@ SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'inc
 INSERT INTO test_prepared1 VALUES (6);
 INSERT INTO test_prepared2 VALUES (7);
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                                    data                                    
-----------------------------------------------------------------------------
+                                data                                
+--------------------------------------------------------------------
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:6 data[text]:null
+ table public.test_prepared1: INSERT: id[integer]:6 data[text]:null
  COMMIT
  BEGIN
- table public.test_prepared2: INSERT: id[pg_catalog.int4]:7
+ table public.test_prepared2: INSERT: id[integer]:7
  COMMIT
 (6 rows)
 
@@ -142,11 +142,11 @@ WHERE locktype = 'relation'
 SELECT COALESCE(NULLIF(:'env_timeout', ''), '180') || 's' AS timeout \gset
 SET statement_timeout = :'timeout';
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                                       data                                        
------------------------------------------------------------------------------------
+                                   data                                    
+---------------------------------------------------------------------------
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:8 data[text]:'othercol'
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:9 data[text]:'othercol2'
+ table public.test_prepared1: INSERT: id[integer]:8 data[text]:'othercol'
+ table public.test_prepared1: INSERT: id[integer]:9 data[text]:'othercol2'
  PREPARE TRANSACTION 'test_prepared_lock'
 (4 rows)
 
@@ -170,10 +170,10 @@ ROLLBACK TO SAVEPOINT test_savepoint;
 PREPARE TRANSACTION 'test_prepared_savepoint';
 -- should show only 1, not 2
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                                data                                
---------------------------------------------------------------------
+                            data                            
+------------------------------------------------------------
  BEGIN
- table public.test_prepared_savepoint: INSERT: a[pg_catalog.int4]:1
+ table public.test_prepared_savepoint: INSERT: a[integer]:1
  PREPARE TRANSACTION 'test_prepared_savepoint'
 (3 rows)
 
@@ -198,10 +198,10 @@ SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'inc
 COMMIT PREPARED 'test_prepared_nodecode';
 -- should be decoded now
 SELECT data FROM pg_logical_slot_get_changes('regression_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-                                    data                                     
------------------------------------------------------------------------------
+                                data                                 
+---------------------------------------------------------------------
  BEGIN
- table public.test_prepared1: INSERT: id[pg_catalog.int4]:20 data[text]:null
+ table public.test_prepared1: INSERT: id[integer]:20 data[text]:null
  COMMIT
 (3 rows)
 

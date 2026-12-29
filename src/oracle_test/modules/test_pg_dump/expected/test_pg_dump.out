@@ -162,7 +162,7 @@ SELECT pg_describe_object(classid,objid,objsubid) COLLATE "C" AS obj,
  function regress_pg_dump_schema.test_agg(pg_catalog.int2) | role regress_dump_test_role | i
  function regress_pg_dump_schema.test_func()               | role regress_dump_test_role | a
  function regress_pg_dump_schema.test_func()               | role regress_dump_test_role | i
- function test_pg_dump(pg_catalog.int4)                    | role regress_dump_test_role | a
+ function test_pg_dump(integer)                            | role regress_dump_test_role | a
  materialized view test_pg_dump_mv1                        | role regress_dump_test_role | a
  schema test_pg_dump_s1                                    | role regress_dump_test_role | a
  sequence regress_pg_dump_schema.test_seq                  | role regress_dump_test_role | a

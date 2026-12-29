@@ -24,13 +24,13 @@ We are committed to abiding by the principles of [open-source ways](https://open
 </br>
 
 ## Installation
-We recommend following our [Quick Start](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/3.1#quick-installation) for how to install and running IvorySQL.
+We recommend following our [Quick Start](https://docs.ivorysql.org/en/ivorysql-doc/v6.0/getting-started/quick_start#quick-installation) for how to install and running IvorySQL.
 
-Furthermore, for more detailed installation instructions, please refer to the [Installation Docs](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/4.1#introduction). We provide four installation methods for IvorySQL, as outlined below:
-- [Yum installation](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/4.1#Yum-installation)
-- [Docker installation](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/4.1#Docker-installation)
-- [Rpm installation](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/4.1#Rpm-installation)
-- [Source code installation](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/4.1#Source-code-installation)
+Furthermore, for more detailed installation instructions, please refer to the [Installation Docs](https://docs.ivorysql.org/en/ivorysql-doc/v6.0/installation_guide). We provide four installation methods for IvorySQL, as outlined below:
+- [Yum installation](https://docs.ivorysql.org/en/ivorysql-doc/v6.0/installation_guide#Yum-installation)
+- [Docker installation](https://docs.ivorysql.org/en/ivorysql-doc/v6.0/installation_guide#Docker-installation)
+- [Rpm installation](https://docs.ivorysql.org/en/ivorysql-doc/v6.0/installation_guide#Rpm-installation)
+- [Source code installation](https://docs.ivorysql.org/en/ivorysql-doc/v6.0/installation_guide#Source-code-installation)
 
 ## Development with Docker
 
@@ -93,7 +93,7 @@ translations for the documentation. If you have design skills you can contribute
 Testing the IvorySQL and reporting issues or by issuing pull requests for bug fixes or new features or answering the questions
 on mailing lists are some ways to contribute to the IvorySQL project and all types of contributions are welcomed and appreciated
 by the IvorySQL community.
-For contribution guidelines, please refer to the [Community Contribution Guide](https://ivorysql.org/community/contribution-guidelines) and [the Developer Contribution Guide](https://docs.ivorysql.org/en/ivorysql-doc/v5.6/8).
+For contribution guidelines, please refer to the [Community Contribution Guide](https://ivorysql.org/community/contribution-guidelines) and [the Developer Contribution Guide](https://docs.ivorysql.org/en/ivorysql-doc/v6.0/contribution/contribution_guide).
 
 **Important:** Before submitting any code contribution, all contributors are required to sign the Contributor License Agreement (CLA). The CLA protects both contributors and the project, and helps the community build a more standardized and sustainable open-source governance system.
 
@@ -128,3 +128,13 @@ IvorySQL is an open-source project built by and for the community. Whether you h
 * **Website:** [ivorysql.org](https://www.ivorysql.org/)
 * **Documentation:** [docs.ivorysql.org](https://docs.ivorysql.org/)
 * **Mailing lists:** [lists.ivorysql.org](https://lists.ivorysql.org/)
+
+## ®Trademark & Disclaimer
+
+Oracle® is a registered trademark of Oracle Corporation and/or its affiliates.
+
+PostgreSQL® is a registered trademark of the PostgreSQL Community Association of Canada.
+
+IvorySQL is an independent open-source database project and is not affiliated with, sponsored by, endorsed by, or certified by Oracle Corporation or the PostgreSQL Community. Any references to Oracle and PostgreSQL in this project are solely for the purpose of describing compatibility features and migration capabilities of IvorySQL.
+
+All other trademarks, service marks, and names referenced in this project are the property of their respective owners.

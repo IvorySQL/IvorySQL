@@ -1148,18 +1148,18 @@ CREATE TABLE ordinary_object_table (id integer, label varchar(20));
 CREATE VIEW ordinary_object_view AS
 	SELECT 1 AS id, CAST('view' AS varchar(20)) AS label FROM dual;
 SELECT ordinary_object_table(1, 'table') FROM dual;
-ERROR:  function ordinary_object_table(pg_catalog.int4, unknown) does not exist
+ERROR:  function ordinary_object_table(integer, unknown) does not exist
 LINE 1: SELECT ordinary_object_table(1, 'table') FROM dual;
                ^
 DETAIL:  There is no function of that name.
 SELECT ordinary_object_view(1, 'view') FROM dual;
-ERROR:  function ordinary_object_view(pg_catalog.int4, unknown) does not exist
+ERROR:  function ordinary_object_view(integer, unknown) does not exist
 LINE 1: SELECT ordinary_object_view(1, 'view') FROM dual;
                ^
 DETAIL:  There is no function of that name.
 -- PostgreSQL-compatible composite types still are not Oracle object types.
 SELECT default_test_row('row', 42);
-ERROR:  function default_test_row(unknown, pg_catalog.int4) does not exist
+ERROR:  function default_test_row(unknown, integer) does not exist
 LINE 1: SELECT default_test_row('row', 42);
                ^
 DETAIL:  There is no function of that name.
@@ -1438,23 +1438,23 @@ FROM pg_type WHERE typname = '_myvarchardom';
 DROP FUNCTION myvarcharsend(myvarchar);  -- fail
 ERROR:  cannot drop function myvarcharsend(myvarchar) because other objects depend on it
 DETAIL:  type myvarchar depends on function myvarcharsend(myvarchar)
-function myvarcharin(cstring,oid,pg_catalog.int4) depends on type myvarchar
+function myvarcharin(cstring,oid,integer) depends on type myvarchar
 function myvarcharout(myvarchar) depends on type myvarchar
-function myvarcharrecv(internal,oid,pg_catalog.int4) depends on type myvarchar
+function myvarcharrecv(internal,oid,integer) depends on type myvarchar
 type myvarchardom depends on function myvarcharsend(myvarchar)
 HINT:  Use DROP ... CASCADE to drop the dependent objects too.
 DROP TYPE myvarchar;  -- fail
 ERROR:  cannot drop type myvarchar because other objects depend on it
-DETAIL:  function myvarcharin(cstring,oid,pg_catalog.int4) depends on type myvarchar
+DETAIL:  function myvarcharin(cstring,oid,integer) depends on type myvarchar
 function myvarcharout(myvarchar) depends on type myvarchar
 function myvarcharsend(myvarchar) depends on type myvarchar
-function myvarcharrecv(internal,oid,pg_catalog.int4) depends on type myvarchar
+function myvarcharrecv(internal,oid,integer) depends on type myvarchar
 type myvarchardom depends on type myvarchar
 HINT:  Use DROP ... CASCADE to drop the dependent objects too.
 DROP TYPE myvarchar CASCADE;
 NOTICE:  drop cascades to 5 other objects
-DETAIL:  drop cascades to function myvarcharin(cstring,oid,pg_catalog.int4)
+DETAIL:  drop cascades to function myvarcharin(cstring,oid,integer)
 drop cascades to function myvarcharout(myvarchar)
 drop cascades to function myvarcharsend(myvarchar)
-drop cascades to function myvarcharrecv(internal,oid,pg_catalog.int4)
+drop cascades to function myvarcharrecv(internal,oid,integer)
 drop cascades to type myvarchardom

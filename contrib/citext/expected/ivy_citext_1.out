@@ -1157,13 +1157,13 @@ HINT:  You will need to rewrite or cast the expression.
 INSERT INTO caster (citext)        VALUES ('12'::int8);
 -- Cannot cast to int4 on assignment.
 INSERT INTO caster (int4)          VALUES ('12'::text);
-ERROR:  column "int4" is of type pg_catalog.int4 but expression is of type text
+ERROR:  column "int4" is of type integer but expression is of type text
 LINE 1: INSERT INTO caster (int4)          VALUES ('12'::text);
                                                    ^
 HINT:  You will need to rewrite or cast the expression.
 INSERT INTO caster (text)          VALUES ('12'::int4);
 INSERT INTO caster (int4)          VALUES ('12'::citext);
-ERROR:  column "int4" is of type pg_catalog.int4 but expression is of type citext
+ERROR:  column "int4" is of type integer but expression is of type citext
 LINE 1: INSERT INTO caster (int4)          VALUES ('12'::citext);
                                                    ^
 HINT:  You will need to rewrite or cast the expression.

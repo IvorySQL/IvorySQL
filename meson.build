@@ -9,7 +9,7 @@
 
 project('postgresql',
   ['c'],
-  version: '19beta1',
+  version: '19.0',
   license: 'PostgreSQL',
 
   # We want < 0.62 for python 3.6 compatibility on old platforms.
@@ -30,7 +30,7 @@ project('postgresql',
 )
 
 # IvorySQL version
-ivorysql_version = '5beta1'
+ivorysql_version = '6.0'
 
 
 ###############################################################
@@ -3312,7 +3312,7 @@ cdata.set_quoted('DLSUFFIX', dlsuffix)
 
 # built later than the rest of the version metadata, we need SIZEOF_VOID_P
 cdata.set_quoted('PG_VERSION_STR',
-  'PostgreSQL (IvorySQL @6@) @0@ on @1@-@2@, compiled by @3@-@4@, @5@-bit'.format(
+  'PostgreSQL @0@ (IvorySQL @6@) on @1@-@2@, compiled by @3@-@4@, @5@-bit'.format(
     pg_version, host_machine.cpu_family(), host_system,
     cc.get_id(), cc.version(), cdata.get('SIZEOF_VOID_P') * 8, ivorysql_version
   )

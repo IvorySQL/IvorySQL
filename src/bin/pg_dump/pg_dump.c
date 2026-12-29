@@ -132,14 +132,6 @@ static const char *const SeqTypeNames[] =
 	[SEQTYPE_NUMBER] = "number",
 };
 
-static const char *const SeqTypeInternalNames[] =
-{
-	[SEQTYPE_SMALLINT] = "int2",
-	[SEQTYPE_INTEGER] = "int4",
-	[SEQTYPE_BIGINT] = "int8",
-	[SEQTYPE_NUMBER] = "number",
-};
-
 StaticAssertDecl(lengthof(SeqTypeNames) == (SEQTYPE_NUMBER + 1),
 				 "array length mismatch");
 
@@ -20144,21 +20136,22 @@ dumpTableConstraintComment(Archive *fout, const ConstraintInfo *coninfo)
 	free(qtabname);
 }
 
-static inline SeqType
-parse_sequence_type(const char *name)
+static SeqType
+get_sequence_type(Oid type_oid)
 {
-	/* Oracle format_type can return a schema-qualified internal type name. */
-	if (strncmp(name, "pg_catalog.", strlen("pg_catalog.")) == 0)
-		name += strlen("pg_catalog.");
-
-	for (int i = 0; i < lengthof(SeqTypeNames); i++)
+	switch (type_oid)
 	{
-		if (strcmp(SeqTypeNames[i], name) == 0 ||
-			strcmp(SeqTypeInternalNames[i], name) == 0)
-			return (SeqType) i;
+		case INT2OID:
+			return SEQTYPE_SMALLINT;
+		case INT4OID:
+			return SEQTYPE_INTEGER;
+		case INT8OID:
+			return SEQTYPE_BIGINT;
+		case NUMBEROID:
+			return SEQTYPE_NUMBER;
 	}
 
-	pg_fatal("unrecognized sequence type: %s", name);
+	pg_fatal("unrecognized sequence type OID: %u", type_oid);
 	return (SeqType) 0;			/* keep compiler quiet */
 }
 
@@ -20193,12 +20186,14 @@ collectSequences(Archive *fout)
 	 *
 	 * Since version 18, we can gather the sequence data in this query with
 	 * pg_get_sequence_data(), but we only do so for non-schema-only dumps.
+	 * Read the type OID because its display name depends on the server's
+	 * compatibility mode and version.
 	 */
 	if (fout->remoteVersion < 100000)
 		return;
 	else if (fout->remoteVersion < 180000 ||
 			 (!fout->dopt->dumpData && !fout->dopt->sequence_data))
-		query = "SELECT seqrelid, format_type(seqtypid, NULL), "
+		query = "SELECT seqrelid, seqtypid, "
 			"seqstart, seqincrement, "
 			"seqmax, seqmin, "
 			"seqcache, seqcycle, "
@@ -20206,7 +20201,7 @@ collectSequences(Archive *fout)
 			"FROM pg_catalog.pg_sequence "
 			"ORDER BY seqrelid";
 	else
-		query = "SELECT seqrelid, format_type(seqtypid, NULL), "
+		query = "SELECT seqrelid, seqtypid, "
 			"seqstart, seqincrement, "
 			"seqmax, seqmin, "
 			"seqcache, seqcycle, "
@@ -20223,7 +20218,7 @@ collectSequences(Archive *fout)
 	for (int i = 0; i < nsequences; i++)
 	{
 		sequences[i].oid = atooid(PQgetvalue(res, i, 0));
-		sequences[i].seqtype = parse_sequence_type(PQgetvalue(res, i, 1));
+		sequences[i].seqtype = get_sequence_type(atooid(PQgetvalue(res, i, 1)));
 		sequences[i].startv = strtoi64(PQgetvalue(res, i, 2), NULL, 10);
 		sequences[i].incby = strtoi64(PQgetvalue(res, i, 3), NULL, 10);
 		sequences[i].maxv = strtoi64(PQgetvalue(res, i, 4), NULL, 10);
@@ -20287,13 +20282,10 @@ dumpSequence(Archive *fout, const TableInfo *tbinfo)
 
 		/*
 		 * Before PostgreSQL 10, sequence metadata is in the sequence itself.
-		 *
-		 * Note: it might seem that 'bigint' potentially needs to be
-		 * schema-qualified, but actually that's a keyword.
+		 * All such sequences use bigint.
 		 */
 		appendPQExpBuffer(query,
-						  "SELECT 'bigint' AS sequence_type, "
-						  "start_value, increment_by, max_value, min_value, "
+						  "SELECT start_value, increment_by, max_value, min_value, "
 						  "cache_value, is_cycled, flags FROM %s",
 						  fmtQualifiedDumpable(tbinfo));
 
@@ -20306,14 +20298,14 @@ dumpSequence(Archive *fout, const TableInfo *tbinfo)
 					 tbinfo->dobj.name, PQntuples(res));
 
 		seq = pg_malloc0_object(SequenceItem);
-		seq->seqtype = parse_sequence_type(PQgetvalue(res, 0, 0));
-		seq->startv = strtoi64(PQgetvalue(res, 0, 1), NULL, 10);
-		seq->incby = strtoi64(PQgetvalue(res, 0, 2), NULL, 10);
-		seq->maxv = strtoi64(PQgetvalue(res, 0, 3), NULL, 10);
-		seq->minv = strtoi64(PQgetvalue(res, 0, 4), NULL, 10);
-		seq->cache = strtoi64(PQgetvalue(res, 0, 5), NULL, 10);
-		seq->cycled = (strcmp(PQgetvalue(res, 0, 6), "t") == 0);
-		seq->flags =  atoi(PQgetvalue(res, 0, 7));
+		seq->seqtype = SEQTYPE_BIGINT;
+		seq->startv = strtoi64(PQgetvalue(res, 0, 0), NULL, 10);
+		seq->incby = strtoi64(PQgetvalue(res, 0, 1), NULL, 10);
+		seq->maxv = strtoi64(PQgetvalue(res, 0, 2), NULL, 10);
+		seq->minv = strtoi64(PQgetvalue(res, 0, 3), NULL, 10);
+		seq->cache = strtoi64(PQgetvalue(res, 0, 4), NULL, 10);
+		seq->cycled = (strcmp(PQgetvalue(res, 0, 5), "t") == 0);
+		seq->flags = atoi(PQgetvalue(res, 0, 6));
 
 		PQclear(res);
 	}

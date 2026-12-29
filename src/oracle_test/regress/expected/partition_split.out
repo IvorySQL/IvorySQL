@@ -132,11 +132,11 @@ SPLIT PARTITION partition_split_schema.sales_feb_mar_apr2022 INTO
    PARTITION sales_apr2022 FOR VALUES FROM ('2022-04-01') TO ('2022-05-01'));
 SET search_path = partition_split_schema, public;
 \d+ sales_range
-                                Partitioned table "partition_split_schema.sales_range"
-     Column     |      Type       | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
-----------------+-----------------+-----------+----------+---------+-----------+---------+--------------+-------------
- salesperson_id | pg_catalog.int4 |           |          |         |           | plain   |              | 
- sales_date     | date            |           |          |         |           | plain   |              | 
+                            Partitioned table "partition_split_schema.sales_range"
+     Column     |  Type   | Collation | Nullable | Default | Invisible | Storage | Stats target | Description 
+----------------+---------+-----------+----------+---------+-----------+---------+--------------+-------------
+ salesperson_id | integer |           |          |         |           | plain   |              | 
+ sales_date     | date    |           |          |         |           | plain   |              | 
 Partition key: RANGE (sales_date)
 Partitions:
     partition_split_schema2.sales_apr2022 FOR VALUES FROM ('2022-04-01') TO ('2022-05-01')
@@ -235,13 +235,13 @@ ALTER TABLE sales_range SPLIT PARTITION sales_feb_mar_apr2022 INTO
    PARTITION partition_split_schema2.sales_mar2022 FOR VALUES FROM ('2022-03-01') TO ('2022-04-01'),
    PARTITION sales_apr2022 FOR VALUES FROM ('2022-04-01') TO ('2022-05-01'));
 \d+ sales_range
-                                 Partitioned table "partition_split_schema.sales_range"
-      Column      |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
-------------------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- salesperson_id   | pg_catalog.int4 |           |          |         |           | plain    |              | 
- salesperson_name | varchar2(30)    |           |          |         |           | extended |              | 
- sales_amount     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- sales_date       | date            |           |          |         |           | plain    |              | 
+                                Partitioned table "partition_split_schema.sales_range"
+      Column      |     Type     | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+------------------+--------------+-----------+----------+---------+-----------+----------+--------------+-------------
+ salesperson_id   | integer      |           |          |         |           | plain    |              | 
+ salesperson_name | varchar2(30) |           |          |         |           | extended |              | 
+ sales_amount     | integer      |           |          |         |           | plain    |              | 
+ sales_date       | date         |           |          |         |           | plain    |              | 
 Partition key: RANGE (sales_date)
 Partitions:
     partition_split_schema2.sales_mar2022 FOR VALUES FROM ('2022-03-01') TO ('2022-04-01')
@@ -1315,9 +1315,9 @@ CREATE TABLE t_bigint_default PARTITION OF t_bigint DEFAULT;
  Column |      Type       | Collation | Nullable |                Default                | Invisible | Storage | Stats target | Description 
 --------+-----------------+-----------+----------+---------------------------------------+-----------+---------+--------------+-------------
  b      | pg_catalog.int8 |           |          |                                       |           | plain   |              | 
- i      | pg_catalog.int4 |           |          | 3 + 10                                |           | plain   |              | 
- j      | pg_catalog.int4 |           |          | 101                                   |           | plain   |              | 
- k      | pg_catalog.int4 |           |          | generated always as ((b + 10)) stored |           | plain   |              | 
+ i      | integer         |           |          | 3 + 10                                |           | plain   |              | 
+ j      | integer         |           |          | 101                                   |           | plain   |              | 
+ k      | integer         |           |          | generated always as ((b + 10)) stored |           | plain   |              | 
 Partition key: RANGE (b)
 Partitions:
     t_bigint_default DEFAULT
@@ -1327,9 +1327,9 @@ Partitions:
  Column |      Type       | Collation | Nullable |                Default                | Invisible | Storage | Stats target | Description 
 --------+-----------------+-----------+----------+---------------------------------------+-----------+---------+--------------+-------------
  b      | pg_catalog.int8 |           |          |                                       |           | plain   |              | 
- i      | pg_catalog.int4 |           |          | 3 + 10                                |           | plain   |              | 
- j      | pg_catalog.int4 |           |          | 101                                   |           | plain   |              | 
- k      | pg_catalog.int4 |           |          | generated always as ((b + 10)) stored |           | plain   |              | 
+ i      | integer         |           |          | 3 + 10                                |           | plain   |              | 
+ j      | integer         |           |          | 101                                   |           | plain   |              | 
+ k      | integer         |           |          | generated always as ((b + 10)) stored |           | plain   |              | 
 Partition of: t_bigint DEFAULT
 No partition constraint
 
@@ -1342,9 +1342,9 @@ ALTER TABLE t_bigint SPLIT PARTITION t_bigint_default INTO
  Column |      Type       | Collation | Nullable |                Default                | Invisible | Storage | Stats target | Description 
 --------+-----------------+-----------+----------+---------------------------------------+-----------+---------+--------------+-------------
  b      | pg_catalog.int8 |           |          |                                       |           | plain   |              | 
- i      | pg_catalog.int4 |           |          | 3 + 10                                |           | plain   |              | 
- j      | pg_catalog.int4 |           |          | 101                                   |           | plain   |              | 
- k      | pg_catalog.int4 |           |          | generated always as ((b + 10)) stored |           | plain   |              | 
+ i      | integer         |           |          | 3 + 10                                |           | plain   |              | 
+ j      | integer         |           |          | 101                                   |           | plain   |              | 
+ k      | integer         |           |          | generated always as ((b + 10)) stored |           | plain   |              | 
 Partition of: t_bigint DEFAULT
 Partition constraint: (NOT ((b IS NOT NULL) AND ((b >= '0'::pg_catalog.int8) AND (b < '10'::pg_catalog.int8))))
 
@@ -1353,9 +1353,9 @@ Partition constraint: (NOT ((b IS NOT NULL) AND ((b >= '0'::pg_catalog.int8) AND
  Column |      Type       | Collation | Nullable |                Default                | Invisible | Storage | Stats target | Description 
 --------+-----------------+-----------+----------+---------------------------------------+-----------+---------+--------------+-------------
  b      | pg_catalog.int8 |           |          |                                       |           | plain   |              | 
- i      | pg_catalog.int4 |           |          | 3 + 10                                |           | plain   |              | 
- j      | pg_catalog.int4 |           |          | 101                                   |           | plain   |              | 
- k      | pg_catalog.int4 |           |          | generated always as ((b + 10)) stored |           | plain   |              | 
+ i      | integer         |           |          | 3 + 10                                |           | plain   |              | 
+ j      | integer         |           |          | 101                                   |           | plain   |              | 
+ k      | integer         |           |          | generated always as ((b + 10)) stored |           | plain   |              | 
 Partition of: t_bigint FOR VALUES FROM ('0') TO ('10')
 Partition constraint: ((b IS NOT NULL) AND (b >= '0'::pg_catalog.int8) AND (b < '10'::pg_catalog.int8))
 
@@ -1510,7 +1510,7 @@ CREATE TRIGGER tp_x_before_insert_row_trigger BEFORE INSERT ON tp_x FOR EACH ROW
                                                          Table "partition_split_schema.tp_x"
  Column |      Type       | Collation | Nullable |                     Default                     | Invisible | Storage | Stats target | Description 
 --------+-----------------+-----------+----------+-------------------------------------------------+-----------+---------+--------------+-------------
- i      | pg_catalog.int4 |           | not null |                                                 |           | plain   |              | tp_x.i
+ i      | integer         |           | not null |                                                 |           | plain   |              | tp_x.i
  t      | text            |           |          | 'default_tp_x'::text                            |           | main    |              | 
  b      | pg_catalog.int8 |           | not null |                                                 |           | plain   |              | 
  d      | date            |           |          | generated always as ('2022-02-02'::date) stored |           | plain   |              | 
@@ -1536,7 +1536,7 @@ ALTER TABLE t SPLIT PARTITION tp_x INTO
                                                           Table "partition_split_schema.tp_x"
  Column |      Type       | Collation | Nullable |                     Default                     | Invisible | Storage  | Stats target | Description 
 --------+-----------------+-----------+----------+-------------------------------------------------+-----------+----------+--------------+-------------
- i      | pg_catalog.int4 |           | not null |                                                 |           | plain    |              | 
+ i      | integer         |           | not null |                                                 |           | plain    |              | 
  t      | text            |           |          | 'default_t'::text                               |           | extended |              | 
  b      | pg_catalog.int8 |           | not null |                                                 |           | plain    |              | 
  d      | date            |           |          | generated always as ('2022-01-01'::date) stored |           | plain    |              | 

@@ -111,7 +111,7 @@ SELECT spi_test();
 DROP EXTENSION plperlu CASCADE;
 NOTICE:  drop cascades to 6 other objects
 DETAIL:  drop cascades to extension bool_plperlu
-drop cascades to function perl2int(pg_catalog.int4)
+drop cascades to function perl2int(integer)
 drop cascades to function perl2text(text)
 drop cascades to function perl2undef()
 drop cascades to function bool2perl(pg_catalog.bool,pg_catalog.bool,pg_catalog.bool)
