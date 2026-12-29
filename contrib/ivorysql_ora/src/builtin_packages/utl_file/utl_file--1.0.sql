@@ -22,6 +22,16 @@ RETURNS INTEGER
 AS $$SELECT sys.ora_utl_file_fopen($1, $2, $3, 1024); $$
 LANGUAGE SQL VOLATILE;
 
+CREATE FUNCTION sys.ora_utl_file_fopen_nchar(location text, filename text, open_mode text, max_linesize integer)
+RETURNS INTEGER
+AS 'MODULE_PATHNAME','ora_utl_file_fopen_nchar'
+LANGUAGE C VOLATILE;
+
+CREATE FUNCTION sys.ora_utl_file_check_charset(file INTEGER, expect_nchar bool)
+RETURNS void
+AS 'MODULE_PATHNAME','ora_utl_file_check_charset'
+LANGUAGE C VOLATILE;
+
 CREATE FUNCTION sys.ora_utl_file_is_open(file INTEGER)
 RETURNS bool
 AS 'MODULE_PATHNAME','ora_utl_file_is_open'
@@ -398,7 +408,7 @@ CREATE OR REPLACE PACKAGE BODY UTL_FILE IS
     RETURN UTL_FILE.FILE_TYPE IS
     file UTL_FILE.FILE_TYPE;
     BEGIN
-        file.id := sys.ora_utl_file_fopen(location, filename, open_mode, max_linesize, 'UTF8');
+        file.id := sys.ora_utl_file_fopen_nchar(location, filename, open_mode, max_linesize);
         file.datatype := 1;
         file.byte_mode := false; -- default byte mode
         RETURN file;
@@ -439,6 +449,7 @@ CREATE OR REPLACE PACKAGE BODY UTL_FILE IS
     ) IS
     line TEXT;
     BEGIN
+        PERFORM sys.ora_utl_file_check_charset(file.id, false);
         SELECT * INTO line FROM sys.ora_utl_file_get_line(file.id, len);
         buffer := line;
     END;
@@ -450,6 +461,7 @@ CREATE OR REPLACE PACKAGE BODY UTL_FILE IS
     ) IS
     line TEXT;
     BEGIN
+        PERFORM sys.ora_utl_file_check_charset(file.id, true);
         SELECT * INTO line FROM sys.ora_utl_file_get_line(file.id, len);
         buffer := line;
     END;
@@ -488,6 +500,7 @@ CREATE OR REPLACE PACKAGE BODY UTL_FILE IS
     DECLARE
         status BOOLEAN;
     BEGIN
+        PERFORM sys.ora_utl_file_check_charset(file.id, false);
         SELECT sys.ora_utl_file_put(file.id, buffer) INTO status;
     END;
 
@@ -503,6 +516,7 @@ CREATE OR REPLACE PACKAGE BODY UTL_FILE IS
     DECLARE
         status BOOLEAN;
     BEGIN
+        PERFORM sys.ora_utl_file_check_charset(file.id, false);
         SELECT sys.ora_utl_file_putf(file.id, format, arg1, arg2, arg3, arg4, arg5) INTO status;
     END;
 
@@ -514,6 +528,7 @@ CREATE OR REPLACE PACKAGE BODY UTL_FILE IS
     DECLARE
         status BOOLEAN;
     BEGIN
+        PERFORM sys.ora_utl_file_check_charset(file.id, false);
         SELECT sys.ora_utl_file_put_line(file.id, buffer, autoflush) INTO status;
     END;
 
@@ -524,6 +539,7 @@ CREATE OR REPLACE PACKAGE BODY UTL_FILE IS
     DECLARE
         status BOOLEAN;
     BEGIN
+        PERFORM sys.ora_utl_file_check_charset(file.id, true);
         SELECT sys.ora_utl_file_put_line(file.id, buffer, true) INTO status;
     END;
 
