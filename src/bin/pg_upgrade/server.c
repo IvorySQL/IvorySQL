@@ -19,6 +19,19 @@ static PGconn *get_db_conn(ClusterInfo *cluster, const char *db_name);
 
 
 /*
+ * All libpq clients, including asynchronous catalog checks, must use the
+ * same listener.  --using-ora-pg explicitly selects the PostgreSQL port.
+ */
+int
+cluster_conn_port(const ClusterInfo *cluster)
+{
+	if (cluster->controldata.database_mode_is_oracle && !pg_cluster_within_oracle_mode)
+		return cluster->oraport;
+	return cluster->port;
+}
+
+
+/*
  * connectToServer()
  *
  *	Connects to the desired database on the designated server.
@@ -66,10 +79,7 @@ get_db_conn(ClusterInfo *cluster, const char *db_name)
 	appendConnStrVal(&conn_opts, db_name);
 	appendPQExpBufferStr(&conn_opts, " user=");
 	appendConnStrVal(&conn_opts, os_info.user);
-	if (pg_cluster_within_oracle_mode)
-		appendPQExpBuffer(&conn_opts, " port=%d", cluster->port);
-	else
-		appendPQExpBuffer(&conn_opts, " port=%d", cluster->controldata.database_mode_is_oracle ? cluster->oraport : cluster->port);
+	appendPQExpBuffer(&conn_opts, " port=%d", cluster_conn_port(cluster));
 	if (cluster->sockdir)
 	{
 		appendPQExpBufferStr(&conn_opts, " host=");
@@ -110,10 +120,7 @@ cluster_conn_opts(ClusterInfo *cluster)
 		appendShellString(buf, cluster->sockdir);
 		appendPQExpBufferChar(buf, ' ');
 	}
-	if (pg_cluster_within_oracle_mode)
-		appendPQExpBuffer(buf, "--port %d --username ", cluster->port);
-	else
-		appendPQExpBuffer(buf, "--port %d --username ", cluster->controldata.database_mode_is_oracle ? cluster->oraport : cluster->port);
+	appendPQExpBuffer(buf, "--port %d --username ", cluster_conn_port(cluster));
 	appendShellString(buf, os_info.user);
 
 	return buf->data;

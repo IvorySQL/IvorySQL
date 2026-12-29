@@ -182,7 +182,7 @@ start_conn(const ClusterInfo *cluster, UpgradeTaskSlot *slot)
 	appendConnStrVal(&conn_opts, dbinfo->db_name);
 	appendPQExpBufferStr(&conn_opts, " user=");
 	appendConnStrVal(&conn_opts, os_info.user);
-	appendPQExpBuffer(&conn_opts, " port=%d", cluster->port);
+	appendPQExpBuffer(&conn_opts, " port=%d", cluster_conn_port(cluster));
 	if (cluster->sockdir)
 	{
 		appendPQExpBufferStr(&conn_opts, " host=");
