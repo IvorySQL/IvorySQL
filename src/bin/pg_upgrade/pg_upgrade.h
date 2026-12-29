@@ -479,6 +479,8 @@ void		init_tablespaces(void);
 
 /* server.c */
 
+int			cluster_conn_port(const ClusterInfo *cluster);
+
 PGconn	   *connectToServer(ClusterInfo *cluster, const char *db_name);
 PGresult   *executeQueryOrDie(PGconn *conn, const char *fmt, ...) pg_attribute_printf(2, 3);
 
