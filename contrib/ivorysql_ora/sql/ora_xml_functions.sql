@@ -418,4 +418,9 @@ select insertxmlafter(XMLtype('<a>A<b>B</b></a>'), '/', XMLType('<c>C</c>'));
 
 select insertchildxml(XMLtype('<a>A<b>B</b></a>'), '/', 'c', XMLType('<c>C</c>'));
 
+-- bug #2134: prolog comment or PI before root element in appendchildxml
+SELECT appendchildxml(XMLType('<!-- c --><a><b/></a>'), '/a', XMLType('<c/>')) from dual;
 
+SELECT appendchildxml(XMLType('<?pi data?><a><b/></a>'), '/a', XMLType('<c/>')) from dual;
+
+SELECT appendchildxml(XMLType('<!-- c --><ers:OPS xmlns:ers="http://www.test.com/schema/ers/v3"></ers:OPS>'), '/ers:OPS', XMLType('<ers:LOG xmlns:ers="http://www.test.com/schema/ers/v3" IVY="666"></ers:LOG>'), 'xmlns:ers="http://www.test.com/schema/ers/v3"') from dual;
