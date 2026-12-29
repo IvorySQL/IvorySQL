@@ -649,7 +649,7 @@ ora_tz_offset(PG_FUNCTION_ARGS)
 	struct pg_tm tt,
 			   *tm = &tt;
 	fsec_t		fsec;
-	int64		tz;
+	int			tz;
 	int			hourdat,
 				mindate;
 	char	   *reschar = (char *) palloc(8);
@@ -658,20 +658,29 @@ ora_tz_offset(PG_FUNCTION_ARGS)
 	char	   *strtimezone1 = text_to_cstring(txtimezone1);
 	TimestampTz timestamp = GetCurrentTimestamp();
 
-	/* to get pg_tz struct data of char */
-	if ((timezonedat = ora_make_timezone(&strtimezone1)) == NULL)
+	/* Resolve Oracle's SESSIONTIMEZONE / DBTIMEZONE keywords or a tz spec */
+	if (pg_strcasecmp(strtimezone1, "SESSIONTIMEZONE") == 0)
+		timezonedat = session_timezone;
+	else if (pg_strcasecmp(strtimezone1, "DBTIMEZONE") == 0)
+	{
+		char	   *dbtz = ivorysql_dbtimezone;
+
+		timezonedat = dbtz ? ora_make_timezone(&dbtz) : NULL;
+	}
+	else
+		timezonedat = ora_make_timezone(&strtimezone1);
+
+	if (timezonedat == NULL)
 	{
 		ereport(ERROR,
 				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 				 errmsg("timezone is not ok")));
 	}
 
-	if (timestamp2tm(timestamp, NULL, tm, &fsec, NULL, NULL) != 0)
+	if (timestamp2tm(timestamp, &tz, tm, &fsec, NULL, timezonedat) != 0)
 		ereport(ERROR,
 				(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 				 errmsg("timestamp out of range")));
-
-	tz = DetermineTimeZoneOffset(tm, timezonedat);
 	if (tz <= 0)
 	{
 		tz = tz * (-1);
@@ -1547,6 +1556,8 @@ ora_make_timezone(char **newval)
 	res = sscanf(*newval, "%d:%d", &hours, &minu);
 	if (res == 2)
 	{
+		const char *p = *newval;
+
 		if (hours < -12 || hours > 14)
 			ereport(ERROR,
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
@@ -1555,7 +1566,9 @@ ora_make_timezone(char **newval)
 			ereport(ERROR,
 					(errcode(ERRCODE_DATETIME_VALUE_OUT_OF_RANGE),
 					 errmsg("timezone minute between 0 and 59")));
-		if (hours < 0)
+		while (*p && isspace((unsigned char) *p))
+			p++;
+		if (hours < 0 || (*p == '-' && hours == 0))
 			minu *= -1;
 		gmtoffset = -(hours * SECS_PER_HOUR + minu * SECS_PER_MINUTE);
 		new_tz = pg_tzset_offset(gmtoffset);
