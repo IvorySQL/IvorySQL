@@ -383,10 +383,14 @@ PostgreSQL documentation
        </para>
        <para>
         Choose <literal>oracle</literal> if any session will need Oracle
-        compatibility.  A session connected through the PostgreSQL port
-        starts in PostgreSQL mode.  To switch that session to Oracle mode,
-        run <command>SET ivorysql.compatible_mode = oracle;</command>.
-        Sessions connected through the Oracle port start in Oracle mode.
+        compatibility.  For TCP connections, the PostgreSQL port starts
+        a session in PostgreSQL mode and the Oracle port starts it in
+        Oracle mode.  A Unix-domain socket connection to the Oracle port
+        can start in PostgreSQL mode if the socket path contains the
+        PostgreSQL port number (for example, <filename>/tmp/.s.PGSQL.15432</filename>
+        with PostgreSQL port <literal>5432</literal>).  To switch a session
+        from PostgreSQL mode to Oracle mode, run
+        <command>SET ivorysql.compatible_mode = oracle;</command>.
         In a cluster initialized with <option>--dbmode=pg</option>,
         a session cannot switch <varname>ivorysql.compatible_mode</varname>
         to <literal>oracle</literal>.
