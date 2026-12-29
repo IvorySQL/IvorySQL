@@ -561,6 +561,12 @@ select tz_offset('-12:59') from dual; /* BUG:0000444 */
  -12:59
 (1 row)
 
+select tz_offset('-00:30') from dual;
+ tz_offset 
+-----------
+ -00:30
+(1 row)
+
 select tz_offset('+14:05') from dual; /* BUG:0000444 */
 ERROR:  timezone minute between 0 and 59
 	
@@ -610,6 +616,51 @@ select dbtimezone() from dual; /* unaffected by session timezone just set above 
  +00:00
 (1 row)
 
+select tz_offset('SESSIONTIMEZONE') from dual;
+ tz_offset 
+-----------
+ +08:00
+(1 row)
+
+select tz_offset('sessiontimezone') from dual;
+ tz_offset 
+-----------
+ +08:00
+(1 row)
+
+select tz_offset('SessionTimeZone') from dual;
+ tz_offset 
+-----------
+ +08:00
+(1 row)
+
+select tz_offset('DBTIMEZONE') from dual;
+ tz_offset 
+-----------
+ +00:00
+(1 row)
+
+select tz_offset('dbtimezone') from dual;
+ tz_offset 
+-----------
+ +00:00
+(1 row)
+
+set timezone = 'Pacific/Honolulu';
+select tz_offset('SESSIONTIMEZONE') from dual;
+ tz_offset 
+-----------
+ -10:00
+(1 row)
+
+set timezone = 'Asia/Kolkata';
+select tz_offset('SESSIONTIMEZONE') from dual;
+ tz_offset 
+-----------
+ +05:30
+(1 row)
+
+set timezone = 'Asia/Hong_Kong';
 set ivorysql.dbtimezone = '+08:00'; /* rejected: only ALTER DATABASE ... SET may change it */
 ERROR:  parameter "ivorysql.dbtimezone" cannot be set
 DETAIL:  "ivorysql.dbtimezone" can only be set with ALTER DATABASE ... SET, not within a session or per-role.
@@ -619,6 +670,34 @@ select dbtimezone() from dual;
  dbtimezone 
 ------------
  +08:00
+(1 row)
+
+select tz_offset('DBTIMEZONE') from dual;
+ tz_offset 
+-----------
+ +08:00
+(1 row)
+
+select tz_offset('DbTimeZone') from dual;
+ tz_offset 
+-----------
+ +08:00
+(1 row)
+
+alter database :cur_db set ivorysql.dbtimezone = 'Asia/Kolkata';
+\c -
+select tz_offset('DBTIMEZONE') from dual;
+ tz_offset 
+-----------
+ +05:30
+(1 row)
+
+alter database :cur_db set ivorysql.dbtimezone = '-00:30';
+\c -
+select tz_offset('DBTIMEZONE') from dual;
+ tz_offset 
+-----------
+ -00:30
 (1 row)
 
 alter database :cur_db set ivorysql.dbtimezone = 'not_a_zone';

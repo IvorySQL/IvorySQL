@@ -321,6 +321,7 @@ create table datetest (aa varchar2(100));
 insert into datetest values (tz_offset('Asia/Shanghai'));
 insert into datetest values (tz_offset('GMT'));
 select tz_offset('-12:59') from dual; /* BUG:0000444 */
+select tz_offset('-00:30') from dual;
 select tz_offset('+14:05') from dual; /* BUG:0000444 */
 	
 select * from datetest;
@@ -345,10 +346,28 @@ alter database :cur_db set ivorysql.dbtimezone = '+00:00';
 select dbtimezone() from dual;
 set timezone = 'Asia/Hong_Kong';
 select dbtimezone() from dual; /* unaffected by session timezone just set above */
+select tz_offset('SESSIONTIMEZONE') from dual;
+select tz_offset('sessiontimezone') from dual;
+select tz_offset('SessionTimeZone') from dual;
+select tz_offset('DBTIMEZONE') from dual;
+select tz_offset('dbtimezone') from dual;
+set timezone = 'Pacific/Honolulu';
+select tz_offset('SESSIONTIMEZONE') from dual;
+set timezone = 'Asia/Kolkata';
+select tz_offset('SESSIONTIMEZONE') from dual;
+set timezone = 'Asia/Hong_Kong';
 set ivorysql.dbtimezone = '+08:00'; /* rejected: only ALTER DATABASE ... SET may change it */
 alter database :cur_db set ivorysql.dbtimezone = '+08:00';
 \c -
 select dbtimezone() from dual;
+select tz_offset('DBTIMEZONE') from dual;
+select tz_offset('DbTimeZone') from dual;
+alter database :cur_db set ivorysql.dbtimezone = 'Asia/Kolkata';
+\c -
+select tz_offset('DBTIMEZONE') from dual;
+alter database :cur_db set ivorysql.dbtimezone = '-00:30';
+\c -
+select tz_offset('DBTIMEZONE') from dual;
 alter database :cur_db set ivorysql.dbtimezone = 'not_a_zone';
 alter database :cur_db set ivorysql.dbtimezone = '+15:00';
 alter database :cur_db set ivorysql.dbtimezone = '-13:00';
