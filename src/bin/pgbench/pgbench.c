@@ -7114,9 +7114,17 @@ main(int argc, char **argv)
 				break;
 			case 14:			/* max-tries */
 				{
-					int32		max_tries_arg = atoi(optarg);
+					int			max_tries_arg;
+					char	   *endptr;
 
-					if (max_tries_arg < 0)
+					/* Zero requests unlimited retries, so require a number. */
+					errno = 0;
+					max_tries_arg = strtoint(optarg, &endptr, 10);
+					if (endptr == optarg || errno == ERANGE || max_tries_arg < 0)
+						pg_fatal("invalid number of maximum tries: \"%s\"", optarg);
+					while (*endptr && isspace((unsigned char) *endptr))
+						endptr++;
+					if (*endptr)
 						pg_fatal("invalid number of maximum tries: \"%s\"", optarg);
 
 					benchmarking_option_set = true;

@@ -193,6 +193,26 @@ my @options = (
 		[qr{invalid number of maximum tries: "-10"}]
 	],
 	[
+		'empty retry count',
+		'--max-tries= -T 1',
+		[qr{invalid number of maximum tries: ""}]
+	],
+	[
+		'invalid retry count abc',
+		'--max-tries abc -T 1',
+		[qr{invalid number of maximum tries: "abc"}]
+	],
+	[
+		'invalid retry count 2tries',
+		'--max-tries 2tries -T 1',
+		[qr{invalid number of maximum tries: "2tries"}]
+	],
+	[
+		'invalid retry count 2147483648',
+		'--max-tries 2147483648 -T 1',
+		[qr{invalid number of maximum tries: "2147483648"}]
+	],
+	[
 		'an infinite number of tries',
 		'--max-tries 0',
 		[
