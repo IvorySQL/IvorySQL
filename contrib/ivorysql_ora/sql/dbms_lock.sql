@@ -118,3 +118,17 @@ exception
 end
 $$;
 commit;
+--
+-- test DBMS_LOCK.SLEEP parameter validation
+--
+call dbms_lock.sleep(0);
+select sys.dbms_lock_sleep(-1);
+\echo :SQLSTATE
+select sys.dbms_lock_sleep(cast('NaN' as double precision));
+\echo :SQLSTATE
+select sys.dbms_lock_sleep(cast('Infinity' as double precision));
+\echo :SQLSTATE
+select sys.dbms_lock_sleep(cast('-Infinity' as double precision));
+\echo :SQLSTATE
+select sys.dbms_lock_sleep(100000001);
+\echo :SQLSTATE
