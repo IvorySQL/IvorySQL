@@ -126,3 +126,27 @@ end
 $$;
 NOTICE:  mode=not found
 commit;
+--
+-- test DBMS_LOCK.SLEEP parameter validation
+--
+call dbms_lock.sleep(0);
+select sys.dbms_lock_sleep(-1);
+ERROR:  DBMS_LOCK.SLEEP: seconds must be non-negative
+\echo :SQLSTATE
+22023
+select sys.dbms_lock_sleep(cast('NaN' as double precision));
+ERROR:  DBMS_LOCK.SLEEP: seconds must not be NaN
+\echo :SQLSTATE
+22023
+select sys.dbms_lock_sleep(cast('Infinity' as double precision));
+ERROR:  DBMS_LOCK.SLEEP: seconds too large: Infinity
+\echo :SQLSTATE
+22023
+select sys.dbms_lock_sleep(cast('-Infinity' as double precision));
+ERROR:  DBMS_LOCK.SLEEP: seconds must be non-negative
+\echo :SQLSTATE
+22023
+select sys.dbms_lock_sleep(100000001);
+ERROR:  DBMS_LOCK.SLEEP: seconds too large: 100000001
+\echo :SQLSTATE
+22023
