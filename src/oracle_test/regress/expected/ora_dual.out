@@ -55,10 +55,26 @@ HINT:  SYS.DUAL is a fixed one-row table.
 DROP TABLE sys.dual CASCADE;
 ERROR:  cannot drop system table "sys.dual"
 HINT:  SYS.DUAL is a fixed one-row table.
--- 6. A multi-object DROP fails as a whole, without dropping anything
-DROP TABLE dual, public.ora_dual_nonexistent;
+-- 6. A multi-object DROP fails as a whole, without dropping anything, even
+-- when an ordinary table is listed before sys.dual
+CREATE TABLE public.ora_dual_multi (a int);
+INSERT INTO public.ora_dual_multi VALUES (1);
+DROP TABLE public.ora_dual_multi, sys.dual;
 ERROR:  cannot drop system table "sys.dual"
 HINT:  SYS.DUAL is a fixed one-row table.
+SELECT * FROM public.ora_dual_multi;
+ a 
+---
+ 1
+(1 row)
+
+SELECT * FROM sys.dual;
+ dummy 
+-------
+ X
+(1 row)
+
+DROP TABLE public.ora_dual_multi;
 -- 7. RENAME and SET SCHEMA are refused as well
 ALTER TABLE dual RENAME TO ora_dual_renamed;
 ERROR:  cannot rename system table "sys.dual"

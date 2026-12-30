@@ -31,8 +31,14 @@ DROP TABLE IF EXISTS dual;
 DROP TABLE dual CASCADE;
 DROP TABLE sys.dual CASCADE;
 
--- 6. A multi-object DROP fails as a whole, without dropping anything
-DROP TABLE dual, public.ora_dual_nonexistent;
+-- 6. A multi-object DROP fails as a whole, without dropping anything, even
+-- when an ordinary table is listed before sys.dual
+CREATE TABLE public.ora_dual_multi (a int);
+INSERT INTO public.ora_dual_multi VALUES (1);
+DROP TABLE public.ora_dual_multi, sys.dual;
+SELECT * FROM public.ora_dual_multi;
+SELECT * FROM sys.dual;
+DROP TABLE public.ora_dual_multi;
 
 -- 7. RENAME and SET SCHEMA are refused as well
 ALTER TABLE dual RENAME TO ora_dual_renamed;
