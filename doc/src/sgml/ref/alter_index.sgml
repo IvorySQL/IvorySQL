@@ -191,8 +191,11 @@ ALTER INDEX <replaceable class="parameter">name</replaceable> REBUILD [ PARTITIO
       In Oracle compatibility mode, this form rebuilds an index from the
       table, making an unusable index usable again.  Alternatively, use
       <xref linkend="sql-reindex"/>.  Specify <literal>PARTITION</literal>
-      to rebuild just the leaf index for a named table partition, or
-      <literal>TABLESPACE</literal> to move the index during the rebuild.
+      to rebuild just the leaf index for a named table partition.
+      Only direct children of the named index are searched.  In a
+      multilevel partition tree, specify the immediate parent of the
+      leaf index.  Use <literal>TABLESPACE</literal> to move the index
+      during the rebuild.
      </para>
      <para>
       <literal>ONLINE</literal> requests a concurrent rebuild, allowing
@@ -273,6 +276,8 @@ ALTER INDEX <replaceable class="parameter">name</replaceable> REBUILD [ PARTITIO
       <listitem>
        <para>
         The name of the table partition whose index is to be rebuilt.
+        The leaf index must be a direct child of the partitioned
+        index named in the command.
        </para>
       </listitem>
      </varlistentry>
