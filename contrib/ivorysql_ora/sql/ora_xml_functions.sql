@@ -130,6 +130,14 @@ SELECT appendchildxml(XMLType('<a><b>666</b></a>'), '/a/b', XMLtype('<name>1000<
 
 SELECT appendchildxml(XMLType('<ers:OPS xmlns:ers="http://www.test.com/schema/ers/v3"></ers:OPS>'), '/ers:OPS', XMLType('<ers:LOG xmlns:ers="http://www.test.com/schema/ers/v3" IVY="666"></ers:LOG>'),'xmlns:ers="http://www.test.com/schema/ers/v3"') from dual;
 
+-- documents with a comment or processing instruction before the root
+-- element used to crash the backend (double free)
+SELECT appendchildxml(XMLType('<!-- c --><a><b/></a>'), '/a', XMLtype('<c/>')) from dual;
+
+SELECT appendchildxml(XMLType('<?pi data?><a><b/></a>'), '/a', XMLtype('<c/>')) from dual;
+
+SELECT appendchildxml(XMLType('<!-- c --><ers:OPS xmlns:ers="http://www.test.com/schema/ers/v3"></ers:OPS>'), '/ers:OPS', XMLType('<ers:LOG xmlns:ers="http://www.test.com/schema/ers/v3"></ers:LOG>'),'xmlns:ers="http://www.test.com/schema/ers/v3"') from dual;
+
 --
 -- updatexml
 --
@@ -408,3 +416,9 @@ select INSERTCHILDXML(warehouse_spec, 'Envelope/Body/AAA/BBB/DDD/DDDs', 'TTT', x
  from warehouse_2 where warehouse_id = 1;
 
 drop table warehouse_2;
+
+-- Selecting an ancestor and its descendant must not free the descendant twice.
+SELECT deletexml(XMLType('<r><a><b/></a><keep/></r>'), '//a | //b');
+SELECT deletexml(XMLType('<r><a><b/></a><a><b/></a><keep/></r>'), '//a | //b');
+SELECT deletexml(XMLType('<r xmlns:p="urn:test"><p:a><p:b/></p:a><keep/></r>'),
+                 '//p:a | //p:b', 'xmlns:p="urn:test"');

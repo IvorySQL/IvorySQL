@@ -772,10 +772,13 @@ ivy_xml_delenode(xmlXPathObjectPtr xpathobj)
 	if (xpathobj->type == XPATH_NODESET)
 	{
 		num = xpathobj->nodesetval->nodeNr;
+		/* Detach all matches before freeing an ancestor's subtree. */
+		for (i = 0; i < num; i++)
+			xmlUnlinkNode(xpathobj->nodesetval->nodeTab[i]);
 		for (i = 0; i < num; i++)
 		{
-			xmlUnlinkNode(xpathobj->nodesetval->nodeTab[i]);
 			xmlFreeNode(xpathobj->nodesetval->nodeTab[i]);
+			xpathobj->nodesetval->nodeTab[i] = NULL;
 		}
 	}
 }
@@ -1413,8 +1416,6 @@ ivy_appendchildxml(PG_FUNCTION_ARGS)
 
 	ivy_xml_addchildnode(res, (xmlNodePtr)new_node);
 	ret = (xmltype *)ivy_xml_xmlnode2xmltype((xmlNodePtr)ws.doc);
-	xmlUnlinkNode((xmlNodePtr)ws.xpathctx->node->children);
-	xmlFreeNode((xmlNodePtr)ws.xpathctx->node->children);
 
 	ret = (xmltype *)rv_newline((text *)ret);
 
@@ -1485,8 +1486,6 @@ ivy_appendchildxml2(PG_FUNCTION_ARGS)
 
 	ivy_xml_addchildnode(res, (xmlNodePtr)new_node);
 	ret = (xmltype *)ivy_xml_xmlnode2xmltype((xmlNodePtr)ws.doc);
-	xmlUnlinkNode((xmlNodePtr)ws.xpathctx->node->children);
-	xmlFreeNode((xmlNodePtr)ws.xpathctx->node->children);
 
 	ret = (xmltype *)rv_newline((text *)ret);
 
