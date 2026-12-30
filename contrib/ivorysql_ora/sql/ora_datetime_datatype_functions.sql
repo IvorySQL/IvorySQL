@@ -366,29 +366,31 @@ alter database :cur_db reset ivorysql.dbtimezone;
 /* ALTER ROLE ... SET is rejected at the command level (not just silently
  * ignored at connection time), so it never leaves a stale
  * pg_db_role_setting entry that would re-fire on every future connection */
-select current_user as cur_super \gset
-alter role :cur_super set ivorysql.dbtimezone = '+07:00';
-alter role :cur_super in database :cur_db set ivorysql.dbtimezone = '+07:00';
+alter role current_user set ivorysql.dbtimezone = '+07:00';
+alter role current_user in database :cur_db set ivorysql.dbtimezone = '+07:00';
 alter role all set ivorysql.dbtimezone = '+07:00';
-alter role :cur_super set ivorysql.dbtimezone to default;
-alter role :cur_super set ivorysql.dbtimezone from current;
-alter role :cur_super reset ivorysql.dbtimezone; /* RESET is still allowed */
-alter role :cur_super reset all;
+alter role current_user set ivorysql.dbtimezone to default;
+alter role current_user set ivorysql.dbtimezone from current;
+alter role current_user reset ivorysql.dbtimezone; /* RESET is still allowed */
+alter role current_user reset all;
 select count(*) from pg_db_role_setting where setdatabase = (select oid from pg_database where datname = :'cur_db') and setrole <> 0;
 
-/* a granted non-superuser can set DBTIMEZONE for a database they own */
-select current_user as cur_super \gset
+/* a granted non-superuser can set DBTIMEZONE for a database they own;
+ * SET ROLE rather than a new connection as dbtz_owner, which the test
+ * server's authentication may not allow (SSPI on Windows) */
 create role dbtz_owner login;
 create database dbtz_test owner dbtz_owner;
-\c dbtz_test dbtz_owner
+\c dbtz_test
+set role dbtz_owner;
 alter database dbtz_test set ivorysql.dbtimezone = '+05:00'; /* rejected: not granted permission on this SUSET parameter */
-\c :cur_db :cur_super
+reset role;
 grant set on parameter ivorysql.dbtimezone to dbtz_owner;
-\c dbtz_test dbtz_owner
+set role dbtz_owner;
 alter database dbtz_test set ivorysql.dbtimezone = '+05:00'; /* allowed: granted + owns the database */
-\c dbtz_test dbtz_owner
+reset role;
+\c dbtz_test
 select dbtimezone() from dual;
-\c :cur_db :cur_super
+\c :cur_db
 revoke set on parameter ivorysql.dbtimezone from dbtz_owner;
 drop database dbtz_test;
 drop role dbtz_owner;
@@ -554,6 +556,19 @@ select to_date('07--2019-23', 'MM-SYYYY-DD') from dual;
 --select to_date('-2019', 'SYYYY') from dual;	--expect:-2019-current month-01 00:00:00
 --select to_date('2019', 'syyyy') from dual;	--expect:2019-current month-01 00:00:00
 select to_date(20111211, 'YYYYMMDD') from dual;
+
+-- bigint wrappers must not be immutable because they delegate to stable
+-- functions that depend on session settings or the current date.
+SELECT count(*) AS stable_bigint_to_date_overloads
+FROM pg_proc
+WHERE oid IN ('sys.to_date(bigint)'::regprocedure,
+              'sys.to_date(bigint,text)'::regprocedure)
+  AND provolatile = 's';
+
+CREATE TABLE to_date_bigint_idx_test (value bigint);
+CREATE INDEX ON to_date_bigint_idx_test (sys.to_date(value));
+CREATE INDEX ON to_date_bigint_idx_test (sys.to_date(value, 'J'));
+DROP TABLE to_date_bigint_idx_test;
 
 create table test1(d date);
 insert into test1 values (to_date('2009-12-2', 'syyyy-mm-dd'));
@@ -805,3 +820,24 @@ drop table ds_tb;
 reset NLS_TIMESTAMP_FORMAT;
 reset NLS_TIMESTAMP_TZ_FORMAT;
 reset NLS_DATE_FORMAT;
+
+-- An Oracle timestamp column still uses NLS input after switching parsers.
+CREATE TEMP TABLE pg_parser_nls_timestamptz(a timestamp with time zone);
+SET ivorysql.compatible_mode = pg;
+SET NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF6 TZH:TZM';
+INSERT INTO pg_parser_nls_timestamptz VALUES ('2019-08-22 11:11:11');
+INSERT INTO pg_parser_nls_timestamptz VALUES ('08-19-22 11:11:11');
+\echo :SQLSTATE
+INSERT INTO pg_parser_nls_timestamptz VALUES ('08-19-2022 11:11:11');
+\echo :SQLSTATE
+INSERT INTO pg_parser_nls_timestamptz VALUES ('2019-02-29 11:11:11');
+SET NLS_TIMESTAMP_TZ_FORMAT = 'YYYY-MM-DD HH24:MI:SS.FF7 TZH:TZM';
+INSERT INTO pg_parser_nls_timestamptz VALUES ('2019-08-22 11:11:11');
+INSERT INTO pg_parser_nls_timestamptz VALUES ('08-19-22 11:11:11');
+INSERT INTO pg_parser_nls_timestamptz VALUES ('08-19-2022 11:11:11');
+\pset format unaligned
+SELECT count(*) FROM pg_parser_nls_timestamptz;
+\pset format aligned
+DROP TABLE pg_parser_nls_timestamptz;
+RESET NLS_TIMESTAMP_TZ_FORMAT;
+RESET ivorysql.compatible_mode;

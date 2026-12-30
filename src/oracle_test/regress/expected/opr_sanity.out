@@ -153,10 +153,10 @@ WHERE p1.oid != p2.oid AND
     p1.pronamespace != 9900 AND
     p2.pronamespace != 9900 AND
     p1.prokind != 'a' AND p2.prokind != 'a' AND
-    p1.prosrc NOT LIKE E'range\\_constructor_' AND
-    p2.prosrc NOT LIKE E'range\\_constructor_' AND
-    p1.prosrc NOT LIKE E'multirange\\_constructor_' AND
-    p2.prosrc NOT LIKE E'multirange\\_constructor_' AND
+    p1.prosrc NOT LIKE E'range\\_constructor_' ESCAPE '\' AND
+    p2.prosrc NOT LIKE E'range\\_constructor_' ESCAPE '\' AND
+    p1.prosrc NOT LIKE E'multirange\\_constructor_' ESCAPE '\' AND
+    p2.prosrc NOT LIKE E'multirange\\_constructor_' ESCAPE '\' AND
     (p1.prorettype < p2.prorettype)
 ORDER BY 1, 2;
       prorettype      |       prorettype       
@@ -175,10 +175,10 @@ WHERE p1.oid != p2.oid AND
     p1.pronamespace != 9900 AND
     p2.pronamespace != 9900 AND
     p1.prokind != 'a' AND p2.prokind != 'a' AND
-    p1.prosrc NOT LIKE E'range\\_constructor_' AND
-    p2.prosrc NOT LIKE E'range\\_constructor_' AND
-    p1.prosrc NOT LIKE E'multirange\\_constructor_' AND
-    p2.prosrc NOT LIKE E'multirange\\_constructor_' AND
+    p1.prosrc NOT LIKE E'range\\_constructor_' ESCAPE '\' AND
+    p2.prosrc NOT LIKE E'range\\_constructor_' ESCAPE '\' AND
+    p1.prosrc NOT LIKE E'multirange\\_constructor_' ESCAPE '\' AND
+    p2.prosrc NOT LIKE E'multirange\\_constructor_' ESCAPE '\' AND
     (p1.proargtypes[0] < p2.proargtypes[0])
 ORDER BY 1, 2;
      proargtypes      |      proargtypes       
@@ -199,15 +199,15 @@ WHERE p1.oid != p2.oid AND
     p1.pronamespace != 9900 AND
     p2.pronamespace != 9900 AND
     p1.prokind != 'a' AND p2.prokind != 'a' AND
-    p1.prosrc NOT LIKE E'range\\_constructor_' AND
-    p2.prosrc NOT LIKE E'range\\_constructor_' AND
-    p1.prosrc NOT LIKE E'multirange\\_constructor_' AND
-    p2.prosrc NOT LIKE E'multirange\\_constructor_' AND
+    p1.prosrc NOT LIKE E'range\\_constructor_' ESCAPE '\' AND
+    p2.prosrc NOT LIKE E'range\\_constructor_' ESCAPE '\' AND
+    p1.prosrc NOT LIKE E'multirange\\_constructor_' ESCAPE '\' AND
+    p2.prosrc NOT LIKE E'multirange\\_constructor_' ESCAPE '\' AND
     (p1.proargtypes[1] < p2.proargtypes[1])
 ORDER BY 1, 2;
      proargtypes      |      proargtypes       
 ----------------------+------------------------
- pg_catalog.int4      | xid
+ integer              | xid
  pg_catalog.timestamp | pg_catalog.timestamptz
  pg_catalog.bit       | pg_catalog.varbit
  txid_snapshot        | pg_snapshot
@@ -554,8 +554,8 @@ chareq("char","char")
 nameeq(name,name)
 int2eq(pg_catalog.int2,pg_catalog.int2)
 int2lt(pg_catalog.int2,pg_catalog.int2)
-int4eq(pg_catalog.int4,pg_catalog.int4)
-int4lt(pg_catalog.int4,pg_catalog.int4)
+int4eq(integer,integer)
+int4lt(integer,integer)
 texteq(text,text)
 xideq(xid,xid)
 cideq(cid,cid)
@@ -564,27 +564,27 @@ charle("char","char")
 chargt("char","char")
 charge("char","char")
 boolne(pg_catalog.bool,pg_catalog.bool)
-int4ne(pg_catalog.int4,pg_catalog.int4)
+int4ne(integer,integer)
 int2ne(pg_catalog.int2,pg_catalog.int2)
 int2gt(pg_catalog.int2,pg_catalog.int2)
-int4gt(pg_catalog.int4,pg_catalog.int4)
+int4gt(integer,integer)
 int2le(pg_catalog.int2,pg_catalog.int2)
-int4le(pg_catalog.int4,pg_catalog.int4)
-int4ge(pg_catalog.int4,pg_catalog.int4)
+int4le(integer,integer)
+int4ge(integer,integer)
 int2ge(pg_catalog.int2,pg_catalog.int2)
 textne(text,text)
-int24eq(pg_catalog.int2,pg_catalog.int4)
-int42eq(pg_catalog.int4,pg_catalog.int2)
-int24lt(pg_catalog.int2,pg_catalog.int4)
-int42lt(pg_catalog.int4,pg_catalog.int2)
-int24gt(pg_catalog.int2,pg_catalog.int4)
-int42gt(pg_catalog.int4,pg_catalog.int2)
-int24ne(pg_catalog.int2,pg_catalog.int4)
-int42ne(pg_catalog.int4,pg_catalog.int2)
-int24le(pg_catalog.int2,pg_catalog.int4)
-int42le(pg_catalog.int4,pg_catalog.int2)
-int24ge(pg_catalog.int2,pg_catalog.int4)
-int42ge(pg_catalog.int4,pg_catalog.int2)
+int24eq(pg_catalog.int2,integer)
+int42eq(integer,pg_catalog.int2)
+int24lt(pg_catalog.int2,integer)
+int42lt(integer,pg_catalog.int2)
+int24gt(pg_catalog.int2,integer)
+int42gt(integer,pg_catalog.int2)
+int24ne(pg_catalog.int2,integer)
+int42ne(integer,pg_catalog.int2)
+int24le(pg_catalog.int2,integer)
+int42le(integer,pg_catalog.int2)
+int24ge(pg_catalog.int2,integer)
+int42ge(integer,pg_catalog.int2)
 oideq(oid,oid)
 oidne(oid,oid)
 float8(pg_catalog.int2)
@@ -629,10 +629,10 @@ float84gt(pg_catalog.float8,pg_catalog.float4)
 float84ge(pg_catalog.float8,pg_catalog.float4)
 float8(pg_catalog.float4)
 int4(pg_catalog.int2)
-float8(pg_catalog.int4)
-float4(pg_catalog.int4)
+float8(integer)
+float4(integer)
 btint2cmp(pg_catalog.int2,pg_catalog.int2)
-btint4cmp(pg_catalog.int4,pg_catalog.int4)
+btint4cmp(integer,integer)
 btfloat4cmp(pg_catalog.float4,pg_catalog.float4)
 btfloat8cmp(pg_catalog.float8,pg_catalog.float8)
 btoidcmp(oid,oid)
@@ -652,13 +652,13 @@ int8lt(pg_catalog.int8,pg_catalog.int8)
 int8gt(pg_catalog.int8,pg_catalog.int8)
 int8le(pg_catalog.int8,pg_catalog.int8)
 int8ge(pg_catalog.int8,pg_catalog.int8)
-int84eq(pg_catalog.int8,pg_catalog.int4)
-int84ne(pg_catalog.int8,pg_catalog.int4)
-int84lt(pg_catalog.int8,pg_catalog.int4)
-int84gt(pg_catalog.int8,pg_catalog.int4)
-int84le(pg_catalog.int8,pg_catalog.int4)
-int84ge(pg_catalog.int8,pg_catalog.int4)
-int8(pg_catalog.int4)
+int84eq(pg_catalog.int8,integer)
+int84ne(pg_catalog.int8,integer)
+int84lt(pg_catalog.int8,integer)
+int84gt(pg_catalog.int8,integer)
+int84le(pg_catalog.int8,integer)
+int84ge(pg_catalog.int8,integer)
+int8(integer)
 float8(pg_catalog.int8)
 oidvectorne(oidvector,oidvector)
 float4(pg_catalog.int8)
@@ -687,12 +687,12 @@ macaddr_ge(macaddr,macaddr)
 macaddr_ne(macaddr,macaddr)
 macaddr_cmp(macaddr,macaddr)
 btint8cmp(pg_catalog.int8,pg_catalog.int8)
-int48eq(pg_catalog.int4,pg_catalog.int8)
-int48ne(pg_catalog.int4,pg_catalog.int8)
-int48lt(pg_catalog.int4,pg_catalog.int8)
-int48gt(pg_catalog.int4,pg_catalog.int8)
-int48le(pg_catalog.int4,pg_catalog.int8)
-int48ge(pg_catalog.int4,pg_catalog.int8)
+int48eq(integer,pg_catalog.int8)
+int48ne(integer,pg_catalog.int8)
+int48lt(integer,pg_catalog.int8)
+int48gt(integer,pg_catalog.int8)
+int48le(integer,pg_catalog.int8)
+int48ge(integer,pg_catalog.int8)
 cash_eq(money,money)
 cash_ne(money,money)
 cash_lt(money,money)
@@ -748,7 +748,7 @@ int8(oid)
 tideq(tid,tid)
 timestamptz_cmp(pg_catalog.timestamptz,pg_catalog.timestamptz)
 interval_cmp(interval,interval)
-xideqint4(xid,pg_catalog.int4)
+xideqint4(xid,integer)
 timetz_eq(pg_catalog.timetz,pg_catalog.timetz)
 timetz_ne(pg_catalog.timetz,pg_catalog.timetz)
 timetz_lt(pg_catalog.timetz,pg_catalog.timetz)
@@ -789,7 +789,7 @@ varbitcmp(pg_catalog.varbit,pg_catalog.varbit)
 boolle(pg_catalog.bool,pg_catalog.bool)
 boolge(pg_catalog.bool,pg_catalog.bool)
 btboolcmp(pg_catalog.bool,pg_catalog.bool)
-"numeric"(pg_catalog.int4)
+"numeric"(integer)
 "numeric"(pg_catalog.float4)
 "numeric"(pg_catalog.float8)
 "numeric"(pg_catalog.int8)
@@ -830,17 +830,17 @@ bpchar_pattern_le(pg_catalog.bpchar,pg_catalog.bpchar)
 bpchar_pattern_ge(pg_catalog.bpchar,pg_catalog.bpchar)
 bpchar_pattern_gt(pg_catalog.bpchar,pg_catalog.bpchar)
 btbpchar_pattern_cmp(pg_catalog.bpchar,pg_catalog.bpchar)
-btint48cmp(pg_catalog.int4,pg_catalog.int8)
-btint84cmp(pg_catalog.int8,pg_catalog.int4)
-btint24cmp(pg_catalog.int2,pg_catalog.int4)
-btint42cmp(pg_catalog.int4,pg_catalog.int2)
+btint48cmp(integer,pg_catalog.int8)
+btint84cmp(pg_catalog.int8,integer)
+btint24cmp(pg_catalog.int2,integer)
+btint42cmp(integer,pg_catalog.int2)
 btint28cmp(pg_catalog.int2,pg_catalog.int8)
 btint82cmp(pg_catalog.int8,pg_catalog.int2)
 btfloat48cmp(pg_catalog.float4,pg_catalog.float8)
 btfloat84cmp(pg_catalog.float8,pg_catalog.float4)
 md5(text)
 md5(bytea)
-bool(pg_catalog.int4)
+bool(integer)
 int4(pg_catalog.bool)
 tidgt(tid,tid)
 tidlt(tid,tid)
@@ -862,7 +862,7 @@ pg_lsn_gt(pg_lsn,pg_lsn)
 pg_lsn_ne(pg_lsn,pg_lsn)
 pg_lsn_cmp(pg_lsn,pg_lsn)
 xidneq(xid,xid)
-xidneqint4(xid,pg_catalog.int4)
+xidneqint4(xid,integer)
 sha224(bytea)
 sha256(bytea)
 sha384(bytea)
@@ -888,7 +888,7 @@ uuid_extract_version(uuid)
 crc32(bytea)
 crc32c(bytea)
 bytea(pg_catalog.int2)
-bytea(pg_catalog.int4)
+bytea(integer)
 bytea(pg_catalog.int8)
 bytea_larger(bytea,bytea)
 bytea_smaller(bytea,bytea)
@@ -2332,7 +2332,9 @@ SELECT indexrelid::regclass, indrelid::regclass, attname, atttypid::regtype, opc
 FROM (SELECT indexrelid, indrelid, unnest(indkey) as ikey,
              unnest(indclass) as iclass, unnest(indcollation) as icoll
       FROM pg_index
-      WHERE indrelid < 16384) ss,
+      JOIN pg_class c ON c.oid = indrelid
+      WHERE c.relnamespace IN ('pg_catalog'::regnamespace,
+                               'pg_toast'::regnamespace)) ss,
       pg_attribute a,
       pg_opclass opc
 WHERE a.attrelid = indrelid AND a.attnum = ikey AND opc.oid = iclass AND
@@ -2350,30 +2352,51 @@ ORDER BY 1;
 -- shared catalogs.
 SELECT relname, attname, attcollation
 FROM pg_class c, pg_attribute a
-WHERE c.oid = attrelid AND c.oid < 16384 AND
+WHERE c.oid = attrelid AND
+    c.relnamespace IN ('pg_catalog'::regnamespace, 'pg_toast'::regnamespace) AND
     c.relkind != 'v' AND  -- we don't care about columns in views
     attcollation != 0 AND
     attcollation != (SELECT oid FROM pg_collation WHERE collname = 'C');
-           relname           |  attname  | attcollation 
------------------------------+-----------+--------------
- dual                        | dummy     |          100
- dbms_output_line            | line      |          100
- dbms_output_lines           | lines     |          100
- utl_file_directory          | dir       |          100
- dbms_session_context_record | namespace |          100
- dbms_session_context_record | attribute |          100
- dbms_session_context_record | value     |          100
-(7 rows)
+ relname | attname | attcollation 
+---------+---------+--------------
+(0 rows)
 
 -- Double-check that collation-sensitive indexes have "C" collation, too.
 SELECT indexrelid::regclass, indrelid::regclass, iclass, icoll
 FROM (SELECT indexrelid, indrelid,
              unnest(indclass) as iclass, unnest(indcollation) as icoll
       FROM pg_index
-      WHERE indrelid < 16384) ss
+      JOIN pg_class c ON c.oid = indrelid
+      WHERE c.relnamespace IN ('pg_catalog'::regnamespace,
+                               'pg_toast'::regnamespace)) ss
 WHERE icoll != 0 AND
     icoll != (SELECT oid FROM pg_collation WHERE collname = 'C');
  indexrelid | indrelid | iclass | icoll 
 ------------+----------+--------+-------
 (0 rows)
+
+-- Oracle extension relations are not system catalogs.  Check their column
+-- types and default collations separately, irrespective of their OIDs.
+SELECT c.relname, a.attname, a.atttypid::regtype,
+       a.attcollation = t.typcollation AS default_collation
+FROM pg_class c JOIN pg_attribute a ON a.attrelid = c.oid
+     JOIN pg_type t ON t.oid = a.atttypid
+WHERE c.relnamespace = 'sys'::regnamespace AND
+      c.relname IN ('dual', 'dbms_output_line', 'dbms_output_lines',
+                    'utl_file_directory', 'dbms_session_context_record') AND
+      a.attnum > 0 AND NOT a.attisdropped
+ORDER BY c.relname, a.attnum;
+           relname           |  attname  |     atttypid      | default_collation 
+-----------------------------+-----------+-------------------+-------------------
+ dbms_output_line            | line      | text              | t
+ dbms_output_line            | status    | integer           | t
+ dbms_output_lines           | lines     | text[]            | t
+ dbms_output_lines           | numlines  | integer           | t
+ dbms_session_context_record | namespace | text              | t
+ dbms_session_context_record | attribute | text              | t
+ dbms_session_context_record | value     | text              | t
+ dual                        | dummy     | pg_catalog.bpchar | t
+ utl_file_directory          | dirname   | name              | t
+ utl_file_directory          | dir       | text              | t
+(10 rows)
 

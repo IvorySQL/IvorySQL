@@ -159,11 +159,11 @@ DETAIL:  Return row must have at least two columns.
 SELECT * FROM crosstab('SELECT orarowid, attribute, val FROM ct where rowclass = ''group1'' and (attribute = ''att2'' or attribute = ''att3'') ORDER BY 1,2;')
   AS ct(row_name int, category_1 text, category_2 text);
 ERROR:  invalid crosstab return type
-DETAIL:  Source row_name datatype text does not match return row_name datatype pg_catalog.int4.
+DETAIL:  Source row_name datatype text does not match return row_name datatype integer.
 SELECT * FROM crosstab('SELECT orarowid, attribute, val FROM ct where rowclass = ''group1'' and (attribute = ''att2'' or attribute = ''att3'') ORDER BY 1,2;')
   AS ct(row_name text, category_1 text, category_2 int);
 ERROR:  invalid crosstab return type
-DETAIL:  Source value datatype text does not match return value datatype pg_catalog.int4 in column 3.
+DETAIL:  Source value datatype text does not match return value datatype integer in column 3.
 --
 -- hash based crosstab
 --
@@ -430,14 +430,14 @@ SELECT * FROM connectby('connectby_int', 'keyid', 'parent_keyid', '2', 4, '~') A
 -- should fail as first two columns must have the same type
 SELECT * FROM connectby('connectby_int', 'keyid', 'parent_keyid', '2', 0, '~') AS t(keyid text, parent_keyid int, level int, branch text);
 ERROR:  invalid connectby return type
-DETAIL:  Source key type pg_catalog.int4 does not match return key type text.
+DETAIL:  Source key type integer does not match return key type text.
 -- should fail as key field datatype should match return datatype
 SELECT * FROM connectby('connectby_int', 'keyid', 'parent_keyid', '2', 0, '~') AS t(keyid float8, parent_keyid float8, level int, branch text);
 ERROR:  invalid connectby return type
-DETAIL:  Source key type pg_catalog.int4 does not match return key type pg_catalog.float8.
+DETAIL:  Source key type integer does not match return key type pg_catalog.float8.
 SELECT * FROM connectby('connectby_int', 'keyid', 'parent_keyid', '2', 0, '~') AS t(keyid int, parent_keyid float8, level int, branch text);
 ERROR:  invalid connectby return type
-DETAIL:  Source parent key type pg_catalog.int4 does not match return parent key type pg_catalog.float8.
+DETAIL:  Source parent key type integer does not match return parent key type pg_catalog.float8.
 -- check other rowtype mismatch cases
 SELECT * FROM connectby('connectby_int', 'keyid', 'parent_keyid', '2', 0) AS t(keyid int, parent_keyid int, level int, branch text);
 ERROR:  invalid connectby return type
@@ -447,19 +447,19 @@ ERROR:  invalid connectby return type
 DETAIL:  Return row must have 4 columns, not 3.
 SELECT * FROM connectby('connectby_int', 'keyid', 'parent_keyid', '2', 0) AS t(keyid int, parent_keyid text, level int);
 ERROR:  invalid connectby return type
-DETAIL:  Source parent key type pg_catalog.int4 does not match return parent key type text.
+DETAIL:  Source parent key type integer does not match return parent key type text.
 SELECT * FROM connectby('connectby_int', 'keyid', 'parent_keyid', '2', 0, '~') AS t(keyid int, parent_keyid int, level float, branch float);
 ERROR:  invalid connectby return type
-DETAIL:  Third return column (depth) must be type pg_catalog.int4.
+DETAIL:  Third return column (depth) must be type integer.
 SELECT * FROM connectby('connectby_int', 'keyid', 'parent_keyid', '2', 0, '~') AS t(keyid int, parent_keyid int, level int, branch float);
 ERROR:  invalid connectby return type
 DETAIL:  Fourth return column (branch) must be type text.
 SELECT * FROM connectby('connectby_text', 'keyid', 'parent_keyid', 'pos', 'row2', 0, '~') AS t(keyid text, parent_keyid text, level int, branch text, pos text);
 ERROR:  invalid connectby return type
-DETAIL:  Fifth return column (serial) must be type pg_catalog.int4.
+DETAIL:  Fifth return column (serial) must be type integer.
 SELECT * FROM connectby('connectby_text', 'keyid', 'parent_keyid', 'pos', 'row2', 0) AS t(keyid text, parent_keyid text, level int, pos text);
 ERROR:  invalid connectby return type
-DETAIL:  Fourth return column (serial) must be type pg_catalog.int4.
+DETAIL:  Fourth return column (serial) must be type integer.
 -- tests for values using custom queries
 -- query with one column - failed
 SELECT * FROM connectby('connectby_int', '1; --', 'parent_keyid', '2', 0) AS t(keyid int, parent_keyid int, level int);

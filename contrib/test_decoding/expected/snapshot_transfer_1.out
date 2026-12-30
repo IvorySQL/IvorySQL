@@ -15,12 +15,12 @@ step s0_insert: INSERT INTO harvest VALUES (1, 2, 3);
 step s0_end_sub0: RELEASE SAVEPOINT s0;
 step s0_commit: COMMIT;
 step s0_get_changes: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-data                                                                                                      
-----------------------------------------------------------------------------------------------------------
-BEGIN                                                                                                     
-table public.dummy: INSERT: i[pg_catalog.int4]:0                                                          
-table public.harvest: INSERT: apples[pg_catalog.int4]:1 pears[pg_catalog.int4]:2 mangos[pg_catalog.int4]:3
-COMMIT                                                                                                    
+data                                                                              
+----------------------------------------------------------------------------------
+BEGIN                                                                             
+table public.dummy: INSERT: i[integer]:0                                          
+table public.harvest: INSERT: apples[integer]:1 pears[integer]:2 mangos[integer]:3
+COMMIT                                                                            
 (4 rows)
 
 ?column?
@@ -46,12 +46,12 @@ step s0_end_sub1: RELEASE SAVEPOINT s1;
 step s0_end_sub0: RELEASE SAVEPOINT s0;
 step s0_commit: COMMIT;
 step s0_get_changes: SELECT data FROM pg_logical_slot_get_changes('isolation_slot', NULL, NULL, 'include-xids', '0', 'skip-empty-xacts', '1');
-data                                                                                                      
-----------------------------------------------------------------------------------------------------------
-BEGIN                                                                                                     
-table public.dummy: INSERT: i[pg_catalog.int4]:0                                                          
-table public.harvest: INSERT: apples[pg_catalog.int4]:1 pears[pg_catalog.int4]:2 mangos[pg_catalog.int4]:3
-COMMIT                                                                                                    
+data                                                                              
+----------------------------------------------------------------------------------
+BEGIN                                                                             
+table public.dummy: INSERT: i[integer]:0                                          
+table public.harvest: INSERT: apples[integer]:1 pears[integer]:2 mangos[integer]:3
+COMMIT                                                                            
 (4 rows)
 
 ?column?

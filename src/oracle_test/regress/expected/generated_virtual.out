@@ -20,11 +20,11 @@ SELECT table_name, column_name, dependent_column FROM information_schema.column_
 (1 row)
 
 \d gtest1
-                    Table "generated_virtual_tests.gtest1"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           | not null | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2)
+                Table "generated_virtual_tests.gtest1"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           | not null | 
+ b      | integer |           |          | generated always as (a * 2)
 Indexes:
     "gtest1_pkey" PRIMARY KEY, btree (a)
 
@@ -302,11 +302,11 @@ SELECT * FROM gtest1_1;
 (0 rows)
 
 \d gtest1_1
-                   Table "generated_virtual_tests.gtest1_1"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           | not null | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2)
+               Table "generated_virtual_tests.gtest1_1"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           | not null | 
+ b      | integer |           |          | generated always as (a * 2)
 Inherits:
     gtest1
 
@@ -342,7 +342,7 @@ ERROR:  column "b" inherits from generated column but specifies default
 CREATE TABLE gtestx (x int, b int GENERATED ALWAYS AS IDENTITY) INHERITS (gtest1);  -- error
 NOTICE:  merging column "b" with inherited definition
 ERROR:  column "b" has a type conflict
-DETAIL:  pg_catalog.int4 versus pg_catalog.int8
+DETAIL:  integer versus pg_catalog.int8
 CREATE TABLE gtestx (x int, b int GENERATED ALWAYS AS (a * 22) STORED) INHERITS (gtest1);  -- error
 NOTICE:  merging column "b" with inherited definition
 ERROR:  column "b" inherits from generated column of different kind
@@ -350,12 +350,12 @@ DETAIL:  Parent column is VIRTUAL, child column is STORED.
 CREATE TABLE gtestx (x int, b int GENERATED ALWAYS AS (a * 22) VIRTUAL) INHERITS (gtest1);  -- ok, overrides parent
 NOTICE:  merging column "b" with inherited definition
 \d+ gtestx
-                                              Table "generated_virtual_tests.gtestx"
- Column |      Type       | Collation | Nullable |           Default            | Invisible | Storage | Stats target | Description 
---------+-----------------+-----------+----------+------------------------------+-----------+---------+--------------+-------------
- a      | pg_catalog.int4 |           | not null |                              |           | plain   |              | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 22) |           | plain   |              | 
- x      | pg_catalog.int4 |           |          |                              |           | plain   |              | 
+                                          Table "generated_virtual_tests.gtestx"
+ Column |  Type   | Collation | Nullable |           Default            | Invisible | Storage | Stats target | Description 
+--------+---------+-----------+----------+------------------------------+-----------+---------+--------------+-------------
+ a      | integer |           | not null |                              |           | plain   |              | 
+ b      | integer |           |          | generated always as (a * 22) |           | plain   |              | 
+ x      | integer |           |          |                              |           | plain   |              | 
 Not-null constraints:
     "gtest1_a_not_null" NOT NULL "a" (inherited)
 Inherits:
@@ -404,12 +404,12 @@ NOTICE:  merging multiple inherited definitions of column "b"
 NOTICE:  moving and merging column "b" with inherited definition
 DETAIL:  User-specified column moved to the position of the inherited column.
 \d gtest1_y
-                   Table "generated_virtual_tests.gtest1_y"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           | not null | 
- b      | pg_catalog.int4 |           |          | generated always as (x + 1)
- x      | pg_catalog.int4 |           |          | 
+               Table "generated_virtual_tests.gtest1_y"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           | not null | 
+ b      | integer |           |          | generated always as (x + 1)
+ x      | integer |           |          | 
 Inherits:
     gtest1
     gtesty
@@ -588,10 +588,10 @@ HINT:  Use DROP ... CASCADE to drop the dependent objects too.
 ALTER TABLE gtest10 DROP COLUMN b CASCADE;  -- drops c too
 NOTICE:  drop cascades to column c of table gtest10
 \d gtest10
-          Table "generated_virtual_tests.gtest10"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           | not null | 
+      Table "generated_virtual_tests.gtest10"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ a      | integer |           | not null | 
 Indexes:
     "gtest10_pkey" PRIMARY KEY, btree (a)
 
@@ -652,12 +652,12 @@ SELECT pg_relation_filenode('gtest20') = :gtest20_filenode AS is_same_file;
 (1 row)
 
 \d gtest20
-                    Table "generated_virtual_tests.gtest20"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           | not null | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 4)
- c      | pg_catalog.int4 |           |          | 11
+                Table "generated_virtual_tests.gtest20"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           | not null | 
+ b      | integer |           |          | generated always as (a * 4)
+ c      | integer |           |          | 11
 Indexes:
     "gtest20_pkey" PRIMARY KEY, btree (a)
 Check constraints:
@@ -1157,10 +1157,10 @@ SELECT * FROM gtest25 ORDER BY a;
                               Table "generated_virtual_tests.gtest25"
  Column |       Type        | Collation | Nullable |                    Default                     
 --------+-------------------+-----------+----------+------------------------------------------------
- a      | pg_catalog.int4   |           | not null | 
- b      | pg_catalog.int4   |           |          | generated always as (a * 3)
- c      | pg_catalog.int4   |           |          | 42
- x      | pg_catalog.int4   |           |          | generated always as (c * 4)
+ a      | integer           |           | not null | 
+ b      | integer           |           |          | generated always as (a * 3)
+ c      | integer           |           |          | 42
+ x      | integer           |           |          | generated always as (c * 4)
  d      | pg_catalog.float8 |           |          | 101
  y      | pg_catalog.float8 |           |          | generated always as (d * 4::pg_catalog.float8)
 Indexes:
@@ -1181,8 +1181,8 @@ ALTER TABLE gtest27 ALTER COLUMN x TYPE numeric;
                          Table "generated_virtual_tests.gtest27"
  Column |        Type        | Collation | Nullable |               Default               
 --------+--------------------+-----------+----------+-------------------------------------
- a      | pg_catalog.int4    |           |          | 
- b      | pg_catalog.int4    |           |          | 
+ a      | integer            |           |          | 
+ b      | integer            |           |          | 
  x      | pg_catalog.numeric |           |          | generated always as (((a + b) * 2))
 
 SELECT * FROM gtest27;
@@ -1257,11 +1257,11 @@ SELECT * FROM gtest29;
 (2 rows)
 
 \d gtest29
-                    Table "generated_virtual_tests.gtest29"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2)
+                Table "generated_virtual_tests.gtest29"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 2)
 
 ALTER TABLE gtest29 ALTER COLUMN a SET EXPRESSION AS (a * 3);  -- error
 ERROR:  column "a" of relation "gtest29" is not a generated column
@@ -1279,11 +1279,11 @@ SELECT * FROM gtest29;
 (2 rows)
 
 \d gtest29
-                    Table "generated_virtual_tests.gtest29"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 3)
+                Table "generated_virtual_tests.gtest29"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 3)
 
 ALTER TABLE gtest29 ALTER COLUMN b DROP EXPRESSION;  -- not supported
 ERROR:  ALTER TABLE / DROP EXPRESSION is not supported for virtual generated columns
@@ -1301,11 +1301,11 @@ SELECT * FROM gtest29;
 (3 rows)
 
 \d gtest29
-                    Table "generated_virtual_tests.gtest29"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 3)
+                Table "generated_virtual_tests.gtest29"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 3)
 
 -- check that dependencies between columns have also been removed
 --ALTER TABLE gtest29 DROP COLUMN a;  -- should not drop b
@@ -1320,19 +1320,19 @@ ALTER TABLE gtest30 ALTER COLUMN b DROP EXPRESSION;
 ERROR:  ALTER TABLE / DROP EXPRESSION is not supported for virtual generated columns
 DETAIL:  Column "b" of relation "gtest30" is a virtual generated column.
 \d gtest30
-                    Table "generated_virtual_tests.gtest30"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2)
+                Table "generated_virtual_tests.gtest30"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 2)
 Number of child tables: 1 (Use \d+ to list them.)
 
 \d gtest30_1
-                   Table "generated_virtual_tests.gtest30_1"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2)
+               Table "generated_virtual_tests.gtest30_1"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 2)
 Inherits:
     gtest30
 
@@ -1346,19 +1346,19 @@ CREATE TABLE gtest30_1 () INHERITS (gtest30);
 ALTER TABLE ONLY gtest30 ALTER COLUMN b DROP EXPRESSION;  -- error
 ERROR:  ALTER TABLE / DROP EXPRESSION must be applied to child tables too
 \d gtest30
-                    Table "generated_virtual_tests.gtest30"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2)
+                Table "generated_virtual_tests.gtest30"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 2)
 Number of child tables: 1 (Use \d+ to list them.)
 
 \d gtest30_1
-                   Table "generated_virtual_tests.gtest30_1"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- a      | pg_catalog.int4 |           |          | 
- b      | pg_catalog.int4 |           |          | generated always as (a * 2)
+               Table "generated_virtual_tests.gtest30_1"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ a      | integer |           |          | 
+ b      | integer |           |          | generated always as (a * 2)
 Inherits:
     gtest30
 
@@ -1539,19 +1539,19 @@ CREATE TABLE gtest28a (
 ALTER TABLE gtest28a DROP COLUMN a;
 CREATE TABLE gtest28b (LIKE gtest28a INCLUDING GENERATED);
 \d gtest28*
-                   Table "generated_virtual_tests.gtest28a"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- b      | pg_catalog.int4 |           |          | 
- c      | pg_catalog.int4 |           |          | 
- x      | pg_catalog.int4 |           |          | generated always as (b * 2)
+               Table "generated_virtual_tests.gtest28a"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ b      | integer |           |          | 
+ c      | integer |           |          | 
+ x      | integer |           |          | generated always as (b * 2)
 
-                   Table "generated_virtual_tests.gtest28b"
- Column |      Type       | Collation | Nullable |           Default           
---------+-----------------+-----------+----------+-----------------------------
- b      | pg_catalog.int4 |           |          | 
- c      | pg_catalog.int4 |           |          | 
- x      | pg_catalog.int4 |           |          | generated always as (b * 2)
+               Table "generated_virtual_tests.gtest28b"
+ Column |  Type   | Collation | Nullable |           Default           
+--------+---------+-----------+----------+-----------------------------
+ b      | integer |           |          | 
+ c      | integer |           |          | 
+ x      | integer |           |          | generated always as (b * 2)
 
 -- rule actions referring to generated columns:
 -- NEW.b in a rule action should reflect the generated column's new value
@@ -1601,7 +1601,7 @@ SELECT attrelid, attname, attgenerated FROM pg_attribute WHERE attgenerated NOT 
 -- using user-defined type not yet supported
 CREATE TABLE gtest24xxx (a gtestdomain1, b gtestdomain1, c int GENERATED ALWAYS AS (greatest(a, b)) VIRTUAL);  -- error
 ERROR:  generation expression uses user-defined type
-LINE 1: ...main1, b gtestdomain1, c int GENERATED ALWAYS AS (greatest(a...
+LINE 1: ...gtestdomain1, c int GENERATED ALWAYS AS (greatest(a, b)) VIR...
                                                              ^
 DETAIL:  Virtual generated columns that make use of user-defined types are not yet supported.
 create table gtest32 (
@@ -1691,10 +1691,10 @@ where coalesce(t2.b, 1) = 2 or t1.a is null;
 -- Ensure that the generation expressions are wrapped into PHVs if needed
 explain (verbose, costs off)
 select t2.* from gtest32 t1 left join gtest32 t2 on false;
-                                                 QUERY PLAN                                                 
-------------------------------------------------------------------------------------------------------------
+                                             QUERY PLAN                                             
+----------------------------------------------------------------------------------------------------
  Nested Loop Left Join
-   Output: t2.a, (t2.a * 2), (20), ((COALESCE((t2.f)::number, '100'::number))::pg_catalog.int4), t2.e, t2.f
+   Output: t2.a, (t2.a * 2), (20), ((COALESCE((t2.f)::number, '100'::number))::integer), t2.e, t2.f
    Join Filter: false
    ->  Seq Scan on generated_virtual_tests.gtest32 t1
          Output: t1.a, t1.b, t1.c, t1.d, t1.e, t1.f
@@ -1713,14 +1713,14 @@ select t2.* from gtest32 t1 left join gtest32 t2 on false;
 
 explain (verbose, costs off)
 select * from gtest32 t group by grouping sets (a, b, c, d, e, f) having c = 20;
-                                          QUERY PLAN                                           
------------------------------------------------------------------------------------------------
+                                      QUERY PLAN                                       
+---------------------------------------------------------------------------------------
  HashAggregate
-   Output: a, ((a * 2)), (20), ((COALESCE((f)::number, '100'::number))::pg_catalog.int4), e, f
+   Output: a, ((a * 2)), (20), ((COALESCE((f)::number, '100'::number))::integer), e, f
    Hash Key: t.a
    Hash Key: (t.a * 2)
    Hash Key: 20
-   Hash Key: (COALESCE((t.f)::number, '100'::number))::pg_catalog.int4
+   Hash Key: (COALESCE((t.f)::number, '100'::number))::integer
    Hash Key: t.e
    Hash Key: t.f
    Filter: ((20) = 20)

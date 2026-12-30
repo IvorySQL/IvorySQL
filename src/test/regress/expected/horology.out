@@ -3888,3 +3888,66 @@ SELECT to_char('2012-12-12 12:00'::timestamptz, 'YYYY-MM-DD HH:MI:SS TZ');
 (1 row)
 
 RESET TIME ZONE;
+--
+-- Check 12-hour midnight/noon parsing with AM/PM and A.M./P.M. meridiem
+--
+SELECT to_timestamp('2024-01-01 12:00:00 AM', 'YYYY-MM-DD HH12:MI:SS AM');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 00:00:00 2024 PST
+(1 row)
+
+SELECT to_timestamp('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH12:MI:SS AM');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 00:30:00 2024 PST
+(1 row)
+
+SELECT to_timestamp('2024-01-01 12:30:00 am', 'YYYY-MM-DD HH12:MI:SS am');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 00:30:00 2024 PST
+(1 row)
+
+SELECT to_timestamp('2024-01-01 12:30:00 AM', 'YYYY-MM-DD HH:MI:SS PM');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 00:30:00 2024 PST
+(1 row)
+
+SELECT to_timestamp('2024-01-01 12:00:00 PM', 'YYYY-MM-DD HH12:MI:SS AM');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 12:00:00 2024 PST
+(1 row)
+
+SELECT to_timestamp('2024-01-01 12:30:00 PM', 'YYYY-MM-DD HH12:MI:SS PM');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 12:30:00 2024 PST
+(1 row)
+
+SELECT to_timestamp('2024-01-01 12:30:00 A.M.', 'YYYY-MM-DD HH12:MI:SS A.M.');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 00:30:00 2024 PST
+(1 row)
+
+SELECT to_timestamp('2024-01-01 12:30:00 P.M.', 'YYYY-MM-DD HH12:MI:SS P.M.');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 12:30:00 2024 PST
+(1 row)
+
+SELECT to_timestamp('2024-01-01 AM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 00:15:00 2024 PST
+(1 row)
+
+SELECT to_timestamp('2024-01-01 PM 12:15:00', 'YYYY-MM-DD AM HH12:MI:SS');
+         to_timestamp         
+------------------------------
+ Mon Jan 01 12:15:00 2024 PST
+(1 row)
+

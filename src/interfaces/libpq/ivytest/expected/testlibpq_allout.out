@@ -7,7 +7,7 @@ test_stmt
 select * from short_proc($1,$2,$3);
 prepare time is always change
 {pg_catalog.int2,pg_catalog.int2,pg_catalog.int2}
-{pg_catalog.int2,pg_catalog.int2,pg_catalog.int2,pg_catalog.int4}
+{pg_catalog.int2,pg_catalog.int2,pg_catalog.int2,integer}
 f              
 0              
 1              

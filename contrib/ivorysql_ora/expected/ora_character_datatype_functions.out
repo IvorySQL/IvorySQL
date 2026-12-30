@@ -408,10 +408,56 @@ select trim('35' from id) from test_trim;
 
 --clean data
 drop table test_trim;
+-- Oracle TRIM returns NULL when it removes the entire string.
+SELECT trim(translate(name, 'hello', ' ')) IS NULL AS is_empty
+FROM (VALUES (1, 'hello'::varchar2), (2, 'hello world'::varchar2)) AS test(id, name)
+ORDER BY id;
+ is_empty 
+----------
+ t
+ f
+(2 rows)
+
+SELECT trim('x' FROM 'xx') IS NULL AS both_empty,
+       trim(LEADING FROM ' ') IS NULL AS leading_space,
+       trim(LEADING 'x' FROM 'xx') IS NULL AS leading_empty,
+       trim(TRAILING FROM ' ') IS NULL AS trailing_space,
+       trim(TRAILING 'x' FROM 'xx') IS NULL AS trailing_empty;
+ both_empty | leading_space | leading_empty | trailing_space | trailing_empty 
+------------+---------------+---------------+----------------+----------------
+ t          | t             | t             | t              | t
+(1 row)
+
+-- PostgreSQL trimming keeps a zero-length result.
+SELECT pg_catalog.btrim(' ') IS NULL AS pg_catalog_trim_is_null;
+ pg_catalog_trim_is_null 
+-------------------------
+ f
+(1 row)
+
+BEGIN;
+SET LOCAL ivorysql.compatible_mode = pg;
+SELECT trim(translate('hello', 'hello', ' ')) = '' AS pg_trim_is_empty,
+       trim(translate('hello', 'hello', ' ')) IS NULL AS pg_trim_is_null;
+ pg_trim_is_empty | pg_trim_is_null 
+------------------+-----------------
+ t                | f
+(1 row)
+
+ROLLBACK;
 /*
  * regexp_replace
  */
 set ivorysql.enable_emptystring_to_null to on;
+-- Removing all matching characters returns NULL.
+SELECT regexp_replace(translate(name, 'hello', ' '), ' ') IS NULL AS is_empty
+FROM (VALUES ('hello'::varchar2), (' '::varchar2)) AS test(name);
+ is_empty 
+----------
+ t
+ t
+(2 rows)
+
 --Return empty
 select regexp_replace('', '[0-9]+','') from  dual;
  regexp_replace 
@@ -671,7 +717,7 @@ select regexp_replace('662 regEXP_REplaCe TEst 172', '[A-C]+', 'ZZZ', 1, 1, 'a')
 ERROR:  illegal argument for function
 --Too many parameters
 select regexp_replace('662 regEXP_REplaCe TEst 172', '[A-C]+', 'ZZZ', 1, 1, 'ic',8)  from  dual;
-ERROR:  function regexp_replace(unknown, unknown, unknown, pg_catalog.int4, pg_catalog.int4, unknown, pg_catalog.int4) does not exist
+ERROR:  function regexp_replace(unknown, unknown, unknown, integer, integer, unknown, integer) does not exist
 LINE 1: select regexp_replace('662 regEXP_REplaCe TEst 172', '[A-C]+...
                ^
 DETAIL:  No function of that name accepts the given number of arguments.
@@ -1028,7 +1074,7 @@ select regexp_substr('123456789010', '(1(2)3)(4(5(6))(7(8))(9(0)(10)))', 1, 1, '
 
 --Too many parameters
 select regexp_substr('foobarbequebazilbarfbonk', '(b[^b]+)(b[^b]+)', 1, 1, 'i',2,8) from dual;
-ERROR:  function regexp_substr(unknown, unknown, pg_catalog.int4, pg_catalog.int4, unknown, pg_catalog.int4, pg_catalog.int4) does not exist
+ERROR:  function regexp_substr(unknown, unknown, integer, integer, unknown, integer, integer) does not exist
 LINE 1: select regexp_substr('foobarbequebazilbarfbonk', '(b[^b]+)(b...
                ^
 DETAIL:  No function of that name accepts the given number of arguments.
@@ -1040,25 +1086,25 @@ DETAIL:  No function of that name accepts the given number of arguments.
 select regexp_instr('', '[0-9]+') from dual;
  regexp_instr 
 --------------
-             
+ 
 (1 row)
 
 select regexp_instr('345 REGEXP_instr 789', '') from dual;
  regexp_instr 
 --------------
-             
+ 
 (1 row)
 
 select regexp_instr('345 REGEXP_instr 789', '') from dual;
  regexp_instr 
 --------------
-             
+ 
 (1 row)
 
 select regexp_instr('345 REGEXP_instr 789', NULL) from dual;
  regexp_instr 
 --------------
-             
+ 
 (1 row)
 
 ----three parameters
@@ -1228,7 +1274,7 @@ ERROR:  not enough arguments for function
 select regexp_instr('345 REGEXP_instr 789', '[0-9]+') from dual;
  regexp_instr 
 --------------
-            1
+ 1
 (1 row)
 
 --Return the first string location that matches to the specified position
@@ -1323,7 +1369,7 @@ select regexp_instr('345 REGEXP_instr 789', '[A-Z]+', 1, 1, 0, 'a')  from dual;	
 ERROR:  illegal argument for function
 --Too many parameters
 select regexp_instr('foobarbequebazilbarfbonk', '(b[^b]+)(b[^b]+)', 1, 1, 0, 'i', 0, 3) from dual;	--fail
-ERROR:  function regexp_instr(unknown, unknown, pg_catalog.int4, pg_catalog.int4, pg_catalog.int4, unknown, pg_catalog.int4, pg_catalog.int4) does not exist
+ERROR:  function regexp_instr(unknown, unknown, integer, integer, integer, unknown, integer, integer) does not exist
 LINE 1: select regexp_instr('foobarbequebazilbarfbonk', '(b[^b]+)(b[...
                ^
 DETAIL:  No function of that name accepts the given number of arguments.
@@ -1331,13 +1377,13 @@ DETAIL:  No function of that name accepts the given number of arguments.
 select regexp_instr('500 Oracle Parkway, Redwood Shores, CA',',[^,]+,') from dual;
  regexp_instr 
 --------------
-           19
+ 19
 (1 row)
 
 select regexp_instr('http://www.example.com/products','/([[:alnum:]]+\.?){3,4}/?') from dual;
  regexp_instr 
 --------------
-            7
+ 7
 (1 row)
 
 select regexp_instr('515.123.4444 515.123.4888','([[:digit:]]{3})\.([[:digit:]]{3})', 1, 2, 0) from dual;
@@ -1438,7 +1484,7 @@ select * from t_regexp_like where regexp_like(value,'ABC', 'n');
 (0 rows)
 
 select * from t_regexp_like where regexp_like(value,'ABC', 'p');
-ERROR:  invalid option of regexp_like: p
+ERROR:  illegal argument for function
 select * from t_regexp_like where regexp_like(value,'ABC', 'c');
  id | value 
 ----+-------
@@ -2847,13 +2893,13 @@ select length(cast(192.922 as number)), lengthc(cast(192.922 as number)) from du
 select lengthc(cast(1.5 as binary_double)) from dual;
  lengthc 
 ---------
-       3
+       8
 (1 row)
 
 select lengthc(cast(1.5 as binary_float)) from dual;
  lengthc 
 ---------
-       3
+       8
 (1 row)
 
 select length(cast('2019-12-12' as date)), lengthc(cast('2019-12-12' as date)) from dual;
@@ -2963,9 +3009,9 @@ select round(cast('1.2345' as oravarcharchar), 3), trunc(cast('1.2345' as oravar
 (1 row)
 
 select round(cast('1.2345' as oravarcharchar), 6), trunc(cast('1.2345' as oravarcharchar), 6) from dual;
-  round   |  trunc   
-----------+----------
- 1.234500 | 1.234500
+ round  | trunc  
+--------+--------
+ 1.2345 | 1.2345
 (1 row)
 
 select round(cast('-1.2345' as oravarcharchar)), trunc(cast('-1.2345' as oravarcharchar)) from dual;
@@ -2981,9 +3027,9 @@ select round(cast('-1.2345' as oravarcharchar), 3), trunc(cast('-1.2345' as orav
 (1 row)
 
 select round(cast('-1.2345' as oravarcharbyte), 6), trunc(cast('-1.2345' as oravarcharbyte), 6) from dual;
-   round   |   trunc   
------------+-----------
- -1.234500 | -1.234500
+  round  |  trunc  
+---------+---------
+ -1.2345 | -1.2345
 (1 row)
 
 select round(cast('12345.12345' as text), -1), trunc(cast('12345.12345' as text), -1) from dual;
@@ -3061,19 +3107,19 @@ select to_char(1234567890.12345) from dual;
 select to_char(cast('4.00' as numeric)) from dual;
  to_char 
 ---------
- 4.00
+ 4
 (1 row)
 
 select to_char(cast('4.0010' as numeric)) from dual;
  to_char 
 ---------
- 4.0010
+ 4.001
 (1 row)
 
 select to_char(cast('4.0010' as number)) from dual;
  to_char 
 ---------
- 4.0010
+ 4.001
 (1 row)
 
 select to_char('4.0010') from dual;
@@ -3339,7 +3385,7 @@ select instrb('a', 1) from dual;
 (1 row)
 
 SELECT instrb(20121209, cast(12 as int), cast(1 as text), 2, 4) "instrb" FROM DUAL; --err
-ERROR:  function instrb(pg_catalog.int4, pg_catalog.int4, text, pg_catalog.int4, pg_catalog.int4) does not exist
+ERROR:  function instrb(integer, integer, text, integer, integer) does not exist
 LINE 1: SELECT instrb(20121209, cast(12 as int), cast(1 as text), 2,...
                ^
 DETAIL:  No function of that name accepts the given number of arguments.
@@ -3350,12 +3396,12 @@ SELECT instrb(20121209, cast(12 as int), cast(1 as varchar2), '2') "instrb" FROM
 (1 row)
 
 SELECT instrb(20121209, cast(12 as int), cast(1 as text), 2, '4', 5) "instrb" FROM DUAL; --err
-ERROR:  function instrb(pg_catalog.int4, pg_catalog.int4, text, pg_catalog.int4, unknown, pg_catalog.int4) does not exist
+ERROR:  function instrb(integer, integer, text, integer, unknown, integer) does not exist
 LINE 1: SELECT instrb(20121209, cast(12 as int), cast(1 as text), 2,...
                ^
 DETAIL:  No function of that name accepts the given number of arguments.
 SELECT instrb(20121209) "instrb" FROM DUAL;
-ERROR:  function instrb(pg_catalog.int4) does not exist
+ERROR:  function instrb(integer) does not exist
 LINE 1: SELECT instrb(20121209) "instrb" FROM DUAL;
                ^
 DETAIL:  No function of that name accepts the given number of arguments.
@@ -3991,7 +4037,7 @@ LINE 1: select to_multi_byte(1.2::float);
 DETAIL:  No function of that name accepts the given argument types.
 HINT:  You might need to add explicit type casts.
 select to_multi_byte(1::int);
-ERROR:  function to_multi_byte(pg_catalog.int4) does not exist
+ERROR:  function to_multi_byte(integer) does not exist
 LINE 1: select to_multi_byte(1::int);
                ^
 DETAIL:  No function of that name accepts the given argument types.

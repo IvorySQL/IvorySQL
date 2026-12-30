@@ -753,12 +753,12 @@ CREATE FOREIGN TABLE ft1 (
 COMMENT ON FOREIGN TABLE ft1 IS 'ft1';
 COMMENT ON COLUMN ft1.c1 IS 'ft1.c1';
 \d+ ft1
-                                                     Foreign table "public.ft1"
- Column |      Type       | Collation | Nullable | Default |          FDW options           | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+--------------------------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         | ("param 1" 'val1')             | plain    |              | ft1.c1
- c2     | text            |           |          |         | (param2 'val2', param3 'val3') | extended |              | 
- c3     | date            |           |          |         |                                | plain    |              | 
+                                                 Foreign table "public.ft1"
+ Column |  Type   | Collation | Nullable | Default |          FDW options           | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+--------------------------------+----------+--------------+-------------
+ c1     | integer |           | not null |         | ("param 1" 'val1')             | plain    |              | ft1.c1
+ c2     | text    |           |          |         | (param2 'val2', param3 'val3') | extended |              | 
+ c3     | date    |           |          |         |                                | plain    |              | 
 Check constraints:
     "ft1_c2_check" CHECK (c2 <> ''::text)
     "ft1_c3_check" CHECK (c3 >= '1994-01-01'::date AND c3 <= '1994-01-31'::date)
@@ -873,20 +873,20 @@ ALTER FOREIGN TABLE ft1 ALTER COLUMN c1 SET (n_distinct = 100);
 ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 SET STATISTICS -1;
 ALTER FOREIGN TABLE ft1 ALTER COLUMN c8 SET STORAGE PLAIN;
 \d+ ft1
-                                                     Foreign table "public.ft1"
- Column |      Type       | Collation | Nullable | Default |          FDW options           | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+--------------------------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         | ("param 1" 'val1')             | plain    | 10000        | 
- c2     | text            |           |          |         | (param2 'val2', param3 'val3') | extended |              | 
- c3     | date            |           |          |         |                                | plain    |              | 
- c4     | pg_catalog.int4 |           |          | 0       |                                | plain    |              | 
- c5     | pg_catalog.int4 |           |          |         |                                | plain    |              | 
- c6     | pg_catalog.int4 |           | not null |         |                                | plain    |              | 
- c7     | pg_catalog.int4 |           |          |         | (p1 'v1', p2 'v2')             | plain    |              | 
- c8     | text            |           |          |         | (p2 'V2')                      | plain    |              | 
- c9     | pg_catalog.int4 |           |          |         |                                | plain    |              | 
- c10    | pg_catalog.int4 |           |          |         | (p1 'v1')                      | plain    |              | 
- c11    | pg_catalog.int4 |           |          |         |                                | plain    |              | 
+                                                 Foreign table "public.ft1"
+ Column |  Type   | Collation | Nullable | Default |          FDW options           | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+--------------------------------+----------+--------------+-------------
+ c1     | integer |           | not null |         | ("param 1" 'val1')             | plain    | 10000        | 
+ c2     | text    |           |          |         | (param2 'val2', param3 'val3') | extended |              | 
+ c3     | date    |           |          |         |                                | plain    |              | 
+ c4     | integer |           |          | 0       |                                | plain    |              | 
+ c5     | integer |           |          |         |                                | plain    |              | 
+ c6     | integer |           | not null |         |                                | plain    |              | 
+ c7     | integer |           |          |         | (p1 'v1', p2 'v2')             | plain    |              | 
+ c8     | text    |           |          |         | (p2 'V2')                      | plain    |              | 
+ c9     | integer |           |          |         |                                | plain    |              | 
+ c10    | integer |           |          |         | (p1 'v1')                      | plain    |              | 
+ c11    | integer |           |          |         |                                | plain    |              | 
 Check constraints:
     "ft1_c2_check" CHECK (c2 <> ''::text)
     "ft1_c3_check" CHECK (c3 >= '1994-01-01'::date AND c3 <= '1994-01-31'::date)
@@ -932,19 +932,19 @@ DETAIL:  Sequence "ft1_c11_seq" is linked to table "ft1".
 ALTER FOREIGN TABLE foreign_schema.ft1 RENAME c1 TO foreign_column_1;
 ALTER FOREIGN TABLE foreign_schema.ft1 RENAME TO foreign_table_1;
 \d foreign_schema.foreign_table_1
-                                                Foreign table "foreign_schema.foreign_table_1"
-      Column      |      Type       | Collation | Nullable |                     Default                     |          FDW options           
-------------------+-----------------+-----------+----------+-------------------------------------------------+--------------------------------
- foreign_column_1 | pg_catalog.int4 |           | not null |                                                 | ("param 1" 'val1')
- c2               | text            |           |          |                                                 | (param2 'val2', param3 'val3')
- c3               | date            |           |          |                                                 | 
- c4               | pg_catalog.int4 |           |          | 0                                               | 
- c5               | pg_catalog.int4 |           |          |                                                 | 
- c6               | pg_catalog.int4 |           | not null |                                                 | 
- c7               | pg_catalog.int4 |           |          |                                                 | (p1 'v1', p2 'v2')
- c8               | text            |           |          |                                                 | (p2 'V2')
- c10              | pg_catalog.int4 |           |          |                                                 | (p1 'v1')
- c11              | pg_catalog.int4 |           | not null | nextval('foreign_schema.ft1_c11_seq'::regclass) | 
+                                            Foreign table "foreign_schema.foreign_table_1"
+      Column      |  Type   | Collation | Nullable |                     Default                     |          FDW options           
+------------------+---------+-----------+----------+-------------------------------------------------+--------------------------------
+ foreign_column_1 | integer |           | not null |                                                 | ("param 1" 'val1')
+ c2               | text    |           |          |                                                 | (param2 'val2', param3 'val3')
+ c3               | date    |           |          |                                                 | 
+ c4               | integer |           |          | 0                                               | 
+ c5               | integer |           |          |                                                 | 
+ c6               | integer |           | not null |                                                 | 
+ c7               | integer |           |          |                                                 | (p1 'v1', p2 'v2')
+ c8               | text    |           |          |                                                 | (p2 'V2')
+ c10              | integer |           |          |                                                 | (p1 'v1')
+ c11              | integer |           | not null | nextval('foreign_schema.ft1_c11_seq'::regclass) | 
 Check constraints:
     "ft1_c2_check" CHECK (c2 <> ''::text)
     "ft1_c3_check" CHECK (c3 >= '1994-01-01'::date AND c3 <= '1994-01-31'::date)
@@ -1442,24 +1442,24 @@ CREATE TABLE fd_pt1 (
 CREATE FOREIGN TABLE ft2 () INHERITS (fd_pt1)
   SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Not-null constraints:
     "fd_pt1_c1_not_null" NOT NULL "c1"
 Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Not-null constraints:
     "fd_pt1_c1_not_null" NOT NULL "c1" (inherited)
 Server: s0
@@ -1469,12 +1469,12 @@ Inherits:
 
 DROP FOREIGN TABLE ft2;
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Not-null constraints:
     "fd_pt1_c1_not_null" NOT NULL "c1"
 
@@ -1484,12 +1484,12 @@ CREATE FOREIGN TABLE ft2 (
 	c3 date
 ) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Not-null constraints:
     "ft2_c1_not_null" NOT NULL "c1"
 Server: s0
@@ -1497,24 +1497,24 @@ FDW options: (delimiter ',', quote '"', "be quoted" 'value')
 
 ALTER FOREIGN TABLE ft2 INHERIT fd_pt1;
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Not-null constraints:
     "fd_pt1_c1_not_null" NOT NULL "c1"
 Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Not-null constraints:
     "ft2_c1_not_null" NOT NULL "c1" (local, inherited)
 Server: s0
@@ -1533,12 +1533,12 @@ NOTICE:  merging column "c1" with inherited definition
 NOTICE:  merging column "c2" with inherited definition
 NOTICE:  merging column "c3" with inherited definition
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Not-null constraints:
     "ft2_c1_not_null" NOT NULL "c1" (local, inherited)
 Server: s0
@@ -1550,24 +1550,24 @@ Child tables:
     ft3, FOREIGN
 
 \d+ ct3
-                                              Table "public.ct3"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                          Table "public.ct3"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Not-null constraints:
     "ft2_c1_not_null" NOT NULL "c1" (inherited)
 Inherits:
     ft2
 
 \d+ ft3
-                                           Foreign table "public.ft3"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft3"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Not-null constraints:
     "ft3_c1_not_null" NOT NULL "c1" (local, inherited)
 Server: s0
@@ -1581,17 +1581,17 @@ ALTER TABLE fd_pt1 ADD COLUMN c6 integer;
 ALTER TABLE fd_pt1 ADD COLUMN c7 integer NOT NULL;
 ALTER TABLE fd_pt1 ADD COLUMN c8 integer;
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
- c4     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- c5     | pg_catalog.int4 |           |          | 0       |           | plain    |              | 
- c6     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- c7     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c8     | pg_catalog.int4 |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
+ c4     | integer |           |          |         |           | plain    |              | 
+ c5     | integer |           |          | 0       |           | plain    |              | 
+ c6     | integer |           |          |         |           | plain    |              | 
+ c7     | integer |           | not null |         |           | plain    |              | 
+ c8     | integer |           |          |         |           | plain    |              | 
 Not-null constraints:
     "fd_pt1_c1_not_null" NOT NULL "c1"
     "fd_pt1_c7_not_null" NOT NULL "c7"
@@ -1599,17 +1599,17 @@ Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
- c4     | pg_catalog.int4 |           |          |         |             | plain    |              | 
- c5     | pg_catalog.int4 |           |          | 0       |             | plain    |              | 
- c6     | pg_catalog.int4 |           |          |         |             | plain    |              | 
- c7     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c8     | pg_catalog.int4 |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
+ c4     | integer |           |          |         |             | plain    |              | 
+ c5     | integer |           |          | 0       |             | plain    |              | 
+ c6     | integer |           |          |         |             | plain    |              | 
+ c7     | integer |           | not null |         |             | plain    |              | 
+ c8     | integer |           |          |         |             | plain    |              | 
 Not-null constraints:
     "ft2_c1_not_null" NOT NULL "c1" (local, inherited)
     "fd_pt1_c7_not_null" NOT NULL "c7" (inherited)
@@ -1622,17 +1622,17 @@ Child tables:
     ft3, FOREIGN
 
 \d+ ct3
-                                              Table "public.ct3"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
- c4     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- c5     | pg_catalog.int4 |           |          | 0       |           | plain    |              | 
- c6     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- c7     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c8     | pg_catalog.int4 |           |          |         |           | plain    |              | 
+                                          Table "public.ct3"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
+ c4     | integer |           |          |         |           | plain    |              | 
+ c5     | integer |           |          | 0       |           | plain    |              | 
+ c6     | integer |           |          |         |           | plain    |              | 
+ c7     | integer |           | not null |         |           | plain    |              | 
+ c8     | integer |           |          |         |           | plain    |              | 
 Not-null constraints:
     "ft2_c1_not_null" NOT NULL "c1" (inherited)
     "fd_pt1_c7_not_null" NOT NULL "c7" (inherited)
@@ -1640,17 +1640,17 @@ Inherits:
     ft2
 
 \d+ ft3
-                                           Foreign table "public.ft3"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
- c4     | pg_catalog.int4 |           |          |         |             | plain    |              | 
- c5     | pg_catalog.int4 |           |          | 0       |             | plain    |              | 
- c6     | pg_catalog.int4 |           |          |         |             | plain    |              | 
- c7     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c8     | pg_catalog.int4 |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft3"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
+ c4     | integer |           |          |         |             | plain    |              | 
+ c5     | integer |           |          | 0       |             | plain    |              | 
+ c6     | integer |           |          |         |             | plain    |              | 
+ c7     | integer |           | not null |         |             | plain    |              | 
+ c8     | integer |           |          |         |             | plain    |              | 
 Not-null constraints:
     "ft3_c1_not_null" NOT NULL "c1" (local, inherited)
     "fd_pt1_c7_not_null" NOT NULL "c7" (inherited)
@@ -1672,17 +1672,17 @@ ALTER TABLE fd_pt1 ALTER COLUMN c1 SET (n_distinct = 100);
 ALTER TABLE fd_pt1 ALTER COLUMN c8 SET STATISTICS -1;
 ALTER TABLE fd_pt1 ALTER COLUMN c8 SET STORAGE EXTERNAL;
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    | 10000        | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
- c4     | pg_catalog.int4 |           |          | 0       |           | plain    |              | 
- c5     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- c6     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c7     | pg_catalog.int4 |           |          |         |           | plain    |              | 
- c8     | text            |           |          |         |           | external |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    | 10000        | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
+ c4     | integer |           |          | 0       |           | plain    |              | 
+ c5     | integer |           |          |         |           | plain    |              | 
+ c6     | integer |           | not null |         |           | plain    |              | 
+ c7     | integer |           |          |         |           | plain    |              | 
+ c8     | text    |           |          |         |           | external |              | 
 Not-null constraints:
     "fd_pt1_c1_not_null" NOT NULL "c1"
     "fd_pt1_c6_not_null" NOT NULL "c6"
@@ -1690,17 +1690,17 @@ Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    | 10000        | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
- c4     | pg_catalog.int4 |           |          | 0       |             | plain    |              | 
- c5     | pg_catalog.int4 |           |          |         |             | plain    |              | 
- c6     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c7     | pg_catalog.int4 |           |          |         |             | plain    |              | 
- c8     | text            |           |          |         |             | external |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    | 10000        | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
+ c4     | integer |           |          | 0       |             | plain    |              | 
+ c5     | integer |           |          |         |             | plain    |              | 
+ c6     | integer |           | not null |         |             | plain    |              | 
+ c7     | integer |           |          |         |             | plain    |              | 
+ c8     | text    |           |          |         |             | external |              | 
 Not-null constraints:
     "ft2_c1_not_null" NOT NULL "c1" (local, inherited)
     "fd_pt1_c6_not_null" NOT NULL "c6" (inherited)
@@ -1719,24 +1719,24 @@ ALTER TABLE fd_pt1 DROP COLUMN c6;
 ALTER TABLE fd_pt1 DROP COLUMN c7;
 ALTER TABLE fd_pt1 DROP COLUMN c8;
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    | 10000        | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    | 10000        | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Not-null constraints:
     "fd_pt1_c1_not_null" NOT NULL "c1"
 Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    | 10000        | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    | 10000        | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Not-null constraints:
     "ft2_c1_not_null" NOT NULL "c1" (local, inherited)
 Server: s0
@@ -1764,12 +1764,12 @@ SELECT relname, conname, contype, conislocal, coninhcount, connoinherit
 
 -- child does not inherit NO INHERIT constraints
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    | 10000        | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    | 10000        | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Check constraints:
     "fd_pt1chk1" CHECK (c1 > 0) NO INHERIT
     "fd_pt1chk2" CHECK (c2 <> ''::text)
@@ -1779,12 +1779,12 @@ Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    | 10000        | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    | 10000        | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Check constraints:
     "fd_pt1chk2" CHECK (c2 <> ''::text)
 Not-null constraints:
@@ -1818,12 +1818,12 @@ ALTER FOREIGN TABLE ft2 ADD CONSTRAINT fd_pt1chk2 CHECK (c2 <> '');
 ALTER FOREIGN TABLE ft2 INHERIT fd_pt1;
 -- child does not inherit NO INHERIT constraints
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    | 10000        | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    | 10000        | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Check constraints:
     "fd_pt1chk1" CHECK (c1 > 0) NO INHERIT
     "fd_pt1chk2" CHECK (c2 <> ''::text)
@@ -1833,12 +1833,12 @@ Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Check constraints:
     "fd_pt1chk2" CHECK (c2 <> ''::text)
 Not-null constraints:
@@ -1855,12 +1855,12 @@ ALTER TABLE fd_pt1 DROP CONSTRAINT fd_pt1chk2 CASCADE;
 INSERT INTO fd_pt1 VALUES (1, 'fd_pt1'::text, '1994-01-01'::date);
 ALTER TABLE fd_pt1 ADD CONSTRAINT fd_pt1chk3 CHECK (c2 <> '') NOT VALID;
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    | 10000        | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    | 10000        | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Check constraints:
     "fd_pt1chk3" CHECK (c2 <> ''::text) NOT VALID
 Not-null constraints:
@@ -1869,12 +1869,12 @@ Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Check constraints:
     "fd_pt1chk2" CHECK (c2 <> ''::text)
     "fd_pt1chk3" CHECK (c2 <> ''::text) NOT VALID
@@ -1888,12 +1888,12 @@ Inherits:
 -- VALIDATE CONSTRAINT need do nothing on foreign tables
 ALTER TABLE fd_pt1 VALIDATE CONSTRAINT fd_pt1chk3;
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    | 10000        | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    | 10000        | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Check constraints:
     "fd_pt1chk3" CHECK (c2 <> ''::text)
 Not-null constraints:
@@ -1902,12 +1902,12 @@ Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Check constraints:
     "fd_pt1chk2" CHECK (c2 <> ''::text)
     "fd_pt1chk3" CHECK (c2 <> ''::text)
@@ -1925,12 +1925,12 @@ ALTER TABLE fd_pt1 RENAME COLUMN c3 TO f3;
 -- changes name of a constraint recursively
 ALTER TABLE fd_pt1 RENAME CONSTRAINT fd_pt1chk3 TO f2_check;
 \d+ fd_pt1
-                                             Table "public.fd_pt1"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |           | plain    | 10000        | 
- f2     | text            |           |          |         |           | extended |              | 
- f3     | date            |           |          |         |           | plain    |              | 
+                                         Table "public.fd_pt1"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ f1     | integer |           | not null |         |           | plain    | 10000        | 
+ f2     | text    |           |          |         |           | extended |              | 
+ f3     | date    |           |          |         |           | plain    |              | 
 Check constraints:
     "f2_check" CHECK (f2 <> ''::text)
 Not-null constraints:
@@ -1939,12 +1939,12 @@ Child tables:
     ft2, FOREIGN
 
 \d+ ft2
-                                           Foreign table "public.ft2"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- f1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- f2     | text            |           |          |         |             | extended |              | 
- f3     | date            |           |          |         |             | plain    |              | 
+                                       Foreign table "public.ft2"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ f1     | integer |           | not null |         |             | plain    |              | 
+ f2     | text    |           |          |         |             | extended |              | 
+ f3     | date    |           |          |         |             | plain    |              | 
 Check constraints:
     "f2_check" CHECK (f2 <> ''::text)
     "fd_pt1chk2" CHECK (f2 <> ''::text)
@@ -1990,12 +1990,12 @@ CREATE TABLE fd_pt2 (
 CREATE FOREIGN TABLE fd_pt2_1 PARTITION OF fd_pt2 FOR VALUES IN (1)
   SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
 \d+ fd_pt2
-                                       Partitioned table "public.fd_pt2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                   Partitioned table "public.fd_pt2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Partition key: LIST (c1)
 Not-null constraints:
     "fd_pt2_c1_not_null" NOT NULL "c1"
@@ -2003,12 +2003,12 @@ Partitions:
     fd_pt2_1 FOR VALUES IN (1), FOREIGN
 
 \d+ fd_pt2_1
-                                         Foreign table "public.fd_pt2_1"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                     Foreign table "public.fd_pt2_1"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Partition of: fd_pt2 FOR VALUES IN (1)
 Partition constraint: ((c1 IS NOT NULL) AND (c1 = 1))
 Not-null constraints:
@@ -2025,13 +2025,13 @@ CREATE FOREIGN TABLE fd_pt2_1 (
 	c4 char
 ) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
 \d+ fd_pt2_1
-                                         Foreign table "public.fd_pt2_1"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
- c4     | char(1)         |           |          |         |             | extended |              | 
+                                     Foreign table "public.fd_pt2_1"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
+ c4     | char(1) |           |          |         |             | extended |              | 
 Not-null constraints:
     "fd_pt2_1_c1_not_null" NOT NULL "c1"
 Server: s0
@@ -2042,12 +2042,12 @@ ERROR:  table "fd_pt2_1" contains column "c4" not found in parent "fd_pt2"
 DETAIL:  The new partition may contain only the columns present in parent.
 DROP FOREIGN TABLE fd_pt2_1;
 \d+ fd_pt2
-                                       Partitioned table "public.fd_pt2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                   Partitioned table "public.fd_pt2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Partition key: LIST (c1)
 Not-null constraints:
     "fd_pt2_c1_not_null" NOT NULL "c1"
@@ -2059,12 +2059,12 @@ CREATE FOREIGN TABLE fd_pt2_1 (
 	c3 date
 ) SERVER s0 OPTIONS (delimiter ',', quote '"', "be quoted" 'value');
 \d+ fd_pt2_1
-                                         Foreign table "public.fd_pt2_1"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                     Foreign table "public.fd_pt2_1"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Not-null constraints:
     "fd_pt2_1_c1_not_null" NOT NULL "c1"
 Server: s0
@@ -2073,12 +2073,12 @@ FDW options: (delimiter ',', quote '"', "be quoted" 'value')
 -- no attach partition validation occurs for foreign tables
 ALTER TABLE fd_pt2 ATTACH PARTITION fd_pt2_1 FOR VALUES IN (1);
 \d+ fd_pt2
-                                       Partitioned table "public.fd_pt2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                   Partitioned table "public.fd_pt2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Partition key: LIST (c1)
 Not-null constraints:
     "fd_pt2_c1_not_null" NOT NULL "c1"
@@ -2086,12 +2086,12 @@ Partitions:
     fd_pt2_1 FOR VALUES IN (1), FOREIGN
 
 \d+ fd_pt2_1
-                                         Foreign table "public.fd_pt2_1"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           |          |         |             | plain    |              | 
+                                     Foreign table "public.fd_pt2_1"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           |          |         |             | plain    |              | 
 Partition of: fd_pt2 FOR VALUES IN (1)
 Partition constraint: ((c1 IS NOT NULL) AND (c1 = 1))
 Not-null constraints:
@@ -2106,12 +2106,12 @@ ERROR:  cannot add column to a partition
 ALTER TABLE fd_pt2_1 ALTER c3 SET NOT NULL;
 ALTER TABLE fd_pt2_1 ADD CONSTRAINT p21chk CHECK (c2 <> '');
 \d+ fd_pt2
-                                       Partitioned table "public.fd_pt2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           |          |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                   Partitioned table "public.fd_pt2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           |          |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Partition key: LIST (c1)
 Not-null constraints:
     "fd_pt2_c1_not_null" NOT NULL "c1"
@@ -2119,12 +2119,12 @@ Partitions:
     fd_pt2_1 FOR VALUES IN (1), FOREIGN
 
 \d+ fd_pt2_1
-                                         Foreign table "public.fd_pt2_1"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           | not null |         |             | plain    |              | 
+                                     Foreign table "public.fd_pt2_1"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           | not null |         |             | plain    |              | 
 Partition of: fd_pt2 FOR VALUES IN (1)
 Partition constraint: ((c1 IS NOT NULL) AND (c1 = 1))
 Check constraints:
@@ -2142,12 +2142,12 @@ ERROR:  column "c1" is marked NOT NULL in parent table
 ALTER TABLE fd_pt2 DETACH PARTITION fd_pt2_1;
 ALTER TABLE fd_pt2 ALTER c2 SET NOT NULL;
 \d+ fd_pt2
-                                       Partitioned table "public.fd_pt2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           | not null |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                   Partitioned table "public.fd_pt2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           | not null |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Partition key: LIST (c1)
 Not-null constraints:
     "fd_pt2_c1_not_null" NOT NULL "c1"
@@ -2155,12 +2155,12 @@ Not-null constraints:
 Number of partitions: 0
 
 \d+ fd_pt2_1
-                                         Foreign table "public.fd_pt2_1"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           |          |         |             | extended |              | 
- c3     | date            |           | not null |         |             | plain    |              | 
+                                     Foreign table "public.fd_pt2_1"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           |          |         |             | extended |              | 
+ c3     | date    |           | not null |         |             | plain    |              | 
 Check constraints:
     "p21chk" CHECK (c2 <> ''::text)
 Not-null constraints:
@@ -2176,12 +2176,12 @@ ALTER TABLE fd_pt2 ATTACH PARTITION fd_pt2_1 FOR VALUES IN (1);
 ALTER TABLE fd_pt2 DETACH PARTITION fd_pt2_1;
 ALTER TABLE fd_pt2 ADD CONSTRAINT fd_pt2chk1 CHECK (c1 > 0);
 \d+ fd_pt2
-                                       Partitioned table "public.fd_pt2"
- Column |      Type       | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-----------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |           | plain    |              | 
- c2     | text            |           | not null |         |           | extended |              | 
- c3     | date            |           |          |         |           | plain    |              | 
+                                   Partitioned table "public.fd_pt2"
+ Column |  Type   | Collation | Nullable | Default | Invisible | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-----------+----------+--------------+-------------
+ c1     | integer |           | not null |         |           | plain    |              | 
+ c2     | text    |           | not null |         |           | extended |              | 
+ c3     | date    |           |          |         |           | plain    |              | 
 Partition key: LIST (c1)
 Check constraints:
     "fd_pt2chk1" CHECK (c1 > 0)
@@ -2191,12 +2191,12 @@ Not-null constraints:
 Number of partitions: 0
 
 \d+ fd_pt2_1
-                                         Foreign table "public.fd_pt2_1"
- Column |      Type       | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
---------+-----------------+-----------+----------+---------+-------------+----------+--------------+-------------
- c1     | pg_catalog.int4 |           | not null |         |             | plain    |              | 
- c2     | text            |           | not null |         |             | extended |              | 
- c3     | date            |           | not null |         |             | plain    |              | 
+                                     Foreign table "public.fd_pt2_1"
+ Column |  Type   | Collation | Nullable | Default | FDW options | Storage  | Stats target | Description 
+--------+---------+-----------+----------+---------+-------------+----------+--------------+-------------
+ c1     | integer |           | not null |         |             | plain    |              | 
+ c2     | text    |           | not null |         |             | extended |              | 
+ c3     | date    |           | not null |         |             | plain    |              | 
 Check constraints:
     "p21chk" CHECK (c2 <> ''::text)
 Not-null constraints:

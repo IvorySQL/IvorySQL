@@ -302,11 +302,10 @@ ora_instr_text_regexp(text *src_text,text *pattern_arg ,text *match_para,
 								 Oid collation,int start_posn,
 								 int occur_posn,int ret_opt,
 								 int subexpr_pos,Datum *substr);
-extern bool
-ora_setup_regexp_instr_matches(text *src_text, regex_t *re, pg_re_flags re_flags,
-										   int start_posn, int occur_posn,
-										   int ret_opt,int subexpr_pos,
-										   Datum *substr,bool ignore_degenerate);
+extern int32 ora_regexp_instr_position(text *src_text, text *pattern,
+									  text *match_param, Oid collation,
+									  int start_posn, int occur_posn,
+									  int ret_opt, int subexpr_pos);
 
 
 #endif							/* _REGEX_H_ */

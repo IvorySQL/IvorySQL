@@ -695,7 +695,7 @@ static
 const char *
 get_expectfile(const char *testname, const char *file)
 {
-	char	   *file_type;
+	const char *file_type;
 	_resultmap *rm;
 
 	/*
@@ -2341,7 +2341,7 @@ regression_main(int argc, char *argv[],
 			note("initializing database system by running initdb");
 
 			appendStringInfo(&cmd,
-							 "\"%s%sinitdb\" -D \"%s/data\" -m oracle --no-clean --no-sync",
+							 "\"%s%sinitdb\" -D \"%s/data\" -m oracle -C normal --no-clean --no-sync",
 							 bindir ? bindir : "",
 							 bindir ? "/" : "",
 							 temp_instance);

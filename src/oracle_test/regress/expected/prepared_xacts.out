@@ -236,10 +236,10 @@ rollback;
 -- Commit table creation
 COMMIT PREPARED 'regress_sub1';
 \d pxtest2
-                  Table "public.pxtest2"
- Column |      Type       | Collation | Nullable | Default 
---------+-----------------+-----------+----------+---------
- a      | pg_catalog.int4 |           |          | 
+              Table "public.pxtest2"
+ Column |  Type   | Collation | Nullable | Default 
+--------+---------+-----------+----------+---------
+ a      | integer |           |          | 
 
 SELECT * FROM pxtest2;
  a 

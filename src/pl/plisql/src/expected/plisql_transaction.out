@@ -54,7 +54,7 @@ SELECT * FROM test1;
 START TRANSACTION;
 CALL transaction_test1(9, 'error');
 ERROR:  invalid transaction termination
-CONTEXT:  PL/iSQL function transaction_test1(pg_catalog.int4,text) line 6 at COMMIT
+CONTEXT:  PL/iSQL function transaction_test1(integer,text) line 6 at COMMIT
 COMMIT;
 START TRANSACTION;
 DO LANGUAGE plisql $$ BEGIN COMMIT; END $$;
@@ -99,7 +99,7 @@ $$;
 /
 SELECT transaction_test3();
 ERROR:  invalid transaction termination
-CONTEXT:  PL/iSQL function transaction_test1(pg_catalog.int4,text) line 6 at COMMIT
+CONTEXT:  PL/iSQL function transaction_test1(integer,text) line 6 at COMMIT
 SQL statement "CALL transaction_test1(9, 'error')"
 PL/iSQL function transaction_test3() line 3 at CALL
 SELECT * FROM test1;
@@ -197,7 +197,7 @@ $$;
 /
 CALL transaction_test8();
 ERROR:  invalid transaction termination
-CONTEXT:  PL/iSQL function transaction_test1(pg_catalog.int4,text) line 6 at COMMIT
+CONTEXT:  PL/iSQL function transaction_test1(integer,text) line 6 at COMMIT
 SQL statement "CALL transaction_test1(10, $x$baz$x$)"
 PL/iSQL function transaction_test8() line 3 at EXECUTE
 -- commit inside cursor loop

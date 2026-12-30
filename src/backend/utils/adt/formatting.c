@@ -528,6 +528,7 @@ do { \
 #define DCH_SUFFIX_th	0x04
 #define DCH_SUFFIX_SP	0x08
 #define DCH_SUFFIX_TM	0x10
+#define DCH_SUFFIX_FM_INH 0x20	/* Oracle mode: FM in effect for this node */
 
 /*
  * Suffix tests
@@ -625,6 +626,7 @@ typedef enum
 	DCH_DAY,
 	DCH_DDD,
 	DCH_DD,
+	DCH_DS,
 	DCH_DY,
 	DCH_Day,
 	DCH_Dy,
@@ -672,6 +674,7 @@ typedef enum
 	DCH_TZH,
 	DCH_TZM,
 	DCH_TZ,
+	DCH_TS,
 	DCH_US,
 	DCH_WW,
 	DCH_W,
@@ -690,6 +693,7 @@ typedef enum
 	DCH_day,
 	DCH_ddd,
 	DCH_dd,
+	DCH_ds,
 	DCH_dy,
 	DCH_d,
 	DCH_ff1,
@@ -733,6 +737,7 @@ typedef enum
 	DCH_tzh,
 	DCH_tzm,
 	DCH_tz,
+	DCH_ts,
 	DCH_us,
 	DCH_ww,
 	DCH_w,
@@ -804,6 +809,7 @@ static const KeyWord DCH_keywords[] = {
 	{"DAY", 3, DCH_DAY, false, FROM_CHAR_DATE_NONE},	/* D */
 	{"DDD", 3, DCH_DDD, true, FROM_CHAR_DATE_GREGORIAN},
 	{"DD", 2, DCH_DD, true, FROM_CHAR_DATE_GREGORIAN},
+	{"DS", 2, DCH_DS, false, FROM_CHAR_DATE_NONE},
 	{"DY", 2, DCH_DY, false, FROM_CHAR_DATE_NONE},
 	{"Day", 3, DCH_Day, false, FROM_CHAR_DATE_NONE},
 	{"Dy", 2, DCH_Dy, false, FROM_CHAR_DATE_NONE},
@@ -851,6 +857,7 @@ static const KeyWord DCH_keywords[] = {
 	{"TZH", 3, DCH_TZH, false, FROM_CHAR_DATE_NONE},	/* T */
 	{"TZM", 3, DCH_TZM, true, FROM_CHAR_DATE_NONE},
 	{"TZ", 2, DCH_TZ, false, FROM_CHAR_DATE_NONE},
+	{"TS", 2, DCH_TS, false, FROM_CHAR_DATE_NONE},
 	{"US", 2, DCH_US, true, FROM_CHAR_DATE_NONE},	/* U */
 	{"WW", 2, DCH_WW, true, FROM_CHAR_DATE_GREGORIAN},	/* W */
 	{"W", 1, DCH_W, true, FROM_CHAR_DATE_GREGORIAN},
@@ -869,6 +876,7 @@ static const KeyWord DCH_keywords[] = {
 	{"day", 3, DCH_day, false, FROM_CHAR_DATE_NONE},	/* d */
 	{"ddd", 3, DCH_DDD, true, FROM_CHAR_DATE_GREGORIAN},
 	{"dd", 2, DCH_DD, true, FROM_CHAR_DATE_GREGORIAN},
+	{"ds", 2, DCH_DS, false, FROM_CHAR_DATE_NONE},
 	{"dy", 2, DCH_dy, false, FROM_CHAR_DATE_NONE},
 	{"d", 1, DCH_D, true, FROM_CHAR_DATE_GREGORIAN},
 	{"ff1", 3, DCH_FF1, true, FROM_CHAR_DATE_NONE},	/* f */
@@ -912,6 +920,7 @@ static const KeyWord DCH_keywords[] = {
 	{"tzh", 3, DCH_tzh, false, FROM_CHAR_DATE_NONE},
 	{"tzm", 3, DCH_tzm, true, FROM_CHAR_DATE_NONE},
 	{"tz", 2, DCH_tz, false, FROM_CHAR_DATE_NONE},
+	{"ts", 2, DCH_TS, false, FROM_CHAR_DATE_NONE},
 	{"us", 2, DCH_US, true, FROM_CHAR_DATE_NONE},	/* u */
 	{"ww", 2, DCH_WW, true, FROM_CHAR_DATE_GREGORIAN},	/* w */
 	{"w", 1, DCH_W, true, FROM_CHAR_DATE_GREGORIAN},
@@ -1112,6 +1121,7 @@ static bool do_to_timestamp(const text *date_txt, const text *fmt, Oid collid, b
 							struct pg_tm *tm, fsec_t *fsec, struct fmt_tz *tz,
 							int *fprec, uint32 *flags, Node *escontext);
 static char *fill_str(char *str, int c, int max);
+static void ora_fix_blank_zero(char *result, NUMDesc *num, const char *numstr, bool overflow);
 static FormatNode *NUM_cache(int len, NUMDesc *Num, const text *pars_str, bool *shouldFree);
 static char *int_to_roman(int number);
 static int	roman_to_int(NUMProc *Np, size_t input_len);
@@ -1404,12 +1414,20 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 			 const KeySuffix *suf, const int *index, uint32 flags, NUMDesc *Num)
 {
 	FormatNode *n;
+	bool		ora_fm;
 
 #ifdef DEBUG_TO_FROM_CHAR
 	elog(DEBUG_elog_output, "to_char/number(): run parser");
 #endif
 
 	n = node;
+
+	/*
+	 * Oracle's FM applies to the elements that follow it until another FM
+	 * toggles it off again, so keep the state in effect across the format.
+	 * Only SSSSS uses it; the other fields keep their node-local behaviour.
+	 */
+	ora_fm = false;
 
 	while (*str)
 	{
@@ -1423,6 +1441,8 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 			(s = suff_search(str, suf, SUFFTYPE_PREFIX)) != NULL)
 		{
 			suffix |= s->id;
+			if (s->id & DCH_SUFFIX_FM)
+				ora_fm = !ora_fm;
 			if (s->len)
 				str += s->len;
 		}
@@ -1434,6 +1454,8 @@ parse_format(FormatNode *node, const char *str, const KeyWord *kw,
 		{
 			n->type = NODE_TYPE_ACTION;
 			n->suffix = suffix;
+			if ((flags & DCH_FLAG) && ora_fm)
+				n->suffix |= DCH_SUFFIX_FM_INH;
 			if (n->key->len)
 				str += n->key->len;
 
@@ -2706,10 +2728,25 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				break;
 #undef DCH_to_char_fsec
 			case DCH_SSSS:
-				sprintf(s, "%lld",
-						(long long) (tm->tm_hour * SECS_PER_HOUR +
-									 tm->tm_min * SECS_PER_MINUTE +
-									 tm->tm_sec));
+				{
+					long long	ssss = (long long) (tm->tm_hour * SECS_PER_HOUR +
+												  tm->tm_min * SECS_PER_MINUTE +
+												  tm->tm_sec);
+
+					/*
+					 * Oracle's SSSSS is a five-character field, so pad the
+					 * value with leading zeroes unless FM suppresses the
+					 * padding.  FM is a toggle that carries over to the
+					 * following elements, so only the state in effect for this
+					 * node matters.  SSSS is a PostgreSQL-only alias and keeps
+					 * the unpadded output.
+					 */
+					if (ORA_PARSER == compatible_db && n->key->len == 5 &&
+						(n->suffix & DCH_SUFFIX_FM_INH) == 0)
+						sprintf(s, "%05lld", ssss);
+					else
+						sprintf(s, "%lld", ssss);
+				}
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
 				s += strlen(s);
@@ -3030,6 +3067,39 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				sprintf(s, "%0*d", IS_SUFFIX_FM(n->suffix) ? 0 : 2, tm->tm_mday);
 				if (IS_SUFFIX_THth(n->suffix))
 					str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
+				s += strlen(s);
+				break;
+			case DCH_DS:
+				/*
+				 * Oracle's short date: month and day without leading zeroes.
+				 * PostgreSQL mode treats an unknown element as literal text, so
+				 * keep that output there.
+				 */
+				INVALID_FOR_INTERVAL;
+				if (ORA_PARSER != compatible_db)
+					strcpy(s, "DS");
+				else
+					sprintf(s, "%d/%d/%d",
+							tm->tm_mon,
+							tm->tm_mday,
+							ADJUST_YEAR(tm->tm_year, is_interval));
+				s += strlen(s);
+				break;
+			case DCH_TS:
+				/* Oracle's time format: 12-hour clock with a bare hour */
+				INVALID_FOR_INTERVAL;
+				if (ORA_PARSER != compatible_db)
+					strcpy(s, "TS");
+				else
+				{
+					int			hour12 = tm->tm_hour % 12;
+
+					if (hour12 == 0)
+						hour12 = 12;
+					sprintf(s, "%d:%02d:%02d %s",
+							hour12, tm->tm_min, tm->tm_sec,
+							(tm->tm_hour < 12) ? "AM" : "PM");
+				}
 				s += strlen(s);
 				break;
 			case DCH_D:
@@ -3477,6 +3547,7 @@ DCH_from_char(FormatNode *node, const char *in, TmFromChar *out,
 				if (!from_char_set_int(&out->pm, value % 2, n, escontext))
 					return;
 				out->clock_12_hour = true;
+				pmamflg = true;
 				break;
 			case DCH_HH:
 			case DCH_HH12:
@@ -5457,6 +5528,15 @@ static void
 final_datetime_check(TmFromChar *out)
 {
 	/*
+	 * Oracle types can still use NLS formats in PG mode, where DCH_from_char
+	 * skips its month range check. Zero represents an unspecified month.
+	 */
+	if (out->mm != 0 && (out->mm < 1 || out->mm > MONTHS_PER_YEAR))
+		ereport(ERROR,
+				(errcode(ERRCODE_DATETIME_FIELD_OVERFLOW),
+				 errmsg("The value of month is invalid.")));
+
+	/*
 	 * Final check for valid day of month
 	 * now that we know for sure the month and year.
 	 * for 'DD-MM-YYYY' 'MM-DD-YYYY' format, when
@@ -5893,6 +5973,42 @@ fill_str(char *str, int c, int max)
 	memset(str, c, max);
 	str[max] = '\0';
 	return str;
+}
+
+/*
+ * Oracle's B format element prints blanks for the integer part of a fixed-point
+ * number when that part is zero.  PostgreSQL has no such element, so the value
+ * arrives here already rendered with a leading zero; replace the rendered field
+ * with blanks when the whole value is zero, as Oracle does.  With FM the field
+ * collapses to nothing, again matching Oracle.
+ */
+static void
+ora_fix_blank_zero(char *result, NUMDesc *num, const char *numstr, bool overflow)
+{
+	const char *p;
+
+	if (ORA_PARSER != compatible_db || num == NULL || !IS_BLANK(num))
+		return;
+
+	/*
+	 * An overflowed field is filled with '#' markers by ora_fill_overflow(),
+	 * which contain no digit either; masking it with blanks would hide the
+	 * overflow.  Oracle keeps the markers in that case.
+	 */
+	if (overflow)
+		return;
+
+	/* only a value whose every digit is zero takes the blank form */
+	for (p = numstr; *p; p++)
+	{
+		if (*p >= '1' && *p <= '9')
+			return;
+	}
+
+	if (IS_FILLMODE(num))
+		result[0] = '\0';
+	else
+		memset(result, ' ', strlen(result));
 }
 
 /* This works the same as DCH_prevent_counter_overflow */
@@ -8097,13 +8213,93 @@ do { \
 } while (0)
 
 /*
+ * Oracle replaces a value that does not fit the format model with a string of
+ * '#', including the positions of the sign and of the decimal character.
+ *
+ * The number of '#' is the width of the field described by the format model,
+ * with fill mode (FM) disabled: FM only suppresses the padding, while Oracle
+ * still reserves the sign position when a value overflows.  Rendering the
+ * field once more without FM therefore yields the number of characters to
+ * fill.  The number string is extended to the length of the format model
+ * first, because for float4/float8 the fractional positions may have been
+ * clamped to the precision of the C double.
+ *
+ * "overflow" is set by the callers when the value did not fit the format
+ * model; the number string itself cannot be used for that, since the overflow
+ * fill is overwritten by the decimal character when the format model has no
+ * digit position before it (e.g. '.99').
+ *
+ * "num" must be the number descriptor as parsed from the format model, i.e.
+ * its state before NUM_processor() has run, because that routine modifies it.
+ */
+static void
+ora_fill_overflow(char *result, NUMDesc *num, FormatNode *format, char *numstr,
+				  int out_pre_spaces, int sign, Oid collid, int fmt_len,
+				  bool overflow)
+{
+	NUMDesc		num_no_fm;
+	char	   *padded;
+	char	   *numerals;
+	size_t		numstr_len;
+	int			width;
+
+	/* Only Oracle mode replaces the whole field. */
+	if (ORA_PARSER != compatible_db)
+		return;
+
+	if (!overflow)
+		return;
+
+	/*
+	 * Scientific notation is handled separately by NUM_processor(): the '#'
+	 * it produces there stand for non-finite input rather than for an
+	 * overflowed prefix, so leave that rendering alone.
+	 */
+	if (IS_EEEE(num))
+		return;
+
+	num_no_fm = *num;
+	num_no_fm.flag &= ~NUM_F_FILLMODE;
+
+	/* Give every position of the format model a digit to consume. */
+	numstr_len = strlen(numstr);
+	if (numstr_len >= (size_t) fmt_len)
+		numerals = numstr;
+	else
+	{
+		numerals = (char *) palloc(fmt_len + 1);
+		memcpy(numerals, numstr, numstr_len);
+		memset(numerals + numstr_len, '#', fmt_len - numstr_len);
+		numerals[fmt_len] = '\0';
+	}
+
+	padded = (char *) palloc(fmt_len * NUM_MAX_ITEM_SIZ + 1);
+	NUM_processor(format, &num_no_fm, padded, numerals, 0,
+				  out_pre_spaces, sign, true, collid);
+	/* Count characters, not bytes: the format model may contain multibyte text. */
+	width = pg_mbstrlen(padded);
+	pfree(padded);
+	if (numerals != numstr)
+		pfree(numerals);
+
+	memset(result, '#', width);
+	result[width] = '\0';
+}
+
+/*
  * MACRO: Finish part of NUM
  */
 #define NUM_TOCHAR_finish \
 do { \
 	size_t	len; \
+	NUMDesc	num_before_processing; \
 									\
+	num_before_processing = Num; \
 	NUM_processor(format, &Num, VARDATA(result), numstr, 0, out_pre_spaces, sign, true, PG_GET_COLLATION()); \
+	ora_fill_overflow(VARDATA(result), &num_before_processing, format, numstr, out_pre_spaces, sign, PG_GET_COLLATION(), VARSIZE_ANY_EXHDR(fmt), overflow); \
+									\
+	/* Oracle's B element prints blanks when the whole value is zero */ \
+	ora_fix_blank_zero(VARDATA(result), &Num, numstr, overflow); \
 									\
 	if (shouldFree)					\
 		pfree(format);				\
@@ -8189,6 +8385,7 @@ numeric_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		overflow = false;
 	char	   *numstr,
 			   *orgnum,
 			   *p;
@@ -8292,6 +8489,7 @@ numeric_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			overflow = true;
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';
@@ -8316,6 +8514,7 @@ int4_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		overflow = false;
 	char	   *numstr,
 			   *orgnum;
 
@@ -8385,6 +8584,7 @@ int4_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			overflow = true;
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';
@@ -8409,6 +8609,7 @@ int8_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		overflow = false;
 	char	   *numstr,
 			   *orgnum;
 
@@ -8496,6 +8697,7 @@ int8_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			overflow = true;
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';
@@ -8520,6 +8722,7 @@ float4_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		overflow = false;
 	char	   *numstr,
 			   *p;
 
@@ -8608,6 +8811,7 @@ float4_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			overflow = true;
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';
@@ -8632,6 +8836,7 @@ float8_to_char(PG_FUNCTION_ARGS)
 	bool		shouldFree;
 	int			out_pre_spaces = 0,
 				sign = 0;
+	bool		overflow = false;
 	char	   *numstr,
 			   *p;
 
@@ -8720,6 +8925,7 @@ float8_to_char(PG_FUNCTION_ARGS)
 		/* overflowed prefix digit format? */
 		else if (numstr_pre_len > Num.pre)
 		{
+			overflow = true;
 			numstr = (char *) palloc(Num.pre + Num.post + 2);
 			fill_str(numstr, '#', Num.pre + Num.post + 1);
 			*(numstr + Num.pre) = '.';

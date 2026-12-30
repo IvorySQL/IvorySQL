@@ -199,10 +199,10 @@ select random() IN (1, 4, 8.0);
 
 explain (verbose, costs off)
 select random()::int IN (1, 4, 8.0);
-                                               QUERY PLAN                                                
----------------------------------------------------------------------------------------------------------
+                                           QUERY PLAN                                            
+-------------------------------------------------------------------------------------------------
  Result
-   Output: (((random())::pg_catalog.int4)::pg_catalog.numeric = ANY ('{1,4,8.0}'::pg_catalog.numeric[]))
+   Output: (((random())::integer)::pg_catalog.numeric = ANY ('{1,4,8.0}'::pg_catalog.numeric[]))
 (2 rows)
 
 -- However, if there's not a common supertype for the IN elements,

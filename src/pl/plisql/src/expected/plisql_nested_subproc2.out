@@ -2063,7 +2063,7 @@ BEGIN
 end;
 /
 INFO:  var1=43,var2=5.5
-ERROR:  operator does not exist: point + pg_catalog.int4
+ERROR:  operator does not exist: point + integer
 LINE 1: x + 1
           ^
 DETAIL:  No operator of that name accepts the given argument types.
@@ -3511,7 +3511,7 @@ INFO:  inner test_f
 
 --failed
 select test_f(23) from dual;
-ERROR:  function test_f(pg_catalog.int4) does not exist
+ERROR:  function test_f(integer) does not exist
 LINE 1: select test_f(23) from dual;
                ^
 DETAIL:  There is no function of that name.

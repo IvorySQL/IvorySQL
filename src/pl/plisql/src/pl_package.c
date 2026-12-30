@@ -46,6 +46,8 @@
 #include "access/genam.h"
 #include "utils/fmgroids.h"
 #include "utils/lsyscache.h"
+#include "utils/guc.h"
+#include "utils/resowner.h"
 #include "utils/tuplestore.h"
 
 
@@ -104,7 +106,7 @@ static void plisql_pop_compile_global_proper(void);
 
 
 /*
- * find var,type,func in package specifiction
+ * find var,type,func in package specification
  *
  */
 void *
@@ -134,10 +136,12 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 	PLiSQL_package *psource;
 	PLiSQL_nsitem *nse;
 	void *value = NULL;
+	bool		is_standard_package;
 
 	Assert(item != NULL && item->source != NULL);
 
 	psource = (PLiSQL_package *) item->source;
+	is_standard_package = strcmp(psource->source.fn_signature, "standard") == 0;
 
 	list_size = list_length(names);
 	Assert(name_start < list_size);
@@ -182,14 +186,32 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 		flags == PACKAGE_PARSE_PROC) &&
 		(nse->itemtype != PLISQL_NSTYPE_SUBPROC_FUNC &&
 		nse->itemtype != PLISQL_NSTYPE_SUBPROC_PROC))
+	{
+		/* An optional routine probe must ignore same-named non-routines. */
+		if (missing_ok && is_standard_package)
+			return NULL;
 		elog(ERROR, "\"%s\" is not a function or procedure", parse_first_name);
+	}
 
 	if ((nse->itemtype == PLISQL_NSTYPE_SUBPROC_FUNC ||
 		nse->itemtype == PLISQL_NSTYPE_SUBPROC_PROC) &&
 		(flags != PACKAGE_PARSE_FUNC &&
 		flags != PACKAGE_PARSE_PROC &&
 		flags != PACKAGE_PARSE_ENTRY))
+	{
+		/*
+		 * Some callers probe a package before falling back to ordinary type
+		 * lookup.  A same-named routine is not a package type in that context;
+		 * with missing_ok, report no match rather than aborting the fallback.
+		 * An object type's hidden method namespace is probed the same way and
+		 * its constructor carries the type's name, so the probe cannot be
+		 * limited to the standard package.  Explicitly qualified lookups pass
+		 * missing_ok = false and still report the mismatch.
+		 */
+		if (missing_ok)
+			return NULL;
 		elog(ERROR, "\"%s\" is a function or procedure", parse_first_name);
+	}
 
 	switch (nse->itemtype)
 	{
@@ -199,6 +221,14 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 
 				if (flags == PACKAGE_PARSE_TYPE)
 				{
+					/*
+					 * A package variable is only a datatype when explicitly
+					 * referenced as such (for example by legacy pkg.var type
+					 * handling).  During an optional package-type probe it is a
+					 * wrong-kind match and ordinary type lookup must continue.
+					 */
+					if (missing_ok && is_standard_package)
+						return NULL;
 					if (basetypeid != NULL)
 						*basetypeid = var->datatype->typoid;
 
@@ -281,6 +311,8 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 				}
 				else if (flags == PACKAGE_PARSE_TYPE)
 				{
+					if (missing_ok && is_standard_package)
+						return NULL;
 					if (rec->erh == NULL || rec->rectypeid != RECORDOID)
 					{
 						/* Report variable's declared type */
@@ -323,6 +355,9 @@ plisql_package_parse(ParseState *parsestate, PackageCacheItem *item, List *names
 														true_typeids, /* return value */
 														argdefaults); /* return value */
 
+					if (detail == FUNCDETAIL_NOTFOUND && missing_ok &&
+						is_standard_package)
+						return NULL;
 					if (detail != FUNCDETAIL_NORMAL &&
 						detail != FUNCDETAIL_PROCEDURE)
 						elog(ERROR, "wrong number or types of arguments in call to \"%s\"", parse_first_name);
@@ -525,7 +560,7 @@ plisql_free_package_function(PackageCacheItem *items)
 		PLiSQL_function *dfunc = (PLiSQL_function *) lfirst(lc);
 
 		/* remove function */
-		elog(DEBUG1, "realy free function %u", dfunc->fn_oid);
+		elog(DEBUG1, "really free function %u", dfunc->fn_oid);
 		delete_function(dfunc);
 	}
 
@@ -539,9 +574,9 @@ plisql_free_package_function(PackageCacheItem *items)
 		/* finally free itself */
 		if (psource->source.use_count == 0)
 		{
-			elog(DEBUG1, "realy free package %u start", pkgoid);
+			elog(DEBUG1, "really free package %u start", pkgoid);
 			plisql_free_function_memory(&psource->source, 0, 0);
-			elog(DEBUG1, "realy free package %u end", pkgoid);
+			elog(DEBUG1, "really free package %u end", pkgoid);
 		}
 		else
 		{
@@ -549,9 +584,9 @@ plisql_free_package_function(PackageCacheItem *items)
 			resolve_package_interdependence(item, itemlist, lnext(itemlist, lc));
 			if (psource->source.use_count == 0)
 			{
-				elog(DEBUG1, "realy free package %u start", pkgoid);
+				elog(DEBUG1, "really free package %u start", pkgoid);
 				plisql_free_function_memory(&psource->source, 0, 0);
-				elog(DEBUG1, "realy free package %u end", pkgoid);
+				elog(DEBUG1, "really free package %u end", pkgoid);
 			}
 			else
 			{
@@ -628,7 +663,7 @@ plisql_free_packagelist(List *pkglist)
 	{
 		dfunc = (PLiSQL_function *) lfirst(lc);
 
-		elog(DEBUG1, "realy free function %u", dfunc->fn_oid);
+		elog(DEBUG1, "really free function %u", dfunc->fn_oid);
 		delete_function(dfunc);
 	}
 
@@ -645,9 +680,9 @@ plisql_free_packagelist(List *pkglist)
 		/* finally free itself */
 		if (psource->source.use_count == 0)
 		{
-			elog(DEBUG1, "realy free package %u start", pkgoid);
+			elog(DEBUG1, "really free package %u start", pkgoid);
 			plisql_free_function_memory(&psource->source, 0, 0);
-			elog(DEBUG1, "realy free package %u end", pkgoid);
+			elog(DEBUG1, "really free package %u end", pkgoid);
 		}
 		else
 		{
@@ -655,9 +690,9 @@ plisql_free_packagelist(List *pkglist)
 			resolve_package_interdependence(item, pkglist, lnext(pkglist, lc));
 			if (psource->source.use_count == 0)
 			{
-				elog(DEBUG1, "realy free package %u start", pkgoid);
+				elog(DEBUG1, "really free package %u start", pkgoid);
 				plisql_free_function_memory(&psource->source, 0, 0);
-				elog(DEBUG1, "realy free package %u end", pkgoid);
+				elog(DEBUG1, "really free package %u end", pkgoid);
 			}
 			else
 				item->intable = false;
@@ -780,7 +815,7 @@ resolve_package_interdependence(PackageCacheItem *item,
 
 
 /*
- * find refernce function or package depands this functions
+ * find reference function or package depends this functions
  *
  * split package deplist and function deplist, so that we can
  * handle package rely on each other
@@ -1015,7 +1050,7 @@ package_body_doCompile(HeapTuple pkgbodyTup,
 				HeapTuple	tup;
 				bool		isduplicate = false;
 
-				/* Check duplicate dependencies already been built in CREATE PACKAGE statment */
+				/* Check duplicate dependencies already been built in CREATE PACKAGE statement */
 				ScanKeyInit(&key[0],
 						Anum_pg_depend_refclassid,
 						BTEqualStrategyNumber, F_OIDEQ,
@@ -1304,7 +1339,7 @@ package_doCompile(HeapTuple pkgTup, bool forValidator)
 				HeapTuple	tup;
 				bool		isduplicate = false;
 
-				/* Check duplicate dependencies that already been built in CREATE PACKAGE statment */
+				/* Check duplicate dependencies that already been built in CREATE PACKAGE statement */
 				ScanKeyInit(&key[0],
 						Anum_pg_depend_refclassid,
 						BTEqualStrategyNumber, F_OIDEQ,
@@ -1647,12 +1682,12 @@ plisql_exec_package_init(FunctionCallInfo fcinfo, PLiSQL_function *func)
 
 
 	/* Begin - SRS-PLSQL-SUBPROC */
-	/* rember current func in SPI */
+	/* remember current func in SPI */
 	SPI_remember_func(func);
 	/* End - SRS-PLSQL-SUBPROC */
 
 	/*
-	 * check wether invoke define, we should
+	 * check whether invoke define, we should
 	 * switch current user for package init
 	 */
 	pkgTup = SearchSysCache1(PKGOID, ObjectIdGetDatum(func->item->pkey));
@@ -1814,7 +1849,7 @@ plisql_check_package_status(PLiSQL_execstate *estate,
 
 
 /*
- * internel function to check subproc wether has define
+ * internal function to check subproc whether has define
  */
 static void
 plisql_check_subproc_define_recurse(PLiSQL_function *function, List **already_checks, yyscan_t yyscanner)
@@ -2136,6 +2171,7 @@ plisql_push_compile_global_proper(void)
 
 	/* come from pl_funcs.c */
 	plisql_saved_compile_proper[plisql_curr_global_proper_level].ns_top = plisql_ns_top();
+	plisql_saved_compile_proper[plisql_curr_global_proper_level].metadata_frame = false;
 
 	/* maybe add pl_udttype.h in further */
 	plisql_curr_global_proper_level++;
@@ -2145,7 +2181,7 @@ plisql_push_compile_global_proper(void)
 
 
 /*
- * pop global compile informations
+ * pop global compile information
  */
 static void
 plisql_pop_compile_global_proper(void)
@@ -2378,7 +2414,7 @@ plisql_parse_package_type(TypeName *typeName,
 		plisql_push_compile_global_proper();
 		/*
 		 *
-		 * when errors happen, we should recover gloabl
+		 * when errors happen, we should recover global
 		 * variables
 		 */
 		PG_TRY();
@@ -2539,7 +2575,7 @@ plisql_get_package_func(FunctionCallInfo fcinfo, bool forValidator)
 		func = plisql_subprocfunc_HashTableLookup(subprocfunc->poly_tab, &hashkey);
 		if (func == NULL)
 		{
-			/* function is not found, we shoud dynamic compile */
+			/* function is not found, we should dynamic compile */
 			Assert(subprocfunc->src != NULL);
 			func = plisql_dynamic_compile_subproc(fcinfo, subprocfunc, forValidator);
 		}
@@ -2586,7 +2622,7 @@ plisql_remove_function_relations(PLiSQL_function *func)
 
 
 /*
- * check package specification and body gloabl var doesn't allow
+ * check package specification and body global var doesn't allow
  * to have ref cursor vars
  */
 void
@@ -2714,7 +2750,7 @@ plisql_set_package_compile_status(void)
 /*
  * this function like exec_stmt_close
  * when we rebuild a package and free previous
- * pakcage instations, we should use this
+ * package instations, we should use this
  * function to close package open cursor and
  * release resource
  */
@@ -2744,7 +2780,7 @@ plisql_close_package_cursorvar(PLiSQL_var *var)
 
 
 /*
- * get current compile package cacheitem accroding
+ * get current compile package cacheitem according
  * PackageCacheKey
  */
 PackageCacheItem *
@@ -2758,8 +2794,11 @@ get_current_compile_package(PackageCacheKey key)
 	int			pkg_ndatums;
 	int			pkg_nsubprocfuncs;
 
+	/* Dictionary reads can save an empty or already discarded compiler. */
 	for (i = 0; i < plisql_curr_global_proper_level; i++)
-		if (plisql_saved_compile_proper[i].plisql_saved_compile[0]->item != NULL &&
+		if (!plisql_saved_compile_proper[i].metadata_frame &&
+			plisql_saved_compile_proper[i].plisql_saved_compile[0] != NULL &&
+			plisql_saved_compile_proper[i].plisql_saved_compile[0]->item != NULL &&
 			plisql_saved_compile_proper[i].plisql_saved_compile[0]->item->pkey == key)
 			break;
 
@@ -2768,7 +2807,7 @@ get_current_compile_package(PackageCacheKey key)
 		return NULL;
 
 	/*
-	 * init some usefull message
+	 * init some useful message
 	 * which plisql_package_parse
 	 * will use
 	 */
@@ -2829,10 +2868,12 @@ static void
 plisql_remove_function_references(PLiSQL_function *func, PackageCacheItem *item)
 {
 	PLiSQL_package *psource = (PLiSQL_package *) item->source;
-
-	Assert(list_member_ptr(psource->source.funclist, func));
+	int pre_len = list_length(psource->source.funclist);
 
 	psource->source.funclist = list_delete_ptr(psource->source.funclist, (void *) func);
+
+	Assert(pre_len == list_length(psource->source.funclist) + 1);
+
 	psource->source.use_count--;
 
 	/*
@@ -2841,7 +2882,9 @@ plisql_remove_function_references(PLiSQL_function *func, PackageCacheItem *item)
 	 */
 	if (!item->intable && psource->source.use_count == 0)
 	{
-		elog(DEBUG1, "free a package %u doesn't in hashtab start", item->pkey);
+		elog(DEBUG1,
+			 "free package \"%u\" (%d funcs refs), absent from hash table",
+			 item->pkey, pre_len);
 		plisql_free_package_function(item);
 	}
 
@@ -2939,7 +2982,7 @@ plisql_package_validator(Oid objectid, bool is_body)
 
 /*
  * search for a package item we should compile
- * package and store it to memroy
+ * package and store it to memory
  */
 PackageCacheItem *
 plisql_package_handle(Oid objectid, bool is_body)
@@ -3025,7 +3068,7 @@ plisql_get_datum(PLiSQL_execstate *estate, PLiSQL_datum *pkgdatum)
 
 
 /*
- * get package dno accroding package'oid and
+ * get package dno according package'oid and
  * variable dno
  */
 PLiSQL_datum *
@@ -3077,7 +3120,7 @@ plisql_get_relevantContext(Oid pkgoid, MemoryContext orig)
 }
 
 /*
- * given a var, return wether
+ * given a var, return whether
  * it is a global var in package
  */
 bool
@@ -3112,7 +3155,7 @@ is_package_global_var(PLiSQL_var *var)
 
 
 /*
- * decide wether datum is a const
+ * decide whether datum is a const
  */
 bool
 is_const_datum(PLiSQL_execstate *estate, PLiSQL_datum *datum)
@@ -3207,7 +3250,7 @@ plisql_expand_rec_field(PLiSQL_rec *rec)
 }
 
 /*
- * check wether subproc has a action
+ * check whether subproc has a action
  */
 void
 plisql_check_subproc_define(PLiSQL_function *function, yyscan_t yyscanner)
@@ -3270,7 +3313,7 @@ package_datumTransfer(Datum value, bool typByVal,
 
 /*
  * is compile standard package ?
- * standard package is speical, which can be referenced without
+ * standard package is special, which can be referenced without
  * package'name
  */
 bool
@@ -3284,7 +3327,74 @@ is_compile_standard_package(void)
 }
 
 /*
- * get package specification subprocs
+ * Compile only the specification for dictionary reads.  An invalid package
+ * must not prevent arguments of unrelated routines from being inspected.
+ * Keep compiler state and search_path local to this operation, including when
+ * a referenced relation or type no longer exists.
+ */
+static PackageCacheItem *
+plisql_package_compile_for_metadata(Oid pkgoid)
+{
+	MemoryContext oldcontext = CurrentMemoryContext;
+	ResourceOwner oldowner = CurrentResourceOwner;
+	PackageCacheItem *volatile item = NULL;
+	HeapTuple tup;
+	char *namespace;
+	char *path;
+	int nestlevel;
+
+	tup = SearchSysCache1(PKGOID, ObjectIdGetDatum(pkgoid));
+	if (!HeapTupleIsValid(tup))
+		return NULL;
+	namespace = get_namespace_name(((Form_pg_package) GETSTRUCT(tup))->pkgnamespace);
+	path = psprintf("%s, sys, pg_catalog", quote_identifier(namespace));
+	ReleaseSysCache(tup);
+
+	plisql_push_compile_global_proper();
+	/* Preserve caller globals without treating them as an active compiler. */
+	plisql_saved_compile_proper[plisql_curr_global_proper_level - 1].metadata_frame = true;
+	BeginInternalSubTransaction(NULL);
+	PG_TRY();
+	{
+		nestlevel = NewGUCNestLevel();
+		set_config_option("search_path", path, PGC_USERSET, PGC_S_SESSION,
+						  GUC_ACTION_SAVE, true, 0, false);
+		item = plisql_package_compile(pkgoid, false, false);
+		AtEOXact_GUC(true, nestlevel);
+		ReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldcontext);
+		CurrentResourceOwner = oldowner;
+	}
+	PG_CATCH();
+	{
+		ErrorData *edata;
+
+		MemoryContextSwitchTo(oldcontext);
+		edata = CopyErrorData();
+		FlushErrorState();
+		RollbackAndReleaseCurrentSubTransaction();
+		MemoryContextSwitchTo(oldcontext);
+		CurrentResourceOwner = oldowner;
+
+		/* Do not hide cancellation, resource exhaustion, or internal errors. */
+		if (ERRCODE_TO_CATEGORY(edata->sqlerrcode) !=
+			ERRCODE_SYNTAX_ERROR_OR_ACCESS_RULE_VIOLATION)
+		{
+			plisql_pop_compile_global_proper();
+			ReThrowError(edata);
+		}
+		FreeErrorData(edata);
+		item = NULL;
+	}
+	PG_END_TRY();
+	plisql_pop_compile_global_proper();
+	pfree(namespace);
+	pfree(path);
+	return item;
+}
+
+/*
+ * Get package specification subprograms.
  */
 void
 plisql_get_subprocs_from_package(Oid pkgoid,
@@ -3303,8 +3413,8 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 
 	item = PackageCacheLookup(&pkgoid);
 
-	if (item == NULL)
-		item = plisql_package_compile(pkgoid, false, false);
+	if (item == NULL || PACKAGE_SPECIFICATION_IS_UPDATED(item->cachestatus))
+		item = plisql_package_compile_for_metadata(pkgoid);
 	if (item == NULL)
 		return;
 
@@ -3431,9 +3541,19 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 				paramObjectTypes[i] = CStringGetTextDatum("_NULL_");
 				paramDataLengths[i] = Int32GetDatum(0);
 
-				/* precision (i.e. max number of digits) is in upper bits of typmod */
-				paramDataPrecisions[i] = Int32GetDatum(((typmode - VARHDRSZ) >> 16) & 0xffff);
-				paramDataScales[i] = Int32GetDatum((typmode - VARHDRSZ) & 0xffff);
+				/* Unconstrained numeric has no precision or scale. */
+				if (typmode >= VARHDRSZ)
+				{
+					paramDataPrecisions[i] = Int32GetDatum(((typmode - VARHDRSZ) >> 16) & 0xffff);
+					/* Scale is stored as an 11-bit signed integer. */
+					paramDataScales[i] = Int32GetDatum(
+						(((typmode - VARHDRSZ) & 0x7ff) ^ 1024) - 1024);
+				}
+				else
+				{
+					paramDataPrecisions[i] = Int32GetDatum(0);
+					paramDataScales[i] = Int32GetDatum(0);
+				}
 			}
 			else
 			{
@@ -3507,9 +3627,19 @@ plisql_get_subprocs_from_package(Oid pkgoid,
 				paramObjectTypes[i] = CStringGetTextDatum("_NULL_");
 				paramDataLengths[i] = Int32GetDatum(0);
 
-				/* precision (i.e. max number of digits) is in upper bits of typmod */
-				paramDataPrecisions[i] = Int32GetDatum(((typmode - VARHDRSZ) >> 16) & 0xffff);
-				paramDataScales[i] = Int32GetDatum((typmode - VARHDRSZ) & 0xffff);
+				/* Unconstrained numeric has no precision or scale. */
+				if (typmode >= VARHDRSZ)
+				{
+					paramDataPrecisions[i] = Int32GetDatum(((typmode - VARHDRSZ) >> 16) & 0xffff);
+					/* Scale is stored as an 11-bit signed integer. */
+					paramDataScales[i] = Int32GetDatum(
+						(((typmode - VARHDRSZ) & 0x7ff) ^ 1024) - 1024);
+				}
+				else
+				{
+					paramDataPrecisions[i] = Int32GetDatum(0);
+					paramDataScales[i] = Int32GetDatum(0);
+				}
 			}
 			else
 			{

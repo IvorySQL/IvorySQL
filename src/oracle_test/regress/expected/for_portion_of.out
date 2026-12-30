@@ -188,7 +188,7 @@ UPDATE for_portion_of_test
   FOR PORTION OF valid_at FROM 1 TO '2020-01-01'
   SET name = 'nope'
   WHERE id = '[3,4)';
-ERROR:  could not coerce FOR PORTION OF FROM bound from pg_catalog.int4 to pg_catalog.date
+ERROR:  could not coerce FOR PORTION OF FROM bound from integer to pg_catalog.date
 LINE 2:   FOR PORTION OF valid_at FROM 1 TO '2020-01-01'
                                        ^
 -- The wrong end type fails
@@ -196,7 +196,7 @@ UPDATE for_portion_of_test
   FOR PORTION OF valid_at FROM '2000-01-01' TO 4
   SET name = 'nope'
   WHERE id = '[3,4)';
-ERROR:  could not coerce FOR PORTION OF TO bound from pg_catalog.int4 to pg_catalog.date
+ERROR:  could not coerce FOR PORTION OF TO bound from integer to pg_catalog.date
 LINE 2:   FOR PORTION OF valid_at FROM '2000-01-01' TO 4
                                                        ^
 -- Updating with timestamps reversed fails
@@ -397,7 +397,7 @@ UPDATE for_portion_of_test
   FOR PORTION OF valid_at (4)
   SET name = 'one^3'
   WHERE id = '[1,2)';
-ERROR:  could not coerce FOR PORTION OF target from pg_catalog.int4 to daterange
+ERROR:  could not coerce FOR PORTION OF target from integer to daterange
 LINE 2:   FOR PORTION OF valid_at (4)
                                    ^
 -- Updating with a direct target of NULL fails
@@ -713,14 +713,14 @@ LINE 2:   FOR PORTION OF invalid_at FROM '2018-06-01' TO NULL
 DELETE FROM for_portion_of_test
   FOR PORTION OF valid_at FROM 1 TO '2020-01-01'
   WHERE id = '[3,4)';
-ERROR:  could not coerce FOR PORTION OF FROM bound from pg_catalog.int4 to pg_catalog.date
+ERROR:  could not coerce FOR PORTION OF FROM bound from integer to pg_catalog.date
 LINE 2:   FOR PORTION OF valid_at FROM 1 TO '2020-01-01'
                                        ^
 -- The wrong end type fails
 DELETE FROM for_portion_of_test
   FOR PORTION OF valid_at FROM '2000-01-01' TO 4
   WHERE id = '[3,4)';
-ERROR:  could not coerce FOR PORTION OF TO bound from pg_catalog.int4 to pg_catalog.date
+ERROR:  could not coerce FOR PORTION OF TO bound from integer to pg_catalog.date
 LINE 2:   FOR PORTION OF valid_at FROM '2000-01-01' TO 4
                                                        ^
 -- Deleting with timestamps reversed fails
@@ -882,7 +882,7 @@ LINE 2:   FOR PORTION OF valid_at (int4range(1, 4))
 DELETE FROM for_portion_of_test
   FOR PORTION OF valid_at (4)
   WHERE id = '[1,2)';
-ERROR:  could not coerce FOR PORTION OF target from pg_catalog.int4 to daterange
+ERROR:  could not coerce FOR PORTION OF target from integer to daterange
 LINE 2:   FOR PORTION OF valid_at (4)
                                    ^
 -- Deleting with a direct target of NULL fails
@@ -1923,7 +1923,7 @@ UPDATE for_portion_of_test2
   FOR PORTION OF valid_at (4)
   SET name = 'one^3'
   WHERE id = '[1,2)';
-ERROR:  could not coerce FOR PORTION OF target from pg_catalog.int4 to datemultirange
+ERROR:  could not coerce FOR PORTION OF target from integer to datemultirange
 LINE 2:   FOR PORTION OF valid_at (4)
                                    ^
 -- Updating with NULL fails
@@ -1988,7 +1988,7 @@ LINE 2:   FOR PORTION OF valid_at ('{[1,4)}'::int4multirange)
 DELETE FROM for_portion_of_test2
   FOR PORTION OF valid_at (4)
   WHERE id = '[2,3)';
-ERROR:  could not coerce FOR PORTION OF target from pg_catalog.int4 to datemultirange
+ERROR:  could not coerce FOR PORTION OF target from integer to datemultirange
 LINE 2:   FOR PORTION OF valid_at (4)
                                    ^
 -- Deleting with NULL fails
