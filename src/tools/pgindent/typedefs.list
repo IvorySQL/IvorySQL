@@ -605,6 +605,8 @@ CteScan
 CteScanState
 CteState
 CtlCommand
+CtxEntry
+CtxKey
 CtxtHandle
 CurrentOfExpr
 CustomExecMethods

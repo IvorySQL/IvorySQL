@@ -7,6 +7,14 @@
 --
 
 --
+-- Over-long names are rejected even before any context has been stored in
+-- the session (the empty-store fast path).
+--
+call dbms_session.clear_context(repeat('n', 31));
+call dbms_session.clear_context(repeat('n', 31), 'attr');
+call dbms_session.clear_context('ns', repeat('a', 31));
+call dbms_session.clear_all_context(repeat('n', 31));
+--
 -- SET_CONTEXT + SYS_CONTEXT read-back
 --
 call dbms_session.set_context('app_ctx', 'user_id', '42');
@@ -42,10 +50,53 @@ call dbms_session.set_context('Ns2', 'a', '1');
 call dbms_session.clear_context('NS2');
 select sys_context('ns2', 'a') is null as ns2_cleared;
 
--- read path: an over-long name (>= 256 bytes) cannot match any stored key,
--- so SYS_CONTEXT returns NULL instead of raising an error (usable in predicates)
+-- read path: a name longer than 30 bytes cannot match any stored key, so
+-- SYS_CONTEXT returns NULL instead of raising an error (usable in predicates)
 select sys_context(repeat('x', 300), 'attr') is null as overlong_ns_is_null;
 select sys_context('app_ctx', repeat('y', 300)) is null as overlong_attr_is_null;
+
+--
+-- Oracle limits namespace and attribute names to 30 bytes.  The limit is
+-- measured in bytes of the server encoding, not characters.
+--
+-- 30-byte namespace and attribute names are accepted.
+call dbms_session.set_context(repeat('n', 30), repeat('a', 30), 'v30');
+select sys_context(repeat('n', 30), repeat('a', 30)) as boundary30;
+call dbms_session.clear_context(repeat('n', 30), repeat('a', 30));
+select sys_context(repeat('n', 30), repeat('a', 30)) is null as boundary30_cleared;
+
+-- Multibyte names: 10 three-byte characters = 30 bytes is accepted; 11
+-- characters = 33 bytes is rejected.
+call dbms_session.set_context(repeat('中', 10), 'attr', 'cjk30');
+select sys_context(repeat('中', 10), 'attr') as cjk30;
+call dbms_session.clear_context(repeat('中', 10));
+call dbms_session.set_context(repeat('中', 11), 'attr', 'bad');
+call dbms_session.set_context('ns', repeat('属', 10), 'cjk30_attr');
+select sys_context('ns', repeat('属', 10)) as cjk30_attr;
+call dbms_session.clear_context('ns');
+call dbms_session.set_context('ns', repeat('属', 11), 'bad');
+
+-- 31-byte names are rejected by SET_CONTEXT.
+call dbms_session.set_context(repeat('n', 31), 'attr', 'bad');
+call dbms_session.set_context('ns', repeat('a', 31), 'bad');
+
+-- CLEAR_CONTEXT and CLEAR_ALL_CONTEXT still reject over-long names after
+-- context has been stored.
+call dbms_session.clear_context(repeat('n', 31), 'attr');
+call dbms_session.clear_context('ns', repeat('a', 31));
+call dbms_session.clear_all_context(repeat('n', 31));
+
+-- SYS_CONTEXT returns NULL for over-long names, including when a matching
+-- GUC exists that would otherwise be consulted as a fallback.
+select set_config(repeat('g', 31) || '.attr', 'leak', false);
+select sys_context(repeat('g', 31), 'attr') is null as long_name_guc_ignored;
+select sys_context('app_ctx', repeat('y', 31)) is null as overlong31_attr_is_null;
+
+-- The value limit is unchanged at 4000 bytes.
+call dbms_session.set_context('value_ns', 'k', repeat('v', 4001));
+call dbms_session.set_context('value_ns', 'k', repeat('v', 4000));
+select length(sys_context('value_ns', 'k')) as value_len;
+call dbms_session.clear_context('value_ns');
 
 --
 -- LIST_CONTEXT (order by for stable output).

@@ -1783,10 +1783,17 @@ BEGIN
 		END CASE;
 	ELSE
 	  /* Custom namespace: read DBMS_SESSION application context first,
-	   * then fall back to a GUC named <namespace>.<attribute>. */
-	  SELECT sys.ora_dbms_session_get_context(a, b) INTO res;
-	  IF res IS NULL THEN
-	    SELECT current_setting(a||'.'||b, true) INTO res;
+	   * then fall back to a GUC named <namespace>.<attribute>.  Names above
+	   * Oracle's 30-byte context-name limit can never identify a stored
+	   * application context, so return NULL instead of checking a GUC. */
+	  IF pg_catalog.octet_length(a::pg_catalog.text) > 30 OR
+	     pg_catalog.octet_length(b::pg_catalog.text) > 30 THEN
+	    SELECT NULL INTO res;
+	  ELSE
+	    SELECT sys.ora_dbms_session_get_context(a, b) INTO res;
+	    IF res IS NULL THEN
+	      SELECT current_setting(a||'.'||b, true) INTO res;
+	    END IF;
 	  END IF;
 	END IF;
 	RETURN res;
