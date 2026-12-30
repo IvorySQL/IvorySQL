@@ -1715,6 +1715,30 @@ DropErrorMsgWrongType(const char *relname, char wrongkind, char rightkind)
 }
 
 /*
+ * is_sys_dual
+ *		Is the given relation the fixed SYS.DUAL table of Oracle compatibility?
+ *
+ * SYS.DUAL is created by initdb from contrib/ivorysql_ora/preload_ora_misc.sql
+ * as an ordinary, non-pinned relation, so the system-catalog protection in
+ * RangeVarCallbackForDropRelation() (which only covers pinned OIDs) does not
+ * apply to it and dependency tracking cannot help either, since it is not a
+ * member of any extension.  Its contents are already protected against
+ * INSERT/UPDATE/DELETE/TRUNCATE by the ora_dual_read_only trigger, so DROP
+ * needs an explicit check here.
+ */
+static bool
+is_sys_dual(Oid relid)
+{
+	char	   *relname;
+
+	if (get_rel_namespace(relid) != PG_SYS_NAMESPACE)
+		return false;
+
+	relname = get_rel_name(relid);
+	return (relname != NULL && strcmp(relname, "dual") == 0);
+}
+
+/*
  * RemoveRelations
  *		Implements DROP TABLE, DROP INDEX, DROP SEQUENCE, DROP VIEW,
  *		DROP MATERIALIZED VIEW, DROP FOREIGN TABLE, DROP PROPERTY GRAPH
@@ -1832,6 +1856,19 @@ RemoveRelations(DropStmt *drop)
 			DropErrorMsgNonExistent(rel, relkind, drop->missing_ok);
 			continue;
 		}
+
+		/*
+		 * Never allow SYS.DUAL to be dropped.  Oracle-compatible queries rely
+		 * on it as a fixed one-row table, and dropping it silently breaks
+		 * them, so treat it like an immutable system object.  Note that this
+		 * is reached only for relations that actually exist, hence DROP ...
+		 * IF EXISTS on a vanished dual still succeeds silently.
+		 */
+		if (is_sys_dual(relOid))
+			ereport(ERROR,
+					(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+					 errmsg("cannot drop system table \"sys.dual\""),
+					 errhint("SYS.DUAL is a fixed one-row table.")));
 
 		/*
 		 * Decide if concurrent mode needs to be used here or not.  The
@@ -4478,6 +4515,13 @@ RenameRelation(RenameStmt *stmt)
 		UnlockRelationOid(relid, lockmode);
 		is_index_stmt = obj_is_index;
 	}
+
+	/* Never rename the fixed SYS.DUAL table (Oracle raises ORA-00701). */
+	if (is_sys_dual(relid))
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("cannot rename system table \"sys.dual\""),
+				 errhint("SYS.DUAL is a fixed one-row table.")));
 
 	/* Do the work */
 	RenameRelationInternal(relid, stmt->newname, false, is_index_stmt);
@@ -20289,6 +20333,13 @@ AlterTableNamespace(AlterObjectSchemaStmt *stmt, Oid *oldschema)
 	}
 
 	rel = relation_open(relid, NoLock);
+
+	/* Never move the fixed SYS.DUAL table out of the sys schema. */
+	if (is_sys_dual(relid))
+		ereport(ERROR,
+				(errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+				 errmsg("cannot change schema of system table \"sys.dual\""),
+				 errhint("SYS.DUAL is a fixed one-row table.")));
 
 	oldNspOid = RelationGetNamespace(rel);
 
