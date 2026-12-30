@@ -4526,7 +4526,8 @@ SCRAM-SHA-256$<replaceable>&lt;iteration count&gt;</replaceable>:<replaceable>&l
        <structfield>indisvalid</structfield> <type>bool</type>
       </para>
       <para>
-       If true, the index is currently valid for queries.  False means the
+       If true, the index is valid for queries unless
+       <structfield>indisunusable</structfield> is set.  False means the
        index is possibly incomplete: it must still be modified by
        <link linkend="sql-insert"><command>INSERT</command></link>/<link linkend="sql-update"><command>UPDATE</command></link> operations, but it cannot safely
        be used for queries. If it is unique, the uniqueness property is not
@@ -4551,7 +4552,8 @@ SCRAM-SHA-256$<replaceable>&lt;iteration count&gt;</replaceable>:<replaceable>&l
        <structfield>indisready</structfield> <type>bool</type>
       </para>
       <para>
-       If true, the index is currently ready for inserts.  False means the
+       If true, the index is ready for inserts unless
+       <structfield>indisunusable</structfield> is set.  False means the
        index must be ignored by <link linkend="sql-insert"><command>INSERT</command></link>/<link linkend="sql-update"><command>UPDATE</command></link>
        operations.
       </para></entry>
@@ -4575,6 +4577,20 @@ SCRAM-SHA-256$<replaceable>&lt;iteration count&gt;</replaceable>:<replaceable>&l
        If true this index has been chosen as <quote>replica identity</quote>
        using <link linkend="sql-altertable-replica-identity"><command>ALTER TABLE ...
        REPLICA IDENTITY USING INDEX ...</command></link>
+      </para></entry>
+     </row>
+
+     <row>
+      <entry role="catalog_table_entry"><para role="column_definition">
+       <structfield>indisunusable</structfield> <type>bool</type>
+      </para>
+      <para>
+       If true, the index has been disabled by
+       <link linkend="sql-alterindex"><command>ALTER INDEX ... UNUSABLE</command></link>.
+       The planner skips the index and writes to the table do not update
+       it, even if <structfield>indisvalid</structfield> and
+       <structfield>indisready</structfield> are both true.
+       Rebuilding the index successfully clears this flag.
       </para></entry>
      </row>
 

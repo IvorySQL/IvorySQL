@@ -31,6 +31,9 @@ ALTER INDEX [ IF EXISTS ] <replaceable class="parameter">name</replaceable> ALTE
     SET STATISTICS <replaceable class="parameter">integer</replaceable>
 ALTER INDEX ALL IN TABLESPACE <replaceable class="parameter">name</replaceable> [ OWNED BY <replaceable class="parameter">role_name</replaceable> [, ... ] ]
     SET TABLESPACE <replaceable class="parameter">new_tablespace</replaceable> [ NOWAIT ]
+ALTER INDEX <replaceable class="parameter">name</replaceable> UNUSABLE
+ALTER INDEX <replaceable class="parameter">name</replaceable> REBUILD [ PARTITION <replaceable class="parameter">partition_name</replaceable> ] [ TABLESPACE <replaceable class="parameter">tablespace_name</replaceable> ]
+    [ ONLINE ] [ PARALLEL [ <replaceable class="parameter">degree</replaceable> ] | NOPARALLEL ]
 </synopsis>
  </refsynopsisdiv>
 
@@ -164,6 +167,49 @@ ALTER INDEX ALL IN TABLESPACE <replaceable class="parameter">name</replaceable> 
     </listitem>
    </varlistentry>
 
+   <varlistentry>
+    <term><literal>UNUSABLE</literal></term>
+    <listitem>
+     <para>
+      In Oracle compatibility mode, this form marks an index as unusable.
+      The planner skips the index and changes to the table leave the index
+      untouched.  For a partitioned index, mark each leaf index separately.
+      To check the state of an index, inspect
+      <link linkend="catalog-pg-index"><structname>pg_index</structname></link>.<structfield>indisunusable</structfield>.
+     </para>
+     <para>
+      An unusable unique index stops enforcing uniqueness.  If duplicate
+      keys accumulate, resolve them before rebuilding the index.
+     </para>
+    </listitem>
+   </varlistentry>
+
+   <varlistentry>
+    <term><literal>REBUILD</literal></term>
+    <listitem>
+     <para>
+      In Oracle compatibility mode, this form rebuilds an index from the
+      table, making an unusable index usable again.  Alternatively, use
+      <xref linkend="sql-reindex"/>.  Specify <literal>PARTITION</literal>
+      to rebuild just the leaf index for a named table partition, or
+      <literal>TABLESPACE</literal> to move the index during the rebuild.
+     </para>
+     <para>
+      <literal>ONLINE</literal> requests a concurrent rebuild, allowing
+      writes to continue.  As with <command>REINDEX CONCURRENTLY</command>,
+      run it outside a transaction block.  An online rebuild chooses its
+      own parallelism and ignores <literal>PARALLEL</literal> and
+      <literal>NOPARALLEL</literal>.
+     </para>
+     <para>
+      Use <literal>PARALLEL</literal> for automatic worker selection or
+      supply a positive <replaceable class="parameter">degree</replaceable>
+      to set the degree of parallelism.  <literal>PARALLEL 1</literal> and
+      <literal>NOPARALLEL</literal> request a serial rebuild.
+     </para>
+    </listitem>
+   </varlistentry>
+
   </variablelist>
   </para>
 
@@ -223,6 +269,24 @@ ALTER INDEX ALL IN TABLESPACE <replaceable class="parameter">name</replaceable> 
      </varlistentry>
 
      <varlistentry>
+      <term><replaceable class="parameter">partition_name</replaceable></term>
+      <listitem>
+       <para>
+        The name of the table partition whose index is to be rebuilt.
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry>
+      <term><replaceable class="parameter">degree</replaceable></term>
+      <listitem>
+       <para>
+        The requested number of participants, including the leader.
+       </para>
+      </listitem>
+     </varlistentry>
+
+     <varlistentry>
       <term><replaceable class="parameter">extension_name</replaceable></term>
       <listitem>
        <para>
@@ -257,10 +321,9 @@ ALTER INDEX ALL IN TABLESPACE <replaceable class="parameter">name</replaceable> 
   <title>Notes</title>
 
    <para>
-    These operations are also possible using
+    Except for <literal>UNUSABLE</literal> and <literal>REBUILD</literal>,
+    these operations are also possible using
     <link linkend="sql-altertable"><command>ALTER TABLE</command></link>.
-    <command>ALTER INDEX</command> is in fact just an alias for the forms
-    of <command>ALTER TABLE</command> that apply to indexes.
    </para>
 
    <para>
@@ -306,6 +369,24 @@ CREATE INDEX coord_idx ON measured (x, y, (z + t));
 ALTER INDEX coord_idx ALTER COLUMN 3 SET STATISTICS 1000;
 </programlisting></para>
 
+  <para>
+   To disable an index in Oracle compatibility mode,
+   check its state, and rebuild it after loading the data:
+<programlisting>
+CREATE TABLE shipments (tracking_no integer);
+CREATE INDEX shipments_idx ON shipments (tracking_no);
+ALTER INDEX shipments_idx UNUSABLE;
+SELECT indisvalid, indisready, indisunusable
+    FROM pg_index WHERE indexrelid = 'shipments_idx'::regclass;
+INSERT INTO shipments VALUES (101), (102);
+ALTER INDEX shipments_idx REBUILD;
+SELECT indisunusable
+    FROM pg_index WHERE indexrelid = 'shipments_idx'::regclass;
+</programlisting>
+   The first query returns true for all three flags.  After the rebuild,
+   the second query returns false.
+  </para>
+
  </refsect1>
 
  <refsect1>
@@ -313,7 +394,8 @@ ALTER INDEX coord_idx ALTER COLUMN 3 SET STATISTICS 1000;
 
   <para>
    <command>ALTER INDEX</command> is a <productname>PostgreSQL</productname>
-   extension.
+   extension.  The <literal>UNUSABLE</literal> and <literal>REBUILD</literal>
+   forms are specific to Oracle compatibility mode.
   </para>
  </refsect1>
 
