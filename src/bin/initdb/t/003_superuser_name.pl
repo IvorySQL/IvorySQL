@@ -90,6 +90,14 @@ append_to_file("$dir/extension/owner_nested--1.0--1.1.sql", q{
 		$$SELECT "ci-runner"::text FROM source_table;$$;
 	CREATE TABLE local_result AS SELECT read_local() AS val;
 });
+# In lowercase mode both explicit identifiers should read the lower column.
+append_to_file("$dir/extension/owner_lower.control", "default_version = '1.0'\n");
+append_to_file("$dir/extension/owner_lower--1.0.sql", q{
+	CREATE TABLE lower_result AS
+		SELECT "CI-RUNNER" AS folded, "ci-runner" AS unchanged FROM source_table;
+	ALTER TABLE lower_result OWNER TO U&"ci-runner";
+	ALTER TABLE lower_result OWNER TO @extowner@;
+});
 $dir =~ s!\\!/!g if $windows_os;
 my $port = $node->safe_psql('postgres', 'SHOW ivorysql.port', connstr => $connstr);
 $port =~ s/\r\z// if $windows_os;
@@ -146,6 +154,23 @@ $result = $node->safe_psql(
 	extra_params => [ '-p', $port, '--set', "dir=$dir" ]);
 $result =~ s/\r\z// if $windows_os;
 is($result, 'upper', 'a matching comment cannot affect a function body');
+
+# initdb downcases all-uppercase user names, so exercise this case at run time.
+$result = $node->safe_psql(
+	'postgres', q{
+		SET extension_control_path = :'dir';
+		ALTER ROLE U&"CI-RUNNER" SUPERUSER;
+		SET ivorysql.identifier_case_switch = lowercase;
+		SET ROLE U&"CI-RUNNER";
+		CREATE EXTENSION owner_lower;
+		SELECT pg_get_userbyid(relowner), folded, unchanged
+		FROM pg_class, lower_result WHERE oid = 'lower_result'::regclass;
+	},
+	connstr => $connstr,
+	extra_params => [ '-p', $port, '--set', "dir=$dir" ]);
+$result =~ s/\r\z// if $windows_os;
+is($result, 'CI-RUNNER|lower|lower',
+	'lowercase mode folds explicit identifiers but preserves the uppercase owner');
 $node->stop;
 
 done_testing();
