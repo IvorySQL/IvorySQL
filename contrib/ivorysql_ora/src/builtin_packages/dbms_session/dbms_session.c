@@ -41,12 +41,13 @@
 #include "../../include/ivorysql_ora.h"
 
 /*
- * Oracle limits namespace/attribute to identifier length (30 bytes) and the
- * value to 4000 bytes.  We use generous fixed-size key buffers and reject
- * oversized names rather than silently truncating (truncation would corrupt
- * the hash key).
+ * Oracle limits namespace/attribute names to identifier length (30 bytes) and
+ * the value to 4000 bytes.  Key buffers are sized to hold the maximum name
+ * plus its terminator; oversized names are rejected rather than silently
+ * truncated (truncation would corrupt the hash key).
  */
-#define DBMS_SESSION_NAME_LEN		256
+#define DBMS_SESSION_MAX_NAME_LEN	30
+#define DBMS_SESSION_NAME_LEN		(DBMS_SESSION_MAX_NAME_LEN + 1)
 #define DBMS_SESSION_MAX_VALUE_LEN	4000
 #define DBMS_SESSION_HASH_INIT_SIZE	64
 
@@ -64,7 +65,8 @@ typedef struct CtxKey
 typedef struct CtxEntry
 {
 	CtxKey		key;			/* must be first field */
-	char	   *value;			/* palloc'd in DbmsSessionContext, NULL for NULL value */
+	char	   *value;			/* palloc'd in DbmsSessionContext, NULL for
+								 * NULL value */
 } CtxEntry;
 
 /* Per-backend session state */
@@ -73,6 +75,7 @@ static MemoryContext DbmsSessionContext = NULL;
 
 /* Internal helpers */
 static void dbms_session_init(void);
+static void check_name_length(const char *kind, const char *name);
 static void make_key(CtxKey *key, const char *ns, const char *attr);
 static void clear_namespace(const char *ns);
 
@@ -97,8 +100,8 @@ dbms_session_init(void)
 	HASHCTL		ctl;
 
 	DbmsSessionContext = AllocSetContextCreate(TopMemoryContext,
-									 "DBMS_SESSION context",
-									 ALLOCSET_DEFAULT_SIZES);
+											   "DBMS_SESSION context",
+											   ALLOCSET_DEFAULT_SIZES);
 
 	MemSet(&ctl, 0, sizeof(ctl));
 	ctl.keysize = sizeof(CtxKey);
@@ -106,9 +109,25 @@ dbms_session_init(void)
 	ctl.hcxt = DbmsSessionContext;
 
 	DbmsSessionHash = hash_create("DBMS_SESSION context hash",
-						   DBMS_SESSION_HASH_INIT_SIZE,
-						   &ctl,
-						   HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+								  DBMS_SESSION_HASH_INIT_SIZE,
+								  &ctl,
+								  HASH_ELEM | HASH_BLOBS | HASH_CONTEXT);
+}
+
+/*
+ * check_name_length - enforce Oracle's 30-byte limit on context names.
+ *
+ * The limit is measured in bytes of the server encoding, matching Oracle's
+ * identifier byte limit, so multibyte characters count for their full width.
+ */
+static void
+check_name_length(const char *kind, const char *name)
+{
+	if (strlen(name) > DBMS_SESSION_MAX_NAME_LEN)
+		ereport(ERROR,
+				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
+				 errmsg("DBMS_SESSION %s too long (max %d bytes)",
+						kind, DBMS_SESSION_MAX_NAME_LEN)));
 }
 
 /*
@@ -117,23 +136,15 @@ dbms_session_init(void)
  * Oracle treats namespace and attribute names case-insensitively (it folds
  * them to upper case internally), so we upper-case both while copying.  This
  * makes SET_CONTEXT('app', 'usr', ...) readable via SYS_CONTEXT('APP', 'USR'),
- * matching Oracle.  Rejects names that do not fit the fixed-size key buffer.
+ * matching Oracle.  Rejects names longer than Oracle's 30-byte limit.
  */
 static void
 make_key(CtxKey *key, const char *ns, const char *attr)
 {
 	int			i;
 
-	if (strlen(ns) >= DBMS_SESSION_NAME_LEN)
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("DBMS_SESSION namespace too long (max %d bytes)",
-						DBMS_SESSION_NAME_LEN - 1)));
-	if (strlen(attr) >= DBMS_SESSION_NAME_LEN)
-		ereport(ERROR,
-				(errcode(ERRCODE_INVALID_PARAMETER_VALUE),
-				 errmsg("DBMS_SESSION attribute too long (max %d bytes)",
-						DBMS_SESSION_NAME_LEN - 1)));
+	check_name_length("namespace", ns);
+	check_name_length("attribute", attr);
 
 	/* MemSet first: HASH_BLOBS compares the whole struct as bytes. */
 	MemSet(key, 0, sizeof(CtxKey));
@@ -169,10 +180,10 @@ clear_namespace(const char *ns)
 
 	/*
 	 * Stored keys are upper-cased (see make_key), so upper-case the namespace
-	 * here too before comparing.  An over-long namespace cannot match any
-	 * stored key (those are length-checked at insert time).
+	 * here too before comparing.  Callers validate the length; keep the guard
+	 * so an oversized name can never overflow ns_up.
 	 */
-	if (strlen(ns) >= DBMS_SESSION_NAME_LEN)
+	if (strlen(ns) > DBMS_SESSION_MAX_NAME_LEN)
 		return;
 	for (i = 0; ns[i] != '\0'; i++)
 		ns_up[i] = pg_toupper((unsigned char) ns[i]);
@@ -271,13 +282,14 @@ ora_dbms_session_clear_context(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),
 				 errmsg("DBMS_SESSION.CLEAR_CONTEXT namespace must not be NULL")));
 
-	if (DbmsSessionHash == NULL)
-		PG_RETURN_VOID();
-
 	ns = text_to_cstring(PG_GETARG_TEXT_PP(0));
+	check_name_length("namespace", ns);
 
 	if (PG_ARGISNULL(1))
 	{
+		if (DbmsSessionHash == NULL)
+			PG_RETURN_VOID();
+
 		clear_namespace(ns);
 	}
 	else
@@ -286,6 +298,11 @@ ora_dbms_session_clear_context(PG_FUNCTION_ARGS)
 		CtxKey		key;
 		CtxEntry   *entry;
 		bool		found;
+
+		/* Validate the attribute before the empty-store fast path too. */
+		check_name_length("attribute", attr);
+		if (DbmsSessionHash == NULL)
+			PG_RETURN_VOID();
 
 		make_key(&key, ns, attr);
 		entry = (CtxEntry *) hash_search(DbmsSessionHash, &key, HASH_FIND, &found);
@@ -315,10 +332,12 @@ ora_dbms_session_clear_all_context(PG_FUNCTION_ARGS)
 				(errcode(ERRCODE_NULL_VALUE_NOT_ALLOWED),
 				 errmsg("DBMS_SESSION.CLEAR_ALL_CONTEXT namespace must not be NULL")));
 
+	ns = text_to_cstring(PG_GETARG_TEXT_PP(0));
+	check_name_length("namespace", ns);
+
 	if (DbmsSessionHash == NULL)
 		PG_RETURN_VOID();
 
-	ns = text_to_cstring(PG_GETARG_TEXT_PP(0));
 	clear_namespace(ns);
 
 	PG_RETURN_VOID();
@@ -349,12 +368,13 @@ ora_dbms_session_get_context(PG_FUNCTION_ARGS)
 	attr = text_to_cstring(PG_GETARG_TEXT_PP(1));
 
 	/*
-	 * Read path: an over-long name can never match a stored key (set/clear
-	 * reject them at insert time), so return NULL rather than letting make_key
-	 * raise an error.  This keeps SYS_CONTEXT() usable in predicates without
-	 * aborting the query on an oversized argument.
+	 * Read path: a name longer than Oracle's 30-byte limit can never match a
+	 * stored key (set/clear reject it at insert time), so return NULL rather
+	 * than letting make_key raise an error.  This keeps SYS_CONTEXT() usable
+	 * in predicates without aborting the query on an oversized argument.
 	 */
-	if (strlen(ns) >= DBMS_SESSION_NAME_LEN || strlen(attr) >= DBMS_SESSION_NAME_LEN)
+	if (strlen(ns) > DBMS_SESSION_MAX_NAME_LEN ||
+		strlen(attr) > DBMS_SESSION_MAX_NAME_LEN)
 		PG_RETURN_NULL();
 
 	make_key(&key, ns, attr);
