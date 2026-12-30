@@ -48,10 +48,45 @@ for my $unit (qw(byte char))
 	my $before = ora_sql($signature);
 	ora_sql(qq{
 		SET nls_length_semantics = $other;
-		ALTER EXTENSION ivorysql_ora UPDATE;
+		ALTER EXTENSION ivorysql_ora UPDATE TO '1.2';
 	});
 	is(ora_sql(q{SELECT extversion FROM pg_extension WHERE extname = 'ivorysql_ora'}),
-		'1.2', "$unit: upgrade from 1.1 to the default version");
+		'1.2', "$unit: upgrade from 1.1 to 1.2");
+	# The current source installs the fixed declarations even for 1.0. Reset
+	# them here to emulate a database created by the released 1.2 extension.
+	ora_sql(q{
+		DO $upgrade$
+		DECLARE
+			func record;
+		BEGIN
+			FOR func IN
+				SELECT DISTINCT p.oid::regprocedure::text AS signature
+				FROM pg_operator o JOIN pg_proc p ON p.oid = o.oprcode
+				WHERE p.pronamespace = 'sys'::regnamespace
+				  AND p.prosrc IN ('oradate_mi_oratimestampltz',
+					'oratimestampltz_mi_oradate', 'oratimestamptz_mi_number',
+					'oratimestamptz_pl_number', 'number_pl_oratimestamptz')
+			LOOP
+				EXECUTE pg_catalog.format('ALTER FUNCTION %s IMMUTABLE', func.signature);
+			END LOOP;
+		END;
+		$upgrade$;
+	});
+	my $zoned_immutable = q{
+		SELECT count(*) FROM pg_operator o JOIN pg_proc p ON p.oid = o.oprcode
+		WHERE p.pronamespace = 'sys'::regnamespace
+		  AND p.provolatile = 'i'
+		  AND p.prosrc IN ('oradate_mi_oratimestampltz',
+			'oratimestampltz_mi_oradate', 'oratimestamptz_mi_number',
+			'oratimestamptz_pl_number', 'number_pl_oratimestamptz')
+	};
+	is(ora_sql($zoned_immutable), '14',
+		"$unit: 1.2 retains the old immutable zoned arithmetic declarations");
+	ora_sql('ALTER EXTENSION ivorysql_ora UPDATE');
+	is(ora_sql(q{SELECT extversion FROM pg_extension WHERE extname = 'ivorysql_ora'}),
+		'1.3', "$unit: upgrade from 1.2 to the default version");
+	is(ora_sql($zoned_immutable), '0',
+		"$unit: 1.3 changes all zoned arithmetic declarations");
 	is(ora_sql($signature), $before, "$unit: preserve OIDs and signatures");
 	is(ora_sql(q{SELECT sys.sys_context('ok'::text, 'test'::text)}),
 		'ok', "$unit: leave the text overload alone");
