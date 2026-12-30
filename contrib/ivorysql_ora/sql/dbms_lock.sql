@@ -118,3 +118,33 @@ exception
 end
 $$;
 commit;
+--
+-- invalid lock modes return parameter_error (3) without acquiring a lock
+--
+do
+$$
+declare
+ v_rc int;
+begin
+ v_rc := dbms_lock.request('invalid-mode-test-2604', 99, 0);
+ raise notice 'invalid mode 99 rc=%', v_rc;
+ assert v_rc = dbms_lock.parameter_error,
+        format('DBMS_LOCK.request invalid mode 99: rc=%s', v_rc);
+ v_rc := dbms_lock.request('invalid-mode-test-2604', 5, 10);
+ raise notice 'invalid mode 5 rc=%', v_rc;
+ assert v_rc = dbms_lock.parameter_error,
+        format('DBMS_LOCK.request invalid mode 5: rc=%s', v_rc);
+end
+$$;
+do
+$$
+declare
+ v_locks int;
+begin
+ select count(*) into v_locks from pg_locks
+  where pid = pg_backend_pid() and locktype = 'advisory';
+ raise notice 'advisory lock count=%', v_locks;
+ assert v_locks = 0,
+        format('invalid DBMS_LOCK.request acquired %s advisory lock(s)', v_locks);
+end
+$$;
