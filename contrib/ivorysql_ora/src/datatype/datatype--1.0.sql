@@ -7233,6 +7233,11 @@ CREATE OPERATOR - (
 	rightarg = sys.oratimestamp
 );
 
+/*
+ * Mixed subtraction and numeric day arithmetic convert the zoned operand
+ * to local time using the session TimeZone.  Keep these overloads STABLE
+ * so a cached plan cannot reuse a result from another time zone.
+ */
 /* oradate - oratimestamptz */
 CREATE FUNCTION sys.oradate_mi_oratimestampltz(sys.oradate, sys.oratimestamptz)
 RETURNS sys.dsinterval
@@ -7240,7 +7245,7 @@ AS 'MODULE_PATHNAME','oradate_mi_oratimestampltz'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oradate_mi_oratimestampltz,
@@ -7255,7 +7260,7 @@ AS 'MODULE_PATHNAME','oradate_mi_oratimestampltz'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oradate_mi_oratimestampltz,
@@ -7399,7 +7404,7 @@ AS 'MODULE_PATHNAME','oradate_mi_oratimestampltz'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oradate_mi_oratimestampltz,
@@ -7414,7 +7419,7 @@ AS 'MODULE_PATHNAME','oradate_mi_oratimestampltz'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oradate_mi_oratimestampltz,
@@ -7545,7 +7550,7 @@ AS 'MODULE_PATHNAME','oratimestampltz_mi_oradate'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oratimestampltz_mi_oradate,
@@ -7560,7 +7565,7 @@ AS 'MODULE_PATHNAME','oratimestampltz_mi_oradate'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oratimestampltz_mi_oradate,
@@ -7620,7 +7625,7 @@ AS 'MODULE_PATHNAME','oratimestamptz_mi_number'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oratimestamptz_mi_number,
@@ -7670,7 +7675,7 @@ AS 'MODULE_PATHNAME','oratimestamptz_pl_number'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR + (
 	procedure = sys.oratimestamptz_pl_number,
@@ -7704,7 +7709,7 @@ AS 'MODULE_PATHNAME','oratimestampltz_mi_oradate'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oratimestampltz_mi_oradate,
@@ -7719,7 +7724,7 @@ AS 'MODULE_PATHNAME','oratimestampltz_mi_oradate'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oratimestampltz_mi_oradate,
@@ -7779,7 +7784,7 @@ AS 'MODULE_PATHNAME','oratimestamptz_mi_number'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR - (
 	procedure = sys.oratimestampltz_mi_number,
@@ -7829,7 +7834,7 @@ AS 'MODULE_PATHNAME','oratimestamptz_pl_number'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR + (
 	procedure = sys.oratimestampltz_pl_number,
@@ -8079,7 +8084,7 @@ AS 'MODULE_PATHNAME','number_pl_oratimestamptz'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR + (
 	procedure = sys.number_pl_oratimestamptz,
@@ -8095,7 +8100,7 @@ AS 'MODULE_PATHNAME','number_pl_oratimestamptz'
 LANGUAGE C
 PARALLEL SAFE
 STRICT
-IMMUTABLE;
+STABLE;
 
 CREATE OPERATOR + (
 	procedure = sys.number_pl_oratimestampltz,

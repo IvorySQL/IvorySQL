@@ -621,3 +621,23 @@ SELECT 123.456 * interval'365 11:11:11' day(3) to second;
 -- The operator "<=" supports a comparison between the "number" type and the "varchar2" type.
 SET NLS_DATE_FORMAT = 'YYYY-MM-DD';
 select 25::number <= to_char('1990-01-01'::oradate, 'yyyy');
+
+-- A cached plan must use the current session time zone for each execution.
+BEGIN;
+SET LOCAL NLS_DATE_FORMAT = 'YYYY-MM-DD HH24:MI:SS';
+PREPARE zoned_arith AS
+    SELECT timestamp '2024-01-01 00:00:00 +00:00' + 1::number AS shifted,
+           timestamp '2024-01-01 00:00:00 +00:00' - date '2024-01-01' AS elapsed;
+-- Keep EXECUTE off the start of a line to avoid the SQL*Plus command.
+SET LOCAL TIME ZONE 'UTC'; EXECUTE zoned_arith;
+SET LOCAL TIME ZONE 'Asia/Shanghai'; EXECUTE zoned_arith;
+DEALLOCATE zoned_arith;
+ROLLBACK;
+
+-- Check both operand orders and both zoned timestamp types.
+SELECT count(*) AS operators, count(*) FILTER (WHERE p.provolatile = 's') AS stable
+FROM pg_catalog.pg_operator o JOIN pg_catalog.pg_proc p ON p.oid = o.oprcode
+WHERE p.pronamespace = 'sys'::regnamespace
+  AND p.prosrc IN ('oradate_mi_oratimestampltz', 'oratimestampltz_mi_oradate',
+                   'oratimestamptz_mi_number', 'oratimestamptz_pl_number',
+                   'number_pl_oratimestamptz');
