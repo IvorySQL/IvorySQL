@@ -261,3 +261,25 @@ $$ LANGUAGE plisql SECURITY INVOKER
 	$fn$, arg_a, arg_b, result_type);
 END
 $do$ LANGUAGE plpgsql;
+
+/* Two-argument SUBSTR accepts the same numeric position types as the three-argument form. */
+CREATE FUNCTION sys.substr(pg_catalog.text, pg_catalog.float8)
+RETURNS pg_catalog.text
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+RETURN sys.substr($1, pg_catalog.trunc($2)::pg_catalog.int4);
+
+CREATE FUNCTION sys.substr(pg_catalog.float8, pg_catalog.float8)
+RETURNS pg_catalog.text
+LANGUAGE SQL STABLE STRICT PARALLEL SAFE
+RETURN sys.substr($1::pg_catalog.text, $2);
+
+CREATE FUNCTION sys.substr(pg_catalog.numeric, pg_catalog.float8)
+RETURNS pg_catalog.text
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+RETURN sys.substr($1::pg_catalog.text, $2);
+
+/* Preserve Oracle NUMBER precision instead of resolving it through float8. */
+CREATE FUNCTION sys.substr(sys.number, pg_catalog.float8)
+RETURNS pg_catalog.text
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+RETURN sys.substr($1::pg_catalog.text, $2);
