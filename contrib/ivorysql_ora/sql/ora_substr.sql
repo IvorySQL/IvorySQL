@@ -52,6 +52,24 @@ SELECT substr(9007199254740993::pg_catalog.numeric, 16::float8, 1::float8) AS nu
        substr(9007199254740993::number, 16::float8, 1::float8) AS number_digit;
 \pset format aligned
 
+-- The two-argument form accepts the same numeric types for the position.
+\pset format unaligned
+SELECT substr(21212, 2) AS integer_value,
+       substr(21212.5, 2) AS numeric_literal,
+       substr(12345.6789::double precision, 2.9::float8) AS float_value,
+       substr(12345.6789::pg_catalog.numeric, 2.9::float8) AS numeric_value,
+       substr(12345::pg_catalog.numeric, -3.9::float8) AS from_end,
+       substr(9007199254740993::number, 16::float8) AS number_digit;
+SELECT substr('hello', 2.9::float8) AS word,
+       substr('hello', 2::pg_catalog.numeric) AS numeric_position,
+       substr('hello', 2::pg_catalog.int8) AS bigint_position,
+       substr('hello', 2::pg_catalog.int2) AS smallint_position;
+SELECT substr('hello'::varchar2, 2::pg_catalog.numeric) AS varchar2_value,
+       substr(NULL::pg_catalog.numeric, 2::float8) IS NULL AS null_value,
+       substr(12345::pg_catalog.numeric, NULL::float8) IS NULL AS null_position,
+       pg_typeof(substr(12345::double precision, 2::float8)) AS result_type;
+\pset format aligned
+
 -- Exercise the function with external TOAST values rather than only constants.
 CREATE TABLE substr_toast(id integer, val text);
 ALTER TABLE substr_toast ALTER COLUMN val SET STORAGE EXTERNAL;
