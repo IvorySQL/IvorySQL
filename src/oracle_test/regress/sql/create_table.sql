@@ -756,3 +756,36 @@ create table part_column_drop_1_10 partition of
 \d part_column_drop
 \d part_column_drop_1_10
 drop table part_column_drop;
+
+-- Test query jumbling (compute_query_id) and node serialization (outNode)
+-- for Oracle binary floating-point literals (T_BFloat / T_BDouble) in DDL.
+set compute_query_id = on;
+create table bfloat_bdouble_jumble (
+  a binary_float default 1.5f check (a > 0.5f),
+  b binary_double default 2.5d check (b > 0.5d),
+  c binary_float default BINARY_FLOAT_INFINITY,
+  d binary_double default BINARY_DOUBLE_NAN
+);
+create index bfloat_bdouble_jumble_f_idx on bfloat_bdouble_jumble ((a + 1.5f));
+create index bfloat_bdouble_jumble_d_idx on bfloat_bdouble_jumble ((b + 2.5d));
+insert into bfloat_bdouble_jumble default values;
+select a, b, c, d from bfloat_bdouble_jumble;
+create domain bfloat_jumble_dom as binary_float default 1.5f check (value > 0.5f);
+create domain bdouble_jumble_dom as binary_double default 2.5d check (value > 0.5d);
+drop domain bfloat_jumble_dom;
+drop domain bdouble_jumble_dom;
+drop table bfloat_bdouble_jumble;
+reset compute_query_id;
+
+-- Verify debug_print_parse dumps T_BFloat/T_BDouble without unrecognized-node warnings
+set client_min_messages = warning;
+set debug_print_parse = on;
+create table bfloat_bdouble_dump (
+  a binary_float default 1.5f,
+  b binary_double default 2.5d,
+  c binary_float default BINARY_FLOAT_INFINITY,
+  d binary_double default BINARY_DOUBLE_NAN
+);
+drop table bfloat_bdouble_dump;
+reset debug_print_parse;
+reset client_min_messages;

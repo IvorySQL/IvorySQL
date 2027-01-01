@@ -723,6 +723,8 @@ _jumbleA_Const(JumbleState *jstate, Node *node)
 				JUMBLE_FIELD(val.ival.ival);
 				break;
 			case T_Float:
+			case T_BFloat:
+			case T_BDouble:
 				JUMBLE_STRING(val.fval.fval);
 				break;
 			case T_Boolean:
