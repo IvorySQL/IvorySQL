@@ -129,3 +129,77 @@ END;
 
 SELECT test_bug1124_order() AS result FROM dual;
 DROP FUNCTION test_bug1124_order;
+
+--
+-- Package function and object method views must survive schema/package
+-- renames, schema moves, and PostgreSQL-mode planning/deparsing.
+--
+CREATE SCHEMA pkg_view_ren_a;
+CREATE SCHEMA pkg_view_ren_b;
+
+CREATE PACKAGE pkg_view_ren_a.p1 AS
+    FUNCTION f(a integer) RETURN integer;
+END;
+/
+
+CREATE PACKAGE BODY pkg_view_ren_a.p1 AS
+    FUNCTION f(a integer) RETURN integer IS
+    BEGIN
+        RETURN a + 1;
+    END;
+END;
+/
+
+CREATE VIEW pkg_view_ren_a.v1 AS
+    SELECT pkg_view_ren_a.p1.f(10) AS r FROM dual;
+
+SELECT * FROM pkg_view_ren_a.v1;
+SELECT pg_get_viewdef('pkg_view_ren_a.v1');
+
+-- Schema rename
+ALTER SCHEMA pkg_view_ren_a RENAME TO pkg_view_ren_a2;
+SELECT * FROM pkg_view_ren_a2.v1;
+SELECT pg_get_viewdef('pkg_view_ren_a2.v1');
+
+-- Package rename (first call in the same session reports discarded package
+-- state; subsequent calls must resolve the renamed package via pkgoid)
+ALTER PACKAGE pkg_view_ren_a2.p1 RENAME TO p2;
+SELECT * FROM pkg_view_ren_a2.v1;
+SELECT * FROM pkg_view_ren_a2.v1;
+SELECT pg_get_viewdef('pkg_view_ren_a2.v1');
+
+-- Package schema move
+ALTER PACKAGE pkg_view_ren_a2.p2 SET SCHEMA pkg_view_ren_b;
+SELECT * FROM pkg_view_ren_a2.v1;
+SELECT * FROM pkg_view_ren_a2.v1;
+SELECT pg_get_viewdef('pkg_view_ren_a2.v1');
+
+-- Deparse and explain from PostgreSQL mode
+SET ivorysql.compatible_mode = pg;
+SELECT pg_get_viewdef('pkg_view_ren_a2.v1');
+EXPLAIN (COSTS OFF) SELECT * FROM pkg_view_ren_a2.v1;
+SET ivorysql.compatible_mode = oracle;
+
+-- Object type member method view after schema rename
+CREATE TYPE pkg_view_ren_a2.my_obj AS OBJECT (
+    x integer,
+    MEMBER FUNCTION dbl RETURN integer
+);
+CREATE TYPE BODY pkg_view_ren_a2.my_obj AS
+    MEMBER FUNCTION dbl RETURN integer IS
+    BEGIN
+        RETURN self.x * 2;
+    END;
+END;
+/
+CREATE TABLE pkg_view_ren_a2.t_obj (o pkg_view_ren_a2.my_obj);
+INSERT INTO pkg_view_ren_a2.t_obj VALUES (pkg_view_ren_a2.my_obj(21));
+CREATE VIEW pkg_view_ren_a2.v_obj AS
+    SELECT o.dbl() AS d FROM pkg_view_ren_a2.t_obj;
+
+ALTER SCHEMA pkg_view_ren_a2 RENAME TO pkg_view_ren_a3;
+SELECT * FROM pkg_view_ren_a3.v_obj;
+SELECT pg_get_viewdef('pkg_view_ren_a3.v_obj');
+
+DROP SCHEMA pkg_view_ren_a3 CASCADE;
+DROP SCHEMA pkg_view_ren_b CASCADE;

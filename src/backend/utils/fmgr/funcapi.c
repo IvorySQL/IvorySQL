@@ -1831,11 +1831,11 @@ get_internal_function_name(FuncExpr *fexpr)
 		fexpr->function_name != NULL)
 	{
 		char	   *function_name;
-		List	   *namelist = stringToNode(fexpr->function_name);
+		List	   *namelist = GetPackageFuncNameList(fexpr);
 
 		function_name = NameListToQuotedString(namelist);
 
-		pfree(namelist);
+		list_free_deep(namelist);
 
 		return function_name;
 	}
