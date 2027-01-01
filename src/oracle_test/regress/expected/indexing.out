@@ -1785,3 +1785,85 @@ insert into test_pg_wholerow_index values (2, 'addition', 0);
 drop index row_image_index;
 drop function row_image(test_pg_wholerow_index);
 drop table test_pg_wholerow_index;
+-- Test predicate implication/refutation with non-pg_proc FuncExprs
+-- (package functions, WITH FUNCTION, and PL/iSQL nested subprograms)
+create table predtest_non_pgproc_tbl (id int, x int);
+insert into predtest_non_pgproc_tbl values (1, 10), (2, null), (3, -5);
+create index predtest_non_pgproc_idx on predtest_non_pgproc_tbl (id) where x is not null;
+analyze predtest_non_pgproc_tbl;
+create or replace package predtest_pkg as
+  function is_pos(v int) return boolean;
+  function is_pos_or_null(v int) return boolean;
+end predtest_pkg;
+/
+create or replace package body predtest_pkg as
+  function is_pos(v int) return boolean is
+  begin
+    return v > 0;
+  end;
+  function is_pos_or_null(v int) return boolean is
+  begin
+    return v is null or v > 0;
+  end;
+end predtest_pkg;
+/
+set enable_seqscan = off;
+-- Package function in WHERE against a partial index (must not fail lookup for oid 0)
+select id, x from predtest_non_pgproc_tbl where predtest_pkg.is_pos(x) order by id;
+ id | x  
+----+----
+  1 | 10
+(1 row)
+
+-- Non-strict package function returning true for NULL must still return NULL rows
+select id, x from predtest_non_pgproc_tbl where predtest_pkg.is_pos_or_null(x) order by id;
+ id | x  
+----+----
+  1 | 10
+  2 |   
+(2 rows)
+
+-- Oracle WITH FUNCTION in WHERE against a partial index
+with function wf_is_pos(v int) return boolean is
+begin
+  return v > 0;
+end;
+select id, x from predtest_non_pgproc_tbl where wf_is_pos(x) order by id;
+ id | x  
+----+----
+  1 | 10
+(1 row)
+
+-- PL/iSQL nested subprogram function in WHERE against a partial index
+declare
+  function sub_is_pos(v int) return boolean is
+  begin
+    return v > 0;
+  end;
+  v_cnt int;
+begin
+  select count(*) into v_cnt from predtest_non_pgproc_tbl where sub_is_pos(x);
+  raise notice 'sub_is_pos cnt=%', v_cnt;
+end;
+/
+NOTICE:  sub_is_pos cnt=1
+-- CHECK (x IS NULL) refutation with constraint_exclusion = on
+create table predtest_non_pgproc_chk (id int, x int check (x is null));
+insert into predtest_non_pgproc_chk values (1, null);
+set constraint_exclusion = on;
+select id, x from predtest_non_pgproc_chk where predtest_pkg.is_pos(x) order by id;
+ id | x 
+----+---
+(0 rows)
+
+select id, x from predtest_non_pgproc_chk where predtest_pkg.is_pos_or_null(x) order by id;
+ id | x 
+----+---
+  1 |  
+(1 row)
+
+reset constraint_exclusion;
+reset enable_seqscan;
+drop table predtest_non_pgproc_chk;
+drop package predtest_pkg;
+drop table predtest_non_pgproc_tbl;
