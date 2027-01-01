@@ -925,3 +925,87 @@ SELECT * FROM information_schema.check_constraints
             FROM information_schema.domain_constraints
             WHERE domain_name IN ('con', 'dom', 'pos_int', 'things'))
   ORDER BY constraint_name;
+
+--
+-- Domains over Oracle object types with MAP / ORDER comparison methods
+--
+CREATE TYPE dom_map_obj AS OBJECT
+(
+    val integer,
+    payload json,
+    MAP MEMBER FUNCTION sort_key RETURN integer
+);
+/
+
+CREATE TYPE BODY dom_map_obj AS
+    MAP MEMBER FUNCTION sort_key RETURN integer IS
+    BEGIN
+        RETURN mod(self.val, 10);
+    END sort_key;
+END;
+/
+
+CREATE DOMAIN dom_map_obj_d AS dom_map_obj;
+CREATE DOMAIN dom_map_obj_d2 AS dom_map_obj_d;
+CREATE TYPE dom_map_obj_wrap AS (item dom_map_obj_d);
+
+CREATE TABLE dom_map_obj_tab (v dom_map_obj_d, v2 dom_map_obj_d2);
+INSERT INTO dom_map_obj_tab VALUES
+    (dom_map_obj(11, '{"k":1}'::json)::dom_map_obj_d, dom_map_obj(11, '{"k":1}'::json)::dom_map_obj_d2),
+    (dom_map_obj(1, '{"k":2}'::json)::dom_map_obj_d, dom_map_obj(1, '{"k":2}'::json)::dom_map_obj_d2),
+    (dom_map_obj(2, '{"k":3}'::json)::dom_map_obj_d, dom_map_obj(2, '{"k":3}'::json)::dom_map_obj_d2);
+
+SELECT count(*) AS map_dom_distinct FROM (SELECT DISTINCT v FROM dom_map_obj_tab) s;
+SELECT (v).val FROM dom_map_obj_tab ORDER BY v, (v).val;
+SELECT count(*) AS map_dom_groups FROM (SELECT v FROM dom_map_obj_tab GROUP BY v) s;
+SELECT count(*) AS map_dom_union FROM (
+    SELECT dom_map_obj(11, '{"a":1}'::json)::dom_map_obj_d v FROM dual
+    UNION
+    SELECT dom_map_obj(1, '{"b":2}'::json)::dom_map_obj_d v FROM dual
+    UNION
+    SELECT dom_map_obj(2, '{"c":3}'::json)::dom_map_obj_d v FROM dual
+) s;
+SELECT ARRAY[dom_map_obj(11, '{"a":1}'::json)::dom_map_obj_d] =
+       ARRAY[dom_map_obj(1, '{"b":2}'::json)::dom_map_obj_d] AS map_dom_arr_eq
+FROM dual;
+SELECT count(*) AS map_nested_dom_distinct FROM (SELECT DISTINCT v2 FROM dom_map_obj_tab) s;
+SELECT count(*) AS map_wrap_distinct FROM (SELECT DISTINCT ROW(v)::dom_map_obj_wrap FROM dom_map_obj_tab) s;
+
+CREATE TYPE dom_order_obj AS OBJECT
+(
+    val integer,
+    label varchar2(20),
+    ORDER MEMBER FUNCTION cmp(other dom_order_obj) RETURN integer
+);
+/
+
+CREATE TYPE BODY dom_order_obj AS
+    ORDER MEMBER FUNCTION cmp(other dom_order_obj) RETURN integer IS
+    BEGIN
+        RETURN mod(self.val, 10) - mod(other.val, 10);
+    END cmp;
+END;
+/
+
+CREATE DOMAIN dom_order_obj_d AS dom_order_obj;
+CREATE TABLE dom_order_obj_tab (v dom_order_obj_d);
+INSERT INTO dom_order_obj_tab VALUES
+    (dom_order_obj(17, 'x')::dom_order_obj_d),
+    (dom_order_obj(7, 'y')::dom_order_obj_d),
+    (dom_order_obj(2, 'z')::dom_order_obj_d);
+
+SELECT count(*) AS order_dom_distinct FROM (SELECT DISTINCT v FROM dom_order_obj_tab) s;
+SELECT (v).val FROM dom_order_obj_tab ORDER BY v, (v).val;
+SELECT count(*) AS order_dom_groups FROM (SELECT v FROM dom_order_obj_tab GROUP BY v) s;
+SELECT ARRAY[dom_order_obj(17, 'x')::dom_order_obj_d] =
+       ARRAY[dom_order_obj(7, 'y')::dom_order_obj_d] AS order_dom_arr_eq
+FROM dual;
+
+DROP TABLE dom_order_obj_tab;
+DROP DOMAIN dom_order_obj_d;
+DROP TYPE dom_order_obj;
+DROP TABLE dom_map_obj_tab;
+DROP TYPE dom_map_obj_wrap;
+DROP DOMAIN dom_map_obj_d2;
+DROP DOMAIN dom_map_obj_d;
+DROP TYPE dom_map_obj;
