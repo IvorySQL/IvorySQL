@@ -1458,3 +1458,114 @@ drop cascades to function myvarcharout(myvarchar)
 drop cascades to function myvarcharsend(myvarchar)
 drop cascades to function myvarcharrecv(internal,oid,integer)
 drop cascades to type myvarchardom
+-- Oracle object member method resolution:
+-- 1. Schema-name collisions must prefer an existing schema-qualified routine
+--    when present, and otherwise fall back to an object column or PL/iSQL
+--    variable sharing the schema name.
+-- 2. Nested object attribute chains (col.inner.method(), tbl.col.inner.method(),
+--    schema.tbl.col.inner.method(), and multi-level nesting) must resolve in SQL.
+CREATE SCHEMA obj_mth_s;
+CREATE TYPE obj_mth_inner AS OBJECT (
+    v integer,
+    MEMBER FUNCTION dbl RETURN integer,
+    MEMBER FUNCTION add_n(n integer) RETURN integer
+);
+CREATE TYPE BODY obj_mth_inner AS
+    MEMBER FUNCTION dbl RETURN integer IS
+    BEGIN
+        RETURN self.v * 2;
+    END;
+    MEMBER FUNCTION add_n(n integer) RETURN integer IS
+    BEGIN
+        RETURN self.v + n;
+    END;
+END;
+/
+CREATE TYPE obj_mth_mid AS OBJECT (
+    inn obj_mth_inner
+);
+CREATE TYPE obj_mth_outer AS OBJECT (
+    mid obj_mth_mid,
+    inn obj_mth_inner
+);
+CREATE FUNCTION obj_mth_s.add_n(n integer) RETURN integer AS
+BEGIN
+    RETURN n + 1000;
+END;
+/
+CREATE TABLE obj_mth_s.t_obj_mth (
+    obj_mth_s obj_mth_inner,
+    o obj_mth_outer
+);
+INSERT INTO obj_mth_s.t_obj_mth VALUES (
+    obj_mth_inner(7),
+    obj_mth_outer(obj_mth_mid(obj_mth_inner(11)), obj_mth_inner(21))
+);
+-- Schema-name collision: existing schema function takes precedence for add_n,
+-- while dbl (not in schema obj_mth_s) falls back to column obj_mth_s.
+SELECT obj_mth_s.add_n(5) AS schema_fn,
+       obj_mth_s.dbl() AS col_method
+FROM obj_mth_s.t_obj_mth;
+ schema_fn | col_method 
+-----------+------------
+      1005 |         14
+(1 row)
+
+-- PL/iSQL object variable colliding with schema name obj_mth_s
+DECLARE
+    obj_mth_s obj_mth_inner := obj_mth_inner(9);
+    r integer;
+BEGIN
+    r := obj_mth_s.dbl();
+    RAISE NOTICE 'plisql_schema_collision=%', r;
+END;
+/
+NOTICE:  plisql_schema_collision=18
+-- Nested object member methods in SQL (3-, 4-, and 5-part chains)
+SELECT o.inn.dbl() AS m2,
+       t.o.inn.add_n(3) AS m3,
+       o.mid.inn.dbl() AS m3_deep,
+       t.o.mid.inn.add_n(4) AS m4_deep
+FROM obj_mth_s.t_obj_mth t;
+ m2 | m3 | m3_deep | m4_deep 
+----+----+---------+---------
+ 42 | 24 |      22 |      15
+(1 row)
+
+SELECT obj_mth_s.t_obj_mth.o.inn.dbl() AS m4_schema,
+       obj_mth_s.t_obj_mth.o.mid.inn.add_n(4) AS m5_schema
+FROM obj_mth_s.t_obj_mth;
+ m4_schema | m5_schema 
+-----------+-----------
+        42 |        15
+(1 row)
+
+-- Stored view over nested object member method
+CREATE VIEW obj_mth_s.v_nested_mth AS
+    SELECT o.inn.dbl() AS d, o.mid.inn.add_n(1) AS a
+    FROM obj_mth_s.t_obj_mth;
+SELECT * FROM obj_mth_s.v_nested_mth;
+ d  | a  
+----+----
+ 42 | 12
+(1 row)
+
+-- Missing method on nested object reports clean object-method error
+SELECT o.inn.no_such_method() FROM obj_mth_s.t_obj_mth;
+ERROR:  method "no_such_method" does not exist for object type obj_mth_inner
+LINE 1: SELECT o.inn.no_such_method() FROM obj_mth_s.t_obj_mth;
+               ^
+-- Non-existent function in schema obj_mth_s without matching column still
+-- reports missing function
+SELECT obj_mth_s.no_such_fn() FROM dual;
+ERROR:  function obj_mth_s.no_such_fn() does not exist
+LINE 1: SELECT obj_mth_s.no_such_fn() FROM dual;
+               ^
+DROP SCHEMA obj_mth_s CASCADE;
+NOTICE:  drop cascades to 3 other objects
+DETAIL:  drop cascades to function obj_mth_s.add_n(integer)
+drop cascades to table obj_mth_s.t_obj_mth
+drop cascades to view obj_mth_s.v_nested_mth
+DROP TYPE obj_mth_outer;
+DROP TYPE obj_mth_mid;
+DROP TYPE obj_mth_inner;
