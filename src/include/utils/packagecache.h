@@ -116,6 +116,7 @@ extern int ResetAllPackagesContext(void);
 extern void plisql_internel_funcs_init(void);
 
 extern Oid get_top_function_info(FuncExpr *fexpr, bool *is_package);
+extern List *GetPackageFuncNameList(FuncExpr *funcexpr);
 extern void set_pkginfo_from_funcexpr(FuncExpr *funcexpr);
 extern void set_pkgtype_from_funcexpr(FuncExpr *funcexpr);
 #endif

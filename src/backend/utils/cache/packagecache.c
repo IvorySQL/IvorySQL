@@ -53,7 +53,9 @@
 #include "access/table.h"
 #include "commands/packagecmds.h"
 #include "commands/extension.h"
+#include "nodes/makefuncs.h"
 #include "parser/parse_func.h"
+#include "utils/ora_compatible.h"
 
 
 static HTAB *PackageCache = NULL;
@@ -483,6 +485,48 @@ plisql_internel_funcs_init(void)
 
 
 /*
+ * Build the current schema-qualified name list (schema.package.subproc) for a
+ * FUNC_FROM_PACKAGE FuncExpr using expr->pkgoid when valid so stored views,
+ * rules, and deparsed expressions remain valid after schema/package renames
+ * or schema moves.  Falls back to the stored expr->function_name list if
+ * expr->pkgoid is InvalidOid or not found in pg_package.
+ */
+List *
+GetPackageFuncNameList(FuncExpr *expr)
+{
+	List	   *stored;
+
+	Assert(expr != NULL && expr->function_name != NULL);
+	stored = (List *) stringToNode(expr->function_name);
+
+	if (OidIsValid(expr->pkgoid) && list_length(stored) >= 1)
+	{
+		HeapTuple	pkgtup;
+
+		pkgtup = SearchSysCache1(PKGOID, ObjectIdGetDatum(expr->pkgoid));
+		if (HeapTupleIsValid(pkgtup))
+		{
+			Form_pg_package pkgform = (Form_pg_package) GETSTRUCT(pkgtup);
+			char	   *nspname = get_namespace_name(pkgform->pkgnamespace);
+			char	   *pkgname = pstrdup(NameStr(pkgform->pkgname));
+			Node	   *subproc = copyObject(llast(stored));
+
+			ReleaseSysCache(pkgtup);
+			list_free_deep(stored);
+
+			if (nspname != NULL)
+				return list_make3(makeString(nspname),
+								  makeString(pkgname),
+								  subproc);
+
+			return list_make2(makeString(pkgname), subproc);
+		}
+	}
+
+	return stored;
+}
+
+/*
  * construct funcexpr maybe it is from a view
  */
 void
@@ -498,21 +542,40 @@ set_pkginfo_from_funcexpr(FuncExpr *expr)
 	if (expr->parent_func == NULL && expr->function_name != NULL)
 	{
 		ParseState *pstate;
-		FuncCall	 *fn;
-		FuncExpr	 *funcexpr;
+		FuncCall   *fn;
+		FuncExpr   *funcexpr;
+		int			saved_compatible_db = compatible_db;
 
 		fn = makeNode(FuncCall);
 		pstate = make_parsestate(NULL);
 
-		fn->funcname = (List *) stringToNode(expr->function_name);
-		funcexpr = (FuncExpr *) ParseFuncOrColumn(pstate,
-							 fn->funcname,
-							 expr->args,
-							 NULL,
-							 fn,
-							 false,
-							 fn->location);
-		if (funcexpr->function_from != FUNC_FROM_PACKAGE)
+		fn->funcname = GetPackageFuncNameList(expr);
+
+		/*
+		 * Stored views created in Oracle mode may be queried from a
+		 * PostgreSQL-mode session; LookupPkgFunc() only resolves package
+		 * routines under ORA_PARSER, so resolve under ORA_PARSER and restore
+		 * compatible_db unconditionally.
+		 */
+		PG_TRY();
+		{
+			compatible_db = ORA_PARSER;
+			funcexpr = (FuncExpr *) ParseFuncOrColumn(pstate,
+													  fn->funcname,
+													  expr->args,
+													  NULL,
+													  fn,
+													  false,
+													  fn->location);
+		}
+		PG_FINALLY();
+		{
+			compatible_db = saved_compatible_db;
+		}
+		PG_END_TRY();
+
+		if (!IsA(funcexpr, FuncExpr) ||
+			funcexpr->function_from != FUNC_FROM_PACKAGE)
 			elog(ERROR, "maybe search_path has changed from view create");
 
 		expr->parent_func = funcexpr->parent_func;
@@ -520,7 +583,7 @@ set_pkginfo_from_funcexpr(FuncExpr *expr)
 		expr->funcresulttype = funcexpr->funcresulttype;
 		expr->funcvariadic = funcexpr->funcvariadic;
 		expr->pkgoid = funcexpr->pkgoid;
-		list_free(fn->funcname);
+		list_free_deep(fn->funcname);
 		pfree(fn);
 		pfree(pstate);
 		pfree(funcexpr);
