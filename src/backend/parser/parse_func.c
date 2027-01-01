@@ -61,6 +61,8 @@ static Oid	FuncNameAsType(List *funcname);
 static Oid	FuncNameAsObjectType(List *funcname);
 static Node *BuildObjectConstructorSelf(ParseState *pstate, Oid typeOid,
 										int location);
+static Node *ResolveObjectMethodSelf(ParseState *pstate, List *fields,
+									 int location);
 static Node *ParseComplexProjection(ParseState *pstate, const char *funcname,
 									Node *first_arg, int location);
 static Oid	LookupFuncNameInternal(ObjectType objtype, List *funcname,
@@ -428,61 +430,78 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 	 * Resolve object.method(args) as method(object, args) in Oracle mode.
 	 * Member routines use the object's composite value as their first (SELF)
 	 * argument.  Package-qualified lookup has already failed at this point.
-	 * An existing schema still takes precedence over member notation.
 	 *
-	 * The object expression may itself be qualified (for example,
-	 * table_alias.object_column.method()).
+	 * If a two-part name begins with an existing schema name, give a matching
+	 * routine in that schema precedence before falling back to an object
+	 * column or PL/iSQL variable with the same name.  Longer dotted chains
+	 * may walk nested composite/object attributes (for example,
+	 * obj_col.inner.method(), tbl.obj_col.inner.method(), or
+	 * schema.tbl.obj_col.inner.method()).
 	 */
-	if (fdresult == FUNCDETAIL_NOTFOUND &&
-		ORA_PARSER == compatible_db &&
-		list_length(funcname) >= 2 && list_length(funcname) <= 4 &&
-		agg_order == NIL && agg_filter == NULL &&
-		!agg_star && !agg_distinct && over == NULL &&
-		!func_variadic && nargs < FUNC_MAX_ARGS)
 	{
-		Node	   *self;
-		ColumnRef  *selfref;
-		bool		explicit_namespace;
+		bool		tried_func_get_detail = false;
 
-		explicit_namespace = list_length(funcname) == 2 &&
-			OidIsValid(LookupExplicitNamespace(strVal(linitial(funcname)), true));
-		self = NULL;
-		selfref = NULL;
-		if (!explicit_namespace)
+		if (fdresult == FUNCDETAIL_NOTFOUND &&
+			ORA_PARSER == compatible_db &&
+			list_length(funcname) >= 2 &&
+			agg_order == NIL && agg_filter == NULL &&
+			!agg_star && !agg_distinct && over == NULL &&
+			!func_variadic && nargs < FUNC_MAX_ARGS)
 		{
-			selfref = makeNode(ColumnRef);
-			selfref->fields = list_copy_head(funcname,
+			Node	   *self = NULL;
+			bool		explicit_namespace;
+
+			explicit_namespace = list_length(funcname) == 2 &&
+				OidIsValid(LookupExplicitNamespace(strVal(linitial(funcname)), true));
+			if (explicit_namespace)
+			{
+				fdresult = func_get_detail(funcname, fargs, argnames, nargs,
+										   actual_arg_types,
+										   !func_variadic, true, proc_call,
+										   &fgc_flags,
+										   &funcid, &rettype, &retset,
+										   &nvargs, &vatype,
+										   &declared_arg_types, &argdefaults);
+				tried_func_get_detail = true;
+			}
+
+			if (fdresult == FUNCDETAIL_NOTFOUND)
+			{
+				List	   *self_fields;
+
+				self_fields = list_copy_head(funcname,
 											 list_length(funcname) - 1);
-			selfref->location = location;
-			self = transformColumnRefForObjectMethod(pstate, selfref);
-		}
-		if (self != NULL && ISCOMPLEX(exprType(self)) &&
-			get_typisobject(exprType(self)))
-		{
-			HeapTuple	typeTuple;
-			Form_pg_type typeForm;
-			List	   *methodname;
-			List	   *methodargs = lcons(self, list_copy(fargs));
-			Oid			method_arg_types[FUNC_MAX_ARGS];
-			FuncDetailCode method_result;
-			int			i;
+				self = ResolveObjectMethodSelf(pstate, self_fields, location);
+				list_free(self_fields);
+			}
 
-			typeTuple = SearchSysCache1(TYPEOID,
-									ObjectIdGetDatum(exprType(self)));
-			if (!HeapTupleIsValid(typeTuple))
-				elog(ERROR, "cache lookup failed for type %u", exprType(self));
-			typeForm = (Form_pg_type) GETSTRUCT(typeTuple);
-			methodname = list_make3(
-				makeString(get_namespace_name(typeForm->typnamespace)),
-				makeString(pstrdup(NameStr(typeForm->typname))),
-				copyObject(llast(funcname)));
-			ReleaseSysCache(typeTuple);
+			if (self != NULL && ISCOMPLEX(exprType(self)) &&
+				get_typisobject(exprType(self)))
+			{
+				HeapTuple	typeTuple;
+				Form_pg_type typeForm;
+				List	   *methodname;
+				List	   *methodargs = lcons(self, list_copy(fargs));
+				Oid			method_arg_types[FUNC_MAX_ARGS];
+				FuncDetailCode method_result;
+				int			i;
 
-			method_arg_types[0] = exprType(self);
-			for (i = 0; i < nargs; i++)
-				method_arg_types[i + 1] = actual_arg_types[i];
+				typeTuple = SearchSysCache1(TYPEOID,
+											ObjectIdGetDatum(exprType(self)));
+				if (!HeapTupleIsValid(typeTuple))
+					elog(ERROR, "cache lookup failed for type %u", exprType(self));
+				typeForm = (Form_pg_type) GETSTRUCT(typeTuple);
+				methodname = list_make3(
+										makeString(get_namespace_name(typeForm->typnamespace)),
+										makeString(pstrdup(NameStr(typeForm->typname))),
+										copyObject(llast(funcname)));
+				ReleaseSysCache(typeTuple);
 
-			method_result = LookupPkgFunc(pstate, methodname, &methodargs,
+				method_arg_types[0] = exprType(self);
+				for (i = 0; i < nargs; i++)
+					method_arg_types[i + 1] = actual_arg_types[i];
+
+				method_result = LookupPkgFunc(pstate, methodname, &methodargs,
 											  argnames, nargs + 1,
 											  method_arg_types,
 											  !func_variadic, true, proc_call,
@@ -490,37 +509,38 @@ ParseFuncOrColumn(ParseState *pstate, List *funcname, List *fargs,
 											  &nvargs, &vatype,
 											  &declared_arg_types, &argdefaults,
 											  &pfunc, &pkgoid, true);
-			if (method_result != FUNCDETAIL_NOTFOUND)
-			{
-				fdresult = method_result;
-				function_from = FUNC_FROM_PACKAGE;
-				funcname = methodname;
-				fargs = methodargs;
-				nargs++;
-				for (i = 0; i < nargs; i++)
-					actual_arg_types[i] = method_arg_types[i];
-				first_arg = self;
-			}
-			else
-			{
-				ereport(ERROR,
-						(errcode(ERRCODE_UNDEFINED_FUNCTION),
-						 errmsg("method \"%s\" does not exist for object type %s",
-								strVal(llast(funcname)),
-								format_type_be(exprType(self))),
-						 parser_errposition(pstate, location)));
+				if (method_result != FUNCDETAIL_NOTFOUND)
+				{
+					fdresult = method_result;
+					function_from = FUNC_FROM_PACKAGE;
+					funcname = methodname;
+					fargs = methodargs;
+					nargs++;
+					for (i = 0; i < nargs; i++)
+						actual_arg_types[i] = method_arg_types[i];
+					first_arg = self;
+				}
+				else
+				{
+					ereport(ERROR,
+							(errcode(ERRCODE_UNDEFINED_FUNCTION),
+							 errmsg("method \"%s\" does not exist for object type %s",
+									strVal(llast(funcname)),
+									format_type_be(exprType(self))),
+							 parser_errposition(pstate, location)));
+				}
 			}
 		}
-	}
 
-	if (fdresult == FUNCDETAIL_NOTFOUND)
-		fdresult = func_get_detail(funcname, fargs, argnames, nargs,
-								   actual_arg_types,
-								   !func_variadic, true, proc_call,
-                                   &fgc_flags,
-								   &funcid, &rettype, &retset,
-								   &nvargs, &vatype,
-								   &declared_arg_types, &argdefaults);
+		if (fdresult == FUNCDETAIL_NOTFOUND && !tried_func_get_detail)
+			fdresult = func_get_detail(funcname, fargs, argnames, nargs,
+									   actual_arg_types,
+									   !func_variadic, true, proc_call,
+									   &fgc_flags,
+									   &funcid, &rettype, &retset,
+									   &nvargs, &vatype,
+									   &declared_arg_types, &argdefaults);
+	}
 
 	/*
 	 * A user-declared constructor is stored as a routine in the object's
@@ -2730,6 +2750,77 @@ BuildObjectConstructorSelf(ParseState *pstate, Oid typeOid, int location)
 	if (result == NULL)
 		elog(ERROR, "could not initialize object type %u", typeOid);
 	return result;
+}
+
+/*
+ * ResolveObjectMethodSelf
+ *
+ * Resolve the dotted receiver preceding a member-method name.  Starts with a
+ * direct ColumnRef lookup (handling col, rel.col, schema.rel.col,
+ * db.schema.rel.col, and PL/iSQL variable hooks), and if that does not match,
+ * resolves the longest composite-typed column prefix and walks any remaining
+ * field names via ParseComplexProjection().
+ */
+static Node *
+ResolveObjectMethodSelf(ParseState *pstate, List *fields, int location)
+{
+	ColumnRef  *selfref;
+	Node	   *self;
+	int			nfields = list_length(fields);
+	int			prefix_len;
+
+	selfref = makeNode(ColumnRef);
+	selfref->fields = fields;
+	selfref->location = location;
+
+	self = transformColumnRefForObjectMethod(pstate, selfref);
+	if (self != NULL)
+	{
+		pfree(selfref);
+		return self;
+	}
+
+	for (prefix_len = Min(nfields - 1, 4); prefix_len >= 1; prefix_len--)
+	{
+		Node	   *base;
+		int			i;
+
+		selfref->fields = list_copy_head(fields, prefix_len);
+		base = transformColumnRefForObjectMethod(pstate, selfref);
+		list_free(selfref->fields);
+
+		if (base == NULL || !ISCOMPLEX(exprType(base)))
+			continue;
+
+		for (i = prefix_len; i < nfields; i++)
+		{
+			Node	   *fld = list_nth(fields, i);
+			Node	   *next;
+
+			if (!IsA(fld, String) || !ISCOMPLEX(exprType(base)))
+			{
+				base = NULL;
+				break;
+			}
+
+			next = ParseComplexProjection(pstate, strVal(fld), base, location);
+			if (next == NULL)
+			{
+				base = NULL;
+				break;
+			}
+			base = next;
+		}
+
+		if (base != NULL)
+		{
+			pfree(selfref);
+			return base;
+		}
+	}
+
+	pfree(selfref);
+	return NULL;
 }
 
 /*
