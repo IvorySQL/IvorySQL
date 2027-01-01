@@ -55,16 +55,12 @@ typedef struct Float
 
 typedef struct BFloat
 {
-	pg_node_attr(special_read_write)
-
 	NodeTag		type;
 	char	   *fval;
 } BFloat;
 
 typedef struct BDouble
 {
-	pg_node_attr(special_read_write)
-
 	NodeTag		type;
 	char	   *fval;
 } BDouble;

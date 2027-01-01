@@ -332,6 +332,12 @@ _readA_Const(void)
 			case T_Float:
 				memcpy(&local_node->val, tmp, sizeof(Float));
 				break;
+			case T_BFloat:
+				memcpy(&local_node->val, tmp, sizeof(BFloat));
+				break;
+			case T_BDouble:
+				memcpy(&local_node->val, tmp, sizeof(BDouble));
+				break;
 			case T_Boolean:
 				memcpy(&local_node->val, tmp, sizeof(Boolean));
 				break;
