@@ -1604,9 +1604,6 @@ cache_array_element_properties(TypeCacheEntry *typentry)
 static bool
 record_fields_have_equality(TypeCacheEntry *typentry)
 {
-	/* Oracle object methods provide equality independently of attributes. */
-	if (get_typisobject(typentry->type_id))
-		return true;
 	if (!(typentry->flags & TCFLAGS_CHECKED_FIELD_PROPERTIES))
 		cache_record_field_properties(typentry);
 	return (typentry->flags & TCFLAGS_HAVE_FIELD_EQUALITY) != 0;
@@ -1615,9 +1612,6 @@ record_fields_have_equality(TypeCacheEntry *typentry)
 static bool
 record_fields_have_compare(TypeCacheEntry *typentry)
 {
-	/* MAP and ORDER methods are evaluated by the generic record comparator. */
-	if (get_typisobject(typentry->type_id))
-		return true;
 	if (!(typentry->flags & TCFLAGS_CHECKED_FIELD_PROPERTIES))
 		cache_record_field_properties(typentry);
 	return (typentry->flags & TCFLAGS_HAVE_FIELD_COMPARE) != 0;
@@ -1626,9 +1620,6 @@ record_fields_have_compare(TypeCacheEntry *typentry)
 static bool
 record_fields_have_hashing(TypeCacheEntry *typentry)
 {
-	/* ORDER comparison has no stable scalar hash key; prefer sorted plans. */
-	if (get_typisobject(typentry->type_id))
-		return false;
 	if (!(typentry->flags & TCFLAGS_CHECKED_FIELD_PROPERTIES))
 		cache_record_field_properties(typentry);
 	return (typentry->flags & TCFLAGS_HAVE_FIELD_HASHING) != 0;
@@ -1637,8 +1628,6 @@ record_fields_have_hashing(TypeCacheEntry *typentry)
 static bool
 record_fields_have_extended_hashing(TypeCacheEntry *typentry)
 {
-	if (get_typisobject(typentry->type_id))
-		return false;
 	if (!(typentry->flags & TCFLAGS_CHECKED_FIELD_PROPERTIES))
 		cache_record_field_properties(typentry);
 	return (typentry->flags & TCFLAGS_HAVE_FIELD_EXTENDED_HASHING) != 0;
@@ -1664,52 +1653,68 @@ cache_record_field_properties(TypeCacheEntry *typentry)
 	}
 	else if (typentry->typtype == TYPTYPE_COMPOSITE)
 	{
-		TupleDesc	tupdesc;
-		int			newflags;
-		int			i;
-
-		/* Fetch composite type's tupdesc if we don't have it already */
-		if (typentry->tupDesc == NULL)
-			load_typcache_tupdesc(typentry);
-		tupdesc = typentry->tupDesc;
-
-		/* Must bump the refcount while we do additional catalog lookups */
-		IncrTupleDescRefCount(tupdesc);
-
-		/* Have each property if all non-dropped fields have the property */
-		newflags = (TCFLAGS_HAVE_FIELD_EQUALITY |
-					TCFLAGS_HAVE_FIELD_COMPARE |
-					TCFLAGS_HAVE_FIELD_HASHING |
-					TCFLAGS_HAVE_FIELD_EXTENDED_HASHING);
-		for (i = 0; i < tupdesc->natts; i++)
+		if (get_typisobject(typentry->type_id))
 		{
-			TypeCacheEntry *fieldentry;
-			Form_pg_attribute attr = TupleDescAttr(tupdesc, i);
-
-			if (attr->attisdropped)
-				continue;
-
-			fieldentry = lookup_type_cache(attr->atttypid,
-										   TYPECACHE_EQ_OPR |
-										   TYPECACHE_CMP_PROC |
-										   TYPECACHE_HASH_PROC |
-										   TYPECACHE_HASH_EXTENDED_PROC);
-			if (!OidIsValid(fieldentry->eq_opr))
-				newflags &= ~TCFLAGS_HAVE_FIELD_EQUALITY;
-			if (!OidIsValid(fieldentry->cmp_proc))
-				newflags &= ~TCFLAGS_HAVE_FIELD_COMPARE;
-			if (!OidIsValid(fieldentry->hash_proc))
-				newflags &= ~TCFLAGS_HAVE_FIELD_HASHING;
-			if (!OidIsValid(fieldentry->hash_extended_proc))
-				newflags &= ~TCFLAGS_HAVE_FIELD_EXTENDED_HASHING;
-
-			/* We can drop out of the loop once we disprove all bits */
-			if (newflags == 0)
-				break;
+			/*
+			 * Oracle object types provide equality and ordering via MAP/ORDER
+			 * methods independently of their attribute operators, while
+			 * leaving hashing disabled because MAP/ORDER equivalence has no
+			 * stable attribute-wise hash key.  Recording these bits here
+			 * ensures domains over Oracle object types inherit the same
+			 * capabilities.
+			 */
+			typentry->flags |= (TCFLAGS_HAVE_FIELD_EQUALITY |
+								TCFLAGS_HAVE_FIELD_COMPARE);
 		}
-		typentry->flags |= newflags;
+		else
+		{
+			TupleDesc	tupdesc;
+			int			newflags;
+			int			i;
 
-		DecrTupleDescRefCount(tupdesc);
+			/* Fetch composite type's tupdesc if we don't have it already */
+			if (typentry->tupDesc == NULL)
+				load_typcache_tupdesc(typentry);
+			tupdesc = typentry->tupDesc;
+
+			/* Must bump the refcount while we do additional catalog lookups */
+			IncrTupleDescRefCount(tupdesc);
+
+			/* Have each property if all non-dropped fields have the property */
+			newflags = (TCFLAGS_HAVE_FIELD_EQUALITY |
+						TCFLAGS_HAVE_FIELD_COMPARE |
+						TCFLAGS_HAVE_FIELD_HASHING |
+						TCFLAGS_HAVE_FIELD_EXTENDED_HASHING);
+			for (i = 0; i < tupdesc->natts; i++)
+			{
+				TypeCacheEntry *fieldentry;
+				Form_pg_attribute attr = TupleDescAttr(tupdesc, i);
+
+				if (attr->attisdropped)
+					continue;
+
+				fieldentry = lookup_type_cache(attr->atttypid,
+											   TYPECACHE_EQ_OPR |
+											   TYPECACHE_CMP_PROC |
+											   TYPECACHE_HASH_PROC |
+											   TYPECACHE_HASH_EXTENDED_PROC);
+				if (!OidIsValid(fieldentry->eq_opr))
+					newflags &= ~TCFLAGS_HAVE_FIELD_EQUALITY;
+				if (!OidIsValid(fieldentry->cmp_proc))
+					newflags &= ~TCFLAGS_HAVE_FIELD_COMPARE;
+				if (!OidIsValid(fieldentry->hash_proc))
+					newflags &= ~TCFLAGS_HAVE_FIELD_HASHING;
+				if (!OidIsValid(fieldentry->hash_extended_proc))
+					newflags &= ~TCFLAGS_HAVE_FIELD_EXTENDED_HASHING;
+
+				/* We can drop out of the loop once we disprove all bits */
+				if (newflags == 0)
+					break;
+			}
+			typentry->flags |= newflags;
+
+			DecrTupleDescRefCount(tupdesc);
+		}
 	}
 	else if (typentry->typtype == TYPTYPE_DOMAIN)
 	{
