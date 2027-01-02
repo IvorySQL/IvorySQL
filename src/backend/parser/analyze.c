@@ -2688,10 +2688,16 @@ constructSetOpTargetlist(ParseState *pstate, SetOperationStmt *op,
 		Oid			rescolcoll;
 
 		/* select common type, same as CASE et al */
-		rescoltype = select_common_type(pstate,
-										list_make2(lcolnode, rcolnode),
-										context,
-										&bestexpr);
+		rescoltype = InvalidOid;
+		if (compatible_db == ORA_PARSER)
+			rescoltype = select_oracle_numeric_type(list_make2(lcolnode, rcolnode));
+		if (OidIsValid(rescoltype))
+			bestexpr = lcolnode;
+		else
+			rescoltype = select_common_type(pstate,
+											 list_make2(lcolnode, rcolnode),
+											 context,
+											 &bestexpr);
 		bestlocation = exprLocation(bestexpr);
 
 		/*

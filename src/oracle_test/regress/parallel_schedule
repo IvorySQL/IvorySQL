@@ -32,6 +32,9 @@ test: ora_to_char_ds_ts
 # Oracle TO_CHAR(number) B element
 test: ora_to_char_blank
 
+# Oracle numeric precedence in CASE, DECODE and set operations
+test: ora_numeric_precedence
+
 # ----------
 # The first group of parallel tests
 # ----------
