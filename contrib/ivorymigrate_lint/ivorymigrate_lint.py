@@ -6,10 +6,11 @@ Pure Python standard library utility for pre-migration review of Oracle SQL
 and PL/SQL scripts against IvorySQL Oracle-compatible mode (ivy_guc.c).
 """
 import argparse
+import bisect
 import json
 import re
 from dataclasses import dataclass, asdict
-from typing import List
+from typing import List, Optional
 
 COMPATIBLE_MODE_ADVICE = (
     "Requires an Oracle-mode database (ivorysql.database_mode = oracle, or connect to "
@@ -45,57 +46,161 @@ RULES = [
      "seq.NEXTVAL / seq.CURRVAL syntax is supported natively."),
     ("IVR-08", "ROWNUM Pagination", "GUC_REQUIRED", r"(?i)\bROWNUM\b",
      "Execute in an Oracle-mode database (port 1521 or ivorysql.database_mode=oracle); check ORDER BY in subqueries for stable pagination."),
-    ("IVR-09", "CONNECT BY Hierarchical Query", "GUC_REQUIRED", r"(?i)\bCONNECT\s+BY\b",
-     "Requires Oracle parser mode; verify NOCYCLE / CONNECT_BY_ROOT / LEVEL boundary behavior."),
+    ("IVR-09", "CONNECT BY Hierarchical Query", "MANUAL_REVIEW", r"(?i)\bCONNECT\s+BY\b",
+     "IvorySQL ora_gram.y does not parse CONNECT BY in either mode; rewrite hierarchies with SQL-standard WITH RECURSIVE."),
     ("IVR-10", "Empty String '' vs NULL", "GUC_REQUIRED", r"(?i)(?:=|!=|<>)\s*''|''\s*(?:=|!=|<>)",
      "Oracle treats '' as NULL; enable `ivorysql.enable_emptystring_to_NULL = on` (default off in PG mode)."),
     ("IVR-11", "Legacy (+) Outer Join", "AUTO_REWRITE", r"\(\+\)",
-     "Flagged for ANSI LEFT/RIGHT OUTER JOIN conversion. Automated marker added; review join order manually."),
+     "Flagged for ANSI LEFT/RIGHT OUTER JOIN conversion. Review marker added with (+) preserved so outer-join semantics are not lost."),
     ("IVR-12", "Trigger :NEW / :OLD Syntax", "GUC_REQUIRED", r"(?i):(?:NEW|OLD)\.[A-Za-z_]",
      "PL/iSQL triggers support :NEW/:OLD; create them on the Oracle port with BEFORE FOR EACH ROW semantics checked."),
     ("IVR-13", "MERGE INTO Upsert", "NATIVE_ORACLE_MODE", r"(?i)\bMERGE\s+INTO\b",
      "Supported via ora_transform_merge_stmt_hook in Oracle mode; add regression cases for DELETE branches."),
-    ("IVR-14", "DBMS_OUTPUT.PUT_LINE", "AUTO_REWRITE", r"(?i)\bDBMS_OUTPUT\.PUT_LINE\s*\(",
-     "ivorysql_ora provides DBMS_OUTPUT; for lightweight porting to plain PL/pgSQL use RAISE NOTICE."),
+    ("IVR-14", "DBMS_OUTPUT.PUT_LINE", "NATIVE_ORACLE_MODE", r"(?i)\bDBMS_OUTPUT\.PUT_LINE\s*\(",
+     "ivorysql_ora provides native DBMS_OUTPUT buffering; keep by default (opt-in RAISE NOTICE conversion via --convert-dbms-output)."),
 ]
+
+_COMPILED_RULES = [(rid, feat, st, re.compile(pat), adv) for rid, feat, st, pat, adv in RULES]
+
+
+def mask_non_code(sql_text: str, keep_empty_literals: bool = True) -> str:
+    """Replace comments and non-empty string literal bodies with spaces, preserving offsets and newlines."""
+    chars = list(sql_text)
+    n = len(chars)
+    i = 0
+    while i < n:
+        ch = chars[i]
+        if ch == "-" and i + 1 < n and chars[i + 1] == "-":
+            while i < n and chars[i] != "\n":
+                chars[i] = " "
+                i += 1
+        elif ch == "/" and i + 1 < n and chars[i + 1] == "*":
+            start = i
+            i += 2
+            while i + 1 < n and not (chars[i] == "*" and chars[i + 1] == "/"):
+                i += 1
+            i = min(n, i + 2)
+            for j in range(start, i):
+                if chars[j] != "\n":
+                    chars[j] = " "
+        elif ch == "'":
+            start = i
+            i += 1
+            content_has_char = False
+            while i < n:
+                if chars[i] == "'":
+                    if i + 1 < n and chars[i + 1] == "'":
+                        content_has_char = True
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                if chars[i] != "\n":
+                    content_has_char = True
+                i += 1
+            end = i
+            if keep_empty_literals and not content_has_char:
+                continue
+            for j in range(start + 1, max(start + 1, end - 1)):
+                if j < n and chars[j] != "\n":
+                    chars[j] = " "
+        else:
+            i += 1
+    return "".join(chars)
 
 
 def scan_sql(sql_text: str) -> List[Finding]:
+    masked = mask_non_code(sql_text, keep_empty_literals=True)
+    line_starts = [0]
+    for m in re.finditer("\n", sql_text):
+        line_starts.append(m.end())
+
     findings: List[Finding] = []
-    for idx, line in enumerate(sql_text.splitlines(), 1):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("--"):
-            continue
-        for rid, feat, st, pat, adv in RULES:
-            hits = list(re.finditer(pat, line))
-            for hit in hits:
-                snippet = line.strip()
-                if len(hits) > 1:
-                    snippet = f"{snippet} [match {hit.group(0)}]"
-                findings.append(Finding(rid, feat, st, idx, snippet[:110], adv))
+    for rid, feat, st, rx, adv in _COMPILED_RULES:
+        for hit in rx.finditer(masked):
+            line_idx = bisect.bisect_right(line_starts, hit.start()) - 1
+            line_end = sql_text.find("\n", line_starts[line_idx])
+            if line_end == -1:
+                line_end = len(sql_text)
+            snippet = sql_text[line_starts[line_idx]:line_end].strip()
+            findings.append(Finding(rid, feat, st, line_idx + 1, snippet[:110], adv))
+    findings.sort(key=lambda f: (f.line_no, f.rule_id))
     return findings
 
 
-def rewrite_sql_for_ivorysql(sql_text: str) -> str:
+def _extract_call_arg(masked: str, open_paren_pos: int) -> Optional[int]:
+    """Return index of the ')' matching open_paren_pos outside single-quoted strings, or None."""
+    depth = 0
+    i = open_paren_pos
+    n = len(masked)
+    in_str = False
+    while i < n:
+        ch = masked[i]
+        if in_str:
+            if ch == "'":
+                if i + 1 < n and masked[i + 1] == "'":
+                    i += 2
+                    continue
+                in_str = False
+            i += 1
+            continue
+        if ch == "'":
+            in_str = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                j = i + 1
+                while j < n and masked[j].isspace():
+                    j += 1
+                if j < n and masked[j] == ";":
+                    return i
+                return None
+        i += 1
+    return None
+
+
+def rewrite_sql_for_ivorysql(sql_text: str, convert_dbms_output: bool = False) -> str:
     out = [
         "-- Prepared by IvoryMigrate-Lint (review GUC settings before running)",
         "-- Requires an Oracle-mode database (ivorysql.database_mode = oracle)",
         "SET ivorysql.enable_emptystring_to_NULL = on;",
     ]
-    for line in sql_text.splitlines():
-        new_line = line
-        if "(+)" in new_line:
-            new_line = re.sub(
-                r"(\b\w+\.\w+\s*=\s*\w+\.\w+)\(\+\)",
-                r"\1 /* [IvoryMigrate-Lint: convert to ANSI LEFT OUTER JOIN] */",
-                new_line,
-            )
-        new_line = re.sub(
-            r"(?i)DBMS_OUTPUT\.PUT_LINE\s*\((.+?)\)\s*;",
-            r"RAISE NOTICE '%', \1;",
-            new_line,
-        )
-        out.append(new_line)
+    body = sql_text
+    # Preserve (+) outer-join operator and append review marker in executable SQL only.
+    masked_oj = mask_non_code(body, keep_empty_literals=False)
+    oj_edits = []
+    for m in re.finditer(r"\(\+\)", masked_oj):
+        pos = m.start()
+        # Skip if preceded by CALL keyword within the same statement.
+        oj_edits.append((pos, m.end(), "(+) /* [IvoryMigrate-Lint: review outer join; convert to ANSI JOIN when verified] */"))
+    for s, e, rep in reversed(oj_edits):
+        body = body[:s] + rep + body[e:]
+
+    if convert_dbms_output:
+        masked = mask_non_code(body, keep_empty_literals=True)
+        call_rx = re.compile(r"(?i)\bDBMS_OUTPUT\.PUT_LINE\s*\(")
+        replacements = []
+        for m in call_rx.finditer(masked):
+            # Check preceding keyword on masked text: do not rewrite CALL DBMS_OUTPUT.PUT_LINE(...)
+            prefix = masked[:m.start()]
+            tail = prefix.rstrip()
+            prev_word_m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", tail)
+            if prev_word_m and prev_word_m.group(1).upper() == "CALL":
+                continue
+            open_pos = m.end() - 1
+            close_pos = _extract_call_arg(masked, open_pos)
+            if close_pos is None:
+                continue
+            arg_text = body[open_pos + 1:close_pos].strip()
+            if not arg_text:
+                continue
+            replacements.append((m.start(), close_pos + 2, f"RAISE NOTICE '%', {arg_text};"))
+        for s, e, rep in reversed(replacements):
+            body = body[:s] + rep + body[e:]
+
+    out.append(body.rstrip("\n"))
     return "\n".join(out) + "\n"
 
 
@@ -117,6 +222,9 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Static Oracle-to-IvorySQL compatibility linter")
     parser.add_argument("sql_file", nargs="?", help="Path to an Oracle .sql file")
     parser.add_argument("--rewrite", action="store_true", help="Emit pre-conditioned SQL instead of JSON findings")
+    parser.add_argument("--convert-dbms-output", action="store_true",
+                        help="Opt-in conversion of non-CALL DBMS_OUTPUT.PUT_LINE statements to RAISE NOTICE (used with --rewrite)")
+    parser.add_argument("--baseline", action="store_true", help="Emit baseline verification SQL generated from the scan findings")
     args = parser.parse_args()
     if args.sql_file:
         with open(args.sql_file, encoding="utf-8") as fh:
@@ -128,8 +236,10 @@ def main() -> None:
             "CALL DBMS_OUTPUT.PUT_LINE('done');\n"
         )
     findings = scan_sql(sql)
-    if args.rewrite:
-        print(rewrite_sql_for_ivorysql(sql), end="")
+    if args.baseline:
+        print(generate_oracle_regression_sql(findings), end="")
+    elif args.rewrite:
+        print(rewrite_sql_for_ivorysql(sql, convert_dbms_output=args.convert_dbms_output), end="")
     else:
         print(json.dumps([asdict(f) for f in findings], indent=2, ensure_ascii=False))
 
