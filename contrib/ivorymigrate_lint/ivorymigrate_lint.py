@@ -106,7 +106,7 @@ RULES = [
 
      "Flagged for ANSI LEFT/RIGHT OUTER JOIN conversion. Review marker added with (+) preserved so outer-join semantics are not lost."),
 
-    ("IVR-12", "Trigger :NEW / :OLD Syntax", "MANUAL_REVIEW", r'(?i):(?:NEW|OLD)\s*\.\s*(?:"\w+"(?:\s*"\w+")*|[A-Za-z_]\w*)',
+    ("IVR-12", "Trigger :NEW / :OLD Syntax", "MANUAL_REVIEW", r'(?i):(?:NEW|OLD)\s*\.\s*(?:"(?:[^"]|"")+"(?:\s*"(?:[^"]|"")+")*|[A-Za-z_]\w*)',
 
      "IvorySQL PL/iSQL triggers use NEW.col/OLD.col inside a RETURNS trigger function attached via CREATE TRIGGER ... EXECUTE FUNCTION; move inline trigger bodies manually."),
 
@@ -254,6 +254,10 @@ def scan_sql(sql_text: str) -> List[Finding]:
         target = masked_dq if rid == "IVR-12" else masked
 
         for hit in rx.finditer(target):
+
+            if rid == "IVR-12" and masked[hit.start()] != ":":
+
+                continue
 
             line_idx = bisect.bisect_right(line_starts, hit.start()) - 1
 
