@@ -74,6 +74,8 @@
 #include "common/int.h"
 #include "mb/pg_wchar.h"
 #include "nodes/miscnodes.h"
+#include "nodes/nodeFuncs.h"
+#include "nodes/primnodes.h"
 #include "parser/scansup.h"
 #include "utils/builtins.h"
 #include "utils/date.h"
@@ -501,6 +503,7 @@ do { \
 	ZERO_tm( tmtcTm(_X) ); \
 	tmtcFsec(_X) = 0; \
 	tmtcTzn(_X) = NULL; \
+	(_X)->fsec_prec = -1; \
 } while(0)
 
 /*
@@ -2708,8 +2711,31 @@ DCH_to_char(FormatNode *node, bool is_interval, TmToChar *in, char *out, Oid col
 				break;
 			case DCH_FF6:
 			case DCH_US:		/* microsecond */
-			case DCH_FF:
 				DCH_to_char_fsec("%06d", in->fsec);
+				break;
+			case DCH_FF:
+				if (ORA_PARSER == compatible_db && in->fsec_prec >= 0)
+				{
+					char		frac[10];
+					int			prec = Min(in->fsec_prec, 9);
+					int			i;
+
+					snprintf(frac, sizeof(frac), "%06d", (int) in->fsec);
+					if (prec < 6)
+						frac[prec] = '\0';
+					else
+					{
+						for (i = 6; i < prec; i++)
+							frac[i] = '0';
+						frac[prec] = '\0';
+					}
+					strcpy(s, frac);
+					if (IS_SUFFIX_THth(n->suffix))
+						str_numth(s, s, SUFFIX_TH_TYPE(n->suffix));
+					s += strlen(s);
+				}
+				else
+					DCH_to_char_fsec("%06d", in->fsec);
 				break;
 			case DCH_FF7:
 				DCH_to_char_fsec("%06d", in->fsec);
@@ -4645,6 +4671,16 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 
 	pfree(fmt_str);
 
+	/*
+	 * Oracle returns NULL when the format produces no characters, as
+	 * happens for a bare FF applied to a TIMESTAMP(0) value.
+	 */
+	if (ORA_PARSER == compatible_db && result[0] == '\0')
+	{
+		pfree(result);
+		return NULL;
+	}
+
 	/* convert C-string result to TEXT format */
 	res = cstring_to_text(result);
 
@@ -4655,6 +4691,28 @@ datetime_to_char_body(TmToChar *tmtc, const text *fmt, bool is_interval, Oid col
 /****************************************************************************
  *				Public routines
  ***************************************************************************/
+
+
+/*
+ * Fractional-seconds precision declared for the timestamp argument of a
+ * to_char() call, or -1 when it is not known.  In Oracle mode the bare FF
+ * element prints that many fractional digits.
+ */
+static int32
+get_fn_arg_typmod(FunctionCallInfo fcinfo, int argno)
+{
+	Node	   *expr;
+
+	if (fcinfo->flinfo == NULL || fcinfo->flinfo->fn_expr == NULL ||
+		!IsA(fcinfo->flinfo->fn_expr, FuncExpr))
+		return -1;
+
+	expr = (Node *) fcinfo->flinfo->fn_expr;
+	if (argno >= list_length(((FuncExpr *) expr)->args))
+		return -1;
+
+	return exprTypmod((Node *) list_nth(((FuncExpr *) expr)->args, argno));
+}
 
 /*
  * TIMESTAMP to_char()
@@ -4677,6 +4735,8 @@ timestamp_to_char(PG_FUNCTION_ARGS)
 	else
 		ZERO_tmtc(&tmtc);
 	tm = tmtcTm(&tmtc);
+	if (ORA_PARSER == compatible_db)
+		tmtc.fsec_prec = get_fn_arg_typmod(fcinfo, 0);
 
 	if (timestamp2tm(dt, NULL, &tt, &tmtcFsec(&tmtc), NULL, NULL) != 0)
 		ereport(ERROR,
@@ -4696,12 +4756,10 @@ timestamp_to_char(PG_FUNCTION_ARGS)
 	PG_RETURN_TEXT_P(res);
 }
 
-Datum
-timestamptz_to_char(PG_FUNCTION_ARGS)
+text *
+timestamptz_to_char_precision(TimestampTz dt, const text *fmt,
+							  int32 fsec_prec, Oid collid)
 {
-	TimestampTz dt = PG_GETARG_TIMESTAMP(0);
-	text	   *fmt = PG_GETARG_TEXT_PP(1),
-			   *res;
 	TmToChar	tmtc;
 	int			tz;
 	struct pg_tm tt;
@@ -4709,14 +4767,14 @@ timestamptz_to_char(PG_FUNCTION_ARGS)
 	int			thisdate;
 
 	if (VARSIZE_ANY_EXHDR(fmt) <= 0)
-		PG_RETURN_NULL();
+		return NULL;
 
 	if (TIMESTAMP_NOT_FINITE(dt))
 	{
 		if (ORA_PARSER == compatible_db)
 			elog(ERROR, "the infinite value isn't supported by \"to_char\"");
 		else
-			PG_RETURN_NULL();
+			return NULL;
 	}
 
 	if (ORA_PARSER == compatible_db)
@@ -4724,6 +4782,7 @@ timestamptz_to_char(PG_FUNCTION_ARGS)
 	else
 		ZERO_tmtc(&tmtc);
 	tm = tmtcTm(&tmtc);
+	tmtc.fsec_prec = fsec_prec;
 
 	if (timestamp2tm(dt, &tz, &tt, &tmtcFsec(&tmtc), &tmtcTzn(&tmtc), NULL) != 0)
 		ereport(ERROR,
@@ -4737,7 +4796,22 @@ timestamptz_to_char(PG_FUNCTION_ARGS)
 
 	COPY_tm(tm, &tt);
 
-	if (!(res = datetime_to_char_body(&tmtc, fmt, false, PG_GET_COLLATION())))
+	return datetime_to_char_body(&tmtc, fmt, false, collid);
+}
+
+Datum
+timestamptz_to_char(PG_FUNCTION_ARGS)
+{
+	TimestampTz dt = PG_GETARG_TIMESTAMP(0);
+	text	   *fmt = PG_GETARG_TEXT_PP(1);
+	text	   *res;
+	int32		fsec_prec = -1;
+
+	if (ORA_PARSER == compatible_db)
+		fsec_prec = get_fn_arg_typmod(fcinfo, 0);
+
+	res = timestamptz_to_char_precision(dt, fmt, fsec_prec, PG_GET_COLLATION());
+	if (res == NULL)
 		PG_RETURN_NULL();
 
 	PG_RETURN_TEXT_P(res);
