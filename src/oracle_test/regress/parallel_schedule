@@ -32,6 +32,9 @@ test: ora_to_char_ds_ts
 # Oracle TO_CHAR(number) B element
 test: ora_to_char_blank
 
+# Oracle TO_CHAR(number) binary floating-point rounding
+test: ora_to_char_binary_rounding
+
 # ----------
 # The first group of parallel tests
 # ----------
