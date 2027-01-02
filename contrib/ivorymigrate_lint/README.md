@@ -20,8 +20,10 @@ confusing cutover failures:
    `enable_empty_varchar_to_null`.
 
 `ivorymigrate_lint.py` scans `.sql` files with 14 deterministic rules across three
-action tiers (`NATIVE_ORACLE_MODE`, `GUC_REQUIRED`, `AUTO_REWRITE`) and emits
-pre-conditioned SQL plus a baseline verification query set.
+action tiers (`NATIVE_ORACLE_MODE`, `GUC_REQUIRED`, `AUTO_REWRITE`) and emits JSON findings,
+pre-conditioned SQL, and a baseline verification query set. Rules IVR-09 (`CONNECT BY`,
+which is not in IvorySQL's `ora_gram.y` grammar and should be rewritten with
+`WITH RECURSIVE`) and outer-join review markers are flagged for manual review.
 
 ## Usage
 
@@ -29,8 +31,14 @@ pre-conditioned SQL plus a baseline verification query set.
 # JSON findings report
 python3 contrib/ivorymigrate_lint/ivorymigrate_lint.py my_oracle_script.sql
 
-# Pre-conditioned SQL rewrite (adds verified GUC header, maps DBMS_OUTPUT debug calls)
+# Pre-conditioned SQL rewrite (adds verified GUC header; preserves (+) and native DBMS_OUTPUT)
 python3 contrib/ivorymigrate_lint/ivorymigrate_lint.py --rewrite my_oracle_script.sql
+
+# Opt-in: also convert non-CALL DBMS_OUTPUT.PUT_LINE statements to RAISE NOTICE
+python3 contrib/ivorymigrate_lint/ivorymigrate_lint.py --rewrite --convert-dbms-output my_oracle_script.sql
+
+# Emit baseline verification queries for detected rules
+python3 contrib/ivorymigrate_lint/ivorymigrate_lint.py --baseline my_oracle_script.sql
 
 # Run unit tests
 cd contrib/ivorymigrate_lint && python3 -m unittest -v test_ivorymigrate_lint.py
