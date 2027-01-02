@@ -64,13 +64,38 @@ _COMPILED_RULES = [(rid, feat, st, re.compile(pat), adv) for rid, feat, st, pat,
 
 
 def mask_non_code(sql_text: str, keep_empty_literals: bool = True) -> str:
-    """Replace comments and non-empty string literal bodies with spaces, preserving offsets and newlines."""
+    """Mask comments, string literals and quoted identifiers, preserving offsets and newlines."""
     chars = list(sql_text)
     n = len(chars)
     i = 0
+    paired = {"[": "]", "{": "}", "(": ")", "<": ">"}
+
+    def blank(a: int, b: int) -> None:
+        for j in range(max(0, a), min(n, b)):
+            if chars[j] != "\n":
+                chars[j] = " "
+
     while i < n:
         ch = chars[i]
-        if ch == "-" and i + 1 < n and chars[i + 1] == "-":
+        if ch in ("q", "Q") and i + 2 < n and chars[i + 1] == "'":
+            open_d = chars[i + 2]
+            close_d = paired.get(open_d, open_d)
+            j = i + 3
+            while j + 1 < n and not (chars[j] == close_d and chars[j + 1] == "'"):
+                j += 1
+            end = j + 2 if j + 1 < n else n
+            blank(i, end)
+            i = end
+        elif ch in ("n", "N") and i + 3 < n and chars[i + 1] in ("q", "Q") and chars[i + 2] == "'":
+            open_d = chars[i + 3]
+            close_d = paired.get(open_d, open_d)
+            j = i + 4
+            while j + 1 < n and not (chars[j] == close_d and chars[j + 1] == "'"):
+                j += 1
+            end = j + 2 if j + 1 < n else n
+            blank(i, end)
+            i = end
+        elif ch == "-" and i + 1 < n and chars[i + 1] == "-":
             while i < n and chars[i] != "\n":
                 chars[i] = " "
                 i += 1
@@ -80,9 +105,19 @@ def mask_non_code(sql_text: str, keep_empty_literals: bool = True) -> str:
             while i + 1 < n and not (chars[i] == "*" and chars[i + 1] == "/"):
                 i += 1
             i = min(n, i + 2)
-            for j in range(start, i):
-                if chars[j] != "\n":
-                    chars[j] = " "
+            blank(start, i)
+        elif ch == '"':
+            start = i
+            i += 1
+            while i < n:
+                if chars[i] == '"':
+                    if i + 1 < n and chars[i + 1] == '"':
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            blank(start, i)
         elif ch == "'":
             start = i
             i += 1
@@ -101,9 +136,7 @@ def mask_non_code(sql_text: str, keep_empty_literals: bool = True) -> str:
             end = i
             if keep_empty_literals and not content_has_char:
                 continue
-            for j in range(start + 1, max(start + 1, end - 1)):
-                if j < n and chars[j] != "\n":
-                    chars[j] = " "
+            blank(start, end)
         else:
             i += 1
     return "".join(chars)
@@ -128,34 +161,26 @@ def scan_sql(sql_text: str) -> List[Finding]:
     return findings
 
 
-def _extract_call_arg(masked: str, open_paren_pos: int) -> Optional[int]:
-    """Return index of the ')' matching open_paren_pos outside single-quoted strings, or None."""
+def _extract_call_arg(masked: str, open_paren_pos: int) -> Optional[tuple]:
+    """Return ``(close_paren_idx, semicolon_idx)`` for the call starting at ``open_paren_pos``, or None."""
     depth = 0
     i = open_paren_pos
     n = len(masked)
-    in_str = False
     while i < n:
         ch = masked[i]
-        if in_str:
-            if ch == "'":
-                if i + 1 < n and masked[i + 1] == "'":
-                    i += 2
-                    continue
-                in_str = False
-            i += 1
-            continue
-        if ch == "'":
-            in_str = True
-        elif ch == "(":
+        if ch == "(":
             depth += 1
         elif ch == ")":
             depth -= 1
             if depth == 0:
+                # Masked text has comments/whitespace as spaces; find terminating semicolon.
                 j = i + 1
+                while j < n and masked[j] != ";" and masked[j] != "\n" and masked[j] != "\r":
+                    j += 1
                 while j < n and masked[j].isspace():
                     j += 1
                 if j < n and masked[j] == ";":
-                    return i
+                    return i, j
                 return None
         i += 1
     return None
@@ -168,35 +193,36 @@ def rewrite_sql_for_ivorysql(sql_text: str, convert_dbms_output: bool = False) -
         "SET ivorysql.enable_emptystring_to_NULL = on;",
     ]
     body = sql_text
-    # Preserve (+) outer-join operator and append review marker in executable SQL only.
     masked_oj = mask_non_code(body, keep_empty_literals=False)
     oj_edits = []
     for m in re.finditer(r"\(\+\)", masked_oj):
-        pos = m.start()
-        # Skip if preceded by CALL keyword within the same statement.
-        oj_edits.append((pos, m.end(), "(+) /* [IvoryMigrate-Lint: review outer join; convert to ANSI JOIN when verified] */"))
+        oj_edits.append((m.start(), m.end(), "(+) /* [IvoryMigrate-Lint: review outer join; convert to ANSI JOIN when verified] */"))
     for s, e, rep in reversed(oj_edits):
         body = body[:s] + rep + body[e:]
 
     if convert_dbms_output:
         masked = mask_non_code(body, keep_empty_literals=True)
-        call_rx = re.compile(r"(?i)\bDBMS_OUTPUT\.PUT_LINE\s*\(")
+        call_rx = re.compile(r"(?i)\b(?:SYS\.)?DBMS_OUTPUT\.PUT_LINE\s*\(")
         replacements = []
         for m in call_rx.finditer(masked):
-            # Check preceding keyword on masked text: do not rewrite CALL DBMS_OUTPUT.PUT_LINE(...)
             prefix = masked[:m.start()]
             tail = prefix.rstrip()
             prev_word_m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", tail)
             if prev_word_m and prev_word_m.group(1).upper() == "CALL":
                 continue
             open_pos = m.end() - 1
-            close_pos = _extract_call_arg(masked, open_pos)
-            if close_pos is None:
+            bounds = _extract_call_arg(masked, open_pos)
+            if bounds is None:
                 continue
-            arg_text = body[open_pos + 1:close_pos].strip()
-            if not arg_text:
+            close_pos, semi_pos = bounds
+            raw_arg = body[open_pos + 1:close_pos]
+            # If argument contains a line comment, preserve a terminating newline before ';'.
+            has_line_comment = "--" in raw_arg
+            arg_clean = raw_arg.strip()
+            if not arg_clean:
                 continue
-            replacements.append((m.start(), close_pos + 2, f"RAISE NOTICE '%', {arg_text};"))
+            suffix = "\n;" if has_line_comment else ";"
+            replacements.append((m.start(), semi_pos + 1, f"RAISE NOTICE '%', {arg_clean}{suffix}"))
         for s, e, rep in reversed(replacements):
             body = body[:s] + rep + body[e:]
 
