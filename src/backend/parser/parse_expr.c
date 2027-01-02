@@ -2312,7 +2312,16 @@ transformCaseExpr(ParseState *pstate, CaseExpr *c)
 	 */
 	resultexprs = lcons(newc->defresult, resultexprs);
 
-	ptype = select_common_type(pstate, resultexprs, "CASE", NULL);
+	/*
+	 * In Oracle mode all numeric results share one precedence, so a
+	 * BINARY_FLOAT or BINARY_DOUBLE arm must not be narrowed to NUMBER
+	 * just because the ELSE result came first.
+	 */
+	ptype = InvalidOid;
+	if (compatible_db == ORA_PARSER)
+		ptype = select_oracle_numeric_type(resultexprs);
+	if (!OidIsValid(ptype))
+		ptype = select_common_type(pstate, resultexprs, "CASE", NULL);
 	Assert(OidIsValid(ptype));
 	newc->casetype = ptype;
 	/* casecollid will be set by parse_collate.c */
@@ -2692,7 +2701,21 @@ transformdecodeexpr(ParseState *pstate, CaseExpr *c)
 	if (compatible_db == PG_PARSER)
 		ptype = select_common_type(pstate, resultexprs, "DECODE", NULL);
 	else if (compatible_db == ORA_PARSER)
-		ptype = select_common_type_for_nvl(pstate, resultexprs, "DECODE", NULL);
+	{
+		Node	   *firstres = (Node *) linitial(resultexprs);
+
+		/*
+		 * Numeric results follow Oracle's numeric precedence.  An untyped
+		 * NULL first result keeps Oracle's VARCHAR2 rule instead.
+		 */
+		ptype = InvalidOid;
+		if (!(IsA(firstres, Const) &&
+			  ((Const *) firstres)->constisnull &&
+			  ((Const *) firstres)->consttype == UNKNOWNOID))
+			ptype = select_oracle_numeric_type(resultexprs);
+		if (!OidIsValid(ptype))
+			ptype = select_common_type_for_nvl(pstate, resultexprs, "DECODE", NULL);
+	}
 	Assert(OidIsValid(ptype));
 	newc->casetype = ptype;
 	/* casecollid will be set by parse_collate.c */

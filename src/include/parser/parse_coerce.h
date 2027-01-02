@@ -71,6 +71,7 @@ extern int	parser_coercion_errposition(ParseState *pstate,
 										int coerce_location,
 										Node *input_expr);
 
+extern Oid	select_oracle_numeric_type(List *exprs);
 extern Oid	select_common_type(ParseState *pstate, List *exprs,
 							   const char *context, Node **which_expr);
 extern Oid select_common_type_for_nvl(ParseState *pstate, List *exprs,

@@ -1797,6 +1797,71 @@ select_common_type_for_nvl(ParseState *pstate, List *exprs, const char *context,
 	return ptype;
 }
 
+
+/*
+ * Oracle's numeric precedence is BINARY_DOUBLE > BINARY_FLOAT > NUMBER.
+ * Determine the result type for a list of result expressions when at least
+ * one of them is an Oracle numeric type.  The PostgreSQL numeric types that
+ * the Oracle parser accepts map to the same classes, as in GREATEST/LEAST.
+ * Return InvalidOid when the inputs are not all numeric in that sense, so
+ * that the caller can fall back to its normal rules.
+ */
+Oid
+select_oracle_numeric_type(List *exprs)
+{
+	Oid			result = InvalidOid;
+	bool		has_oracle_type = false;
+	ListCell   *lc;
+
+	foreach(lc, exprs)
+	{
+		Oid			type = getBaseType(exprType((Node *) lfirst(lc)));
+		Oid			mapped;
+
+		switch (type)
+		{
+			case UNKNOWNOID:
+				continue;
+			case NUMBEROID:
+				has_oracle_type = true;
+				mapped = NUMBEROID;
+				break;
+			case BINARY_FLOATOID:
+				has_oracle_type = true;
+				mapped = BINARY_FLOATOID;
+				break;
+			case BINARY_DOUBLEOID:
+				has_oracle_type = true;
+				mapped = BINARY_DOUBLEOID;
+				break;
+			case INT2OID:
+			case INT4OID:
+			case INT8OID:
+			case NUMERICOID:
+				mapped = NUMBEROID;
+				break;
+			case FLOAT4OID:
+				mapped = BINARY_FLOATOID;
+				break;
+			case FLOAT8OID:
+				mapped = BINARY_DOUBLEOID;
+				break;
+			default:
+				return InvalidOid;
+		}
+
+		if (mapped == BINARY_DOUBLEOID ||
+			(mapped == BINARY_FLOATOID && result != BINARY_DOUBLEOID))
+			result = mapped;
+		else if (!OidIsValid(result))
+			result = mapped;
+	}
+
+	if (!has_oracle_type)
+		return InvalidOid;
+	return result;
+}
+
 /*
  * select_common_type_from_oids()
  *		Determine the common supertype of an array of type OIDs.
