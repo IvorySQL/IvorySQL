@@ -1,0 +1,95 @@
+--
+-- ORA_TO_CHAR_EEEE_DECORATIONS
+-- Oracle allows B, FM and S together with the EEEE format element.
+--
+-- FM removes the padding and the blank sign of a positive value
+SELECT '[' || TO_CHAR(1234.5678, 'FM999999.9999EEEE') || ']' AS fm;
+      fm      
+--------------
+ [1.2346e+03]
+(1 row)
+
+SELECT '[' || TO_CHAR(-1234.5678, 'FM999999.9999EEEE') || ']' AS fm_neg;
+    fm_neg     
+---------------
+ [-1.2346e+03]
+(1 row)
+
+-- FM also trims trailing zeroes down to the last mandatory digit
+SELECT '[' || TO_CHAR(1.5, 'FM9.99EEEE') || ']' AS fm_trim;
+  fm_trim  
+-----------
+ [1.5e+00]
+(1 row)
+
+SELECT '[' || TO_CHAR(1.5, 'FM9.9900EEEE') || ']' AS fm_keep;
+   fm_keep    
+--------------
+ [1.5000e+00]
+(1 row)
+
+SELECT '[' || TO_CHAR(0, 'FM9.99EEEE') || ']' AS fm_zero;
+ fm_zero  
+----------
+ [0.e+00]
+(1 row)
+
+-- S prints an explicit sign; FM keeps it
+SELECT '[' || TO_CHAR(1234.5678, 'S999999.99EEEE') || ']' AS sign;
+     sign     
+--------------
+ [ +1.23e+03]
+(1 row)
+
+SELECT '[' || TO_CHAR(-1234.5678, 'S999999.99EEEE') || ']' AS sign_neg;
+   sign_neg   
+--------------
+ [ -1.23e+03]
+(1 row)
+
+SELECT '[' || TO_CHAR(1234.5678, 'FMS999999.9999EEEE') || ']' AS fm_sign;
+    fm_sign    
+---------------
+ [+1.2346e+03]
+(1 row)
+
+SELECT '[' || TO_CHAR(0, 'FMS9.99EEEE') || ']' AS fm_sign_zero;
+ fm_sign_zero 
+--------------
+ [+0.e+00]
+(1 row)
+
+-- B prints blanks for a zero value and keeps the two sign positions
+SELECT '[' || TO_CHAR(0, 'B999999.9999EEEE') || ']' AS blank_zero;
+   blank_zero   
+----------------
+ [            ]
+(1 row)
+
+SELECT '[' || TO_CHAR(1234.5678, 'B999999.9999EEEE') || ']' AS blank_pos;
+   blank_pos    
+----------------
+ [  1.2346e+03]
+(1 row)
+
+-- Other decorations remain invalid
+SELECT TO_CHAR(1234.5678, 'PL999999.99EEEE');
+ERROR:  "EEEE" is incompatible with other formats
+DETAIL:  "EEEE" may only be used together with digit and decimal point patterns.
+SELECT TO_CHAR(1234.5678, 'MI999999.99EEEE');
+ERROR:  "EEEE" is incompatible with other formats
+DETAIL:  "EEEE" may only be used together with digit and decimal point patterns.
+SELECT TO_CHAR(1234.5678, 'PR999999.99EEEE');
+ERROR:  "9" must be ahead of "PR"
+SELECT TO_CHAR(1234.5678, 'SG999999.99EEEE');
+ERROR:  "EEEE" is incompatible with other formats
+DETAIL:  "EEEE" may only be used together with digit and decimal point patterns.
+-- FM and B remain rejected in PostgreSQL mode
+SET ivorysql.compatible_mode = pg;
+SELECT TO_CHAR(1234.5678, 'FM999999.99EEEE');
+ERROR:  "EEEE" is incompatible with other formats
+DETAIL:  "EEEE" may only be used together with digit and decimal point patterns.
+SELECT TO_CHAR(1234.5678, 'B999999.99EEEE');
+ERROR:  "EEEE" is incompatible with other formats
+DETAIL:  "EEEE" may only be used together with digit and decimal point patterns.
+RESET ivorysql.compatible_mode;
