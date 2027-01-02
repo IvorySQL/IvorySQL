@@ -293,6 +293,16 @@ BEGIN DBMS_OUTPUT.PUT_LINE('updated'); END;
         self.assertIn("EXEC DBMS_OUTPUT.PUT_LINE('done');", out_exec)
         self.assertNotIn("EXEC RAISE NOTICE", out_exec)
 
+    def test_ivr12_trigger_manual_review_and_ivr03_guc_name(self):
+        f12 = [f for f in scan_sql("CREATE TRIGGER trg BEFORE UPDATE ON t FOR EACH ROW BEGIN :NEW.a := 1; END;") if f.rule_id == "IVR-12"]
+        self.assertTrue(f12)
+        self.assertEqual(f12[0].status, "MANUAL_REVIEW")
+        self.assertIn("NEW.col", f12[0].advice)
+        f3 = [f for f in scan_sql("SELECT CAST(x AS VARCHAR2(10)) FROM t;") if f.rule_id == "IVR-03"]
+        self.assertTrue(f3)
+        self.assertIn("nls_length_semantics", f3[0].advice)
+        self.assertNotIn("ivorysql.nls_length_semantics", f3[0].advice)
+
     def test_named_argument_put_line_stripped_only_at_top_level(self):
         out = rewrite_sql_for_ivorysql("BEGIN DBMS_OUTPUT.PUT_LINE(a => 'x'); END;", convert_dbms_output=True)
         self.assertIn("RAISE NOTICE '%', 'x';", out)

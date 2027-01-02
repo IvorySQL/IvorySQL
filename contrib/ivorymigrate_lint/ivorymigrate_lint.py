@@ -72,7 +72,7 @@ RULES = [
 
     ("IVR-03", "VARCHAR2 / NUMBER(p,s)", "NATIVE_ORACLE_MODE", r"(?i)\b(VARCHAR2|NVARCHAR2)\s*\(|\bNUMBER\s*\(",
 
-     "Mapped natively; verify ivorysql.nls_length_semantics (byte/char) for VARCHAR2 sizing."),
+     "Mapped natively; verify nls_length_semantics (byte/char) for VARCHAR2 sizing."),
 
     ("IVR-04", "SYSDATE / ADD_MONTHS / TO_DATE", "NATIVE_ORACLE_MODE", r"(?i)\b(SYSDATE|ADD_MONTHS|TO_DATE)\b",
 
@@ -106,9 +106,9 @@ RULES = [
 
      "Flagged for ANSI LEFT/RIGHT OUTER JOIN conversion. Review marker added with (+) preserved so outer-join semantics are not lost."),
 
-    ("IVR-12", "Trigger :NEW / :OLD Syntax", "GUC_REQUIRED", r"(?i):(?:NEW|OLD)\.[A-Za-z_]",
+    ("IVR-12", "Trigger :NEW / :OLD Syntax", "MANUAL_REVIEW", r"(?i):(?:NEW|OLD)\.[A-Za-z_]",
 
-     "PL/iSQL triggers support :NEW/:OLD; create them on the Oracle port with BEFORE FOR EACH ROW semantics checked."),
+     "IvorySQL PL/iSQL triggers use NEW.col/OLD.col inside a RETURNS trigger function attached via CREATE TRIGGER ... EXECUTE FUNCTION; move inline trigger bodies manually."),
 
     ("IVR-13", "MERGE INTO Upsert", "NATIVE_ORACLE_MODE", r"(?i)\bMERGE\s+INTO\b",
 
