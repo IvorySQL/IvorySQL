@@ -1,0 +1,107 @@
+--
+-- ORA_TO_CHAR_BINARY_ROUNDING
+-- Oracle rounds BINARY_FLOAT and BINARY_DOUBLE half away from zero when
+-- formatting them with TO_CHAR.
+--
+-- Fixed-point formats round ties away from zero
+SELECT '[' || TO_CHAR(0.5::binary_float, '9999') || ']' AS bf_half;
+ bf_half 
+---------
+ [    1]
+(1 row)
+
+SELECT '[' || TO_CHAR(2.5::binary_float, '9999') || ']' AS bf_tie;
+ bf_tie  
+---------
+ [    3]
+(1 row)
+
+SELECT '[' || TO_CHAR(-2.5::binary_float, '9999') || ']' AS bf_tie_neg;
+ bf_tie_neg 
+------------
+ [   -3]
+(1 row)
+
+SELECT '[' || TO_CHAR(0.5::binary_double, '9999') || ']' AS bd_half;
+ bd_half 
+---------
+ [    1]
+(1 row)
+
+SELECT '[' || TO_CHAR(2.5::binary_double, '9999') || ']' AS bd_tie;
+ bd_tie  
+---------
+ [    3]
+(1 row)
+
+SELECT '[' || TO_CHAR(-2.5::binary_double, '9999') || ']' AS bd_tie_neg;
+ bd_tie_neg 
+------------
+ [   -3]
+(1 row)
+
+SELECT '[' || TO_CHAR(0.125::binary_double, '9.99') || ']' AS bd_tie_frac;
+ bd_tie_frac 
+-------------
+ [  .13]
+(1 row)
+
+SELECT '[' || TO_CHAR(2.675::binary_double, '9.99') || ']' AS bd_noise;
+ bd_noise 
+----------
+ [ 2.67]
+(1 row)
+
+-- EEEE rounds to the requested number of significant digits
+SELECT '[' || TO_CHAR(1.25::binary_double, '9.9EEEE') || ']' AS bd_eeee;
+  bd_eeee   
+------------
+ [ 1.3e+00]
+(1 row)
+
+SELECT '[' || TO_CHAR(2.5::binary_double, '9EEEE') || ']' AS bd_eeee_tie;
+ bd_eeee_tie 
+-------------
+ [ 3e+00]
+(1 row)
+
+SELECT '[' || TO_CHAR(1.25::binary_float, '9.9EEEE') || ']' AS bf_eeee;
+  bf_eeee   
+------------
+ [ 1.3e+00]
+(1 row)
+
+-- RN keeps its own half-even rounding, like Oracle
+SELECT '[' || TO_CHAR(2.5::binary_double, 'RN') || ']' AS rn_two_half;
+    rn_two_half    
+-------------------
+ [             II]
+(1 row)
+
+SELECT '[' || TO_CHAR(0.5::binary_double, 'RN') || ']' AS rn_half;
+      rn_half      
+-------------------
+ [###############]
+(1 row)
+
+-- PostgreSQL mode keeps the printf rounding
+SET ivorysql.compatible_mode = pg;
+SELECT '[' || TO_CHAR(0.5::float8, '9999') || ']' AS pg_half;
+ pg_half 
+---------
+ [    0]
+(1 row)
+
+SELECT '[' || TO_CHAR(2.5::float8, '9999') || ']' AS pg_two_half;
+ pg_two_half 
+-------------
+ [    2]
+(1 row)
+
+SELECT '[' || TO_CHAR(0.125::float8, '9.99') || ']' AS pg_frac;
+ pg_frac 
+---------
+ [  .12]
+(1 row)
+
+RESET ivorysql.compatible_mode;

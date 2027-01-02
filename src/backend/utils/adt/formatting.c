@@ -8709,6 +8709,50 @@ int8_to_char(PG_FUNCTION_ARGS)
 }
 
 /*
+ * Oracle number formatting rounds half away from zero.  printf() follows the
+ * current floating-point rounding mode instead (normally round-to-even), so
+ * the float formatting paths round the value explicitly in Oracle mode.
+ */
+static double
+oracle_round_decimal(double value, int scale)
+{
+	long double factor;
+	long double scaled;
+
+	if (isnan(value) || isinf(value))
+		return value;
+
+	if (scale <= 0)
+		return round(value);
+
+	factor = powl(10.0L, (long double) scale);
+	scaled = (long double) value * factor;
+	if (isinf(scaled))
+		return value;
+
+	return (double) (roundl(scaled) / factor);
+}
+
+static double
+oracle_round_significant(double value, int digits)
+{
+	long double exponent;
+	long double factor;
+	long double scaled;
+
+	if (isnan(value) || isinf(value) || value == 0.0 || digits <= 0)
+		return value;
+
+	exponent = floorl(log10l(fabsl((long double) value)));
+	factor = powl(10.0L, (long double) (digits - 1) - exponent);
+	scaled = (long double) value * factor;
+	if (isinf(scaled))
+		return value;
+
+	return (double) (roundl(scaled) / factor);
+}
+
+/*
  * FLOAT4 to_char()
  */
 Datum
@@ -8756,7 +8800,11 @@ float4_to_char(PG_FUNCTION_ARGS)
 		}
 		else
 		{
-			numstr = psprintf("%+.*e", Num.post, value);
+			numstr = psprintf("%+.*e", Num.post,
+							   ORA_PARSER == compatible_db ?
+							   oracle_round_significant((double) value,
+													 Num.post + 1) :
+							   (double) value);
 
 			/*
 			 * Swap a leading positive sign for a space.
@@ -8787,7 +8835,11 @@ float4_to_char(PG_FUNCTION_ARGS)
 			Num.post = 0;
 		else if (numstr_pre_len + Num.post > FLT_DIG)
 			Num.post = FLT_DIG - numstr_pre_len;
-		orgnum = psprintf("%.*f", Num.post, val);
+		if (ORA_PARSER == compatible_db)
+			orgnum = psprintf("%.*f", Num.post,
+							   oracle_round_decimal((double) val, Num.post));
+		else
+			orgnum = psprintf("%.*f", Num.post, val);
 
 		if (*orgnum == '-')
 		{						/* < 0 */
@@ -8870,7 +8922,11 @@ float8_to_char(PG_FUNCTION_ARGS)
 		}
 		else
 		{
-			numstr = psprintf("%+.*e", Num.post, value);
+			numstr = psprintf("%+.*e", Num.post,
+							   ORA_PARSER == compatible_db ?
+							   oracle_round_significant((double) value,
+													 Num.post + 1) :
+							   (double) value);
 
 			/*
 			 * Swap a leading positive sign for a space.
@@ -8901,7 +8957,11 @@ float8_to_char(PG_FUNCTION_ARGS)
 			Num.post = 0;
 		else if (numstr_pre_len + Num.post > DBL_DIG)
 			Num.post = DBL_DIG - numstr_pre_len;
-		orgnum = psprintf("%.*f", Num.post, val);
+		if (ORA_PARSER == compatible_db)
+			orgnum = psprintf("%.*f", Num.post,
+							   oracle_round_decimal((double) val, Num.post));
+		else
+			orgnum = psprintf("%.*f", Num.post, val);
 
 		if (*orgnum == '-')
 		{						/* < 0 */
