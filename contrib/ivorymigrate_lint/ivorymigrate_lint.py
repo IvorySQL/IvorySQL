@@ -106,7 +106,7 @@ RULES = [
 
      "Flagged for ANSI LEFT/RIGHT OUTER JOIN conversion. Review marker added with (+) preserved so outer-join semantics are not lost."),
 
-    ("IVR-12", "Trigger :NEW / :OLD Syntax", "MANUAL_REVIEW", r'(?i):(?:NEW|OLD)\s*\.\s*(?:"(?:[^"]|"")+"(?:\s*"(?:[^"]|"")+")*|[A-Za-z_]\w*)',
+    ("IVR-12", "Trigger :NEW / :OLD Syntax", "MANUAL_REVIEW", r'(?i):(?:NEW|OLD)\.[A-Za-z_"]',
 
      "IvorySQL PL/iSQL triggers use NEW.col/OLD.col inside a RETURNS trigger function attached via CREATE TRIGGER ... EXECUTE FUNCTION; move inline trigger bodies manually."),
 
@@ -128,7 +128,7 @@ _COMPILED_RULES = [(rid, feat, st, re.compile(pat), adv) for rid, feat, st, pat,
 
 
 
-def mask_non_code(sql_text: str, keep_empty_literals: bool = True, keep_quoted_identifiers: bool = False) -> str:
+def mask_non_code(sql_text: str, keep_empty_literals: bool = True) -> str:
     """Mask comments, string literals and quoted identifiers, preserving offsets and newlines."""
     chars = list(sql_text)
     n = len(chars)
@@ -204,17 +204,6 @@ def mask_non_code(sql_text: str, keep_empty_literals: bool = True, keep_quoted_i
             i = min(n, i + 2)
             blank(start, i)
         elif ch == '"':
-            if keep_quoted_identifiers:
-                i += 1
-                while i < n:
-                    if chars[i] == '"':
-                        if i + 1 < n and chars[i + 1] == '"':
-                            i += 2
-                            continue
-                        i += 1
-                        break
-                    i += 1
-                continue
             start = i
             i += 1
             while i < n:
@@ -245,17 +234,15 @@ def scan_sql(sql_text: str) -> List[Finding]:
 
 
 
-    masked_dq = mask_non_code(sql_text, keep_empty_literals=True, keep_quoted_identifiers=True) if any(r[0] == "IVR-12" for r in _COMPILED_RULES) else masked
-
     findings: List[Finding] = []
 
     for rid, feat, st, rx, adv in _COMPILED_RULES:
 
-        target = masked_dq if rid == "IVR-12" else masked
+        target = sql_text if rid == "IVR-12" else masked
 
         for hit in rx.finditer(target):
 
-            if rid == "IVR-12" and masked[hit.start()] != ":":
+            if rid == "IVR-12" and masked[hit.start():hit.start() + 5].upper() not in (":NEW.", ":OLD."):
 
                 continue
 

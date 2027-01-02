@@ -309,6 +309,8 @@ BEGIN DBMS_OUTPUT.PUT_LINE('updated'); END;
         self.assertFalse([x for x in scan_sql("SELECT ':NEW.x' FROM dual;") if x.rule_id == "IVR-12"])
         self.assertFalse([x for x in scan_sql('SELECT 1 AS ":NEW.memo" FROM t;') if x.rule_id == "IVR-12"])
         self.assertEqual(len([x for x in scan_sql(':NEW."My Col" := 1; x := :OLD."a-b";') if x.rule_id == "IVR-12"]), 2)
+        tricky = 'SELECT 1 AS ":NEW.""" FROM dual;\nBEGIN :NEW."real" := 1; END;'
+        self.assertEqual(len([x for x in scan_sql(tricky) if x.rule_id == "IVR-12"]), 1)
         sql = "\n".join(["SELECT a(+) FROM t;"] * 500)
         out = rewrite_sql_for_ivorysql(sql)
         self.assertEqual(out.count("[IvoryMigrate-Lint: review outer join"), 500)
