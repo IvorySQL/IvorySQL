@@ -112,5 +112,30 @@ BEGIN DBMS_OUTPUT.PUT_LINE('updated'); END;
         self.assertLessEqual(len(f.snippet), 110)
 
 
+    def test_oracle_q_quote_masked(self):
+        self.assertEqual(len(scan_sql("SELECT q'[a'b]' FROM d; SELECT NVL(a,0) FROM dual;")), 2)
+        self.assertEqual(scan_sql("INSERT INTO t VALUES (q'[it's a.id = b.id(+)]');\nSELECT 1 FROM DUAL;")[0].rule_id, "IVR-05")
+        out = rewrite_sql_for_ivorysql("INSERT INTO t VALUES (q'[it's a.id = b.id(+)]');")
+        self.assertIn("q'[it's a.id = b.id(+)]'", out)
+
+    def test_double_quoted_identifiers_masked(self):
+        self.assertIn("IVR-01", [f.rule_id for f in scan_sql('SELECT "O\'Reilly", NVL(a, 0) FROM DUAL;')])
+        out = rewrite_sql_for_ivorysql('CREATE TABLE t ("x(+)" NUMBER);')
+        self.assertIn('"x(+)"', out)
+        self.assertNotIn('x(+)', out.replace('"x(+)"', ''))
+
+    def test_sys_qualified_and_commented_dbms_output(self):
+        out = rewrite_sql_for_ivorysql("BEGIN SYS.DBMS_OUTPUT.PUT_LINE('x'); END;", convert_dbms_output=True)
+        self.assertIn("BEGIN RAISE NOTICE '%', 'x'; END;", out)
+        self.assertNotIn("SYS.", out)
+        out_call = rewrite_sql_for_ivorysql("CALL SYS.DBMS_OUTPUT.PUT_LINE('done');", convert_dbms_output=True)
+        self.assertIn("CALL SYS.DBMS_OUTPUT.PUT_LINE('done');", out_call)
+        out_c = rewrite_sql_for_ivorysql("BEGIN DBMS_OUTPUT.PUT_LINE(1 -- note\n); END;", convert_dbms_output=True)
+        self.assertIn("1 -- note\n;", out_c)
+        out_s = rewrite_sql_for_ivorysql("BEGIN DBMS_OUTPUT.PUT_LINE('x')/*note*/; END;", convert_dbms_output=True)
+        self.assertNotIn("*note*/", out_s)
+        self.assertIn("RAISE NOTICE '%', 'x'; END;", out_s)
+
+
 if __name__ == "__main__":
     unittest.main()
