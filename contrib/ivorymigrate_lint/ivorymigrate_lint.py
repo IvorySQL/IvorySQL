@@ -106,7 +106,7 @@ RULES = [
 
      "Flagged for ANSI LEFT/RIGHT OUTER JOIN conversion. Review marker added with (+) preserved so outer-join semantics are not lost."),
 
-    ("IVR-12", "Trigger :NEW / :OLD Syntax", "MANUAL_REVIEW", r"(?i):(?:NEW|OLD)\.[A-Za-z_]",
+    ("IVR-12", "Trigger :NEW / :OLD Syntax", "MANUAL_REVIEW", r'(?i):(?:NEW|OLD)\s*\.\s*(?:"\w+"(?:\s*"\w+")*|[A-Za-z_]\w*)',
 
      "IvorySQL PL/iSQL triggers use NEW.col/OLD.col inside a RETURNS trigger function attached via CREATE TRIGGER ... EXECUTE FUNCTION; move inline trigger bodies manually."),
 
@@ -128,7 +128,7 @@ _COMPILED_RULES = [(rid, feat, st, re.compile(pat), adv) for rid, feat, st, pat,
 
 
 
-def mask_non_code(sql_text: str, keep_empty_literals: bool = True) -> str:
+def mask_non_code(sql_text: str, keep_empty_literals: bool = True, keep_quoted_identifiers: bool = False) -> str:
     """Mask comments, string literals and quoted identifiers, preserving offsets and newlines."""
     chars = list(sql_text)
     n = len(chars)
@@ -204,6 +204,17 @@ def mask_non_code(sql_text: str, keep_empty_literals: bool = True) -> str:
             i = min(n, i + 2)
             blank(start, i)
         elif ch == '"':
+            if keep_quoted_identifiers:
+                i += 1
+                while i < n:
+                    if chars[i] == '"':
+                        if i + 1 < n and chars[i + 1] == '"':
+                            i += 2
+                            continue
+                        i += 1
+                        break
+                    i += 1
+                continue
             start = i
             i += 1
             while i < n:
@@ -234,11 +245,15 @@ def scan_sql(sql_text: str) -> List[Finding]:
 
 
 
+    masked_dq = mask_non_code(sql_text, keep_empty_literals=True, keep_quoted_identifiers=True) if any(r[0] == "IVR-12" for r in _COMPILED_RULES) else masked
+
     findings: List[Finding] = []
 
     for rid, feat, st, rx, adv in _COMPILED_RULES:
 
-        for hit in rx.finditer(masked):
+        target = masked_dq if rid == "IVR-12" else masked
+
+        for hit in rx.finditer(target):
 
             line_idx = bisect.bisect_right(line_starts, hit.start()) - 1
 
@@ -348,9 +363,16 @@ def rewrite_sql_for_ivorysql(sql_text: str, convert_dbms_output: bool = False) -
 
         oj_edits.append((m.start(), m.end(), "(+) /* [IvoryMigrate-Lint: review outer join; convert to ANSI JOIN when verified] */"))
 
-    for s, e, rep in reversed(oj_edits):
-
-        body = body[:s] + rep + body[e:]
+    if oj_edits:
+        parts = []
+        last = 0
+        for s, e, rep in sorted(oj_edits):
+            if s < last:
+                continue
+            parts.extend([body[last:s], rep])
+            last = e
+        parts.append(body[last:])
+        body = "".join(parts)
 
 
 
@@ -405,9 +427,16 @@ def rewrite_sql_for_ivorysql(sql_text: str, convert_dbms_output: bool = False) -
 
             replacements.append((m.start(), semi_pos + 1, f"RAISE NOTICE '%', {arg_clean}{suffix}"))
 
-        for s, e, rep in reversed(replacements):
-
-            body = body[:s] + rep + body[e:]
+        if replacements:
+            parts = []
+            last = 0
+            for s, e, rep in sorted(replacements):
+                if s < last:
+                    continue
+                parts.extend([body[last:s], rep])
+                last = e
+            parts.append(body[last:])
+            body = "".join(parts)
 
 
 

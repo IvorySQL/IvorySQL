@@ -303,6 +303,14 @@ BEGIN DBMS_OUTPUT.PUT_LINE('updated'); END;
         self.assertIn("nls_length_semantics", f3[0].advice)
         self.assertNotIn("ivorysql.nls_length_semantics", f3[0].advice)
 
+    def test_quoted_trigger_field_detected_and_single_pass_rewrite(self):
+        f = [x for x in scan_sql('BEGIN :NEW."MyCol" := 1; :OLD."a""b" := 2; -- :NEW.c') if x.rule_id == "IVR-12"]
+        self.assertEqual(len(f), 2)
+        self.assertFalse([x for x in scan_sql("SELECT ':NEW.x' FROM dual;") if x.rule_id == "IVR-12"])
+        sql = "\n".join(["SELECT a(+) FROM t;"] * 500)
+        out = rewrite_sql_for_ivorysql(sql)
+        self.assertEqual(out.count("[IvoryMigrate-Lint: review outer join"), 500)
+
     def test_named_argument_put_line_stripped_only_at_top_level(self):
         out = rewrite_sql_for_ivorysql("BEGIN DBMS_OUTPUT.PUT_LINE(a => 'x'); END;", convert_dbms_output=True)
         self.assertIn("RAISE NOTICE '%', 'x';", out)
