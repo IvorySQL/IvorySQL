@@ -39,9 +39,33 @@
 #include "utils/guc.h"
 #include "utils/numeric.h"
 #include "access/xact.h"
+#include "nodes/nodeFuncs.h"
+#include "nodes/primnodes.h"
 
 #include "../include/common_datatypes.h"
 #include "../include/guc.h"
+
+/*
+ * Typmod of one argument to the current Oracle to_char() call, or -1 when the
+ * call expression is not available.  The typmod carries the timestamp
+ * fractional-seconds precision used by a bare FF element.
+ */
+static int32
+ora_arg_typmod(FunctionCallInfo fcinfo, int argno)
+{
+	Node	   *expr;
+
+	if (fcinfo->flinfo == NULL || fcinfo->flinfo->fn_expr == NULL ||
+		!IsA(fcinfo->flinfo->fn_expr, FuncExpr))
+		return -1;
+
+	expr = (Node *) fcinfo->flinfo->fn_expr;
+	if (argno >= list_length(((FuncExpr *) expr)->args))
+		return -1;
+
+	return exprTypmod((Node *) list_nth(((FuncExpr *) expr)->args, argno));
+}
+
 
 PG_FUNCTION_INFO_V1(sysdate);
 PG_FUNCTION_INFO_V1(ora_current_timestamp);
@@ -1124,6 +1148,7 @@ oratimestamp_to_char1(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 
 	ORA_ZERO_tmtc(&tmtc);
+	tmtc.fsec_prec = ora_arg_typmod(fcinfo, 0);
 	tm = &pgtm;
 	ORA_ZERO_tm(tm);
 
@@ -1160,6 +1185,7 @@ oratimestamp_to_char2(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 
 	ORA_ZERO_tmtc(&tmtc);
+	tmtc.fsec_prec = ora_arg_typmod(fcinfo, 0);
 	ORA_ZERO_tm(&pgtm);
 	tm = &pgtm;
 
@@ -1196,6 +1222,7 @@ oratimestamp_to_char3(PG_FUNCTION_ARGS)
 		PG_RETURN_NULL();
 
 	ORA_ZERO_tmtc(&tmtc);
+	tmtc.fsec_prec = ora_arg_typmod(fcinfo, 0);
 	ORA_ZERO_tm(&pgtm);
 	tm = &pgtm;
 
@@ -1220,13 +1247,15 @@ Datum
 oratimestamptz_to_char1(PG_FUNCTION_ARGS)
 {
 	TimestampTz dt = PG_GETARG_TIMESTAMP(0);
-	VarChar    *res;
+	text	   *fmt = cstring_to_text(nls_timestamp_tz_format);
+	text	   *res;
 
-	res = DatumGetVarCharP(DirectFunctionCall2(timestamptz_to_char,
-											   TimestampGetDatum(dt),
-											   PointerGetDatum(cstring_to_text(nls_timestamp_tz_format))));
-
-	PG_RETURN_VARCHAR_P(res);
+	res = timestamptz_to_char_precision(dt, fmt,
+										 ora_arg_typmod(fcinfo, 0),
+										 PG_GET_COLLATION());
+	if (res == NULL)
+		PG_RETURN_NULL();
+	PG_RETURN_VARCHAR_P((VarChar *) res);
 }
 
 Datum
@@ -1234,12 +1263,14 @@ oratimestamptz_to_char2(PG_FUNCTION_ARGS)
 {
 	TimestampTz dt = PG_GETARG_TIMESTAMP(0);
 	text	   *fmt = PG_GETARG_TEXT_P(1);
-	VarChar    *res;
+	text	   *res;
 
-	res = DatumGetVarCharP(DirectFunctionCall2(timestamptz_to_char,
-											   TimestampGetDatum(dt),
-											   PointerGetDatum(fmt)));
-	PG_RETURN_VARCHAR_P(res);
+	res = timestamptz_to_char_precision(dt, fmt,
+										 ora_arg_typmod(fcinfo, 0),
+										 PG_GET_COLLATION());
+	if (res == NULL)
+		PG_RETURN_NULL();
+	PG_RETURN_VARCHAR_P((VarChar *) res);
 }
 
 Datum
@@ -1247,31 +1278,29 @@ oratimestamptz_to_char3(PG_FUNCTION_ARGS)
 {
 	TimestampTz dt = PG_GETARG_TIMESTAMP(0);
 	text	   *fmt = PG_GETARG_TEXT_P(1);
-	VarChar    *res;
+	text	   *res;
 
-	/*
-	 * ereport(WARNING, (errcode(ERRCODE_UNTERMINATED_C_STRING),
-	 * errmsg("function \"to_char\" not support the parameter of
-	 * \"nlsparam\".")));
-	 */
-
-	res = DatumGetVarCharP(DirectFunctionCall2(timestamptz_to_char,
-											   TimestampGetDatum(dt),
-											   PointerGetDatum(fmt)));
-	PG_RETURN_VARCHAR_P(res);
+	res = timestamptz_to_char_precision(dt, fmt,
+										 ora_arg_typmod(fcinfo, 0),
+										 PG_GET_COLLATION());
+	if (res == NULL)
+		PG_RETURN_NULL();
+	PG_RETURN_VARCHAR_P((VarChar *) res);
 }
 
 Datum
 oratimestampltz_to_char1(PG_FUNCTION_ARGS)
 {
 	TimestampTz dt = PG_GETARG_TIMESTAMP(0);
+	text	   *fmt = cstring_to_text(nls_timestamp_format);
 	text	   *res;
 
-	res = DatumGetTextP(DirectFunctionCall2(timestamptz_to_char,
-											TimestampGetDatum(dt),
-											PointerGetDatum(cstring_to_text(nls_timestamp_format))));
-
-	PG_RETURN_VARCHAR_P(res);
+	res = timestamptz_to_char_precision(dt, fmt,
+										 ora_arg_typmod(fcinfo, 0),
+										 PG_GET_COLLATION());
+	if (res == NULL)
+		PG_RETURN_NULL();
+	PG_RETURN_TEXT_P(res);
 }
 
 Datum
@@ -1281,11 +1310,12 @@ oratimestampltz_to_char2(PG_FUNCTION_ARGS)
 	text	   *fmt = PG_GETARG_TEXT_P(1);
 	text	   *res;
 
-	res = DatumGetTextP(DirectFunctionCall2(timestamptz_to_char,
-											TimestampGetDatum(dt),
-											PointerGetDatum(fmt)));
-
-	PG_RETURN_VARCHAR_P(res);
+	res = timestamptz_to_char_precision(dt, fmt,
+										 ora_arg_typmod(fcinfo, 0),
+										 PG_GET_COLLATION());
+	if (res == NULL)
+		PG_RETURN_NULL();
+	PG_RETURN_TEXT_P(res);
 }
 
 Datum
@@ -1295,17 +1325,12 @@ oratimestampltz_to_char3(PG_FUNCTION_ARGS)
 	text	   *fmt = PG_GETARG_TEXT_P(1);
 	text	   *res;
 
-	/*
-	 * ereport(WARNING, (errcode(ERRCODE_UNTERMINATED_C_STRING),
-	 * errmsg("function \"to_char\" not support the parameter of
-	 * \"nlsparam\".")));
-	 */
-
-	res = DatumGetTextP(DirectFunctionCall2(timestamptz_to_char,
-											TimestampGetDatum(dt),
-											PointerGetDatum(fmt)));
-
-	PG_RETURN_VARCHAR_P(res);
+	res = timestamptz_to_char_precision(dt, fmt,
+										 ora_arg_typmod(fcinfo, 0),
+										 PG_GET_COLLATION());
+	if (res == NULL)
+		PG_RETURN_NULL();
+	PG_RETURN_TEXT_P(res);
 }
 
 Datum
