@@ -37,7 +37,7 @@ python3 contrib/ivorymigrate_lint/ivorymigrate_lint.py --rewrite my_oracle_scrip
 # Opt-in: also convert non-CALL DBMS_OUTPUT.PUT_LINE statements to RAISE NOTICE
 python3 contrib/ivorymigrate_lint/ivorymigrate_lint.py --rewrite --convert-dbms-output my_oracle_script.sql
 
-# Emit baseline verification queries for detected rules
+# Emit Oracle-mode sanity-check baseline header and detected-rule count
 python3 contrib/ivorymigrate_lint/ivorymigrate_lint.py --baseline my_oracle_script.sql
 
 # Run unit tests
