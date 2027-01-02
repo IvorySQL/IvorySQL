@@ -364,13 +364,21 @@ def rewrite_sql_for_ivorysql(sql_text: str, convert_dbms_output: bool = False) -
 
         for m in call_rx.finditer(masked):
 
-            prefix = masked[:m.start()]
+            pos = m.start() - 1
 
-            tail = prefix.rstrip()
+            while pos >= 0 and masked[pos].isspace():
 
-            prev_word_m = re.search(r"([A-Za-z_][A-Za-z0-9_]*)$", tail)
+                pos -= 1
 
-            if prev_word_m and prev_word_m.group(1).upper() == "CALL":
+            end_word = pos + 1
+
+            while pos >= 0 and (masked[pos].isalnum() or masked[pos] == "_"):
+
+                pos -= 1
+
+            prev_word = masked[pos + 1:end_word]
+
+            if prev_word.upper() in ("CALL", "EXEC"):
 
                 continue
 

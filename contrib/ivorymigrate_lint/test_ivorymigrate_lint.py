@@ -288,6 +288,11 @@ BEGIN DBMS_OUTPUT.PUT_LINE('updated'); END;
         ids2 = [f.rule_id for f in scan_sql("SELECT N'ROWNUM' FROM dual;")]
         self.assertNotIn("IVR-08", ids2)
 
+    def test_exec_put_line_not_rewritten(self):
+        out_exec = rewrite_sql_for_ivorysql("EXEC DBMS_OUTPUT.PUT_LINE('done');", convert_dbms_output=True)
+        self.assertIn("EXEC DBMS_OUTPUT.PUT_LINE('done');", out_exec)
+        self.assertNotIn("EXEC RAISE NOTICE", out_exec)
+
     def test_named_argument_put_line_stripped_only_at_top_level(self):
         out = rewrite_sql_for_ivorysql("BEGIN DBMS_OUTPUT.PUT_LINE(a => 'x'); END;", convert_dbms_output=True)
         self.assertIn("RAISE NOTICE '%', 'x';", out)
