@@ -129,161 +129,97 @@ _COMPILED_RULES = [(rid, feat, st, re.compile(pat), adv) for rid, feat, st, pat,
 
 
 def mask_non_code(sql_text: str, keep_empty_literals: bool = True) -> str:
-
     """Mask comments, string literals and quoted identifiers, preserving offsets and newlines."""
-
     chars = list(sql_text)
-
     n = len(chars)
-
     i = 0
-
     paired = {"[": "]", "{": "}", "(": ")", "<": ">"}
 
-
-
     def blank(a: int, b: int) -> None:
-
         for j in range(max(0, a), min(n, b)):
-
             if chars[j] != "\n":
-
                 chars[j] = " "
 
-
+    def consume_plain_string(open_quote: int, span_start: int) -> int:
+        i_local = open_quote + 1
+        content_has_char = False
+        while i_local < n:
+            if chars[i_local] == "'":
+                if i_local + 1 < n and chars[i_local + 1] == "'":
+                    content_has_char = True
+                    i_local += 2
+                    continue
+                i_local += 1
+                break
+            if chars[i_local] != "\n":
+                content_has_char = True
+            i_local += 1
+        if keep_empty_literals and not content_has_char:
+            blank(span_start, open_quote)
+        else:
+            blank(span_start, i_local)
+        return i_local
 
     while i < n:
-
         ch = chars[i]
-
         if ch in ("q", "Q") and i + 2 < n and chars[i + 1] == "'":
-
             open_d = chars[i + 2]
-
             close_d = paired.get(open_d, open_d)
-
             j = i + 3
-
             while j + 1 < n and not (chars[j] == close_d and chars[j + 1] == "'"):
-
                 j += 1
-
             end = j + 2 if j + 1 < n else n
-
-            blank(i, end)
-
+            if keep_empty_literals and j + 1 < n and j == i + 3:
+                blank(i, end - 2)
+                chars[end - 2] = "'"
+                chars[end - 1] = "'"
+            else:
+                blank(i, end)
             i = end
-
         elif ch in ("n", "N") and i + 3 < n and chars[i + 1] in ("q", "Q") and chars[i + 2] == "'":
-
             open_d = chars[i + 3]
-
             close_d = paired.get(open_d, open_d)
-
             j = i + 4
-
             while j + 1 < n and not (chars[j] == close_d and chars[j + 1] == "'"):
-
                 j += 1
-
             end = j + 2 if j + 1 < n else n
-
-            blank(i, end)
-
+            if keep_empty_literals and j + 1 < n and j == i + 4:
+                blank(i, end - 2)
+                chars[end - 2] = "'"
+                chars[end - 1] = "'"
+            else:
+                blank(i, end)
             i = end
-
+        elif ch in ("n", "N") and i + 1 < n and chars[i + 1] == "'":
+            i = consume_plain_string(i + 1, i)
         elif ch == "-" and i + 1 < n and chars[i + 1] == "-":
-
             while i < n and chars[i] != "\n":
-
                 chars[i] = " "
-
                 i += 1
-
         elif ch == "/" and i + 1 < n and chars[i + 1] == "*":
-
             start = i
-
             i += 2
-
             while i + 1 < n and not (chars[i] == "*" and chars[i + 1] == "/"):
-
                 i += 1
-
             i = min(n, i + 2)
-
             blank(start, i)
-
         elif ch == '"':
-
             start = i
-
             i += 1
-
             while i < n:
-
                 if chars[i] == '"':
-
                     if i + 1 < n and chars[i + 1] == '"':
-
                         i += 2
-
                         continue
-
                     i += 1
-
                     break
-
                 i += 1
-
             blank(start, i)
-
         elif ch == "'":
-
-            start = i
-
-            i += 1
-
-            content_has_char = False
-
-            while i < n:
-
-                if chars[i] == "'":
-
-                    if i + 1 < n and chars[i + 1] == "'":
-
-                        content_has_char = True
-
-                        i += 2
-
-                        continue
-
-                    i += 1
-
-                    break
-
-                if chars[i] != "\n":
-
-                    content_has_char = True
-
-                i += 1
-
-            end = i
-
-            if keep_empty_literals and not content_has_char:
-
-                continue
-
-            blank(start, end)
-
+            i = consume_plain_string(i, i)
         else:
-
             i += 1
-
     return "".join(chars)
-
-
-
 
 
 def scan_sql(sql_text: str) -> List[Finding]:
@@ -374,6 +310,22 @@ def _extract_call_arg(masked: str, open_paren_pos: int) -> Optional[tuple]:
 
 
 
+def _strip_top_level_named_arg(arg_raw: str, arg_masked: str) -> str:
+    """Strip a leading ``name =>`` on the outermost argument only (preserving nested named args)."""
+    depth = 0
+    for idx in range(len(arg_masked) - 1):
+        c = arg_masked[idx]
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth = max(0, depth - 1)
+        elif c == "=" and arg_masked[idx + 1] == ">" and depth == 0:
+            head = arg_masked[:idx].strip()
+            if re.fullmatch(r"(?i)[A-Za-z_][A-Za-z0-9_$#]*", head):
+                return arg_raw[idx + 2:].strip()
+    return arg_raw.strip()
+
+
 def rewrite_sql_for_ivorysql(sql_text: str, convert_dbms_output: bool = False) -> str:
 
     out = [
@@ -433,12 +385,9 @@ def rewrite_sql_for_ivorysql(sql_text: str, convert_dbms_output: bool = False) -
             close_pos, semi_pos = bounds
 
             raw_arg = body[open_pos + 1:close_pos]
-
-            # If argument contains a line comment, preserve a terminating newline before ';'.
-
-            has_line_comment = "--" in raw_arg
-
-            arg_clean = raw_arg.strip()
+            masked_arg = masked[open_pos + 1:close_pos]
+            arg_clean = _strip_top_level_named_arg(raw_arg, masked_arg)
+            has_line_comment = "--" in arg_clean
 
             if not arg_clean:
 
