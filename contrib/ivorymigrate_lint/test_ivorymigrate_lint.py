@@ -44,14 +44,40 @@ BEGIN DBMS_OUTPUT.PUT_LINE('updated'); END;
         self.assertIn("SET ivorysql.enable_emptystring_to_NULL = on;", out)
         self.assertNotIn("SET ivorysql.compatible_mode", out)
 
-    def test_rewrite_dbms_output_to_raise_notice(self):
-        out = rewrite_sql_for_ivorysql("DBMS_OUTPUT.PUT_LINE('hello');")
+    def test_rewrite_dbms_output_preserves_native_by_default(self):
+        sql = "BEGIN DBMS_OUTPUT.PUT_LINE('hello'); END;"
+        self.assertEqual(rewrite_sql_for_ivorysql(sql), "-- Prepared by IvoryMigrate-Lint (review GUC settings before running)\n-- Requires an Oracle-mode database (ivorysql.database_mode = oracle)\nSET ivorysql.enable_emptystring_to_NULL = on;\n" + sql + "\n")
+        out = rewrite_sql_for_ivorysql("DBMS_OUTPUT.PUT_LINE('hello');", convert_dbms_output=True)
         self.assertIn("RAISE NOTICE '%', 'hello';", out)
         self.assertNotIn("DBMS_OUTPUT.PUT_LINE", out)
 
-    def test_rewrite_outer_join_marks_review_anchor(self):
+    def test_rewrite_dbms_output_skips_call_and_quoted_delimiters(self):
+        out = rewrite_sql_for_ivorysql("CALL DBMS_OUTPUT.PUT_LINE('done');", convert_dbms_output=True)
+        self.assertIn("CALL DBMS_OUTPUT.PUT_LINE('done');", out)
+        self.assertNotIn("CALL RAISE NOTICE", out)
+        out2 = rewrite_sql_for_ivorysql("BEGIN DBMS_OUTPUT.PUT_LINE('x); y'); END;", convert_dbms_output=True)
+        self.assertIn("RAISE NOTICE '%', 'x); y';", out2)
+
+    def test_connect_by_classified_manual_review(self):
+        f = [x for x in scan_sql("SELECT 1 FROM dual CONNECT\nBY PRIOR a = b;") if x.rule_id == "IVR-09"]
+        self.assertTrue(f)
+        self.assertTrue(all(x.status == "MANUAL_REVIEW" for x in f))
+        self.assertTrue(all("WITH RECURSIVE" in x.advice for x in f))
+
+    def test_multiline_and_comments_and_literals_ignored(self):
+        self.assertEqual(len(scan_sql("SELECT NVL\n(a, 0) FROM\nDUAL;") ), 2)
+        self.assertEqual(scan_sql("SELECT 1; /* ROWNUM */ -- NVL(x, 1)"), [])
+        self.assertEqual(scan_sql("SELECT 'ROWNUM' AS label;"), [])
+        self.assertEqual(scan_sql("INSERT INTO t VALUES ('a.id = b.id(+)');"), [])
+        out = rewrite_sql_for_ivorysql("INSERT INTO t VALUES ('a.id = b.id(+)');\nINSERT INTO t VALUES ('DBMS_OUTPUT.PUT_LINE(x);');")
+        self.assertIn("INSERT INTO t VALUES ('a.id = b.id(+)');", out)
+        self.assertIn("INSERT INTO t VALUES ('DBMS_OUTPUT.PUT_LINE(x);');", out)
+
+    def test_outer_join_keeps_plus_operator(self):
         out = rewrite_sql_for_ivorysql("WHERE a.id = b.id(+)")
-        self.assertIn("ANSI LEFT OUTER JOIN", out)
+        self.assertIn("(+)", out)
+        self.assertIn("ANSI JOIN", out)
+
 
     def test_status_values_valid(self):
         allowed = {"NATIVE_ORACLE_MODE", "GUC_REQUIRED", "AUTO_REWRITE", "MANUAL_REVIEW"}
