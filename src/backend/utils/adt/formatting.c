@@ -1384,7 +1384,13 @@ NUMDesc_prepare(NUMDesc *num, FormatNode *n)
 				ereport(ERROR,
 						(errcode(ERRCODE_SYNTAX_ERROR),
 						 errmsg("cannot use \"EEEE\" twice")));
-			if (IS_BLANK(num) || IS_FILLMODE(num) || IS_LSIGN(num) ||
+			/*
+			 * Oracle allows B, FM and S together with EEEE; the remaining
+			 * decorations stay invalid in both modes.
+			 */
+			if ((IS_BLANK(num) && compatible_db != ORA_PARSER) ||
+				(IS_FILLMODE(num) && compatible_db != ORA_PARSER) ||
+				(IS_LSIGN(num) && compatible_db != ORA_PARSER) ||
 				IS_BRACKET(num) || IS_MINUS(num) || IS_PLUS(num) ||
 				IS_ROMAN(num) || IS_MULTI(num))
 				ereport(ERROR,
@@ -7722,6 +7728,62 @@ Numeric ora_to_number_internal(text *value, text *fmt)
 	return DatumGetNumeric(result);
 }
 
+/*
+ * Oracle's FM also suppresses trailing zeroes of an EEEE field, but zeroes
+ * that belong to explicit '0' positions in the fraction are kept.
+ */
+static void
+ora_eeee_trim_fraction(char *str, FormatNode *node)
+{
+	FormatNode *n;
+	bool		after_dec = false;
+	int			frac_pos = 0;
+	int			min_frac = 0;
+	char	   *dot;
+	char	   *exp;
+
+	for (n = node; n->type != NODE_TYPE_END; n++)
+	{
+		if (n->type != NODE_TYPE_ACTION || n->key == NULL)
+			continue;
+
+		switch (n->key->id)
+		{
+			case NUM_DEC:
+			case NUM_D:
+				after_dec = true;
+				break;
+			case NUM_9:
+				if (after_dec)
+					frac_pos++;
+				break;
+			case NUM_0:
+				if (after_dec)
+				{
+					frac_pos++;
+					min_frac = frac_pos;
+				}
+				break;
+			default:
+				break;
+		}
+	}
+
+	dot = strchr(str, '.');
+	if (dot == NULL)
+		return;
+	exp = strpbrk(dot, "eE");
+	if (exp == NULL)
+		return;
+
+	while (exp > dot + 1 && *(exp - 1) == '0' &&
+		   (int) (exp - (dot + 1)) > min_frac)
+	{
+		memmove(exp - 1, exp, strlen(exp) + 1);
+		exp--;
+	}
+}
+
 static char *
 NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			  char *number, size_t input_len, int to_char_out_pre_spaces,
@@ -7753,6 +7815,40 @@ NUM_processor(FormatNode *node, NUMDesc *Num, char *inout,
 			ereport(ERROR,
 					(errcode(ERRCODE_FEATURE_NOT_SUPPORTED),
 					 errmsg("\"EEEE\" not supported for input")));
+		if (ORA_PARSER == compatible_db &&
+			(IS_BLANK(Np->Num) || IS_FILLMODE(Np->Num) ||
+			 IS_LSIGN(Np->Num)))
+		{
+			/*
+			 * Oracle's EEEE fields reserve a padding position followed by
+			 * the sign position.  S prints the sign and FM drops the
+			 * padding position (but keeps an explicit sign).
+			 */
+			char		sign = (number[0] == ' ' || number[0] == '-') ?
+				number[0] : '\0';
+			const char *src = (sign != '\0') ? number + 1 : number;
+			char	   *dst = inout;
+
+			if (sign == '\0')
+				return strcpy(inout, number);
+
+			if (IS_LSIGN(Np->Num) && sign == ' ')
+				sign = '+';
+			if (IS_FILLMODE(Np->Num))
+			{
+				if (sign == '+' || sign == '-')
+					*dst++ = sign;
+			}
+			else
+			{
+				*dst++ = ' ';
+				*dst++ = sign;
+			}
+			strcpy(dst, src);
+			if (IS_FILLMODE(Np->Num))
+				ora_eeee_trim_fraction(dst, node);
+			return inout;
+		}
 		return strcpy(inout, number);
 	}
 
